@@ -1,15 +1,16 @@
 import AVFoundation
 import AppCore
 import Foundation
+import NikoMusicCore
 
 public protocol AudioConverting: Sendable {
     func convert(_ request: ConversionRequest) async throws -> ConversionResult
 }
 
-public struct NativeAudioConverter: AudioConverting, @unchecked Sendable {
+public struct NativeAudioConverter: AudioConverting, Sendable {
     private let outputFileNamer: OutputFileNamer
     private let verifier: WAVOutputVerifier
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
 
     public init(
         outputFileNamer: OutputFileNamer = OutputFileNamer(),
@@ -18,7 +19,7 @@ public struct NativeAudioConverter: AudioConverting, @unchecked Sendable {
     ) {
         self.outputFileNamer = outputFileNamer
         self.verifier = verifier
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
     }
 
     public func convert(_ request: ConversionRequest) async throws -> ConversionResult {
@@ -275,6 +276,7 @@ struct NativeOutputWriteError: Error {
     let underlying: Error
 }
 
+/// `@unchecked`: the converter calls its `@Sendable` input block synchronously inside `convert(to:error:withInputFrom:)`, so this state never leaves the converting thread.
 private final class ConverterInputState: @unchecked Sendable {
     var sourceDidFinish = false
     var error: Error?

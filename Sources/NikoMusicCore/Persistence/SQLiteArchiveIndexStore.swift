@@ -8,7 +8,7 @@ private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self
 /// blob every scan or metadata edit rewrote all of it; per-song rows make the steady-state
 /// write a few KB. Databases from the single-blob era are read via a legacy fallback and
 /// migrate on the first save.
-public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, @unchecked Sendable {
+public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
     private let database: SQLiteArchiveDatabase
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder

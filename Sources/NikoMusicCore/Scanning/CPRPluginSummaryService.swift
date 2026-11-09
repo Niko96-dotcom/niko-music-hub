@@ -18,6 +18,7 @@ public enum CPRPluginSummaryService {
     /// Skip in-memory parsing above this size; subprocess path is unaffected.
     private static let maxInMemoryParseBytes = 8 * 1024 * 1024
     private static let boundedReadChunkBytes = 256 * 1024
+    /// `nonisolated(unsafe)`: `cache` and `accessCounter` are read and written only under `cacheLock`.
     private static let cacheLock = NSLock()
     private nonisolated(unsafe) static var cache: [String: CacheEntry] = [:]
     private nonisolated(unsafe) static var accessCounter: UInt64 = 0

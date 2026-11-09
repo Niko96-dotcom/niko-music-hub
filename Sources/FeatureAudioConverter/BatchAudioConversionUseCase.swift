@@ -17,7 +17,7 @@ public enum AudioConverterSettingsError: LocalizedError, Equatable, Sendable {
     }
 }
 
-public struct BatchAudioConversionUseCase: @unchecked Sendable {
+public struct BatchAudioConversionUseCase: Sendable {
     private let settingsStore: any SettingsStore
     private let outputInboxStore: any OutputInboxStore
     private let converterFactory: AudioConversionPipelineFactory
@@ -210,6 +210,7 @@ public struct BatchAudioConversionUseCase: @unchecked Sendable {
     }
 }
 
+/// `@unchecked`: `stopRequested` is read and written only under `lock`.
 public final class StopAfterCurrentController: @unchecked Sendable {
     private let lock = NSLock()
     private var stopRequested = false

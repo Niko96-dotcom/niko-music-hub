@@ -28,6 +28,7 @@ enum YtDlpOutputStream: Sendable {
     case standardError
 }
 
+/// `@unchecked`: every `var` is read and written only under `lock` (the `…Locked` methods run inside it); `fileManager` is used only there too.
 final class YtDlpOutputCollector: @unchecked Sendable {
     static let defaultMaximumPendingLineBytes = 16 * 1_024
     // A playlist is currently capped at 25 downloads. Leave room for several

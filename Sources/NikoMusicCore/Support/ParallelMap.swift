@@ -91,6 +91,8 @@ private struct Job<Input: Sendable, Output: Sendable>: @unchecked Sendable {
 }
 
 /// Hands out element indexes in increasing order, one at a time.
+///
+/// `@unchecked`: `value` is read and written only under `lock`.
 private final class Cursor: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
@@ -104,6 +106,7 @@ private final class Cursor: @unchecked Sendable {
     }
 }
 
+/// `@unchecked`: `lowest` is read and written only under `lock`.
 private final class FirstFailure: @unchecked Sendable {
     private let lock = NSLock()
     private var lowest: (index: Int, error: Error)?

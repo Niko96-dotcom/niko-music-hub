@@ -518,7 +518,7 @@ public actor LocalVaultTransferEngine {
             let transfer = record
             let activeRoot = self.activeRoot
             let archiveRoot = self.archiveRoot
-            let manager = VaultSendableFileManager(fileManager)
+            let manager = SendableFileManager(fileManager)
             let crashInjector = self.crashInjector
             try await writeAdmission(VaultWriteAdmissionRequest(
                 target: .archive, sourceURL: record.sourceURL,
@@ -1007,7 +1007,7 @@ public actor LocalVaultTransferEngine {
         let archiveRoot = self.archiveRoot
         let activeRoot = self.activeRoot
         let recordForValidation = record
-        let fileManager = VaultSendableFileManager(self.fileManager)
+        let fileManager = SendableFileManager(self.fileManager)
         let volumeIdentifier = self.volumeIdentifier
         try await writeAdmission(VaultWriteAdmissionRequest(
             target: .archive,
@@ -1552,13 +1552,5 @@ private final class SourceRootFileSystemBinding {
 
     deinit {
         Darwin.close(descriptor)
-    }
-}
-
-private struct VaultSendableFileManager: @unchecked Sendable {
-    let value: FileManager
-
-    init(_ value: FileManager) {
-        self.value = value
     }
 }

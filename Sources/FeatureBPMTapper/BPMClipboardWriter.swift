@@ -5,7 +5,7 @@ public protocol BPMClipboardWriting: Sendable {
     func copyPlainNumber(_ value: String)
 }
 
-public struct PasteboardBPMClipboard: BPMClipboardWriting, @unchecked Sendable {
+public struct PasteboardBPMClipboard: BPMClipboardWriting, Sendable {
     public init() {}
 
     public func copyPlainNumber(_ value: String) {

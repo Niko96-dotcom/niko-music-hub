@@ -1,4 +1,4 @@
-@preconcurrency import AVFAudio
+import AVFAudio
 import Foundation
 
 public enum StemOutputScannerResult: Equatable, Sendable {

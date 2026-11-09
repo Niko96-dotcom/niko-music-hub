@@ -75,6 +75,7 @@ public enum DownloadActivityPhase: Equatable, Sendable {
     }
 }
 
+/// `@unchecked`: `lastActivity` and `currentPhase` are read and written only under `lock`.
 public final class DownloadStallMonitor: @unchecked Sendable {
     public static let stallWindowSeconds: TimeInterval = 120
     /// ffmpeg reports nothing until it finishes, and an hour-long mix can take

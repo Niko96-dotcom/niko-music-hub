@@ -1,15 +1,16 @@
 import AVFoundation
 import AppCore
 import Foundation
+import NikoMusicCore
 
-public struct FFmpegAudioConverter: AudioConverting, @unchecked Sendable {
+public struct FFmpegAudioConverter: AudioConverting, Sendable {
     private static let cubaseReadySampleRate = 44100
 
     private let ffmpegURL: URL
     private let runner: any ExternalProcessRunning
     private let outputFileNamer: OutputFileNamer
     private let verifier: WAVOutputVerifier
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
 
     public init(
         ffmpegURL: URL,
@@ -22,7 +23,7 @@ public struct FFmpegAudioConverter: AudioConverting, @unchecked Sendable {
         self.runner = runner
         self.outputFileNamer = outputFileNamer
         self.verifier = verifier
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
     }
 
     public func convert(_ request: ConversionRequest) async throws -> ConversionResult {

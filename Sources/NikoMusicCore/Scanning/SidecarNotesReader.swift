@@ -2,17 +2,17 @@ import Darwin
 import Foundation
 
 /// Reads optional `notes.txt` sidecar text from a song folder root (read-only).
-public struct SidecarNotesReader: @unchecked Sendable {
+public struct SidecarNotesReader: Sendable {
     public static let fileName = "notes.txt"
     /// A sidecar is a convenience annotation, not an unbounded document store.
     /// Keeping this finite prevents a malformed archive from being retained in every catalog snapshot.
     public static let maximumByteCount = 64 * 1024
     public static let truncationMarker = "\n… (notes.txt truncated at 64 KiB)"
 
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
 
     public init(fileManager: FileManager = .default) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
     }
 
     /// Opens the song folder itself before reading anything below it, so a folder that

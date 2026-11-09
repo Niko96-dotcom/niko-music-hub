@@ -5,7 +5,7 @@ public enum BPMHistoryStoreError: Error, Equatable {
     case corruptBackupFailed
 }
 
-public struct UserDefaultsBPMHistoryStore: BPMHistoryStore, @unchecked Sendable {
+public struct UserDefaultsBPMHistoryStore: BPMHistoryStore, Sendable {
     private let preferences: any PreferenceStore
     private let key: String
 

@@ -37,6 +37,8 @@ import SQLite3
 /// - https://www.sqlite.org/c3ref/file_control.html (`SQLITE_FCNTL_HAS_MOVED`)
 /// - https://www.sqlite.org/c3ref/db_filename.html (`sqlite3_db_filename`)
 /// - https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/man/man2/fcntl.2
+///
+/// `@unchecked`: the SQLite handle `connection` and `recoveryBinding` are read and written only on `accessQueue`.
 public final class SQLiteArchiveDatabase: @unchecked Sendable {
     private let databaseURL: URL
     private let fileManager: FileManager
@@ -119,7 +121,7 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
     /// database file relatively (`openat`/`fstat` from the directory
     /// descriptor). Strict `wal_checkpoint(TRUNCATE)` with busy-row
     /// verification for the checkpoint.
-    public struct SQLiteRecoverySyncSeam: @unchecked Sendable {
+    public struct SQLiteRecoverySyncSeam: Sendable {
         public var checkpointMainDatabase: @Sendable (OpaquePointer) throws -> Void
         public var synchronizeFile: @Sendable (URL, RecoveryFileIdentity) throws -> Void
         public var synchronizeDirectory: @Sendable (URL, RecoveryFileIdentity, String) throws -> Void

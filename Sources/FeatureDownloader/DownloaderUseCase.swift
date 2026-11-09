@@ -82,7 +82,7 @@ public protocol DownloaderUseCaseRunning: Sendable {
     func simulateAndEnqueue(url: URL, options: DownloadJobOptions) async throws -> Job
 }
 
-public final class DownloaderUseCase: DownloaderUseCaseRunning, @unchecked Sendable {
+public final class DownloaderUseCase: DownloaderUseCaseRunning, Sendable {
     static let jobTitlePrefix = "Download: "
     /// The jobs strip shows `Downloading “title”`, also for a start whose title
     /// lookup is still running (`DownloaderViewModel`).

@@ -1,9 +1,9 @@
 import Darwin
 import Foundation
 
-public struct PreviewCandidateDetector: @unchecked Sendable {
+public struct PreviewCandidateDetector: Sendable {
     private static let audioExtensions: Set<String> = ["wav", "mp3", "m4a", "aiff", "aif", "flac"]
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
     private let shouldReadDuration: @Sendable (_ canonicalPath: String) -> Bool
     private let durationReader: @Sendable (URL, _ openedAs: Int32?) -> Double?
 
@@ -20,7 +20,7 @@ public struct PreviewCandidateDetector: @unchecked Sendable {
         shouldReadDuration: @escaping @Sendable (_ canonicalPath: String) -> Bool,
         durationReader: @escaping @Sendable (URL, _ openedAs: Int32?) -> Double?
     ) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.shouldReadDuration = shouldReadDuration
         self.durationReader = durationReader
     }

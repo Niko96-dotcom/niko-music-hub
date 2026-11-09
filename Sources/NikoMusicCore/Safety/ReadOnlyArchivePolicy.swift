@@ -4,11 +4,11 @@ public enum ReadOnlyArchivePolicyError: Error, Equatable, Sendable {
     case writeDenied(URL)
 }
 
-public struct ReadOnlyArchivePolicy: @unchecked Sendable {
-    private let fileManager: FileManager
+public struct ReadOnlyArchivePolicy: Sendable {
+    @SendableFileManager private var fileManager: FileManager
 
     public init(fileManager: FileManager = .default) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
     }
 
     /// Returns false when a write under `archiveRoot` must be blocked.

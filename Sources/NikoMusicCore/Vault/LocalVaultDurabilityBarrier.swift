@@ -211,7 +211,7 @@ public struct LocalVaultFlushSeam: Sendable {
 ///
 /// The cloud (File Provider) contract is distinct: this barrier makes no
 /// claim about remote upload or sync. See `FileProviderArchiveStorage`.
-public struct LocalVaultDurabilityBarrier: @unchecked Sendable {
+public struct LocalVaultDurabilityBarrier: Sendable {
     /// Filesystem type names with documented `F_FULLFSYNC` support, matching
     /// the XNU `fcntl(2)` manual (APFS/HFS/FAT/UDF; macOS reports FAT as
     /// `msdos`). Anything else — including `exfat`, `nfs`, and `smbfs` — is
@@ -223,7 +223,7 @@ public struct LocalVaultDurabilityBarrier: @unchecked Sendable {
     public static let supportedFilesystemTypeNames: Set<String> = ["apfs", "hfs", "msdos", "udf"]
 
     private let archiveRoot: URL
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
     private let seam: LocalVaultFlushSeam
 
     public init(
@@ -232,7 +232,7 @@ public struct LocalVaultDurabilityBarrier: @unchecked Sendable {
         seam: LocalVaultFlushSeam = .live
     ) {
         self.archiveRoot = archiveRoot
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.seam = seam
     }
 

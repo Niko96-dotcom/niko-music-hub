@@ -12,8 +12,11 @@ public struct StemSeparationFeature: ToolFeature {
     )
 
     /// Owns the tool session so tab switches reuse backends/workflows instead of rebuilding them.
-    private final class Session: @unchecked Sendable {
-        @MainActor var viewModel: StemSeparationViewModel?
+    @MainActor
+    private final class Session {
+        var viewModel: StemSeparationViewModel?
+
+        nonisolated init() {}
     }
 
     private let session = Session()

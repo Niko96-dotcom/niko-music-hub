@@ -118,7 +118,7 @@ public extension StoredMusicRoot {
     }
 }
 
-public final class SecurityScopedRootAccess: @unchecked Sendable {
+public final class SecurityScopedRootAccess: Sendable {
     public let url: URL
     private let didStartAccessing: Bool
 
@@ -141,15 +141,15 @@ public enum MusicRootValidationError: Error, Equatable, Sendable {
     case rootOverlapsApplicationData(URL)
 }
 
-public struct MusicRootValidator: @unchecked Sendable {
-    private let fileManager: FileManager
+public struct MusicRootValidator: Sendable {
+    @SendableFileManager private var fileManager: FileManager
     private let applicationDataRoots: [URL]
 
     public init(
         fileManager: FileManager = .default,
         applicationDataRoots: [URL]? = nil
     ) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.applicationDataRoots = applicationDataRoots ?? Self.defaultApplicationDataRoots(fileManager: fileManager)
     }
 

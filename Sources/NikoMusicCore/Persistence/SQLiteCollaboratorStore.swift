@@ -3,7 +3,7 @@ import SQLite3
 
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-public struct SQLiteCollaboratorStore: CollaboratorStoring, @unchecked Sendable {
+public struct SQLiteCollaboratorStore: CollaboratorStoring, Sendable {
     private let database: SQLiteArchiveDatabase
 
     public init(database: SQLiteArchiveDatabase) throws {

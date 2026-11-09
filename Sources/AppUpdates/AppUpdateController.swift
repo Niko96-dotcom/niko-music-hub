@@ -1,7 +1,7 @@
 import AppCore
 import Foundation
 import OSLog
-@preconcurrency import Sparkle
+import Sparkle
 
 /// Owns the Sparkle updater and mirrors its session into `AppUpdateStatus`.
 ///

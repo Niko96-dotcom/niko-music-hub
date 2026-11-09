@@ -6,6 +6,8 @@ import Foundation
 /// every candidate of an archive carries one of a few hundred combinations. Decoded or ranked separately, each
 /// candidate owns its own array and its own string objects: for 10,000 songs that is about 40 MB of identical
 /// text. Arrays are values, so sharing one canonical array changes nothing a caller can observe.
+///
+/// `@unchecked`: `canonicalByReasons` is read and written only under `lock`.
 final class ConfidenceReasonPool: @unchecked Sendable {
     static let shared = ConfidenceReasonPool()
 
