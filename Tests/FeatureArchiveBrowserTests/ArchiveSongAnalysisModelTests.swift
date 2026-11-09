@@ -43,9 +43,7 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
         defer { subscription.cancel() }
 
         model.refreshMixdown(for: song)
-        for _ in 0..<200 where model.bpmEstimate(for: song) == nil {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil("the selected song's BPM", on: model) { model.bpmEstimate(for: song) != nil }
 
         XCTAssertEqual(model.bpmEstimate(for: song)?.bpm, 120)
         XCTAssertEqual(model.keyEstimate(for: song)?.key, "C major")
@@ -57,19 +55,23 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
         let other = makeSong("Other")
         var selected: Song? = song
         var selectionReads = 0
-        let gate = AsyncGate()
-        let model = makeModel(selected: { selectionReads += 1; return selected }, bpm: { _ in
-            await gate.wait()
+        let selectionRead = TestEvent()
+        let loadReleased = TestEvent()
+        let model = makeModel(selected: {
+            selectionReads += 1
+            selectionRead.signal()
+            return selected
+        }, bpm: { _ in
+            await loadReleased.parkUntilSignaled()
             return MixdownBPMEstimate(bpm: 99, confidence: "late")
         })
 
         model.refreshMixdown(for: song)
         selected = other
-        await gate.open()
-        // The finished load asks for the selection before it stores anything.
-        for _ in 0..<200 where selectionReads == 0 {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        loadReleased.signal()
+        // The finished load asks for the selection before it stores anything, in the same
+        // main-actor turn, so after the read the result has landed or been dropped.
+        try await selectionRead.wait("the finished load's selection check")
 
         XCTAssertGreaterThan(selectionReads, 0)
         XCTAssertTrue(model.mixdownBPMBySongID.isEmpty, "a late result for another song never lands")
@@ -117,21 +119,5 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
         )
 
         XCTAssertTrue(model.cprPluginSummaryByCPRPath.isEmpty)
-    }
-}
-
-private actor AsyncGate {
-    private var isOpen = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    func wait() async {
-        if isOpen { return }
-        await withCheckedContinuation { waiters.append($0) }
-    }
-
-    func open() {
-        isOpen = true
-        waiters.forEach { $0.resume() }
-        waiters = []
     }
 }

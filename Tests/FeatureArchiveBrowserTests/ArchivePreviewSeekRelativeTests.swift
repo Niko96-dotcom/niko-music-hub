@@ -132,39 +132,18 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         XCTAssertFalse(contextMenu.contains("seekRelative("))
     }
 
-    private func waitForDuration(
-        on player: ArchivePreviewPlayer,
-        attempts: Int = 150
-    ) async throws -> Double {
-        for _ in 0..<attempts {
-            if player.duration > 0, !player.isLoading, player.playbackError == nil {
-                return player.duration
-            }
-            try await Task.sleep(nanoseconds: 20_000_000)
+    /// The loaded duration; the player publishes it, its loading flag and its error.
+    private func waitForDuration(on player: ArchivePreviewPlayer) async throws -> Double {
+        try await waitUntil("the preview duration", on: player) {
+            player.duration > 0 && !player.isLoading && player.playbackError == nil
         }
-        throw NSError(
-            domain: "ArchivePreviewSeekRelativeTests",
-            code: 1,
-            userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for preview duration"]
-        )
+        return player.duration
     }
 
-    private func waitForPosition(
-        on player: ArchivePreviewPlayer,
-        atLeast seconds: Double,
-        attempts: Int = 150
-    ) async throws -> Double {
-        for _ in 0..<attempts {
-            if player.currentTime >= seconds {
-                return player.currentTime
-            }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        throw NSError(
-            domain: "ArchivePreviewSeekRelativeTests",
-            code: 2,
-            userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for the position to reach \(seconds)"]
-        )
+    /// The playback position; `player.position` publishes it as playback runs.
+    private func waitForPosition(on player: ArchivePreviewPlayer, atLeast seconds: Double) async throws -> Double {
+        try await waitUntil("the position to reach \(seconds)", on: player.position) { player.currentTime >= seconds }
+        return player.currentTime
     }
 
     private func makeSilentWAV(seconds: Int, at url: URL) throws {

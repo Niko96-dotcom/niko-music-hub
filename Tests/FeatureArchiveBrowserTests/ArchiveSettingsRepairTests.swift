@@ -59,8 +59,10 @@ final class ArchiveSettingsRepairTests: XCTestCase {
 
         await runtime.setFailing(false)
         viewModel.applyRepairedSettings()
-        for _ in 0..<200 where viewModel.persistenceWarningMessage != nil {
-            try await Task.sleep(for: .milliseconds(10))
+        // A footer change does not send through the view model's `objectWillChange`, so this
+        // wait follows the footer itself.
+        try await waitUntil("the repaired Vault status to clear the warning", onEachOf: viewModel.$footer) {
+            viewModel.persistenceWarningMessage == nil
         }
 
         XCTAssertNil(viewModel.persistenceWarningMessage, "a successful repair must refresh Vault status without a relaunch")

@@ -31,7 +31,8 @@ final class ArchivePreviewPlayer: ObservableObject {
     private var requestGeneration: UInt64 = 0
     private var startSeekToken: UInt64 = 0
     private var volume: Float = 1
-    private var prepareTask: Task<Void, Never>?
+    /// The metadata warm-up. Readable so a test can await a warm-up to its end.
+    private(set) var prepareTask: Task<Void, Never>?
     private let metadataRevisionLoader: MetadataRevisionLoader
 
     /// Shared hook/duration caches so list + detail don't re-scan the same mixdown.
