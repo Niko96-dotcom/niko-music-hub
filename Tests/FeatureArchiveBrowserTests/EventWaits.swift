@@ -64,6 +64,30 @@ func waitUntil<Changes: Publisher>(
     try await waitForExpectation(met, what: what, timeout: timeout, file: file, line: line)
 }
 
+/// Returns once `condition` holds, read now and again after each element of `updates`
+/// (for example `JobRunner.allUpdates()`). Make the sequence before the event can happen:
+/// an `AsyncStream` subscribes when it is made, not when it is read.
+@MainActor
+func waitUntil<Update>(
+    _ what: String,
+    onEachOf updates: AsyncStream<Update>,
+    timeout: TimeInterval = eventWaitTimeout,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    _ condition: @escaping @MainActor () -> Bool
+) async throws {
+    if condition() { return }
+    let met = XCTestExpectation(description: what)
+    let reader = Task { @MainActor in
+        for await _ in updates where condition() {
+            met.fulfill()
+            return
+        }
+    }
+    defer { reader.cancel() }
+    try await waitForExpectation(met, what: what, timeout: timeout, file: file, line: line)
+}
+
 private func announcedChanges<Object: ObservableObject>(of object: Object) -> AnyPublisher<Void, Never> {
     object.objectWillChange.map { _ in () }.eraseToAnyPublisher()
 }

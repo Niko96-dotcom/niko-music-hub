@@ -43,6 +43,18 @@ final class EventWaitsTests: XCTestCase {
         try await waitUntil("a change of the second model", on: first, second) { second.value == 1 }
     }
 
+    func testWaitUntilReadsTheConditionAtEachElementOfAnAsyncSequence() async throws {
+        let model = Model()
+        let (updates, announce) = AsyncStream.makeStream(of: Void.self)
+        Task { @MainActor in
+            model.value = 1
+            announce.yield()
+            model.value = 2
+            announce.yield()
+        }
+        try await waitUntil("the second update", onEachOf: updates) { model.value == 2 }
+    }
+
     func testWaitUntilFailsAndThrowsWithoutTheEvent() async {
         let model = Model()
         expectTimeoutFailure(naming: "a change that never comes")
