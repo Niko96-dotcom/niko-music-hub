@@ -1,4 +1,5 @@
 @testable import AppCore
+import os
 import XCTest
 
 @MainActor
@@ -13,7 +14,7 @@ final class ShellJobStatusCenterTests: XCTestCase {
             cancelTarget: .download
         ) { _ in }
 
-        try await waitUntil { center.jobs.contains { $0.title == job.title } }
+        try await waitUntil("the job's row", on: center) { center.jobs.contains { $0.title == job.title } }
 
         XCTAssertEqual(center.jobs.count, 1)
         let status = try XCTUnwrap(center.jobs.first)
@@ -26,7 +27,7 @@ final class ShellJobStatusCenterTests: XCTestCase {
 
         center.cancel(id: try XCTUnwrap(status.cancelActionID))
         XCTAssertEqual(runner.canceledIDs, [job.id])
-        try await waitUntil { center.jobs.isEmpty }
+        try await waitUntil("the cancelled job's row to leave", on: center) { center.jobs.isEmpty }
         XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
     }
 
@@ -36,7 +37,7 @@ final class ShellJobStatusCenterTests: XCTestCase {
         _ = runner.enqueue(title: "One", sourceToolID: "downloader") { _ in }
         _ = runner.enqueue(title: "Two", sourceToolID: "stem-separation") { _ in }
 
-        try await waitUntil { center.jobs.count == 2 }
+        try await waitUntil("both jobs' rows", on: center) { center.jobs.count == 2 }
         XCTAssertEqual(center.compactCopy, "2 jobs running")
         XCTAssertEqual(ShellJobStatusCopy.multipleJobsTitle(count: 2), "2 jobs running")
     }
@@ -47,7 +48,7 @@ final class ShellJobStatusCenterTests: XCTestCase {
         let center = ShellJobStatusCenter(jobRunner: runner)
         _ = runner.enqueue(title: "Sample Job", sourceToolID: "dev-tool") { _ in }
 
-        try await waitUntil { center.jobs.count == 1 }
+        try await waitUntil("the job's row", on: center) { center.jobs.count == 1 }
         XCTAssertEqual(center.jobs.first?.displayLine, "Sample Job · 42%")
         XCTAssertNil(center.jobs.first?.cancelTarget)
     }
@@ -62,7 +63,9 @@ final class ShellJobStatusCenterTests: XCTestCase {
             cancel: { stopFlag.mark() }
         )
 
-        try await waitUntil { center.jobs.contains { $0.id == ShellJobExtraSourceID.converter.rawValue } }
+        try await waitUntil("the converter's row", on: center) {
+            center.jobs.contains { $0.id == ShellJobExtraSourceID.converter.rawValue }
+        }
         center.cancel(id: ShellJobExtraSourceID.converter.rawValue)
         XCTAssertTrue(stopFlag.isMarked)
     }
@@ -70,21 +73,23 @@ final class ShellJobStatusCenterTests: XCTestCase {
     func testQueuedRunnerUpdateDoesNotRestoreRemovedExtraJob() async throws {
         let runner = FakeJobRunner()
         let center = ShellJobStatusCenter(jobRunner: runner)
-        try await Task.sleep(for: .milliseconds(50))
+        // The second request means the center has read the first (empty) update.
+        try await runner.updateRequested.wait("the center reading the runner's first update", times: 2)
         center.setExtraJob(
             sourceID: ShellJobExtraSourceID.converter,
             status: converterRow()
         )
         XCTAssertTrue(center.jobs.contains { $0.id == ShellJobExtraSourceID.converter.rawValue })
 
-        // Main stays blocked, so the runner update read off main is queued
-        // behind the main-thread removal of the converter row.
+        // Main stays blocked until the center has read the runner update off main,
+        // so the publish it queues lands behind the main-thread removal of the converter row.
         let job = runner.enqueue(title: "Track Mix", sourceToolID: "downloader") { _ in }
-        blockMainThread(seconds: 0.3)
+        blockUntil(runner.updateRequested, times: 3, "the center reading the job's update off main")
         center.setExtraJob(sourceID: ShellJobExtraSourceID.converter, status: nil)
 
-        try await waitUntil { center.jobs.contains { $0.title == job.title } }
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil("the job's row", on: center) { center.jobs.contains { $0.title == job.title } }
+        // The publish the off-main read queued runs before this barrier.
+        await drainMainQueue()
         XCTAssertFalse(center.jobs.contains { $0.id == ShellJobExtraSourceID.converter.rawValue })
     }
 
@@ -97,10 +102,10 @@ final class ShellJobStatusCenterTests: XCTestCase {
             await release.wait()
         }
 
-        try await waitUntil { center.jobs.contains { $0.title == job.title } }
+        try await waitUntil("the job's row", on: center) { center.jobs.contains { $0.title == job.title } }
         XCTAssertEqual(center.jobs.first?.title, job.title)
         center.cancel(id: job.id.uuidString)
-        try await waitUntil { center.jobs.isEmpty }
+        try await waitUntil("the cancelled job's row to leave", on: center) { center.jobs.isEmpty }
         XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
         release.open()
     }
@@ -114,23 +119,6 @@ final class ShellJobStatusCenterTests: XCTestCase {
         )
     }
 
-    private func blockMainThread(seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
-    }
-
-    private func waitUntil(
-        timeoutAttempts: Int = 100,
-        file: StaticString = #filePath,
-        line: UInt = #line,
-        _ condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        for _ in 0..<timeoutAttempts {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for condition", file: file, line: line)
-        throw ShellJobStatusTestError.timeout
-    }
 }
 
 private final class CancelFlag: @unchecked Sendable {
@@ -149,8 +137,11 @@ private final class CancelFlag: @unchecked Sendable {
 private final class FakeJobRunner: JobRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [Job] = []
-    private var snapshotContinuations: [UUID: AsyncStream<[Job]>.Continuation] = [:]
+    private var subscriptions: [SnapshotSubscription] = []
     private(set) var canceledIDs: [Job.ID] = []
+    /// Signalled each time a reader of `allUpdates()` asks for its next update, so the
+    /// n-th signal shows that it has finished with update n - 1.
+    let updateRequested = TestEvent()
 
     func listJobs() -> [Job] {
         lock.withLock { stored }
@@ -164,20 +155,22 @@ private final class FakeJobRunner: JobRunning, @unchecked Sendable {
         lock.withLock { stored.filter { !$0.state.isTerminal } }
     }
 
+    /// Each update is made when the reader asks for it (`updateRequested`); a reader
+    /// gets the newest snapshot, as from the runner's `bufferingNewest(1)` stream.
     func allUpdates() -> AsyncStream<[Job]> {
-        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let observerID = UUID()
-            let initial = lock.withLock { () -> [Job] in
-                snapshotContinuations[observerID] = continuation
-                return stored.filter { !$0.state.isTerminal }
-            }
-            continuation.yield(initial)
-            continuation.onTermination = { [weak self] _ in
-                self?.lock.withLock {
-                    _ = self?.snapshotContinuations.removeValue(forKey: observerID)
-                }
-            }
+        let subscription = lock.withLock { () -> SnapshotSubscription in
+            let subscription = SnapshotSubscription(first: stored.filter { !$0.state.isTerminal })
+            subscriptions.append(subscription)
+            return subscription
         }
+        let updateRequested = updateRequested
+        return AsyncStream(
+            unfolding: {
+                updateRequested.signal()
+                return await subscription.next()
+            },
+            onCancel: { subscription.finish() }
+        )
     }
 
     @discardableResult
@@ -218,11 +211,72 @@ private final class FakeJobRunner: JobRunning, @unchecked Sendable {
     }
 
     private func emitSnapshot() {
-        let payload = lock.withLock { () -> ([AsyncStream<[Job]>.Continuation], [Job]) in
-            (Array(snapshotContinuations.values), stored.filter { !$0.state.isTerminal })
+        let payload = lock.withLock { () -> ([SnapshotSubscription], [Job]) in
+            (subscriptions, stored.filter { !$0.state.isTerminal })
         }
-        for continuation in payload.0 {
-            continuation.yield(payload.1)
+        for subscription in payload.0 {
+            subscription.push(payload.1)
+        }
+    }
+}
+
+/// One reader's runner updates: the newest snapshot waits until the reader asks for it.
+private final class SnapshotSubscription: Sendable {
+    private enum Next: Sendable {
+        case snapshot([Job])
+        case finished
+    }
+
+    private struct State: Sendable {
+        var pending: [Job]?
+        var reader: CheckedContinuation<[Job]?, Never>?
+        var isFinished = false
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(first: [Job]) {
+        state = OSAllocatedUnfairLock(initialState: State(pending: first))
+    }
+
+    func push(_ jobs: [Job]) {
+        let reader = state.withLock { state -> CheckedContinuation<[Job]?, Never>? in
+            guard let reader = state.reader else {
+                state.pending = jobs
+                return nil
+            }
+            state.reader = nil
+            return reader
+        }
+        reader?.resume(returning: jobs)
+    }
+
+    func finish() {
+        let reader = state.withLock { state -> CheckedContinuation<[Job]?, Never>? in
+            state.isFinished = true
+            let reader = state.reader
+            state.reader = nil
+            return reader
+        }
+        reader?.resume(returning: nil)
+    }
+
+    func next() async -> [Job]? {
+        await withCheckedContinuation { reader in
+            let ready = state.withLock { state -> Next? in
+                if state.isFinished { return .finished }
+                if let pending = state.pending {
+                    state.pending = nil
+                    return .snapshot(pending)
+                }
+                state.reader = reader
+                return nil
+            }
+            switch ready {
+            case .snapshot(let jobs): reader.resume(returning: jobs)
+            case .finished: reader.resume(returning: nil)
+            case nil: break
+            }
         }
     }
 }
@@ -249,8 +303,4 @@ private actor AsyncGate {
         continuations.removeAll()
         pending.forEach { $0.resume() }
     }
-}
-
-private enum ShellJobStatusTestError: Error {
-    case timeout
 }

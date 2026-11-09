@@ -13,7 +13,7 @@ final class HelperToolHealthTests: XCTestCase {
         XCTAssertEqual(fixture.runner.count, 0)
 
         fixture.health.check(.ytDlp)
-        try await waitUntil { fixture.health.statuses[.ytDlp] != nil }
+        try await waitUntil("yt-dlp's status", on: fixture.health) { fixture.health.statuses[.ytDlp] != nil }
 
         XCTAssertEqual(fixture.health.statuses[.ytDlp], .ready(version: "2027.01.01"))
         XCTAssertEqual(fixture.runner.count, 1)
@@ -24,7 +24,7 @@ final class HelperToolHealthTests: XCTestCase {
 
         fixture.health.check(.ytDlp)
         fixture.health.check(.ytDlp)
-        try await waitUntil { fixture.health.statuses[.ytDlp] != nil }
+        try await waitUntil("yt-dlp's status", on: fixture.health) { fixture.health.statuses[.ytDlp] != nil }
         fixture.health.check(.ytDlp)
 
         XCTAssertEqual(fixture.runner.count, 1)
@@ -33,22 +33,26 @@ final class HelperToolHealthTests: XCTestCase {
     func testASavedHelperPathProbesAgain() async throws {
         let fixture = try HealthFixture(executables: ["/custom/yt-dlp"], ignoresFallback: true)
         fixture.health.check(.ytDlp)
-        try await waitUntil { fixture.health.statuses[.ytDlp] != nil }
+        try await waitUntil("yt-dlp's status", on: fixture.health) { fixture.health.statuses[.ytDlp] != nil }
         XCTAssertEqual(fixture.health.statuses[.ytDlp], .missing)
 
         try fixture.store.updateSettings { $0.helperTools.ytDlp = URL(fileURLWithPath: "/custom/yt-dlp") }
 
-        try await waitUntil { fixture.health.statuses[.ytDlp] == .ready(version: "2027.01.01") }
+        try await waitUntil("yt-dlp ready at its saved path", on: fixture.health) {
+            fixture.health.statuses[.ytDlp] == .ready(version: "2027.01.01")
+        }
     }
 
     func testAFinishedInstallProbesAgainWhatWasAskedFor() async throws {
         let fixture = try HealthFixture(executables: ["/fixture/bin/yt-dlp"])
         fixture.health.check(.ytDlp)
-        try await waitUntil { fixture.runner.count == 1 && fixture.health.statuses[.ytDlp] != nil }
+        try await fixture.runner.ran.wait("the first yt-dlp probe")
+        try await waitUntil("yt-dlp's status", on: fixture.health) { fixture.health.statuses[.ytDlp] != nil }
+        XCTAssertEqual(fixture.runner.count, 1)
 
         fixture.health.helpersChanged()
 
-        try await waitUntil { fixture.runner.count == 2 }
+        try await fixture.runner.ran.wait("the probe after the install", times: 2)
         XCTAssertEqual(fixture.runner.requestedPaths, ["/fixture/bin/yt-dlp", "/fixture/bin/yt-dlp"],
                        "FFmpeg and demucs-mlx were never asked for, so they are not probed")
     }
@@ -60,16 +64,6 @@ final class HelperToolHealthTests: XCTestCase {
 
         XCTAssertEqual(status, .ready(version: "2027.01.01"))
         XCTAssertEqual(fixture.health.statuses[.ffmpeg], status)
-    }
-
-    // MARK: - Helpers
-
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(2)
-        while !condition() {
-            guard Date() < deadline else { return XCTFail("condition did not hold within two seconds") }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
     }
 }
 
@@ -105,11 +99,15 @@ private final class CountingRunner: ExternalProcessRunning, @unchecked Sendable 
     private let lock = NSLock()
     private var paths: [String] = []
 
+    /// Signalled after each probe run is recorded.
+    let ran = TestEvent()
+
     var count: Int { lock.withLock { paths.count } }
     var requestedPaths: [String] { lock.withLock { paths } }
 
     func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
         lock.withLock { paths.append(request.executableURL.path) }
+        ran.signal()
         return ExternalProcessResult(exitCode: 0, standardOutput: "2027.01.01\n", standardError: "")
     }
 }

@@ -3,6 +3,10 @@ import XCTest
 
 /// ENG-04 / ADR-019: quit reads the job center, asks when work is running, cancels
 /// every job on confirm and replies once the work has unwound or at a deadline.
+///
+/// The coordinator counts its wait in polls of an injected sleep; these tests drive it
+/// with a `ManualPollClock`, so "the reply waits for the unwind" is shown by a poll the
+/// coordinator parked while the work was unfinished, with no reply yet.
 @MainActor
 final class HubTerminationCoordinatorTests: XCTestCase {
     func testNoRegisteredWorkTerminatesNow() {
@@ -25,7 +29,7 @@ final class HubTerminationCoordinatorTests: XCTestCase {
         let runner = JobRunner()
         let center = ShellJobStatusCenter(jobRunner: runner)
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
-            try await Task.sleep(for: .seconds(30))
+            try await runUntilCancelled()
         }
         defer { runner.cancelJob(id: job.id) }
         let coordinator = HubTerminationCoordinator(jobStatusCenter: center)
@@ -59,145 +63,132 @@ final class HubTerminationCoordinatorTests: XCTestCase {
     }
 
     func testConfirmCancelsEveryJobAndRepliesAfterRegistryDrains() async throws {
-        let runner = JobRunner()
+        let taskFinished = TestEvent()
+        let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let center = ShellJobStatusCenter(jobRunner: runner)
-        let started = Flag()
-        let release = Flag()
-        let unwound = Flag()
+        let download = UnwindingDownload()
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
-            started.mark()
-            do {
-                try await Task.sleep(for: .seconds(30))
-            } catch {
-                // The cancel path still has cleanup to do after the job reads as cancelled.
-                // `release` holds it: a timed sleep returns at once in a cancelled task.
-                while !release.isMarked {
-                    try? await Task.sleep(for: .milliseconds(5))
-                }
-                unwound.mark()
-                throw error
-            }
+            try await download.run()
         }
         // Quit only once the download runs: a job cancelled before its task starts
         // never enters its cleanup, so the reply then rightly comes at once.
-        while !started.isMarked {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        let converterStopped = Flag()
+        try await download.started.wait("the download starts")
+        let converterStopped = TestEvent()
         center.setExtraJob(
             sourceID: ShellJobExtraSourceID.converter,
             status: ShellJobStatus(id: ShellJobExtraSourceID.converter.rawValue, title: "Loop.m4a", activityVerb: "Converting"),
             cancel: { [weak center] in
-                converterStopped.mark()
+                converterStopped.signal()
                 center?.setExtraJob(sourceID: ShellJobExtraSourceID.converter, status: nil)
             }
         )
-        let vaultQuitCancelled = Flag()
-        let vaultSheetRequested = Flag()
+        let vaultQuitCancelled = TestEvent()
+        let vaultSheetRequested = TestEvent()
         center.setExtraJob(
             sourceID: ShellJobExtraSourceID.vaultTransfer,
             status: ShellJobStatus(id: ShellJobExtraSourceID.vaultTransfer.rawValue, title: "Summer Song"),
-            cancel: { vaultSheetRequested.mark() },
+            cancel: { vaultSheetRequested.signal() },
             quitCancel: { [weak center] in
                 Task { @MainActor in
-                    vaultQuitCancelled.mark()
                     center?.setExtraJob(sourceID: ShellJobExtraSourceID.vaultTransfer, status: nil)
+                    vaultQuitCancelled.signal()
                 }
             }
         )
+        let clock = ManualPollClock()
         let coordinator = HubTerminationCoordinator(
             jobStatusCenter: center,
             deadline: .seconds(30),
-            pollInterval: .milliseconds(10)
+            pollInterval: .milliseconds(10),
+            sleep: clock.sleep
         )
         guard case .ask = coordinator.decision() else { return XCTFail("Running work must ask") }
 
-        let replied = expectation(description: "reply")
+        let replied = TestEvent()
         coordinator.cancelRunningWork {
-            XCTAssertTrue(unwound.isMarked, "reply must wait until the cancelled download has unwound")
+            XCTAssertTrue(download.unwound.hasHappened, "reply must wait until the cancelled download has unwound")
             XCTAssertFalse(center.hasUnfinishedQuitBlockingWork)
-            replied.fulfill()
+            replied.signal()
         }
 
         XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
-        XCTAssertTrue(converterStopped.isMarked)
-        XCTAssertFalse(vaultSheetRequested.isMarked, "quit must not open the Vault stop sheet")
-        try await Task.sleep(for: .milliseconds(50))
-        release.mark()
-        await fulfillment(of: [replied], timeout: 10)
-        XCTAssertTrue(vaultQuitCancelled.isMarked)
+        XCTAssertTrue(converterStopped.hasHappened)
+        XCTAssertFalse(vaultSheetRequested.hasHappened, "quit must not open the Vault stop sheet")
+        try await clock.polled.wait("the coordinator's poll while the cancelled download unwinds")
+        XCTAssertFalse(replied.hasHappened, "no reply while the cancelled download unwinds")
+
+        download.release.signal()
+        try await taskFinished.wait("the runner finishes the unwound download's task")
+        try await vaultQuitCancelled.wait("the Vault's quit cancel unregistering the transfer")
+        clock.letPollReturn()
+        try await replied.wait("the reply once the work has unwound")
+        XCTAssertTrue(vaultQuitCancelled.hasHappened)
     }
 
     /// Review finding: a download cancelled from the jobs strip leaves the list at
     /// once, but its partial-file cleanup is still running. Quit waits for it.
     func testCancelledDownloadStillUnwindingWaitsWithoutAsking() async throws {
-        let runner = JobRunner()
+        let taskFinished = TestEvent()
+        let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let center = ShellJobStatusCenter(jobRunner: runner)
-        let started = Flag()
-        let release = Flag()
-        let unwound = Flag()
+        let download = UnwindingDownload()
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
-            started.mark()
-            do {
-                try await Task.sleep(for: .seconds(30))
-            } catch {
-                while !release.isMarked {
-                    try? await Task.sleep(for: .milliseconds(5))
-                }
-                unwound.mark()
-                throw error
-            }
+            try await download.run()
         }
-        while !started.isMarked {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await download.started.wait("the download starts")
         center.cancel(id: job.id.uuidString)
+        let clock = ManualPollClock()
         let coordinator = HubTerminationCoordinator(
             jobStatusCenter: center,
             deadline: .seconds(30),
-            pollInterval: .milliseconds(10)
+            pollInterval: .milliseconds(10),
+            sleep: clock.sleep
         )
 
         XCTAssertTrue(center.quitBlockingWork.isEmpty)
         XCTAssertEqual(coordinator.decision(), .waitForCancelledWork)
 
-        let replied = expectation(description: "reply")
+        let replied = TestEvent()
         coordinator.cancelRunningWork {
-            XCTAssertTrue(unwound.isMarked, "reply must wait for the cancelled download's cleanup")
-            replied.fulfill()
+            XCTAssertTrue(download.unwound.hasHappened, "reply must wait for the cancelled download's cleanup")
+            replied.signal()
         }
-        try await Task.sleep(for: .milliseconds(50))
-        release.mark()
-        await fulfillment(of: [replied], timeout: 10)
+        try await clock.polled.wait("the coordinator's poll while the download's cleanup runs")
+        XCTAssertFalse(replied.hasHappened, "no reply while the download's cleanup runs")
+
+        download.release.signal()
+        try await taskFinished.wait("the runner finishes the cleaned-up download's task")
+        clock.letPollReturn()
+        try await replied.wait("the reply once the cleanup has finished")
         XCTAssertEqual(coordinator.decision(), .terminateNow)
     }
 
     func testConfirmRepliesAtDeadlineWhenACancelNeverFinishes() async throws {
         let center = ShellJobStatusCenter(jobRunner: JobRunner())
-        let cancelled = Flag()
+        let cancelled = TestEvent()
         center.setExtraJob(
             sourceID: ShellJobExtraSourceID.vaultTransfer,
             status: ShellJobStatus(id: ShellJobExtraSourceID.vaultTransfer.rawValue, title: "Hung Transfer"),
-            cancel: { cancelled.mark() } // never unregisters (a hung stop, ENG-14)
+            cancel: { cancelled.signal() } // never unregisters (a hung stop, ENG-14)
         )
-        let ticks = Counter()
+        let ticks = TestEvent()
         let coordinator = HubTerminationCoordinator(
             jobStatusCenter: center,
             deadline: .seconds(5),
             pollInterval: .milliseconds(50),
             sleep: { _ in
-                ticks.increment()
+                ticks.signal()
                 await Task.yield()
             }
         )
 
-        let replied = expectation(description: "reply")
-        coordinator.cancelRunningWork { replied.fulfill() }
-        await fulfillment(of: [replied], timeout: 5)
+        let replied = TestEvent()
+        coordinator.cancelRunningWork { replied.signal() }
+        try await replied.wait("the reply at the deadline")
 
-        XCTAssertTrue(cancelled.isMarked)
+        XCTAssertTrue(cancelled.hasHappened)
         XCTAssertTrue(center.hasUnfinishedQuitBlockingWork, "the hung work is still registered")
-        XCTAssertEqual(ticks.value, 100, "the deadline is 5 s in 50 ms polls")
+        XCTAssertEqual(ticks.count, 100, "the deadline is 5 s in 50 ms polls")
     }
 
     func testSecondConfirmDoesNotReplyTwice() async throws {
@@ -209,52 +200,52 @@ final class HubTerminationCoordinatorTests: XCTestCase {
                 center?.setExtraJob(sourceID: ShellJobExtraSourceID.converter, status: nil)
             }
         )
-        let coordinator = HubTerminationCoordinator(jobStatusCenter: center, pollInterval: .milliseconds(10))
-        let replies = Counter()
-        let replied = expectation(description: "reply")
-        coordinator.cancelRunningWork {
-            replies.increment()
-            replied.fulfill()
-        }
+        let clock = ManualPollClock()
+        let coordinator = HubTerminationCoordinator(jobStatusCenter: center, pollInterval: .milliseconds(10), sleep: clock.sleep)
+        let replies = TestEvent()
+        coordinator.cancelRunningWork { replies.signal() }
         XCTAssertTrue(coordinator.isStoppingWork)
-        coordinator.cancelRunningWork { replies.increment() }
-        await fulfillment(of: [replied], timeout: 5)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(replies.value, 1)
+        coordinator.cancelRunningWork { replies.signal() }
+        try await replies.wait("the reply to the first confirm")
+        // A reply for the second confirm would come from a main-actor task queued
+        // before this barrier.
+        await drainMainQueue()
+        XCTAssertEqual(replies.count, 1)
     }
 
     func testAnswerTerminateRequestWithNoWorkTerminatesNow() async throws {
         let center = ShellJobStatusCenter(jobRunner: JobRunner())
         let coordinator = HubTerminationCoordinator(jobStatusCenter: center)
         var confirmCalls = 0
-        let replies = Counter()
+        let replies = TestEvent()
 
         let answer = coordinator.answerTerminateRequest(
             confirm: { _ in
                 confirmCalls += 1
                 return true
             },
-            reply: { replies.increment() }
+            reply: { replies.signal() }
         )
 
         XCTAssertEqual(answer, .now)
         XCTAssertEqual(confirmCalls, 0, "nothing registered: no prompt")
         XCTAssertFalse(coordinator.isStoppingWork)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(replies.value, 0, "nothing cancelled: no reply")
+        // A reply would come from a main-actor task queued before this barrier.
+        await drainMainQueue()
+        XCTAssertEqual(replies.count, 0, "nothing cancelled: no reply")
     }
 
     func testAnswerTerminateRequestDeclinedKeepsWork() async throws {
         let runner = JobRunner()
         let center = ShellJobStatusCenter(jobRunner: runner)
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
-            try await Task.sleep(for: .seconds(30))
+            try await runUntilCancelled()
         }
         defer { runner.cancelJob(id: job.id) }
         let coordinator = HubTerminationCoordinator(jobStatusCenter: center)
         var confirmCalls = 0
         var seenPrompt: HubQuitPrompt?
-        let replies = Counter()
+        let replies = TestEvent()
 
         let answer = coordinator.answerTerminateRequest(
             confirm: { prompt in
@@ -262,7 +253,7 @@ final class HubTerminationCoordinatorTests: XCTestCase {
                 seenPrompt = prompt
                 return false
             },
-            reply: { replies.increment() }
+            reply: { replies.signal() }
         )
 
         XCTAssertEqual(answer, .cancel)
@@ -272,163 +263,158 @@ final class HubTerminationCoordinatorTests: XCTestCase {
         XCTAssertTrue(prompt.message.contains("Downloading “Track Mix”"), prompt.message)
         XCTAssertNotEqual(runner.job(id: job.id)?.state, .canceled, "declined quit must not cancel")
         XCTAssertFalse(coordinator.isStoppingWork)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(replies.value, 0, "declined quit schedules no reply")
+        // A reply would come from a main-actor task queued before this barrier.
+        await drainMainQueue()
+        XCTAssertEqual(replies.count, 0, "declined quit schedules no reply")
     }
 
     func testAnswerTerminateRequestConfirmedCancelsAndRepliesOnce() async throws {
-        let runner = JobRunner()
+        let taskFinished = TestEvent()
+        let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let center = ShellJobStatusCenter(jobRunner: runner)
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
-            try await Task.sleep(for: .seconds(30))
+            try await runUntilCancelled()
         }
+        let clock = ManualPollClock()
         let coordinator = HubTerminationCoordinator(
             jobStatusCenter: center,
             deadline: .seconds(30),
-            pollInterval: .milliseconds(10)
+            pollInterval: .milliseconds(10),
+            sleep: clock.sleep
         )
-        let confirmCalls = Counter()
-        let replies = Counter()
-        let replied = expectation(description: "reply")
+        let confirmCalls = TestEvent()
+        let replies = TestEvent()
 
         let answer = coordinator.answerTerminateRequest(
             confirm: { _ in
-                confirmCalls.increment()
+                confirmCalls.signal()
                 return true
             },
-            reply: {
-                replies.increment()
-                replied.fulfill()
-            }
+            reply: { replies.signal() }
         )
 
         XCTAssertEqual(answer, .later)
-        XCTAssertEqual(confirmCalls.value, 1)
+        XCTAssertEqual(confirmCalls.count, 1)
         XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
-        await fulfillment(of: [replied], timeout: 10)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(replies.value, 1)
+        try await taskFinished.wait("the runner finishes the cancelled download's task")
+        // The coordinator may have polled before the task finished; let that poll return.
+        clock.letPollReturn()
+        try await replies.wait("the reply once the download has stopped")
+        // A second reply would come from a main-actor task queued before this barrier.
+        await drainMainQueue()
+        XCTAssertEqual(replies.count, 1)
     }
 
     func testSecondAnswerWhileWaitingDoesNotAskAgain() async throws {
-        let runner = JobRunner()
+        let taskFinished = TestEvent()
+        let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let center = ShellJobStatusCenter(jobRunner: runner)
-        let started = Flag()
-        let release = Flag()
+        let download = UnwindingDownload()
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
-            started.mark()
-            do {
-                try await Task.sleep(for: .seconds(30))
-            } catch {
-                while !release.isMarked {
-                    try? await Task.sleep(for: .milliseconds(5))
-                }
-                throw error
-            }
+            try await download.run()
         }
         defer { runner.cancelJob(id: job.id) }
-        while !started.isMarked {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await download.started.wait("the download starts")
+        let clock = ManualPollClock()
         let coordinator = HubTerminationCoordinator(
             jobStatusCenter: center,
             deadline: .seconds(30),
-            pollInterval: .milliseconds(10)
+            pollInterval: .milliseconds(10),
+            sleep: clock.sleep
         )
-        let confirmCalls = Counter()
-        let replies = Counter()
-        let replied = expectation(description: "reply")
+        let confirmCalls = TestEvent()
+        let replies = TestEvent()
 
         let first = coordinator.answerTerminateRequest(
             confirm: { _ in
-                confirmCalls.increment()
+                confirmCalls.signal()
                 return true
             },
-            reply: {
-                replies.increment()
-                replied.fulfill()
-            }
+            reply: { replies.signal() }
         )
         XCTAssertEqual(first, .later)
-        XCTAssertEqual(confirmCalls.value, 1)
+        XCTAssertEqual(confirmCalls.count, 1)
         XCTAssertTrue(coordinator.isStoppingWork)
 
         let second = coordinator.answerTerminateRequest(
             confirm: { _ in
-                confirmCalls.increment()
+                confirmCalls.signal()
                 return true
             },
-            reply: { replies.increment() }
+            reply: { replies.signal() }
         )
         XCTAssertEqual(second, .later)
-        XCTAssertEqual(confirmCalls.value, 1, "a second quit while waiting must not ask again")
+        XCTAssertEqual(confirmCalls.count, 1, "a second quit while waiting must not ask again")
 
-        release.mark()
-        await fulfillment(of: [replied], timeout: 10)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(replies.value, 1, "reply must run exactly once per confirmed quit")
+        download.release.signal()
+        try await taskFinished.wait("the runner finishes the unwound download's task")
+        // The coordinator may have polled before the task finished; let that poll return.
+        clock.letPollReturn()
+        try await replies.wait("the reply to the confirmed quit")
+        // A second reply would come from a main-actor task queued before this barrier.
+        await drainMainQueue()
+        XCTAssertEqual(replies.count, 1, "reply must run exactly once per confirmed quit")
     }
 
     func testAnswerTerminateRequestWithUnwindingWorkWaitsWithoutAsking() async throws {
-        let runner = JobRunner()
+        let taskFinished = TestEvent()
+        let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let center = ShellJobStatusCenter(jobRunner: runner)
-        let started = Flag()
-        let release = Flag()
+        let download = UnwindingDownload()
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
-            started.mark()
-            do {
-                try await Task.sleep(for: .seconds(30))
-            } catch {
-                while !release.isMarked {
-                    try? await Task.sleep(for: .milliseconds(5))
-                }
-                throw error
-            }
+            try await download.run()
         }
-        while !started.isMarked {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await download.started.wait("the download starts")
         center.cancel(id: job.id.uuidString)
+        let clock = ManualPollClock()
         let coordinator = HubTerminationCoordinator(
             jobStatusCenter: center,
             deadline: .seconds(30),
-            pollInterval: .milliseconds(10)
+            pollInterval: .milliseconds(10),
+            sleep: clock.sleep
         )
 
         XCTAssertTrue(center.quitBlockingWork.isEmpty)
         XCTAssertEqual(coordinator.decision(), .waitForCancelledWork)
 
-        let confirmCalls = Counter()
-        let replied = expectation(description: "reply")
+        let confirmCalls = TestEvent()
+        let replied = TestEvent()
         let answer = coordinator.answerTerminateRequest(
             confirm: { _ in
-                confirmCalls.increment()
+                confirmCalls.signal()
                 return true
             },
-            reply: { replied.fulfill() }
+            reply: { replied.signal() }
         )
         XCTAssertEqual(answer, .later)
-        XCTAssertEqual(confirmCalls.value, 0, "unwinding work waits without asking")
+        XCTAssertEqual(confirmCalls.count, 0, "unwinding work waits without asking")
 
-        try await Task.sleep(for: .milliseconds(50))
-        release.mark()
-        await fulfillment(of: [replied], timeout: 10)
+        try await clock.polled.wait("the coordinator's poll while the cancelled download unwinds")
+        XCTAssertFalse(replied.hasHappened, "no reply while the cancelled download unwinds")
+        download.release.signal()
+        try await taskFinished.wait("the runner finishes the unwound download's task")
+        clock.letPollReturn()
+        try await replied.wait("the reply once the download has unwound")
         XCTAssertEqual(coordinator.decision(), .terminateNow)
     }
 }
 
-private final class Flag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var marked = false
+/// A download job that runs until cancelled, then holds its cleanup until the test
+/// signals `release`: a timed sleep would return at once in a cancelled task.
+private final class UnwindingDownload: Sendable {
+    let started = TestEvent()
+    let release = TestEvent()
+    let unwound = TestEvent()
 
-    func mark() { lock.withLock { marked = true } }
-    var isMarked: Bool { lock.withLock { marked } }
-}
-
-private final class Counter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-
-    func increment() { lock.withLock { count += 1 } }
-    var value: Int { lock.withLock { count } }
+    func run() async throws {
+        started.signal()
+        do {
+            try await runUntilCancelled()
+        } catch {
+            // The cancel path still has cleanup to do after the job reads as cancelled.
+            await release.parkUntilSignaled()
+            unwound.signal()
+            throw error
+        }
+    }
 }

@@ -405,7 +405,7 @@ final class HelperToolInstallerTests: XCTestCase {
         let task = Task {
             try await installer.install(.downloadAndConvert) { _ in }
         }
-        try await Task.sleep(for: .milliseconds(100))
+        try await downloader.hangStarted.wait("the install reaching the hanging yt-dlp download")
         task.cancel()
         do {
             try await task.value
@@ -481,11 +481,12 @@ final class HelperToolInstallerTests: XCTestCase {
             XCTAssertEqual(work.map(\.id), [ShellJobExtraSourceID.helperInstall.rawValue])
             XCTAssertEqual(work.first?.listed, false)
             XCTAssertTrue(center.jobs.isEmpty, "Installs show their progress in Set Up, not in the jobs strip")
-            try await Task.sleep(for: .milliseconds(100))
+            try await downloader.hangStarted.wait("the install reaching the hanging yt-dlp download")
             XCTAssertTrue(center.hasUnfinishedQuitBlockingWork)
 
             center.cancelAllForQuit()
-            try await waitUntilQuitWorkDrains(center)
+            // The model clears its quit registration in the same main-actor turn as its last state change.
+            try await waitUntil("the install leaving the quit registry", on: model) { !center.hasUnfinishedQuitBlockingWork }
             XCTAssertFalse(model.isInstalling)
             assertNoStagingLeft(managedRoot: managedRoot)
         }
@@ -506,7 +507,8 @@ final class HelperToolInstallerTests: XCTestCase {
 
             model.install(.downloadAndConvert)
             XCTAssertTrue(center.hasUnfinishedQuitBlockingWork)
-            try await waitUntilQuitWorkDrains(center)
+            // The model clears its quit registration in the same main-actor turn as its last state change.
+            try await waitUntil("the install leaving the quit registry", on: model) { !center.hasUnfinishedQuitBlockingWork }
             XCTAssertEqual(model.states[.downloadAndConvert], .installed)
             XCTAssertTrue(center.quitBlockingWork.isEmpty)
         }
@@ -900,15 +902,6 @@ final class HelperToolInstallerTests: XCTestCase {
 
     // MARK: - Helpers
 
-    @MainActor
-    private func waitUntilQuitWorkDrains(_ center: ShellJobStatusCenter) async throws {
-        for _ in 0..<200 {
-            if !center.hasUnfinishedQuitBlockingWork { return }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTFail("Timed out waiting for the install to leave the quit registry")
-    }
-
     private func makeTempRoot() throws -> URL {
         let root = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
             .appendingPathComponent("HelperToolInstallerTests-\(UUID().uuidString)", isDirectory: true)
@@ -960,6 +953,8 @@ private final class FakeDownloader: HelperDownloading, @unchecked Sendable {
     private var hanging: Set<String> = []
     private var downloadRequestsStorage: [URL] = []
     private var textRequestsStorage: [URL] = []
+    /// Signalled when a download of a hanging link starts to hang.
+    let hangStarted = TestEvent()
 
     var downloadRequests: [URL] {
         lock.withLock { downloadRequestsStorage }
@@ -1000,9 +995,8 @@ private final class FakeDownloader: HelperDownloading, @unchecked Sendable {
         }
         let isHanging = lock.withLock { hanging.contains(url.absoluteString) }
         if isHanging {
-            try await Task.sleep(for: .seconds(30))
-            try Task.checkCancellation()
-            throw CancellationError()
+            hangStarted.signal()
+            try await runUntilCancelled()
         }
         progress(0.5)
         try Task.checkCancellation()

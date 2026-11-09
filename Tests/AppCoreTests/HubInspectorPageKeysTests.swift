@@ -29,30 +29,31 @@ final class HubInspectorPageKeysTests: XCTestCase {
     /// first Esc asked for the soft stop, which unbinds the page's cancel key, and the
     /// second Esc then did nothing: the file ran to its end (live check, 2026-10-24).
     /// The page binds the shell's Esc once its own cancel key is disabled.
-    func testEscAfterThePagesCancelKeyIsDisabledCancelsWhatEditCancelCancels() throws {
+    func testEscAfterThePagesCancelKeyIsDisabledCancelsWhatEditCancelCancels() async throws {
         let fixture = EscapeFixture()
         let page = SoftStopPage()
-        let window = fixture.host(page)
+        let window = try await fixture.host(page)
         defer { window.close() }
 
+        // A key's button runs its action inside `sendEvent`; the test of a page you left relies on it.
         window.sendEvent(try escapeKey(in: window))
-        waitUntil { page.stopRequested }
         XCTAssertTrue(page.stopRequested, "the first Esc runs the page's enabled cancel key")
         XCTAssertEqual(fixture.cancels.count, 0, "the page's cancel key takes Esc before the shell")
 
-        spin()
+        try await page.rendered.wait("the page rendering without its cancel key", times: 2)
         window.sendEvent(try escapeKey(in: window))
-        waitUntil { fixture.cancels.count == 1 }
+        try await fixture.cancels.wait("the second Esc cancelling the job")
         XCTAssertEqual(fixture.cancels.count, 1, "the second Esc cancels the tool's job, as Edit ▸ Cancel does")
     }
 
-    func testEscOnAPageYouLeftLeavesTheJobRunning() throws {
+    func testEscOnAPageYouLeftLeavesTheJobRunning() async throws {
         let fixture = EscapeFixture()
-        let window = fixture.host(SoftStopPage(stopRequested: true), onVisiblePage: false)
+        let window = try await fixture.host(SoftStopPage(stopRequested: true), onVisiblePage: false)
         defer { window.close() }
 
         window.sendEvent(try escapeKey(in: window))
-        spin()
+        // A key's button runs its action inside `sendEvent` (the test above checks it), so a
+        // cancel would have come by now.
         XCTAssertEqual(fixture.cancels.count, 0, "only the visible page binds the shell's Esc")
     }
 
@@ -63,25 +64,13 @@ final class HubInspectorPageKeysTests: XCTestCase {
             characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
         ))
     }
-
-    /// Lets the hosted view render once after a change.
-    private func spin(_ seconds: TimeInterval = 0.2) {
-        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
-    }
-
-    /// Runs the main run loop until `condition` holds or two seconds pass.
-    private func waitUntil(_ condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(2)
-        while !condition(), Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
 }
 
 /// A converter-like tool pane with one running job, as the shell mounts it.
 @MainActor
 private final class EscapeFixture {
-    let cancels = CancelCount()
+    /// Signalled for each cancel of the fixture's job.
+    let cancels = TestEvent()
     let center = ShellJobStatusCenter(jobRunner: JobRunner())
     let tool = ToolMetadata(id: "escape-fixture", displayName: "Fixture", shortLabel: "Fixture",
                             systemImage: "circle", handlesEscape: true)
@@ -93,11 +82,12 @@ private final class EscapeFixture {
             sourceID: .converter,
             status: ShellJobStatus(id: jobID, title: "Song.wav", cancelActionID: jobID,
                                    sourceToolID: tool.id, cancelTarget: .conversion),
-            cancel: { cancels.increment() }
+            cancel: { cancels.signal() }
         )
     }
 
-    func host(_ page: SoftStopPage, onVisiblePage: Bool = true) -> NSWindow {
+    /// Returns once the hosted page has rendered, and so has bound its keys.
+    func host(_ page: SoftStopPage, onVisiblePage: Bool = true) async throws -> NSWindow {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 700),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -105,7 +95,7 @@ private final class EscapeFixture {
             .environment(\.hubToolIsActive, onVisiblePage)
             .environment(\.hubShellEscape, HubShellEscape(jobStatusCenter: center, tool: tool)))
         window.makeKeyAndOrderFront(nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        try await page.rendered.wait("the hosted page's first render")
         return window
     }
 }
@@ -114,6 +104,8 @@ private final class EscapeFixture {
 @MainActor
 private final class SoftStopPage: ObservableObject {
     @Published private(set) var stopRequested: Bool
+    /// Signalled after each render of the page's stop state, the first included.
+    let rendered = TestEvent()
 
     init(stopRequested: Bool = false) {
         self.stopRequested = stopRequested
@@ -137,16 +129,6 @@ private struct SoftStopPageView: View {
             action: { Text("Convert") },
             cancelKey: HubPageKey("Stop After This File", isEnabled: !page.stopRequested) { page.requestStop() }
         )
-    }
-}
-
-private final class CancelCount: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-
-    var count: Int { lock.withLock { value } }
-
-    func increment() {
-        lock.withLock { value += 1 }
+        .onChange(of: page.stopRequested, initial: true) { page.rendered.signal() }
     }
 }
