@@ -388,10 +388,13 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         viewModel.confirmWorkflowDoneKeepLocal()
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .done)
-        // No transfer queued for Mark Done Without Backup. The confirmation queues
-        // nothing later either: its only follow-up is the saved pin, which the archive
-        // follows two main-queue turns on.
+        // No transfer queued for Mark Done Without Backup. The saved pin reaches the archive
+        // two main-queue turns on, and following it starts no Vault work. Vault work starts
+        // from a capture or the queue, both at once: neither may be in flight, the queue
+        // runs whatever it holds, and no new confirmation opened.
         await passMainQueueTurns(2)
+        try await viewModel.waitForRefusedVaultActionsToSettle()
+        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertTrue(runtime.authCalls.isEmpty)
         XCTAssertTrue(runtime.copyCalls.isEmpty)
         XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)

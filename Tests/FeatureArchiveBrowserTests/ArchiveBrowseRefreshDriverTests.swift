@@ -111,16 +111,20 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
         let model = ArchiveBrowserViewModel(context: TestToolContext.make(), browseSearchDebounceNanoseconds: 0)
         model.applyCatalogEdit(.load(state("").songs))
         model.browse.setSearchQuery("neon")
+        let liveSearch = try XCTUnwrap(model.browse.refreshDriver.debounceTask)
         model.browse.setSearchQuery("", immediate: true)
-        // The cancelled live search went to the main queue when it was scheduled, so
-        // one main-queue turn later it has run and ended at its cancelled debounce.
-        await passMainQueueTurns(1)
+        // The cancelled live search publishes, if at all, inside its task: once the task has
+        // ended (after its debounce, the projector and the hop back), it can no longer apply.
+        try await waitFor("the cancelled live search", liveSearch)
         XCTAssertEqual(Set(model.browse.filteredSongs.map(\.id)), Set(model.songs.map(\.id)))
         model.browse.setSearchQuery("ocean")
+        let oceanSearch = model.browse.refreshDriver.debounceTask
         model.browse.recompute()
         XCTAssertEqual(model.browse.searchResultCountText, "1 result")
         model.clearScanResults()
-        await passMainQueueTurns(1)
+        if let oceanSearch {
+            try await waitFor("the superseded ocean search", oceanSearch)
+        }
         XCTAssertTrue(model.browse.filteredSongs.isEmpty)
         XCTAssertTrue(model.browse.searchMatchSummaries.isEmpty)
         XCTAssertEqual(model.browse.searchQuery, "")
