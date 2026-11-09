@@ -64,6 +64,15 @@ struct ProjectVaultRecoverySection: View {
         }
     }
 
+    /// Shows Working… and keeps quit asking (ADR-019) while a recovery copy is exported or opened.
+    /// The copy and its checks cannot stop part-way, so the entry has no cancel: a confirmed quit
+    /// waits for it, up to the termination deadline. It ends where Working… ends, also when the
+    /// Settings window closed meanwhile.
+    private func setWork(_ status: ShellJobStatus?) {
+        isWorking = status != nil
+        context.jobStatusCenter.setExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: status)
+    }
+
     // MARK: - Export
 
     private func exportRecovery() {
@@ -78,7 +87,7 @@ struct ProjectVaultRecoverySection: View {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        isWorking = true
+        setWork(ShellJobStatusCopy.exportingRecoveryCopy)
         message = nil
         Task {
             do {
@@ -88,12 +97,12 @@ struct ProjectVaultRecoverySection: View {
                 await MainActor.run {
                     message = "Exported the recovery copy. Back up the Vault folders separately."
                     context.fileActions.revealInFinder(destination)
-                    isWorking = false
+                    setWork(nil)
                 }
             } catch {
                 await MainActor.run {
                     message = friendlyRecoveryError(error)
-                    isWorking = false
+                    setWork(nil)
                 }
             }
         }
@@ -109,7 +118,7 @@ struct ProjectVaultRecoverySection: View {
         panel.prompt = "Open"
         panel.message = "Choose the exported recovery folder. It opens as a separate library."
         guard panel.runModal() == .OK, let bundleURL = panel.url else { return }
-        isWorking = true
+        setWork(ShellJobStatusCopy.openingRecoveryCopy)
         message = nil
         Task {
             do {
@@ -124,7 +133,7 @@ struct ProjectVaultRecoverySection: View {
                     message = friendlyRecoveryError(error)
                     // The bundle originals are preserved; reveal them for safekeeping.
                     context.fileActions.revealInFinder(bundleURL)
-                    isWorking = false
+                    setWork(nil)
                 }
             }
         }
@@ -154,7 +163,7 @@ struct ProjectVaultRecoverySection: View {
                         message =
                             "Opened the recovered library as a separate copy with automation paused."
                     }
-                    isWorking = false
+                    setWork(nil)
                 }
             }
         }

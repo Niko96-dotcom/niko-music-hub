@@ -45,12 +45,17 @@ App-owned workflow sheets use `hubAllowsApplicationQuit()` so menu Quit and ⌘Q
      check and title lookup run before `JobRunner.enqueue`. Its cancel cancels that
      start, which stops the lookup helper. A newer start keeps its entry when an
      older start finishes late.
+   - Settings ▸ Project Vault registers unlisted while it exports or opens a
+     recovery copy (`ShellJobExtraSourceID.recoveryCopy`) and while the test
+     restore runs (`ShellJobExtraSourceID.restoreDrill`), exactly as long as the
+     section shows Working… or Testing… (since 2026-11-09). The work cannot stop
+     part-way, so it registers no cancel; a confirmed quit waits for it.
 2. **Quit prompt (implemented).** `HubTerminationCoordinator` (AppCore) reads
    `ShellJobStatusCenter.quitBlockingWork`: every unfinished `JobRunner` job
    (downloads, stems) plus the extra sources whose `ShellJobStatus.blocksQuit`
    is set (the converter, the Project Vault queue, a recorder take, a helper
-   install and a pending download start; the read-only archive scan sets it to
-   `false`).
+   install, a pending download start and the Settings recovery copy and test
+   restore; the read-only archive scan sets it to `false`).
    - Nothing registered and nothing unwinding → `.terminateNow`. A job cancelled
      earlier from the jobs strip leaves the list at once while its cleanup still
      runs; quit then waits for it without asking (`.waitForCancelledWork`).
@@ -124,7 +129,9 @@ puts the process backstop at the one helper spawn point.
 - A helper spawned after `applicationWillTerminate` has reaped gets SIGKILL as soon
   as it is recorded; the app is exiting at that point.
 - Quit asks whenever a download, stem separation, conversion, Vault operation,
-  recording or helper install is running, and waits at most 5 s after confirm. The
+  recording, helper install, recovery copy or test restore is running, and waits
+  at most 5 s after confirm. A recovery copy export that the deadline cuts off
+  leaves an incomplete bundle folder, which opening refuses (its checks fail). The
   wait polls every 50 ms on the main actor; nothing blocks the main thread.
 - A recorder stop that takes longer than the deadline (ENG-14) is cut off by the
   exit; the take may then be lost. A cancelled install that has not unwound by the
@@ -147,3 +154,5 @@ puts the process backstop at the one helper spawn point.
 - `HelperToolInstallerTests.testRunningInstallRegistersBlockingWorkUntilFinishedOrCancelled`
 - `DownloaderViewModelTests.testPendingDownloadStartBlocksQuitUntilItsJobIsEnqueued`
 - `DownloaderViewModelTests.testQuitDuringPendingDownloadStartCancelsLookupAndUnregisters`
+- `SettingsVaultWorkQuitTests` (the recovery copy and the test restore ask, stay
+  out of the jobs strip, and a confirmed quit waits until the copy has finished)

@@ -708,14 +708,16 @@ and `updates(for:)`. The Downloader and Stem Separation run this way.
   | `downloadStart` | Downloader | The yt-dlp check and the title lookup name the job, so they run before `enqueue`; the job covers the download. |
   | `helperInstall` | Set Up (`HelperToolSetupModel`) | Shell work of no tool; its progress stays in Set Up, so it registers unlisted, and a runner job is always listed. |
   | `archiveScan`, `vaultTransfer` | Archive Browser | Shell work, not a tool run: the read-only scan does not block quit, and the Project Vault queue (`ProjectVaultOperationCoordinator`) owns its order, retries and stop sheet. |
+  | `recoveryCopy`, `restoreDrill` | Settings ▸ Project Vault (`ProjectVaultRecoverySection`, `ProjectVaultSettingsView`) | Settings work of no tool: exporting or opening a recovery copy and the test restore show Working… or Testing… in Settings, so they register unlisted, and a runner job is always listed. The copy, its checks and the test restore cannot stop part-way, so they register no cancel: a confirmed quit waits for them, up to the 5 s deadline. Each entry lives exactly as long as its Working… or Testing… state (`setWork`, `setRestoreDrillRunning`). |
 
 - `ToolWorkSourceTests` enforces it: every `Task` that a tool creates (`Sources/Feature*` except the archive browser,
   `AppCore/HelperTools`, and the app target's Settings and Dev Tool features) is listed by file and enclosing
-  declaration with its reason, every `ShellJobExtraSourceID` case has its reason above, and only the owner's files
-  register each source. The detector does not see SwiftUI's `.task {}`, structured child tasks or `DispatchQueue.async`.
-- Known gap: the Settings recovery bundle export and import (`ProjectVaultRecoverySection`) and the test restore
-  (`ProjectVaultSettingsView.runRestoreDrill`) run in unregistered tasks, so quit does not wait for them. They are
-  listed as such in the check; making them jobs would add rows to the jobs strip, a product change.
+  declaration with its reason, every `ShellJobExtraSourceID` case has its reason above, only the owner's files
+  register each source, and every case is registered somewhere. The detector does not see SwiftUI's `.task {}`,
+  structured child tasks or `DispatchQueue.async`.
+- Closed on 2026-11-09: the Settings recovery copy export and import and the test restore ran in unregistered tasks,
+  so quit cut them off without asking. They are the extra sources `recoveryCopy` and `restoreDrill` now, not jobs:
+  a job would add rows to the jobs strip, a product change (`SettingsVaultWorkQuitTests`).
 - The inbox handoff stays in each tool ([Tool output destination](#tool-output-destination)). A new job writes it
   inside its operation, as Stem Separation does; the Downloader's write depends on its view model observing the job.
 
@@ -725,8 +727,8 @@ and `updates(for:)`. The Downloader and Stem Separation run this way.
 
 - Every tool registers work that must not be cut off with `ShellJobStatusCenter`: runner jobs register themselves,
   the named extra sources ([How a tool runs its work](#how-a-tool-runs-its-work)) by hand. Every extra source blocks
-  quit except the read-only archive scan (`blocksQuit: false`); recorder takes, helper installs and a download's title
-  lookup register unlisted. `quitBlockingWork` is the one list quit reads.
+  quit except the read-only archive scan (`blocksQuit: false`); recorder takes, helper installs, a download's title
+  lookup and the Settings recovery copy and test restore register unlisted. `quitBlockingWork` is the one list quit reads.
 - `applicationShouldTerminate` maps `HubTerminationCoordinator.answerTerminateRequest`: nothing running quits at once;
   otherwise the delegate's `confirmQuit` shows one alert naming the work, and on confirm every cancel runs and the
   delegate returns `.terminateLater`. The coordinator replies once the work has unwound or after 5 s.

@@ -404,7 +404,7 @@ struct ProjectVaultSettingsView: View {
     }
 
     private func runRestoreDrill() {
-        isRunningDrill = true
+        setRestoreDrillRunning(true)
         Task {
             do {
                 let result = try ProjectVaultRestoreDrill().run()
@@ -412,12 +412,22 @@ struct ProjectVaultSettingsView: View {
                     // The drill uses its own temp fixture, so it never verifies the real Vault.
                     updateVault { $0.lastRestoreDrillAt = result.completedAt }
                     message = "Test restore passed. \(CountCopy.count(result.fileCount, "file")) verified."
-                    isRunningDrill = false
+                    setRestoreDrillRunning(false)
                 }
             } catch {
-                await MainActor.run { message = "Test restore failed: \(error.localizedDescription). Your projects weren’t touched."; isRunningDrill = false }
+                await MainActor.run { message = "Test restore failed: \(error.localizedDescription). Your projects weren’t touched."; setRestoreDrillRunning(false) }
             }
         }
+    }
+
+    /// Shows Testing… and keeps quit asking (ADR-019) while the test restore runs, until its date is
+    /// saved. It cannot stop part-way, so the entry has no cancel.
+    private func setRestoreDrillRunning(_ running: Bool) {
+        isRunningDrill = running
+        context.jobStatusCenter.setExtraJob(
+            sourceID: ShellJobExtraSourceID.restoreDrill,
+            status: running ? ShellJobStatusCopy.testingRestore : nil
+        )
     }
 
     /// NMH-055: vault diagnostics export goes through the system Save panel with a

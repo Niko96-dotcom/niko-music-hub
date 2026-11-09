@@ -158,7 +158,8 @@ comes from `VaultFolders` (Core); see [architecture.md § Vault folders](archite
 ### Quit with running work
 
 1. Work registers with `ShellJobStatusCenter`: `JobRunner` jobs automatically, everything else through
-   `setExtraJob` (converter, recorder take, helper install, download start, archive scan, Vault queue).
+   `setExtraJob` (converter, recorder take, helper install, download start, archive scan, Vault queue, the Settings
+   recovery copy and test restore).
 2. `applicationShouldTerminate` asks `HubTerminationCoordinator`, which reads `quitBlockingWork`, shows one
    alert, cancels on confirm and replies when the work has unwound or after 5 s.
 3. `applicationWillTerminate` reaps leftover helper process groups in the app's one `LiveProcessGroupRegistry`,
@@ -285,8 +286,9 @@ These rules are documented and, where named, enforced. The full table is in
    archive scan and the Vault queue are named extra sources, each with its reason, and `ToolWorkSourceTests` lists
    every `Task` a tool module creates ([architecture.md § How a tool runs its work](architecture.md#how-a-tool-runs-its-work)).
    The WAV Converter is the one tool run that could be a job and is not; the reason and what it would take are there.
-   Still open: the Settings recovery export and import and the test restore run in unregistered tasks, so quit does
-   not wait for them; the check lists them as that gap.
+   Closed on 2026-11-09: the Settings recovery copy export and import and the test restore register as the extra
+   sources `recoveryCopy` and `restoreDrill`, unlisted and with no cancel, so quit asks and waits for them
+   (`SettingsVaultWorkQuitTests`); the check fails on a case that nothing registers.
 4. **The inbox handoff sits at a different layer per tool** (table above). Admission is one rule since
    2026-10-22: every run admits through one `ToolOutputDestination`. The handoff differences are mostly
    intended ([architecture.md § Tool output destination](architecture.md#tool-output-destination)). The

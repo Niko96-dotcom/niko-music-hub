@@ -41,12 +41,14 @@ final class ToolWorkSourceTests: XCTestCase {
     /// A new tool does not add an extra source: it enqueues a job. Each extra source is a named exception
     /// with the reason it is not a job and the one place that registers it. `setExtraJob(sourceID:)` takes
     /// only a `ShellJobExtraSourceID` case, so the compiler refuses an unnamed source; this test keeps a
-    /// reason and an owner for every case.
+    /// reason and an owner for every case, and fails on a case that nothing registers (the Settings recovery
+    /// runs were unregistered work until 2026-11-09).
     func testExtraSourcesAreTheNamedExceptions() {
         let declared = Set(ShellJobExtraSourceID.allCases.map { String(describing: $0) })
         Self.rule.require(declared == Set(Self.extraSources.keys),
                           "ShellJobExtraSourceID has \(declared.sorted()) but extraSources lists \(Self.extraSources.keys.sorted()); a real exception gets its reason here and in the docs")
         let registration = SourceTree.regex(#"(?<!func )\bsetExtraJob\s*\(\s*sourceID\s*:\s*([^,)]*)"#)
+        var registered: Set<String> = []
         for file in SourceTree.swiftFiles(under: "Sources/") {
             let source = SourceTree.read(file, .codeAndStrings) as NSString
             for match in registration.matches(in: source as String, range: NSRange(location: 0, length: source.length)) {
@@ -58,7 +60,11 @@ final class ToolWorkSourceTests: XCTestCase {
                     continue
                 }
                 Self.rule.require(file.hasPrefix(owner), "\(at) registers ShellJobExtraSourceID\(unprefixed), which belongs to \(owner)")
+                registered.insert(String(unprefixed.dropFirst()))
             }
+        }
+        for source in declared.subtracting(registered).sorted() {
+            Self.rule.check(["ShellJobExtraSourceID.\(source) is registered nowhere under \(Self.extraSources[source]?.owner ?? "Sources/"); register its work or remove the case"])
         }
     }
 
@@ -173,11 +179,22 @@ final class ToolWorkSourceTests: XCTestCase {
             "Sources/FeatureArchiveBrowser/",
             "the Project Vault queue (ProjectVaultOperationCoordinator) owns its order, retries and stop sheet"
         ),
+        "recoveryCopy": (
+            "Sources/NikoMusicHub/Settings/",
+            "Settings work of no tool: exporting or opening a recovery copy shows Working… in Settings, so it "
+                + "registers unlisted, and a runner job is always listed; the copy and its checks cannot stop "
+                + "part-way, so it has no cancel and a confirmed quit waits for it"
+        ),
+        "restoreDrill": (
+            "Sources/NikoMusicHub/Settings/",
+            "Settings work of no tool on its own temporary fixture: Testing… stays in Settings (unlisted), and "
+                + "it cannot stop part-way, so a confirmed quit waits for it"
+        ),
     ]
 
     /// Every `Task` a tool creates, keyed by the declaration it sits in, with its reason. A run that
     /// is an extra source says so; everything else is view-local async or a step that its job or
-    /// take awaits and cancels. The Settings recovery and restore-drill runs are the one known gap.
+    /// take awaits and cancels.
     static let taskSites: [String: [(declaration: String, reason: String)]] = [
         "Sources/AppCore/HelperTools/HelperToolHealth.swift": [
             ("startProbe", "a helper probe; callers await it, a newer probe supersedes it"),
@@ -248,17 +265,17 @@ final class ToolWorkSourceTests: XCTestCase {
             ("runSampleJob", "refreshes the job list after the sample job, which runs as a job"),
         ],
         "Sources/NikoMusicHub/Settings/ProjectVaultRecoverySection.swift": [
-            ("exportRecovery", "known gap: the recovery bundle export is not registered, so quit can cut it off"),
+            ("exportRecovery", "the recovery copy export, extra source recoveryCopy"),
             ("exportRecovery", "the export's file work off the main actor, awaited by the run above"),
-            ("importRecovery", "known gap: the recovery import is not registered, so quit can cut it off"),
+            ("importRecovery", "opening a recovery copy, extra source recoveryCopy"),
             ("importRecovery", "the import's file work off the main actor, awaited by the run above"),
-            ("launchRecoveredLibrary", "main-actor hop from the open-application callback"),
+            ("launchRecoveredLibrary", "main-actor hop from the open-application callback; it ends the recoveryCopy entry"),
         ],
         "Sources/NikoMusicHub/Settings/SettingsView.swift": [
             ("refreshLaunchAtLogin", "the login item read off the main actor, awaited by the window's .task"),
         ],
         "Sources/NikoMusicHub/Settings/ProjectVaultSettingsView.swift": [
-            ("runRestoreDrill", "known gap: the test restore runs unregistered on its own temp fixture"),
+            ("runRestoreDrill", "the test restore, extra source restoreDrill"),
         ],
     ]
 
