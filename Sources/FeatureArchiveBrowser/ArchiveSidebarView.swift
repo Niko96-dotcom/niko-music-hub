@@ -6,8 +6,6 @@ struct ArchiveSidebarView: View {
     @ObservedObject var viewModel: ArchiveBrowserViewModel
     /// Owned by `ArchiveBrowserView`: disclosure state survives list ⇄ board switches.
     @ObservedObject var sidebarUI: ArchiveSidebarUIState
-    /// Not observed: the list reads only Find's one-shot search focus from it.
-    let router: QuickAccessRouter
     let compactList: Bool
     @Binding var showNewSongSheet: Bool
     let onChooseRoot: () -> Void
@@ -42,10 +40,6 @@ struct ArchiveSidebarView: View {
         .padding(.top, HubToolLayout.topPadding)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // Find: the shell hands the request on once the archive is the visible tool.
-        .onReceive(router.$archiveSearchFocus.dropFirst()) { _ in
-            keyboardFocus = .search
-        }
     }
 
     /// Header band: shared `HubPageHeader` so "Archive" sits on the Board keyline.

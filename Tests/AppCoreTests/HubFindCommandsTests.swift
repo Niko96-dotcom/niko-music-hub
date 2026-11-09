@@ -21,44 +21,36 @@ final class HubFindCommandsTests: XCTestCase {
         let field = try SourceTestSupport.read("Sources/FeatureArchiveBrowser/ArchiveSearchTextField.swift")
         XCTAssertTrue(field.contains(".focused($keyboardFocus, equals: .search)"))
 
-        // The shell hands a claimed request on once the archive is the visible tool; the board and the
-        // list read it from the router they get by initializer. The hosted run is ArchiveFindFocusTests.
+        // The shell only selects the archive (the router's tool request). The request stays pending until
+        // the archive pane takes it, in one place after its own focus. The hosted run is ArchiveFindFocusTests.
         let shell = try SourceTestSupport.read("Sources/NikoMusicHub/AppShell/AppShellView.swift")
-        XCTAssertTrue(shell.contains("router.deliverArchiveSearchFocus()"))
+        XCTAssertFalse(shell.contains("archiveSearchFocus"), "the shell no longer times the focus")
 
-        let sidebar = try SourceTestSupport.read("Sources/FeatureArchiveBrowser/ArchiveSidebarView.swift")
-        XCTAssertTrue(sidebar.contains(".onReceive(router.$archiveSearchFocus.dropFirst())"))
-        XCTAssertTrue(sidebar.contains("keyboardFocus = .search"))
-
-        let board = try SourceTestSupport.read("Sources/FeatureArchiveBrowser/ArchiveBoardView.swift")
-        XCTAssertTrue(board.contains(".onReceive(router.$archiveSearchFocus.dropFirst())"))
-        XCTAssertTrue(board.contains("keyboardFocus = .search"))
+        let pane = try SourceTestSupport.read("Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift")
+        XCTAssertTrue(pane.contains(".onReceive(router.archiveSearchFocusRequests)"))
+        XCTAssertTrue(pane.contains("router.consumeArchiveSearchFocus()"))
+        XCTAssertTrue(pane.contains("keyboardFocus = .search"))
     }
 
-    /// Find asks for the archive and its search focus at once; the focus reaches the archive only when the
-    /// shell delivers it, one main-queue turn after it selected the archive. Each delivery is a new value.
-    func testFindFocusReachesTheArchiveOnlyWhenTheShellDeliversIt() {
+    /// Find asks for the archive and leaves one request pending, whatever the archive pane's state; the pane
+    /// takes it once. The event comes after the request is pending, so a visible pane can take it at once.
+    func testFindLeavesOnePendingRequestThatTheArchiveTakesOnce() {
         let router = QuickAccessRouter()
-        var delivered: [UInt64] = []
-        let focus = expectation(description: "the archive receives the search focus")
-        focus.expectedFulfillmentCount = 2
-        let subscription = router.$archiveSearchFocus.dropFirst().sink { value in
-            delivered.append(value)
-            focus.fulfill()
+        var pendingWhenAsked: [Bool] = []
+        let asked = expectation(description: "the archive is told that Find asks")
+        let subscription = router.archiveSearchFocusRequests.sink {
+            pendingWhenAsked.append(router.archiveSearchFocusPending)
+            asked.fulfill()
         }
         defer { subscription.cancel() }
 
         router.execute(.focusArchiveSearch)
+        wait(for: [asked], timeout: 10)
         XCTAssertEqual(router.requestedToolID, .archiveBrowser)
-        XCTAssertEqual(router.archiveSearchFocusRequest, 1)
-        XCTAssertEqual(delivered, [], "the request alone must not move the keyboard: the archive may still be hidden")
+        XCTAssertEqual(pendingWhenAsked, [true], "the event must come after the request is pending")
+        XCTAssertTrue(router.archiveSearchFocusPending, "nothing took it yet: the archive may still be hidden or unbuilt")
 
-        DispatchQueue.main.async { router.deliverArchiveSearchFocus() }
-        router.execute(.focusArchiveSearch)
-        DispatchQueue.main.async { router.deliverArchiveSearchFocus() }
-        wait(for: [focus], timeout: 10)
-
-        XCTAssertEqual(router.archiveSearchFocusRequest, 2)
-        XCTAssertEqual(delivered, [1, 2], "a repeated Find is a new focus value")
+        XCTAssertTrue(router.consumeArchiveSearchFocus())
+        XCTAssertFalse(router.consumeArchiveSearchFocus())
     }
 }

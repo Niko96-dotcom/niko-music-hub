@@ -134,13 +134,6 @@ struct AppShellView: View {
                 setOutputInboxVisible(true)
                 router.clearRevealOutputInbox()
             }
-            // The focus counter only grows; the session remembers the last one
-            // applied so a reopened window does not take search focus again.
-            if shellSession.claimArchiveSearchFocusRequest(router.archiveSearchFocusRequest) {
-                DispatchQueue.main.async {
-                    router.deliverArchiveSearchFocus()
-                }
-            }
             if router.openSettingsPane != nil {
                 openSettings()
             }
@@ -170,14 +163,6 @@ struct AppShellView: View {
         .onChange(of: router.prefilledConverterURLs) { _, urls in
             guard !urls.isEmpty else { return }
             selectTool(.wavConverter)
-        }
-        .onChange(of: router.archiveSearchFocusRequest) { _, request in
-            guard shellSession.claimArchiveSearchFocusRequest(request) else { return }
-            selectTool(.archiveBrowser)
-            // Defer until the cached Archive pane is visible and can accept focus.
-            DispatchQueue.main.async {
-                router.deliverArchiveSearchFocus()
-            }
         }
         .onChange(of: router.openSettingsPane) { _, pane in
             guard pane != nil else { return }

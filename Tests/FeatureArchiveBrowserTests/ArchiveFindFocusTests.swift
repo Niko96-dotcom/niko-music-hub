@@ -5,54 +5,90 @@ import SwiftUI
 import XCTest
 @testable import FeatureArchiveBrowser
 
-/// Find (⌘F, ⌥⌘F, Search Archive…) reaches the archive through the router, not a notification: the shell
-/// claims the request, selects the archive and one main-queue turn later hands it on
-/// (`QuickAccessRouter.deliverArchiveSearchFocus()`). The board and the list read the router they get by
-/// initializer and put the keyboard in their search field. Each test waits for that focus change.
+/// Find (⌘F, ⌥⌘F, Search Archive…) reaches the archive through the router, not a notification and not a
+/// main-queue turn: the command leaves one request pending (`archiveSearchFocusPending`) and selects the
+/// archive; the archive pane takes the request once it is the visible tool and shows a search field, in one
+/// handler after its own focus. Each test waits for the window's first responder to change.
 @MainActor
 final class ArchiveFindFocusTests: XCTestCase {
+    /// The pane takes the request in its handlers; a model publish inside a view update would be undefined
+    /// behavior, and XCTest records that fault only as a warning. Here it fails the test.
+    override func record(_ issue: XCTIssue) {
+        guard issue.compactDescription.hasPrefix("Publishing changes from within view updates") else {
+            return super.record(issue)
+        }
+        super.record(XCTIssue(
+            type: .assertionFailure,
+            compactDescription: "Find changed the archive inside a view update: \(issue.compactDescription)",
+            sourceCodeContext: issue.sourceCodeContext
+        ))
+    }
+
     func testFindFocusesTheBoardSearchField() throws {
         let pane = try FindPane(listLayout: false)
         defer { pane.close() }
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
 
         pane.find()
 
-        XCTAssertTrue(pane.waitForSearchFocus(), "Find must put the keyboard in the board's search field; it is in \(pane.keyboardOwner)")
-        XCTAssertEqual(pane.model.page.viewMode, .board)
+        wait(for: [pane.keyboardInTheSearchField()], timeout: 10)
+        XCTAssertTrue(pane.searchHasKeyboard, "Find must put the keyboard in the board's search field")
+        XCTAssertFalse(pane.context.router.archiveSearchFocusPending, "the pane took the request")
     }
 
     func testFindFocusesTheListSearchField() throws {
         let pane = try FindPane(listLayout: true)
         defer { pane.close() }
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
 
         pane.find()
 
-        XCTAssertTrue(pane.waitForSearchFocus(), "Find must put the keyboard in the list's search field; it is in \(pane.keyboardOwner)")
+        wait(for: [pane.keyboardInTheSearchField()], timeout: 10)
+        XCTAssertTrue(pane.searchHasKeyboard, "Find must put the keyboard in the list's search field")
         XCTAssertEqual(pane.model.page.viewMode, .list)
     }
 
-    /// From another tool the archive pane is mounted but hidden. The shell shows it first, and the pane takes
-    /// the keyboard back as it becomes the visible tool; the delivery after that moves it to the search field.
-    func testFindFromAnotherToolFocusesTheSearchFieldOnceTheArchiveShows() throws {
+    /// From another tool the archive pane is mounted but hidden. The shell shows it in the same turn as the
+    /// command, and the pane takes the keyboard back as it becomes the visible tool; the pending request
+    /// comes after that in the same handler, so it wins without any wait between.
+    func testFindFromAnotherToolAtTheShellsTimingFocusesTheSearchField() throws {
         let pane = try FindPane(listLayout: false)
         defer { pane.close() }
-        XCTAssertTrue(pane.showAnotherTool(), "the hidden archive pane must give the keyboard up")
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
+        pane.show(asTheVisibleTool: false)
+        wait(for: [pane.keyboardWithTheWindow()], timeout: 10)
 
-        pane.find(showingArchiveFirst: true)
+        pane.find()
+        pane.show(asTheVisibleTool: true)
 
-        XCTAssertTrue(pane.waitForSearchFocus(), "Find from another tool must end in the archive's search field; it is in \(pane.keyboardOwner)")
+        wait(for: [pane.keyboardInTheSearchField()], timeout: 10)
+        XCTAssertTrue(pane.searchHasKeyboard, "Find from another tool must end in the archive's search field")
+    }
+
+    /// The shell builds a pane the first time its tool shows (`ToolPaneCache`). A Find from another tool
+    /// before the archive was ever shown comes before the pane exists; the request waits for it.
+    func testFindBeforeTheArchivePaneWasEverBuiltFocusesTheSearchField() throws {
+        let pane = try FindPane(listLayout: false, findBeforeTheFirstBuild: true)
+        defer { pane.close() }
+
+        wait(for: [pane.keyboardInTheSearchField()], timeout: 10)
+        XCTAssertTrue(pane.searchHasKeyboard, "the first build must take the pending Find")
+        XCTAssertFalse(pane.context.router.archiveSearchFocusPending)
     }
 }
 
-/// The archive pane in a window, as the shell mounts it, with the shell's half of Find.
+/// The archive pane in a window, as the shell mounts it, with the command's half of Find.
 @MainActor
 private final class FindPane {
     let context = TestToolContext.make()
     let model: ArchiveBrowserViewModel
     private let window: NSWindow
-    private let host: NSHostingView<PaneRoot>
+    private var host: NSHostingView<PaneRoot>?
+    private var observations: [NSKeyValueObservation] = []
 
-    init(listLayout: Bool) throws {
+    /// With `findBeforeTheFirstBuild` the Find comes before the pane exists, as from another tool before
+    /// the archive was ever shown; otherwise the pane is built and shown at once.
+    init(listLayout: Bool, findBeforeTheFirstBuild: Bool = false) throws {
         model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         // The fixture archive's songs enable the search field; with a folder and songs the pane's
         // first appearance neither clears nor rescans the catalog.
@@ -64,69 +100,67 @@ private final class FindPane {
         window = KeyTestWindow(contentRect: CGRect(x: 0, y: 0, width: 1100, height: 700),
                                styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        host = NSHostingView(rootView: PaneRoot(context: context, model: model, isActiveTool: true))
-        window.contentView = host
         window.makeKeyAndOrderFront(nil)
-        // The shown pane takes the keyboard when it appears.
-        let settled = waitUntil { [self] in (window.firstResponder as? NSView)?.isDescendant(of: host) == true }
-        XCTAssertTrue(settled, "the hosted archive pane did not take the keyboard")
-        XCTAssertTrue(waitUntil { [self] in Self.enabledTextFields(in: host) > 0 }, "the search field is not enabled")
-        XCTAssertFalse(searchHasKeyboard)
+        if findBeforeTheFirstBuild { find() }
+        let host = NSHostingView(rootView: PaneRoot(context: context, model: model, isActiveTool: true))
+        self.host = host
+        window.contentView = host
     }
 
-    private static func enabledTextFields(in view: NSView) -> Int {
-        let own = (view as? NSTextField).map { $0.isEditable && $0.isEnabled ? 1 : 0 } ?? 0
-        return view.subviews.reduce(own) { $0 + enabledTextFields(in: $1) }
+    /// What the command does: it asks the router; the router's tool request makes the shell show the archive.
+    func find() {
+        context.router.execute(.focusArchiveSearch)
     }
 
-    /// Another tool is selected: the pane stays mounted, hidden, and gives the keyboard up.
-    func showAnotherTool() -> Bool {
-        host.rootView = PaneRoot(context: context, model: model, isActiveTool: false)
-        return waitUntil { [self] in window.firstResponder === window }
+    /// What the shell does when the selected tool changes: the pane stays mounted and is shown or hidden.
+    func show(asTheVisibleTool visible: Bool) {
+        host?.rootView = PaneRoot(context: context, model: model, isActiveTool: visible)
     }
 
     /// The field editor of a search field inside the pane has the keyboard.
     var searchHasKeyboard: Bool {
-        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return false }
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, let host else { return false }
         return (editor.delegate as? NSView)?.isDescendant(of: host) == true
     }
 
-    /// What Find does: the command's request, then the shell's delivery one main-queue turn later
-    /// (`AppShellView`). When another tool was selected, the shell shows the archive first; the delivery
-    /// comes once the shown pane has taken the keyboard back.
-    func find(showingArchiveFirst: Bool = false) {
-        context.router.execute(.focusArchiveSearch)
-        if showingArchiveFirst {
-            host.rootView = PaneRoot(context: context, model: model, isActiveTool: true)
-            let shown = waitUntil { [self] in (window.firstResponder as? NSView)?.isDescendant(of: host) == true }
-            XCTAssertTrue(shown, "the shown archive pane did not take the keyboard back")
+    func keyboardInThePane() -> XCTestExpectation {
+        firstResponder("the shown pane takes the keyboard") { [weak self] responder in
+            guard let host = self?.host, let view = responder as? NSView else { return false }
+            return view.isDescendant(of: host) && !Self.isFieldEditor(responder)
         }
-        let router = context.router
-        DispatchQueue.main.async { router.deliverArchiveSearchFocus() }
     }
 
-    /// What has the keyboard, for a failure message.
-    var keyboardOwner: String {
-        let responder = window.firstResponder
-        let field = (responder as? NSTextView)?.delegate
-        return "\(String(describing: responder)), editing \(String(describing: field))"
+    func keyboardWithTheWindow() -> XCTestExpectation {
+        firstResponder("the hidden pane gives the keyboard up") { [weak self] responder in
+            responder === self?.window
+        }
     }
 
-    func waitForSearchFocus() -> Bool {
-        waitUntil { [self] in searchHasKeyboard }
+    func keyboardInTheSearchField() -> XCTestExpectation {
+        firstResponder("Find puts the keyboard in the search field") { responder in
+            Self.isFieldEditor(responder)
+        }
     }
 
     func close() {
+        observations.removeAll()
         window.close()
     }
 
-    /// Runs the main run loop until `condition` holds, or 10 s pass on a loaded machine.
-    private func waitUntil(_ condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(10)
-        while !condition(), Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        }
-        return condition()
+    private static func isFieldEditor(_ responder: NSResponder?) -> Bool {
+        (responder as? NSTextView)?.isFieldEditor == true
+    }
+
+    /// Fulfilled as soon as the window's first responder satisfies `holds`: now, or at a later change.
+    private func firstResponder(_ description: String, _ holds: @escaping @MainActor (NSResponder?) -> Bool) -> XCTestExpectation {
+        let reached = XCTestExpectation(description: description)
+        reached.assertForOverFulfill = false
+        observations.append(window.observe(\.firstResponder, options: [.initial, .new]) { window, _ in
+            MainActor.assumeIsolated {
+                if holds(window.firstResponder) { reached.fulfill() }
+            }
+        })
+        return reached
     }
 }
 

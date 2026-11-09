@@ -15,8 +15,6 @@ struct ArchiveBoardView: View {
     /// Owned by `ArchiveBrowserView` so a board → detail → board round trip
     /// does not re-project every column.
     @ObservedObject var projectionCache: ArchiveBoardProjectionCache
-    /// Not observed: the board reads only Find's one-shot search focus from it.
-    let router: QuickAccessRouter
     @FocusState.Binding var keyboardFocus: ArchiveKeyboardFocus?
 
     /// Reading the cache is constant-time; `ArchiveBoardProjection.columns`
@@ -28,13 +26,11 @@ struct ArchiveBoardView: View {
     init(
         viewModel: ArchiveBrowserViewModel,
         projectionCache: ArchiveBoardProjectionCache,
-        router: QuickAccessRouter,
         onChooseRoot: @escaping () -> Void,
         keyboardFocus: FocusState<ArchiveKeyboardFocus?>.Binding
     ) {
         self.viewModel = viewModel
         self.projectionCache = projectionCache
-        self.router = router
         self.onChooseRoot = onChooseRoot
         self._keyboardFocus = keyboardFocus
     }
@@ -68,11 +64,6 @@ struct ArchiveBoardView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // Find: the shell hands the request on once the archive is the visible tool.
-        .onReceive(router.$archiveSearchFocus.dropFirst()) { _ in
-            guard viewModel.page.showsBoardPage else { return }
-            keyboardFocus = .search
-        }
         // Selection publishes on the same view model but never emits on this
         // property publisher, so it cannot trigger a full board re-projection.
         .onReceive(viewModel.browse.$filteredSongs) { songs in

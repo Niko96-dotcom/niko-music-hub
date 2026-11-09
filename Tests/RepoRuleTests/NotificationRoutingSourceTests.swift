@@ -81,7 +81,7 @@ final class NotificationRoutingSourceTests: XCTestCase {
         let allowed = [
             "notificationCenter.publisher(for: Notification.Name.AVAudioEngineConfigurationChange)",
             "NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)",
-            ".onReceive(router.$archiveSearchFocus.dropFirst()) { _ in",
+            ".onReceive(router.archiveSearchFocusRequests) { _ in",
             "func applicationWillTerminate(_ notification: Notification) {",
             "AccessibilityNotification.LayoutChanged().post()",
             #"// extension Notification.Name { static let x = Notification.Name("x") }"#,

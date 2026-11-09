@@ -16,8 +16,10 @@ struct ArchiveBrowserView: View {
     /// their subtrees: disclosure flags and the column projection live here.
     @StateObject private var sidebarUI = ArchiveSidebarUIState()
     @StateObject private var boardProjectionCache: ArchiveBoardProjectionCache
-    /// Find's search-focus request reaches the board and the list through it (`archiveSearchFocus`).
+    /// Find's request for the search field waits here (`archiveSearchFocusPending`) until this pane takes it.
     private let router: QuickAccessRouter
+    /// The list column (with its search field) is mounted: a narrow window shows the list or the detail.
+    @State private var listColumnShown = false
 
     init(context: ToolContext, viewModel: ArchiveBrowserViewModel) {
         self.viewModel = viewModel
@@ -52,7 +54,6 @@ struct ArchiveBrowserView: View {
                         ArchiveBoardView(
                             viewModel: viewModel,
                             projectionCache: boardProjectionCache,
-                            router: router,
                             onChooseRoot: chooseRoot,
                             keyboardFocus: $keyboardFocus
                         )
@@ -80,13 +81,14 @@ struct ArchiveBrowserView: View {
                             ArchiveSidebarView(
                                 viewModel: viewModel,
                                 sidebarUI: sidebarUI,
-                                router: router,
                                 compactList: compactList,
                                 showNewSongSheet: $showNewSongSheet,
                                 onChooseRoot: chooseRoot,
                                 keyboardFocus: $keyboardFocus
                             )
                             .frame(width: splitView ? listWidth : proxy.size.width)
+                            .onAppear { listColumnShown = true }
+                            .onDisappear { listColumnShown = false }
                         }
                         if splitView { Divider().opacity(0.35) }
                         if splitView || compactListShowsDetail {
@@ -190,10 +192,14 @@ struct ArchiveBrowserView: View {
             keyboardFocus = .archive
             updateArrowKeyMonitor(active: isActiveTool)
             viewModel.presentPendingIdentityReviewsIfNeeded()
+            focusSearchIfRequested()
         }
         .onDisappear {
             ArchiveShortcutFocusPolicy.removeArchiveArrowKeyMonitor()
         }
+        // Each handler that moves the keyboard ends with a pending Find, in the
+        // same closure, so the pane's own focus cannot come after it.
+        //
         // The pane stays mounted across tool switches, so the app-wide arrow
         // monitor follows the active-tool flag, not appear/disappear. So does the
         // keyboard: the pane gives it up while another tool is shown and takes it
@@ -206,15 +212,26 @@ struct ArchiveBrowserView: View {
             } else {
                 keyboardFocus = nil
             }
+            focusSearchIfRequested()
         }
         // A page change that does not come from a click (VoiceOver's "Open song
         // detail", the Song menu, Back/Forward) would leave the keyboard where it
         // was: Esc and the song shortcuts would do nothing until a click. Search
         // keeps the keyboard while the person types.
         .onChange(of: viewModel.page.viewMode) { _, _ in
-            guard isActiveTool, keyboardFocus != .search else { return }
-            ArchiveShortcutFocusPolicy.claimArchiveKeyFocus()
-            keyboardFocus = .archive
+            if isActiveTool, keyboardFocus != .search {
+                ArchiveShortcutFocusPolicy.claimArchiveKeyFocus()
+                keyboardFocus = .archive
+            }
+            focusSearchIfRequested()
+        }
+        // The list's search field appears with the list column, after the page changed.
+        .onChange(of: listColumnShown) { _, _ in
+            focusSearchIfRequested()
+        }
+        // Find while this pane is already the visible tool.
+        .onReceive(router.archiveSearchFocusRequests) { _ in
+            focusSearchIfRequested()
         }
         .onMoveCommand(perform: handleArchiveMoveCommand)
         // Each key decides at once and changes the archive after the view update (design contract §4).
@@ -402,7 +419,6 @@ struct ArchiveBrowserView: View {
             ArchiveBoardView(
                 viewModel: viewModel,
                 projectionCache: boardProjectionCache,
-                router: router,
                 onChooseRoot: chooseRoot,
                 keyboardFocus: $keyboardFocus
             )
@@ -452,6 +468,20 @@ struct ArchiveBrowserView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(24)
         }
+    }
+
+    /// The board page has its search field; the list has it in the list column, which a narrow window
+    /// hides behind an open detail. Analytics and the song detail have none.
+    private var showsSearchField: Bool {
+        viewModel.page.showsBoardPage || (viewModel.page.isListLayout && listColumnShown)
+    }
+
+    /// Find (⌘F, ⌥⌘F, Search Archive…): the router keeps the request until this pane is the visible tool
+    /// and shows a search field, so neither the pane's first build nor its activation can come after it
+    /// and take the keyboard back. It runs last in each handler that moves the keyboard.
+    private func focusSearchIfRequested() {
+        guard isActiveTool, showsSearchField, router.consumeArchiveSearchFocus() else { return }
+        keyboardFocus = .search
     }
 
     private var allowsSongShortcuts: Bool {

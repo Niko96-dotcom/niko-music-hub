@@ -32,18 +32,18 @@ public final class QuickAccessRouter: ObservableObject {
     /// Audio files to prefill in the WAV converter after `openConverter(with:)`.
     @Published public private(set) var prefilledConverterURLs: [URL] = []
 
-    /// Monotonic request counter so repeated Find (⌘F / ⌥⌘F) and Search Archive… commands are observable.
-    /// The shell claims each request, selects the Archive Browser and then hands it on with
-    /// `deliverArchiveSearchFocus()`.
-    @Published public private(set) var archiveSearchFocusRequest: UInt64 = 0
+    /// Find (⌘F, ⌥⌘F, Search Archive…) asks for the archive search field. The request stays pending
+    /// until the archive pane is the visible tool and shows a search field; the pane then takes it
+    /// (`consumeArchiveSearchFocus()`), whether the shell built the pane just now or long ago. Like
+    /// `openSettingsPane`, a request made while the main window was closed still lands, and a
+    /// reopened window finds nothing to replay. A repeat before the pane took it is the same request.
+    /// Not `@Published`: taking the request changes no view, and a publisher would fire before the change.
+    public private(set) var archiveSearchFocusPending = false
 
-    /// One-shot "put the keyboard in the archive search field now". The shell raises it once the
-    /// archive pane is the visible tool; the archive's board and list read it through
-    /// `ToolContext.router`. Repeating the request produces a new value.
-    @Published public private(set) var archiveSearchFocus: UInt64 = 0
+    /// Fires after Find made its request pending, so a pane that is already the visible tool takes it at once.
+    public let archiveSearchFocusRequests = PassthroughSubject<Void, Never>()
 
-    /// One-shot "open the helper-tool Set Up sheet" request, mirroring
-    /// `archiveSearchFocusRequest`: repeating the request produces a new value.
+    /// One-shot "open the helper-tool Set Up sheet" request: repeating the request produces a new value.
     @Published public private(set) var helperSetupRequest: UInt64 = 0
 
     /// Pending Settings pane. Does not request a tool. `HubSettingsRoot` consumes
@@ -76,7 +76,8 @@ public final class QuickAccessRouter: ObservableObject {
         case .focusArchiveSearch:
             commandsLogger.info("Menu command: focus archive search")
             requestTool(.archiveBrowser)
-            archiveSearchFocusRequest &+= 1
+            archiveSearchFocusPending = true
+            archiveSearchFocusRequests.send()
         }
     }
 
@@ -85,11 +86,11 @@ public final class QuickAccessRouter: ObservableObject {
         toolRequest = QuickAccessToolRequest(sequence: toolRequestSequence, toolID: id)
     }
 
-    /// Hands a claimed search-focus request to the archive pane (`archiveSearchFocus`). The shell
-    /// calls it one main-queue turn after it selected the archive, so the pane is visible and can
-    /// take the keyboard.
-    public func deliverArchiveSearchFocus() {
-        archiveSearchFocus &+= 1
+    /// The archive pane takes Find's pending request; true when there was one.
+    public func consumeArchiveSearchFocus() -> Bool {
+        guard archiveSearchFocusPending else { return false }
+        archiveSearchFocusPending = false
+        return true
     }
 
     /// Reset the Output Inbox reveal trigger.

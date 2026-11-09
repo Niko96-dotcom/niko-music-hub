@@ -94,29 +94,31 @@ final class QuickAccessRouterTests: XCTestCase {
         XCTAssertFalse(router.revealOutputInbox)
     }
 
-    func testFocusArchiveSearchSelectsExistingArchiveAndEmitsRepeatableFocusRequests() {
+    func testFocusArchiveSearchSelectsExistingArchiveAndLeavesOnePendingRequest() {
         let router = QuickAccessRouter()
         router.execute(.focusArchiveSearch)
         XCTAssertEqual(router.requestedToolID, "archive-browser")
-        XCTAssertEqual(router.archiveSearchFocusRequest, 1)
+        XCTAssertTrue(router.archiveSearchFocusPending)
+        // Repeats before the archive took it are the same request.
         router.execute(.focusArchiveSearch)
-        XCTAssertEqual(router.archiveSearchFocusRequest, 2)
         router.execute(.restoreProject)
-        XCTAssertEqual(router.archiveSearchFocusRequest, 3)
+        XCTAssertTrue(router.consumeArchiveSearchFocus())
+        XCTAssertFalse(router.archiveSearchFocusPending)
+        XCTAssertFalse(router.consumeArchiveSearchFocus(), "a reopened window finds nothing to replay")
     }
 
-    func testExecuteFindIncrementsArchiveSearchFocusRequestAndSelectsArchiveBrowser() {
+    func testExecuteFindSelectsArchiveBrowserEachTimeAndAsksAgainAfterTheArchiveTookIt() {
         let router = QuickAccessRouter()
-        XCTAssertEqual(router.archiveSearchFocusRequest, 0)
+        XCTAssertFalse(router.archiveSearchFocusPending)
         XCTAssertNil(router.toolRequest)
         router.execute(.focusArchiveSearch)
         XCTAssertEqual(router.requestedToolID, "archive-browser")
-        XCTAssertEqual(router.archiveSearchFocusRequest, 1)
         let firstSequence = router.toolRequest?.sequence
+        XCTAssertTrue(router.consumeArchiveSearchFocus())
         router.execute(.focusArchiveSearch)
         XCTAssertEqual(router.requestedToolID, "archive-browser")
         XCTAssertNotEqual(router.toolRequest?.sequence, firstSequence)
-        XCTAssertEqual(router.archiveSearchFocusRequest, 2)
+        XCTAssertTrue(router.archiveSearchFocusPending, "a new Find after the archive took the last one asks again")
     }
 
     // MARK: - repeated one-shot requests

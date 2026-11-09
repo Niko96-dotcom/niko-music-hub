@@ -434,11 +434,14 @@ where the source text can show them.
   an app-defined `Notification.Name` under `Sources/` and on a post; the one exception is the Output Inbox
   store's own change signal ([Tool recent outputs](#tool-recent-outputs)). Observing a system notification
   (AppKit windows, the audio engine) stays allowed.
-  - **Find** (⌘F, ⌥⌘F, Search Archive…): the command raises `router.archiveSearchFocusRequest`. The shell claims it
-    once (`HubShellSession.claimArchiveSearchFocusRequest`, so a reopened window does not replay it), selects the
-    archive, and one main-queue turn later calls `router.deliverArchiveSearchFocus()`, when the pane is visible. The
-    board and the list get the router by initializer and put the keyboard in their search field on
-    `archiveSearchFocus` (`ArchiveFindFocusTests`).
+  - **Find** (⌘F, ⌥⌘F, Search Archive…): the command leaves one request pending on the router
+    (`archiveSearchFocusPending`, then the event `archiveSearchFocusRequests`) and asks for the archive tool. The
+    archive pane takes the request (`consumeArchiveSearchFocus()`) once it is the visible tool and shows a search
+    field, in `ArchiveBrowserView`'s one keyboard handler, after its own focus: when the pane is built, when it is
+    shown again, when its page or list column changes, and at once when it is already visible. No main-queue turn
+    and no shell timing are involved, so a pane the shell has never built takes it on its first build, and a
+    reopened window finds nothing to replay. A Find while the pane shows no search field (analytics, a song detail)
+    waits until one shows (`ArchiveFindFocusTests`).
   - **New Song Draft** (Song menu): the archive pane's focused scene value `archiveSongActions` carries
     `newSongDraft`, like every other Song menu item, so the item acts only while the archive is the visible tool.
   - **Show Versions** (Song menu, the letter d): `ArchivePageModel.showVersions()` raises the one-shot
