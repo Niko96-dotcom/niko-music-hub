@@ -70,10 +70,11 @@ App-owned workflow sheets use `hubAllowsApplicationQuit()` so menu Quit and ⌘Q
      `quitBlockingWork` marks an extra source that registered no cancel
      (`ShellJobStatus.stopsAtQuit == false`: the recovery copy, the test
      restore). For it the alert says that it cannot stop part-way and that quit
-     waits up to the deadline for it, then ends it unfinished; mixed with work
-     that stops, those lines read "· cannot stop part-way" and the alert says
-     that quitting stops the other work. Before, it said "Quitting stops them."
-     for all of it (`SettingsVaultWorkQuitTests`).
+     waits up to the deadline for it, then ends it unfinished, and the quit
+     button reads "Wait and Quit"; mixed with work that stops, those lines read
+     "· cannot stop part-way", the alert says that quitting stops the other
+     work, and the button keeps "Stop and Quit". Before, it said "Quitting stops
+     them." for all of it (`SettingsVaultWorkQuitTests`).
    - On confirm `answerTerminateRequest` runs `cancelAllForQuit()`, which calls
      every cancel. An extra source can register a separate `quitCancel`: the
      Vault's jobs-strip cancel only opens its stop sheet, so its quit cancel

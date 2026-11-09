@@ -50,7 +50,11 @@ public struct HubQuitPrompt: Equatable, Sendable {
     }
 
     public var keepOpenButton: String { "Keep Music Hub Open" }
-    public var quitButton: String { "Stop and Quit" }
+    /// Says what the confirmed quit does: it stops work that can stop (also when other work only gets
+    /// its wait), and it only waits when nothing can stop.
+    public var quitButton: String {
+        work.allSatisfy({ !$0.stopsAtQuit }) && !work.isEmpty ? "Wait and Quit" : "Stop and Quit"
+    }
 }
 
 /// Decides what quit does with the work registered in `ShellJobStatusCenter`

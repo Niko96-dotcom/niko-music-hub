@@ -26,6 +26,8 @@ final class SettingsVaultWorkQuitTests: XCTestCase {
         This work cannot stop part-way. Quitting waits up to 5 seconds for it to finish, then ends it unfinished.
         """)
         XCTAssertFalse(prompt.message.contains("Quitting stops them"), "nothing here stops on quit")
+        XCTAssertEqual(prompt.quitButton, "Wait and Quit", "the button must not promise a stop the work does not have")
+        XCTAssertEqual(prompt.keepOpenButton, "Keep Music Hub Open")
 
         center.setExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: nil)
         center.setExtraJob(sourceID: ShellJobExtraSourceID.restoreDrill, status: nil)
@@ -50,11 +52,13 @@ final class SettingsVaultWorkQuitTests: XCTestCase {
 
         Quitting stops the other work and waits up to 2 seconds for the work that cannot stop part-way to finish, then ends it unfinished.
         """)
+        XCTAssertEqual(prompt.quitButton, "Stop and Quit", "quit stops the converter")
     }
 
     func testWorkThatStopsKeepsItsMessage() {
         let prompt = HubQuitPrompt(work: [ShellJobStatus(id: "job", title: "Track Mix", activityVerb: "Downloading")])
         XCTAssertEqual(prompt.message, "Downloading “Track Mix”\n\nQuitting stops them.")
+        XCTAssertEqual(prompt.quitButton, "Stop and Quit")
     }
 
     /// The claim is the guard against a second run: it refuses while the source has an entry.
