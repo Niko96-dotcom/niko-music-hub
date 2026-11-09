@@ -76,10 +76,15 @@ enum RecorderOutputInboxSmoke {
     }
 }
 
+/// `@unchecked`: the take writes this state off the main actor while the smoke polls `recording`;
+/// every `var` is read and written only under `lock`.
 private final class RecorderSmokeCapturePort: AudioCapturePort, @unchecked Sendable {
+    private let lock = NSLock()
     private var outputURL: URL?
     private var continuation: AsyncStream<RecorderAudioLevel>.Continuation?
-    var recording = false
+    private var isRecording = false
+
+    var recording: Bool { lock.withLock { isRecording } }
 
     func checkPermission() async -> RecorderPermissionState { .authorized }
     func requestPermission() async -> RecorderPermissionState { .authorized }
@@ -90,21 +95,26 @@ private final class RecorderSmokeCapturePort: AudioCapturePort, @unchecked Senda
         preset: AudioPreset,
         maxDuration: TimeInterval?
     ) async throws -> AsyncStream<RecorderAudioLevel> {
-        self.outputURL = outputURL
-        recording = true
+        lock.withLock {
+            self.outputURL = outputURL
+            isRecording = true
+        }
         return AsyncStream { continuation in
-            self.continuation = continuation
+            self.lock.withLock { self.continuation = continuation }
             continuation.yield(RecorderAudioLevel(peak: 0.35, average: 0.18, elapsedTime: 0.1))
         }
     }
 
     func stopRecording() async throws -> RecorderResult {
-        guard let outputURL else {
+        guard let outputURL = lock.withLock({ self.outputURL }) else {
             throw RecorderError.apiError("Missing smoke output URL")
         }
 
         try writeValidWAV(to: outputURL)
-        recording = false
+        let continuation = lock.withLock { () -> AsyncStream<RecorderAudioLevel>.Continuation? in
+            isRecording = false
+            return self.continuation
+        }
         continuation?.finish()
         return RecorderResult(
             outputURL: outputURL,
