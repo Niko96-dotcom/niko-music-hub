@@ -51,7 +51,7 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         let undoManager = UndoManager()
         viewModel.bindInjectedUndoManager(undoManager)
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         return Harness(
             fixture: fixture,
             runtime: runtime,
@@ -87,8 +87,10 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
             "the refusal warning is visible, got: \(viewModel.statusMessage ?? "nil")",
             file: file, line: line
         )
-        // Give any wrongly queued transfer a chance to reach the runtime.
-        try await Task.sleep(for: .milliseconds(100))
+        // The confirmation is synchronous: a transfer reaches the runtime only through
+        // the Vault queue or a delayed retry, and both are empty, so none comes later.
+        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty, "no Vault work held", file: file, line: line)
+        XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty, "no delayed retry", file: file, line: line)
         XCTAssertTrue(harness.runtime.authCalls.isEmpty, "no archive call", file: file, line: line)
         XCTAssertTrue(harness.runtime.copyCalls.isEmpty, "no copy call", file: file, line: line)
         XCTAssertTrue(FileManager.default.fileExists(atPath: harness.fixture.project.path), file: file, line: line)
@@ -176,7 +178,10 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
             true,
             "got: \(viewModel.statusMessage ?? "nil")"
         )
-        try await Task.sleep(for: .milliseconds(100))
+        // A transfer reaches the runtime only through the Vault queue or a delayed
+        // retry, and both are empty, so none comes later.
+        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty)
         XCTAssertTrue(harness.runtime.authCalls.isEmpty)
         XCTAssertTrue(harness.runtime.copyCalls.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: harness.fixture.project.path))
@@ -195,20 +200,5 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
             harness.viewModel.statusMessage?.contains("Done couldn't be saved, so nothing was archived."),
             true
         )
-    }
-
-    // MARK: - Helpers
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for Done archive confirmation state")
     }
 }

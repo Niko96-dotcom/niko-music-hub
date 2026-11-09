@@ -15,7 +15,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         XCTAssertNotEqual(song.workflowStatus, .done)
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         XCTAssertEqual(viewModel.vaultDialogs.pendingArchiveConfirmation?.trigger, .workflowDone)
         XCTAssertEqual(viewModel.vaultDialogs.pendingArchiveConfirmation?.songID, song.id)
@@ -39,7 +39,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         XCTAssertEqual(enqueued.map(\.trigger), [.workflowDone])
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
 
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
     }
 
     func testDoneDropCancelLeavesStatusAndFiles() async throws {
@@ -50,7 +50,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         XCTAssertNotNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         viewModel.cancelPendingArchive()
 
@@ -70,7 +70,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.applyWorkflowStatus(.done, for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         XCTAssertEqual(viewModel.vaultDialogs.pendingArchiveConfirmation?.trigger, .workflowDone)
         XCTAssertEqual(viewModel.vaultDialogs.pendingArchiveConfirmation?.songID, song.id)
@@ -91,7 +91,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil {
+        try await waitUntil("the Done backup to finish", on: viewModel) {
             viewModel.projectVaultBusySongIDs.isEmpty
                 && (try? fixture.transferStore().allTransferRecords().isEmpty) == false
         }
@@ -112,7 +112,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(pending.trigger, .workflowDone)
@@ -140,7 +140,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let undoManager = UndoManager()
         viewModel.bindInjectedUndoManager(undoManager)
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
 
         XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .done)
@@ -149,7 +149,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
 
         XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .prod)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -183,7 +183,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         XCTAssertEqual(doneSong.workflowStatus, .done)
 
         viewModel.archiveInProjectVault(doneSong, trigger: .workflowDone)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertEqual(runtime.copyCalls.count, 1)
         XCTAssertEqual(runtime.copyCalls.first?.trigger, .workflowDone)
         XCTAssertTrue(runtime.authCalls.isEmpty)
@@ -216,7 +216,9 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         viewModel.followStoredSettings()
         XCTAssertEqual(viewModel.projectVaultPresentationContext?.allowsDoneCopy, true)
         await viewModel.refreshProjectVaultSnapshots()
-        try await waitUntil { runtime.copyCalls.count == 2 && viewModel.projectVaultBusySongIDs.isEmpty }
+        try await runtime.copyArchiveCalled.wait("both Done copies", times: 2)
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        XCTAssertEqual(runtime.copyCalls.count, 2)
         XCTAssertEqual(Set(runtime.copyCalls.map(\.songID)), Set(viewModel.songs.map(\.id)))
         XCTAssertTrue(runtime.copyCalls.allSatisfy { $0.trigger == .workflowDone })
     }
@@ -236,9 +238,9 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         }
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: songPath.path))
         let status = viewModel.statusMessage ?? ""
@@ -260,7 +262,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         let open = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertTrue(open.willRemoveActiveCopy, "a removal keeps its explicit choice")
         XCTAssertEqual(open.vaultFolderName, fixture.archive.lastPathComponent)
@@ -268,7 +270,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
 
         viewModel.setProjectKeepLocal(true, for: song)
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.songs.first { $0.id == song.id }?.workflowStatus == .done }
+        try await waitUntil("the song marked Done", on: viewModel) { viewModel.songs.first { $0.id == song.id }?.workflowStatus == .done }
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(viewModel.statusMessage, ProjectVaultConfirmationCopy.doneKeepLocalMessage)
         XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
@@ -277,7 +279,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
 
         try fixture.settingsStore.updateSettings { $0.vault.automationEmergencyStop = true }
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.songs.first { $0.id == song.id }?.workflowStatus == .done }
+        try await waitUntil("the song marked Done", on: viewModel) { viewModel.songs.first { $0.id == song.id }?.workflowStatus == .done }
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(
             viewModel.statusMessage,
@@ -298,7 +300,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(pending.willRemoveActiveCopy, true)
         let captured = try XCTUnwrap(pending.authorization)
@@ -307,12 +309,12 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         viewModel.confirmWorkflowDoneFreeSpace()
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .done)
-        try await waitUntil(timeout: .seconds(5)) { runtime.authCalls.count >= 1 }
+        try await runtime.authorizedArchiveCalled.wait("the free-space archive")
         XCTAssertEqual(runtime.authCalls.count, 1)
         XCTAssertEqual(runtime.authCalls.first?.auth, captured)
         XCTAssertEqual(runtime.authCalls.first?.auth.maximumDestructiveness, .mayRemoveActiveCopy)
         XCTAssertEqual(runtime.captureCalls.count, 1)
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
     }
 
     /// With "Keep on this Mac" no removal is possible, so a Done drop marks
@@ -328,7 +330,9 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { runtime.authCalls.count == 1 && viewModel.projectVaultBusySongIDs.isEmpty }
+        try await runtime.authorizedArchiveCalled.wait("the Done backup")
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        XCTAssertEqual(runtime.authCalls.count, 1)
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         viewModel.confirmWorkflowDoneFreeSpace()
         XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .done)
@@ -350,14 +354,14 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         let captured = try XCTUnwrap(try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation).authorization)
         XCTAssertEqual(captured.maximumDestructiveness, .mayRemoveActiveCopy)
 
         viewModel.confirmWorkflowDoneKeepCopy()
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .done)
-        try await waitUntil(timeout: .seconds(5)) { runtime.authCalls.count >= 1 }
+        try await runtime.authorizedArchiveCalled.wait("the keep-copy archive")
         XCTAssertEqual(runtime.authCalls.count, 1)
         let queued = try XCTUnwrap(runtime.authCalls.first?.auth)
         XCTAssertEqual(queued, captured.downgradedToCopyOnly())
@@ -366,7 +370,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         XCTAssertEqual(queued.trigger, captured.trigger)
         XCTAssertEqual(runtime.captureCalls.count, 1, "keep-copy must not mint a fresh removal token")
         XCTAssertTrue(runtime.copyCalls.isEmpty)
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -379,14 +383,15 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         viewModel.confirmWorkflowDoneKeepLocal()
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .done)
-        // No transfer queued for Mark Done Without Backup.
-        for _ in 0..<20 { await Task.yield() }
-        try await Task.sleep(for: .milliseconds(100))
+        // No transfer queued for Mark Done Without Backup. The confirmation queues
+        // nothing later either: its only follow-up is the saved pin, which the archive
+        // follows two main-queue turns on.
+        await passMainQueueTurns(2)
         XCTAssertTrue(runtime.authCalls.isEmpty)
         XCTAssertTrue(runtime.copyCalls.isEmpty)
         XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
@@ -394,7 +399,7 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         // Keep Local persisted: presentation shows pinned, readiness never offers free-space.
         let settings = try fixture.settingsStore.loadSettings()
         XCTAssertFalse(settings.vault.keepLocalPins.storedForm.isEmpty)
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
     }
 
     func testWorkflowDoneChoiceCopyIsConciseAndKeepsCancel() {
@@ -409,18 +414,5 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         let keep = ProjectVaultConfirmationCopy.workflowDoneChoiceMessage(songTitle: "Test Song", willRemoveActiveCopy: false)
         XCTAssertTrue(keep.contains("stays"))
         XCTAssertTrue(keep.contains("marked Done"))
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for Done archive confirmation state")
     }
 }

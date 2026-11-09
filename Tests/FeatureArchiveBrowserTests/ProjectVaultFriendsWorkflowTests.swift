@@ -21,7 +21,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
             XCTFail("Expected first open to fail")
         } catch {}
         let model = fixture.viewModel(runtime: runtime, archiveRootWatcher: nil)
-        try await waitUntil { model.songs.contains { $0.folderPath.lastPathComponent == fixture.project.lastPathComponent } }
+        try await waitUntil("the recovered song in the catalog", on: model) { model.songs.contains { $0.folderPath.lastPathComponent == fixture.project.lastPathComponent } }
         XCTAssertTrue(try fixture.transferStore().recoverableRestoreRecords().isEmpty)
     }
 
@@ -38,14 +38,14 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         let restoreDialogAuthorization = try await runtime.captureArchiveAuthorization(
             for: original, trigger: .manual, removingActiveCopy: true, catalogProjectID: nil)
         model.archiveInProjectVault(original, authorization: restoreDialogAuthorization)
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         model.setShowArchivedProjects(true)
         let archived = try XCTUnwrap(model.songs.first)
         try FileManager.default.createDirectory(at: fixture.project, withIntermediateDirectories: true)
         let sentinel = fixture.project.appendingPathComponent("keep.txt")
         try Data("keep".utf8).write(to: sentinel)
         model.performProjectVaultPrimaryAction(for: archived)
-        try await waitUntil { model.vaultDialogs.projectVaultRestoreRequest != nil }
+        try await waitUntil("the restore dialog", on: model) { model.vaultDialogs.projectVaultRestoreRequest != nil }
         let request = try XCTUnwrap(model.vaultDialogs.projectVaultRestoreRequest)
         XCTAssertTrue(request.options.versions.contains { $0.relativePath == "Chosen.als" })
         XCTAssertNotNil(request.options.destinationIssue(for: request.options.destinationRelativePath))
@@ -54,7 +54,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertTrue(try fixture.transferStore().recoverableRestoreRecords().isEmpty)
         XCTAssertEqual(try Data(contentsOf: sentinel), Data("keep".utf8))
         model.confirmProjectVaultRestore(selectedPath: "Chosen.als", destinationRelativePath: "Restored separately")
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         XCTAssertNil(model.vaultDialogs.projectVaultRestoreRequest)
         XCTAssertTrue(model.projectVaultQueueFailures.isEmpty)
         XCTAssertEqual(try Data(contentsOf: sentinel), Data("keep".utf8))
@@ -90,17 +90,17 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         model.setShowArchivedProjects(true)
         let archivedSong = try XCTUnwrap(model.songs.first { $0.folderPath.lastPathComponent == "Historical" })
         model.performProjectVaultPrimaryAction(for: archivedSong)
-        try await waitUntil { model.vaultDialogs.projectVaultRestoreRequest != nil }
+        try await waitUntil("the restore dialog", on: model) { model.vaultDialogs.projectVaultRestoreRequest != nil }
         model.confirmProjectVaultRestore()
-        try await provider.waitForDownloadStart()
-        try await waitUntil { model.vaultDialogs.projectVaultRestoreProgress != nil }
+        try await provider.downloadStarted.wait("the archive download to start")
+        try await waitUntil("the restore progress", on: model) { model.vaultDialogs.projectVaultRestoreProgress != nil }
         let progress = model.vaultDialogs.projectVaultRestoreProgress
         XCTAssertEqual(model.projectVaultActivityMessages[archivedSong.id], progress?.title)
         XCTAssertEqual(progress?.phase, .materializingArchive)
         XCTAssertEqual(progress?.fileCount, 2)
         XCTAssertEqual(progress?.totalBytes, fixture.sourceManifest.totalBytes)
         await provider.releaseDownload()
-        try await waitUntil { !model.projectVaultBusySongIDs.contains(archivedSong.id) }
+        try await waitUntil("the restore to finish", on: model) { !model.projectVaultBusySongIDs.contains(archivedSong.id) }
         XCTAssertNil(model.vaultDialogs.projectVaultRestoreProgress)
         XCTAssertTrue(model.projectVaultActivityMessages.isEmpty)
         let pendingSnapshots = try await runtime.snapshots()
@@ -114,7 +114,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(retryPresentation.retryRestoreID, pending.id)
         XCTAssertEqual(retryPresentation.primaryActionLabel, "Retry Open")
         model.performProjectVaultPrimaryAction(for: activeSong)
-        try await waitUntil { !model.projectVaultBusySongIDs.contains(activeSong.id) }
+        try await waitUntil("the retried open to finish", on: model) { !model.projectVaultBusySongIDs.contains(activeSong.id) }
         let restored = try XCTUnwrap(fixture.transferStore().restoreRecord(id: pending.id))
         XCTAssertNotNil(restored.completedAt)
         XCTAssertNil(restored.archiveTransferID)
@@ -211,7 +211,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         reopened.setShowArchivedProjects(true)
         // The launch scan adds an active song ahead of the archive projection.
         // Exercise that ordering before checking the historical project's metadata.
-        try await waitUntil {
+        try await waitUntil("the reopened archive's launch scan", on: reopened) {
             !reopened.isScanning && reopened.scannedSongs.contains {
                 $0.folderPath.resolvingSymlinksInPath() == fixture.project.resolvingSymlinksInPath()
             }
@@ -228,7 +228,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         // A cached card is never authority after the configured archive root changes.
         try fixture.settingsStore.updateSettings { $0.vault.archiveRootID = UUID() }
         viewModel.performProjectVaultPrimaryAction(for: song)
-        try await waitUntil { !viewModel.projectVaultBusySongIDs.contains(song.id) }
+        try await waitUntil("the song's Vault work to finish", on: viewModel) { !viewModel.projectVaultBusySongIDs.contains(song.id) }
         XCTAssertTrue(revealed.urls.isEmpty)
         XCTAssertTrue(try fixture.transferStore().recoverableRestoreRecords().isEmpty)
     }
@@ -254,7 +254,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(model.projectVaultActiveOperation?.songID, firstSong.id)
         XCTAssertEqual(model.projectVaultPendingOperations.map(\.songID), [secondSong.id])
         XCTAssertEqual(model.projectVaultQueueMessage(for: secondSong), "Queued: Archive — 1 ahead.")
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
         XCTAssertEqual(try fixture.transferStore().allTransferRecords().count, 2)
@@ -266,11 +266,11 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         for song in archived {
             model.performProjectVaultPrimaryAction(for: song)
             model.performProjectVaultPrimaryAction(for: song)
-            try await waitUntil { model.vaultDialogs.projectVaultRestoreRequest != nil }
+            try await waitUntil("the restore dialog", on: model) { model.vaultDialogs.projectVaultRestoreRequest != nil }
             model.confirmProjectVaultRestore()
         }
         XCTAssertLessThanOrEqual(model.projectVaultPendingOperations.count, 1)
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         try VaultManifestBuilder().verify(fixture.sourceManifest, at: fixture.project)
         try VaultManifestBuilder().verify(secondManifest, at: second)
         XCTAssertTrue(model.projectVaultQueueFailures.isEmpty)
@@ -291,7 +291,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         model.archiveInProjectVault(secondSong, trigger: .backupCopy)
         // Only a disposable fixture disappears before the first queued task starts.
         try FileManager.default.removeItem(at: fixture.project)
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         XCTAssertEqual(model.projectVaultQueueFailures, [firstSong.effectiveDisplayTitle])
         XCTAssertTrue(model.statusBaseMessage?.contains("Needs attention:") == true)
         XCTAssertTrue(model.projectVaultOperationMessages[firstSong.id]?.contains("did not complete") == true)
@@ -316,7 +316,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         model.cancelQueuedProjectVaultOperation(for: secondSong)
         XCTAssertTrue(model.projectVaultPendingOperations.isEmpty)
         XCTAssertEqual(model.projectVaultActiveOperation?.songID, firstSong.id)
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         try VaultManifestBuilder().verify(secondManifest, at: second)
         XCTAssertEqual(try fixture.transferStore().allTransferRecords().count, 1)
     }
@@ -331,7 +331,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         let archiveRootBefore = fixture.archive
 
         model.archiveInProjectVault(song, trigger: .backupCopy)
-        try await waitUntil { provider.didStartWrite }
+        try await provider.writeStarted.wait("the archive write to start")
         XCTAssertEqual(model.projectVaultActiveOperation?.songID, song.id)
 
         model.requestStopActiveProjectVaultTransfer()
@@ -342,7 +342,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
 
         model.requestStopActiveProjectVaultTransfer()
         model.confirmStopActiveProjectVaultTransfer()
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: archiveRootBefore.path))
@@ -375,7 +375,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
             }
         }
         model.archiveInProjectVault(secondSong, authorization: emergencyAuthorization)
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
         XCTAssertTrue(model.projectVaultOperationMessages[secondSong.id]?.contains("Emergency Stop") == true)
         XCTAssertFalse(try fixture.transferStore().allTransferRecords().contains { $0.state == .archivedOnlineOnly })
@@ -395,7 +395,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         // settings so the archive's root reload does not run first.
         model.storedSettingsCancellable = nil
         try fixture.settingsStore.updateSettings { $0.vault.archiveRootID = UUID() }
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         try VaultManifestBuilder().verify(fixture.sourceManifest, at: fixture.project)
         XCTAssertTrue(model.projectVaultOperationMessages[song.id]?.contains("folders changed") == true)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
@@ -423,7 +423,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
             }
         }
         model.archiveInProjectVault(secondSong, trigger: .backupCopy)
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         XCTAssertEqual(attempts, 1)
         XCTAssertEqual(model.projectVaultQueueFailures, [firstSong.effectiveDisplayTitle])
         XCTAssertTrue(model.projectVaultOperationMessages[firstSong.id]?.contains("operation lock") == true)
@@ -447,7 +447,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
                 return true
             } catch { return false }
         }
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         XCTAssertEqual(attempts, 2)
         XCTAssertTrue(model.projectVaultQueueFailures.isEmpty)
     }
@@ -463,23 +463,23 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let original = try XCTUnwrap(viewModel.songs.first)
         viewModel.archiveInProjectVault(original, trigger: .backupCopy)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(viewModel.songs.contains { $0.id == original.id })
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
 
         let manualAuthorization = try await runtime.captureArchiveAuthorization(
             for: original, trigger: .manual, removingActiveCopy: true, catalogProjectID: nil)
         viewModel.archiveInProjectVault(original, authorization: manualAuthorization)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
         XCTAssertFalse(viewModel.songs.contains { $0.id == original.id })
         viewModel.setShowArchivedProjects(true)
         let archived = try XCTUnwrap(viewModel.songs.first)
         XCTAssertEqual(viewModel.projectVaultPresentation(for: archived)?.primaryAction, .restoreAndOpen)
         viewModel.performProjectVaultPrimaryAction(for: archived)
-        try await waitUntil { viewModel.vaultDialogs.projectVaultRestoreRequest != nil }
+        try await waitUntil("the restore dialog", on: viewModel) { viewModel.vaultDialogs.projectVaultRestoreRequest != nil }
         viewModel.confirmProjectVaultRestore()
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         viewModel.setShowArchivedProjects(false)
         XCTAssertTrue(viewModel.songs.contains { $0.id == original.id })
         try VaultManifestBuilder().verify(fixture.sourceManifest, at: fixture.project)
@@ -500,10 +500,10 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first)
         viewModel.updateWorkflowStatus(for: song, status: .done)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
         let store = try fixture.transferStore()
-        try await waitUntil {
+        try await waitUntil("the transfer waiting for its upload", on: viewModel) {
             (try? store.allTransferRecords().first?.state) == .awaitingProviderDurability
                 && viewModel.projectVaultBusySongIDs.isEmpty
         }
@@ -521,7 +521,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         for _ in 0..<3 { await viewModel.refreshProjectVaultSnapshots() }
         // The recovery task clears its deadline before it refreshes snapshots,
         // so also wait until the view model has observed the verified transfer.
-        try await waitUntil {
+        try await waitUntil("the recovered transfer in the archive", on: viewModel) {
             (try? store.record(id: failed.id)?.state) == .archiveVerified
                 && viewModel.projectVaultRecoveryDeadline == nil
                 && viewModel.projectVaultSnapshot(for: song)?.transfer?.state == .archiveVerified
@@ -552,10 +552,10 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first)
         viewModel.updateWorkflowStatus(for: song, status: .done)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
         let store = try fixture.transferStore()
-        try await waitUntil {
+        try await waitUntil("the timed-out copy to fail recoverably", on: viewModel) {
             (try? store.allTransferRecords().first?.state) == .failedRecoverable
                 && viewModel.projectVaultBusySongIDs.isEmpty
         }
@@ -565,7 +565,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertGreaterThan(due, Date())
         // Snapshot refreshes must not postpone or multiply the pending timer.
         for _ in 0..<3 { await viewModel.refreshProjectVaultSnapshots() }
-        try await waitUntil {
+        try await waitUntil("the resumed copy to verify", on: viewModel) {
             (try? store.record(id: failed.id)?.state) == .archiveVerified
                 && viewModel.projectVaultRecoveryDeadline == nil
         }
@@ -591,13 +591,25 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: runtime)
         await viewModel.scan()
         viewModel.updateWorkflowStatus(for: try XCTUnwrap(viewModel.songs.first), status: .done)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        // The queue schedules the recovery timer once it drains; the deadline publishes nothing.
+        let drainedQueueScheduledRecovery = TestEvent()
+        let scheduleRecovery = viewModel.vaultOperations.onQueueDrained
+        viewModel.vaultOperations.onQueueDrained = {
+            await scheduleRecovery?()
+            drainedQueueScheduledRecovery.signal()
+        }
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultRecoveryDeadline != nil }
+        try await waitUntil("the recovery timer", onEachOf: drainedQueueScheduledRecovery) {
+            viewModel.projectVaultRecoveryDeadline != nil
+        }
+        let recoveryTimer = try XCTUnwrap(viewModel.vaultObservation.recoveryTask)
         try fixture.settingsStore.updateSettings { $0.vault.automationEmergencyStop = true }
         await viewModel.refreshProjectVaultSnapshots()
         XCTAssertNil(viewModel.projectVaultRecoveryDeadline)
-        try await Task.sleep(for: .milliseconds(1200))
+        // The cancelled timer ends without recovering.
+        await recoveryTimer.value
+        XCTAssertTrue(recoveryTimer.isCancelled, "Emergency Stop must cancel the pending recovery")
         let records = try fixture.transferStore().allTransferRecords()
         XCTAssertEqual(records.count, 1)
         XCTAssertEqual(records.first?.state, .failedRecoverable)
@@ -622,10 +634,10 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         _ = try await runtime.archive(song: active, trigger: .backupCopy)
         await viewModel.refreshProjectVaultSnapshots()
         viewModel.updateWorkflowStatus(for: active, status: .done)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
         viewModel.setShowArchivedProjects(true)
-        try await waitUntil {
+        try await waitUntil("the Done archive to remove the Active copy", on: viewModel) {
             !FileManager.default.fileExists(atPath: fixture.project.path)
                 && viewModel.projectVaultBusySongIDs.isEmpty
         }
@@ -644,22 +656,22 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         corrupted[0] ^= 0xff
         try corrupted.write(to: archiveAudio)
         viewModel.performProjectVaultPrimaryAction(for: archived)
-        try await waitUntil { viewModel.vaultDialogs.projectVaultRestoreRequest != nil }
+        try await waitUntil("the restore dialog", on: viewModel) { viewModel.vaultDialogs.projectVaultRestoreRequest != nil }
         viewModel.confirmProjectVaultRestore()
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         let failed = try XCTUnwrap(viewModel.projectVaultPresentation(for: archived))
         XCTAssertEqual(failed.state, .needsAttention)
         let restoreID = try XCTUnwrap(failed.retryRestoreID)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
 
         viewModel.retryReviewedProjectVaultRestore(for: archived)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertNil(try fixture.transferStore().restoreRecord(id: restoreID)?.completedAt)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
 
         try goodBytes.write(to: archiveAudio)
         viewModel.retryReviewedProjectVaultRestore(for: archived)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertNotNil(try fixture.transferStore().restoreRecord(id: restoreID)?.completedAt)
         let restored = try XCTUnwrap(viewModel.songs.first { $0.id == original.id })
         XCTAssertEqual(restored.aliases, ["safety alias"])
@@ -689,11 +701,11 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let activeSong = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
         viewModel.updateWorkflowStatus(for: activeSong, status: .done)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
         viewModel.setShowArchivedProjects(true)
 
-        try await waitUntil {
+        try await waitUntil("the archived card", on: viewModel) {
             !FileManager.default.fileExists(atPath: fixture.project.path)
                 && viewModel.projectVaultBusySongIDs.isEmpty
                 && viewModel.songs.contains {
@@ -742,7 +754,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         try Data("incremental-mixdown".utf8).write(to: mixdown)
         watcher.simulateFilesystemChange(paths: [mixdown])
 
-        try await waitUntil {
+        try await waitUntil("the rescanned mixdown", on: viewModel) {
             viewModel.songs.first(where: { $0.originalFolderName == "Still Active" })?
                 .previewCandidates.isEmpty == false
         }
@@ -773,11 +785,11 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let activeSong = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
         viewModel.updateWorkflowStatus(for: activeSong, status: .done)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
         viewModel.setShowArchivedProjects(true)
 
-        try await waitUntil {
+        try await waitUntil("the online-only archive card", on: viewModel) {
             !FileManager.default.fileExists(atPath: fixture.project.path)
                 && viewModel.projectVaultBusySongIDs.isEmpty
                 && viewModel.songs.contains { $0.originalFolderName == "Friends Workflow Song" }
@@ -806,12 +818,12 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let activeSong = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
         viewModel.updateWorkflowStatus(for: activeSong, status: .done)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
         XCTAssertFalse(viewModel.vaultObservation.showsArchivedProjects)
         viewModel.setShowArchivedProjects(true)
 
-        try await waitUntil {
+        try await waitUntil("the archived card", on: viewModel) {
             !FileManager.default.fileExists(atPath: fixture.project.path)
                 && viewModel.projectVaultBusySongIDs.isEmpty
                 && viewModel.songs.contains {
@@ -840,9 +852,9 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(pinnedArchivedPresentation.primaryAction, .restoreAndOpen)
 
         viewModel.performProjectVaultPrimaryAction(for: reShownArchivedSong)
-        try await waitUntil { viewModel.vaultDialogs.projectVaultRestoreRequest != nil }
+        try await waitUntil("the restore dialog", on: viewModel) { viewModel.vaultDialogs.projectVaultRestoreRequest != nil }
         viewModel.confirmProjectVaultRestore()
-        try await waitUntil {
+        try await waitUntil("the verified restore", on: viewModel) {
             FileManager.default.fileExists(atPath: fixture.project.path)
                 && viewModel.projectVaultBusySongIDs.isEmpty
                 // The fixture runs with dry-run opening: nothing goes to a DAW.
@@ -902,7 +914,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let original = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
         viewModel.archiveInProjectVault(original, trigger: .backupCopy)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         await viewModel.refreshProjectVaultSnapshots()
         let readySong = try XCTUnwrap(viewModel.songs.first { $0.id == original.id })
         let readyPresentation = try XCTUnwrap(viewModel.projectVaultPresentation(for: readySong))
@@ -916,7 +928,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         let freshViewModel = fixture.viewModel(runtime: freshRuntime)
         await freshViewModel.scan()
         await freshViewModel.refreshProjectVaultSnapshots()
-        try await waitUntil { freshViewModel.songs.contains { $0.id == original.id } }
+        try await waitUntil("the song in the fresh catalog", on: freshViewModel) { freshViewModel.songs.contains { $0.id == original.id } }
         await freshViewModel.refreshProjectVaultSnapshots()
         let freshSong = try XCTUnwrap(freshViewModel.songs.first { $0.id == original.id })
         let freshPresentation = try XCTUnwrap(freshViewModel.projectVaultPresentation(for: freshSong))
@@ -952,10 +964,10 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
         viewModel.updateWorkflowStatus(for: song, status: .done)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
         let store = try fixture.transferStore()
-        try await waitUntil {
+        try await waitUntil("the transfer waiting for its upload", on: viewModel) {
             (try? store.allTransferRecords().first?.state) == .awaitingProviderDurability
                 && viewModel.projectVaultBusySongIDs.isEmpty
         }
@@ -982,7 +994,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let original = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
         viewModel.archiveInProjectVault(original, trigger: .backupCopy)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         await viewModel.refreshProjectVaultSnapshots()
         let readySong = try XCTUnwrap(viewModel.songs.first { $0.id == original.id })
         XCTAssertEqual(viewModel.projectVaultPresentation(for: readySong)?.primaryAction, .freeUpSpace)
@@ -1017,7 +1029,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let original = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
         viewModel.archiveInProjectVault(original, trigger: .backupCopy)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         await viewModel.refreshProjectVaultSnapshots()
         let readySong = try XCTUnwrap(viewModel.songs.first { $0.id == original.id })
         let snapshot = try XCTUnwrap(viewModel.projectVaultSnapshot(for: readySong))
@@ -1050,7 +1062,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let original = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
         viewModel.archiveInProjectVault(original, trigger: .backupCopy)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         await viewModel.refreshProjectVaultSnapshots()
         let readySong = try XCTUnwrap(viewModel.songs.first { $0.id == original.id })
         let snapshot = try XCTUnwrap(viewModel.projectVaultSnapshot(for: readySong))
@@ -1086,7 +1098,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         await viewModel.scan()
         let original = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
         viewModel.archiveInProjectVault(original, trigger: .backupCopy)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         await viewModel.refreshProjectVaultSnapshots()
         let readySong = try XCTUnwrap(viewModel.songs.first { $0.id == original.id })
         XCTAssertEqual(viewModel.projectVaultPresentation(for: readySong)?.primaryAction, .freeUpSpace)
@@ -1097,7 +1109,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(stale.trigger, .workflowDone)
 
         viewModel.performProjectVaultPrimaryAction(for: readySong)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(pending.trigger, .manual)
         XCTAssertEqual(pending.songID, readySong.id)
@@ -1112,19 +1124,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(try fixture.transferStore().allTransferRecords().count, 1)
         viewModel.cancelPendingArchive()
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for Friends workflow state")
     }
 }
 
@@ -1245,25 +1244,13 @@ final class FriendsWorkflowFixture {
     }
 }
 
-private final class FriendsHoldingWriteProvider: ArchiveStorageProvider, @unchecked Sendable {
+/// Starts every archive write and holds it until the transfer is cancelled.
+private final class FriendsHoldingWriteProvider: ArchiveStorageProvider, Sendable {
     private let local: LocalFolderArchiveStorage
-    private let lock = NSLock()
-    private var started = false
+    let writeStarted = TestEvent()
 
     init(root: URL) {
         local = LocalFolderArchiveStorage(root: root)
-    }
-
-    var didStartWrite: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return started
-    }
-
-    private func markStarted() {
-        lock.lock()
-        started = true
-        lock.unlock()
     }
 
     func capabilities() async throws -> StorageCapabilities {
@@ -1276,11 +1263,8 @@ private final class FriendsHoldingWriteProvider: ArchiveStorageProvider, @unchec
         try await local.prepareForRead(location)
     }
     func prepareForWrite(at root: URL) async throws {
-        markStarted()
-        while !Task.isCancelled {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        throw CancellationError()
+        writeStarted.signal()
+        try await runUntilCancelled()
     }
     func waitUntilDurable(_ location: URL) async throws -> VaultDurability {
         try await local.waitUntilDurable(location)
@@ -1337,20 +1321,14 @@ private final class ProjectVaultRecordingArchiveIndexStore: ArchiveIndexStoring,
 private actor LinkedDownloadProvider: ArchiveStorageProvider {
     let local: LocalFolderArchiveStorage
     var downloads = 0
-    var holdDownloads: Bool
-    var downloadStarted = false
+    nonisolated let downloadStarted = TestEvent()
+    /// Holds each download until the test releases it; signalled at once when nothing holds.
+    private nonisolated let downloadReleased = TestEvent()
     init(root: URL, holdDownloads: Bool = false) {
         local = LocalFolderArchiveStorage(root: root)
-        self.holdDownloads = holdDownloads
+        if !holdDownloads { downloadReleased.signal() }
     }
-    func waitForDownloadStart() async throws {
-        for _ in 0..<250 {
-            if downloadStarted { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        throw ProjectVaultRuntimeError.unavailable
-    }
-    func releaseDownload() { holdDownloads = false }
+    func releaseDownload() { downloadReleased.signal() }
     func capabilities() async throws -> StorageCapabilities {
         StorageCapabilities(waitsForDurability: false, supportsMaterialization: true, supportsEviction: false)
     }
@@ -1361,8 +1339,8 @@ private actor LinkedDownloadProvider: ArchiveStorageProvider {
     func prepareForWrite(at root: URL) async throws { try await local.prepareForWrite(at: root) }
     func waitUntilDurable(_ location: URL) async throws -> VaultDurability { .verifiedLocal }
     func materialize(_ location: URL) async throws {
-        downloadStarted = true
-        while holdDownloads { try await Task.sleep(for: .milliseconds(20)) }
+        downloadStarted.signal()
+        await downloadReleased.parkUntilSignaled()
         downloads += 1
     }
     func evictIfSupported(_ location: URL) async throws -> EvictionResult { .unsupported }

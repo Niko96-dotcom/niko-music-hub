@@ -51,10 +51,11 @@ final class ArchiveVaultObservation: ObservableObject {
     /// catalog in their persisted workflow stage. Off by default so the active
     /// workspace stays calm; a root change turns it off.
     private(set) var showsArchivedProjects = false
-    /// Automatic-recovery timer deadline. Plain observation state: tests poll
-    /// it; changes do not publish (matches the former plain view-model var).
+    /// Automatic-recovery timer deadline. Plain observation state: changes do
+    /// not publish (matches the former plain view-model var).
     private(set) var recoveryDeadline: Date?
-    private var recoveryTask: Task<Void, Never>?
+    /// The timer. Readable so a test can await a cancelled timer to its end.
+    private(set) var recoveryTask: Task<Void, Never>?
     /// Local backoff anchor so an unchanged overdue record does not spin.
     private(set) var lastRecoveryAttemptAt: Date?
 

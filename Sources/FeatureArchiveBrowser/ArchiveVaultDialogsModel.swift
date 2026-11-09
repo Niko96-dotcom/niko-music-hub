@@ -32,7 +32,8 @@ final class ArchiveVaultDialogsModel: ObservableObject {
     private(set) var captureSongID: String?
     /// Bumped by every capture start and cancel; only the current one may present.
     private(set) var captureGeneration: UInt64 = 0
-    private var captureTask: Task<Void, Never>?
+    /// The running capture. Readable so a test can await a cancelled capture to its end.
+    private(set) var captureTask: Task<Void, Never>?
     /// Deterministic seam for behavioral tests: awaited at the start of every
     /// bound-authorization capture so settings/roots/source changes can be
     /// applied while a confirmation is still in flight.

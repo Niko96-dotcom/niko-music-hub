@@ -62,7 +62,7 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
         XCTAssertTrue(viewModel.canArchiveInProjectVault(song))
 
         viewModel.applyWorkflowStatus(.done, for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         XCTAssertNil(viewModel.songs.first { $0.id == song.id }?.workflowStatus)
         viewModel.cancelPendingArchive()
@@ -86,8 +86,8 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
     ) async throws {
         XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .done, file: file, line: line)
         XCTAssertNil(viewModel.vaultDialogs.captureSongID, file: file, line: line)
-        // A capture would report asynchronously; give it the time to show.
-        try await Task.sleep(for: .milliseconds(200))
+        // A capture would report asynchronously, from its task; none was started.
+        XCTAssertNil(viewModel.vaultDialogs.captureTask, "no capture started, so none reports later", file: file, line: line)
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation, file: file, line: line)
         XCTAssertNotEqual(
             viewModel.statusMessage,
@@ -100,18 +100,5 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
         XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty, file: file, line: line)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path), file: file, line: line)
         XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .done, file: file, line: line)
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for Done archive confirmation state")
     }
 }

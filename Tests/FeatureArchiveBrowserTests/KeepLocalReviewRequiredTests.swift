@@ -18,7 +18,7 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(pending.trigger, .manual)
@@ -31,7 +31,7 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         )
 
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -51,7 +51,9 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         let refusal = try XCTUnwrap(ArchiveWriteGuardError.settingsUnreadable.errorDescription)
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.statusBaseMessage == refusal }
+        // A footer change does not send through the view model's `objectWillChange`, so this
+        // wait follows the footer itself.
+        try await waitUntil("the refusal in the footer", onEachOf: viewModel.$footer) { viewModel.statusBaseMessage == refusal }
 
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
@@ -68,7 +70,7 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         // No removal while review is required, so Done opens no dialog: it
         // marks Done and backs up, and the folder stays.
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil {
+        try await waitUntil("the song marked Done and backed up", on: viewModel) {
             viewModel.songs.first { $0.id == song.id }?.workflowStatus == .done
                 && viewModel.projectVaultBusySongIDs.isEmpty
         }
@@ -88,24 +90,11 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         try fixture.settingsStore.updateSettings { $0.vault.keepLocalReviewRequired = false }
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertTrue(pending.willRemoveActiveCopy, "normal removal rules return after Done Reviewing")
         XCTAssertEqual(pending.authorization?.maximumDestructiveness, .mayRemoveActiveCopy)
         viewModel.cancelPendingArchive()
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for Keep Local review confirmation state")
     }
 }

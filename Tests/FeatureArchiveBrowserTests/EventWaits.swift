@@ -194,3 +194,69 @@ private func waitForExpectation(
 }
 
 // MARK: - This target
+
+/// Returns once `condition` holds, read now and again after each signal of `event`, for a
+/// fake that records its calls and signals each one: the test waits for the call it needs.
+@MainActor
+func waitUntil(
+    _ what: String,
+    onEachOf event: TestEvent,
+    timeout: TimeInterval = eventWaitTimeout,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    _ condition: @MainActor () -> Bool
+) async throws {
+    var signals = event.count
+    while !condition() {
+        signals += 1
+        try await event.wait(what, times: signals, timeout: timeout, file: file, line: line)
+    }
+}
+
+/// A step of a fake that the test holds: each arrival signals `entered` and parks until
+/// the test calls `open()`; once open, later arrivals pass at once.
+final class TestGate: Sendable {
+    let entered = TestEvent()
+    private let opened = TestEvent()
+
+    init() {}
+
+    func enterAndWait() async {
+        entered.signal()
+        await opened.parkUntilSignaled()
+    }
+
+    func open() {
+        opened.signal()
+    }
+
+    /// Waits until `times` arrivals have entered. On a timeout it opens the gate, so a
+    /// failed test does not leave a fake parked forever.
+    func waitForEntry(
+        _ what: String,
+        times: Int = 1,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        do {
+            try await entered.wait(what, times: times, file: file, line: line)
+        } catch {
+            open()
+            throw error
+        }
+    }
+}
+
+/// Returns after `turns` passes of the main queue: each pass runs after the work the main
+/// queue already holds, and so after the next hop of a reaction that went there before it.
+/// A settings save reaches the archive in two hops (store to `appSettings`, then
+/// `appSettings` to the archive, each `receive(on: DispatchQueue.main)`), so two turns
+/// after a save the archive has followed it.
+@MainActor
+func passMainQueueTurns(_ turns: Int) async {
+    for _ in 0..<turns {
+        await withCheckedContinuation { (passed: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { passed.resume() }
+        }
+    }
+}
