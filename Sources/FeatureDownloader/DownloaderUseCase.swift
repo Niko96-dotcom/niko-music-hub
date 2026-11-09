@@ -92,20 +92,26 @@ public final class DownloaderUseCase: DownloaderUseCaseRunning, @unchecked Senda
     private let jobRunner: any JobRunning
     private let settingsStore: any SettingsStore
     private let simulateRunner: any ExternalProcessRunning
+    private let sleep: @Sendable (TimeInterval) async throws -> Void
     private var locator: HelperToolLocator { helperProbe.locator }
 
+    /// `sleep` waits out the retry backoff in seconds; tests pass one that returns at once.
     public init(
         downloader: any DownloadRunning,
         helperProbe: HelperToolProbe,
         jobRunner: any JobRunning,
         settingsStore: any SettingsStore,
-        simulateRunner: any ExternalProcessRunning
+        simulateRunner: any ExternalProcessRunning,
+        sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil
     ) {
         self.downloader = downloader
         self.helperProbe = helperProbe
         self.jobRunner = jobRunner
         self.settingsStore = settingsStore
         self.simulateRunner = simulateRunner
+        // The default lives here, not in the signature: an async closure as a default
+        // argument is emitted into every calling module (see `HubTerminationCoordinator`).
+        self.sleep = sleep ?? { seconds in try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
     }
 
     public func simulateAndEnqueue(url: URL, options: DownloadJobOptions) async throws -> Job {
@@ -335,7 +341,7 @@ public final class DownloaderUseCase: DownloaderUseCaseRunning, @unchecked Senda
                 if attempt < options.retries - 1 {
                     let backoffSeconds = pow(2.0, Double(attempt + 1))
                     progress.log("Retry \(attempt + 2)/\(options.retries) in \(Int(backoffSeconds))s...")
-                    try await Task.sleep(nanoseconds: UInt64(backoffSeconds * 1_000_000_000))
+                    try await self.sleep(backoffSeconds)
                 }
             }
         }

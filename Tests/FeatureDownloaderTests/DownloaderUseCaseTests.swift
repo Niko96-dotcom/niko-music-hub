@@ -377,7 +377,8 @@ final class DownloaderUseCaseTests: XCTestCase {
             helperProbe: helperProbe(runner: AvailableVersionRunner()),
             jobRunner: SpyJobRunner(),
             settingsStore: FixtureSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
+            sleep: noBackoff
         )
         let sourceURL = URL(string: "https://www.youtube.com/watch?v=retry")!
 
@@ -681,7 +682,8 @@ final class DownloaderUseCaseTests: XCTestCase {
             helperProbe: helperProbe(runner: AvailableVersionRunner()),
             jobRunner: SpyJobRunner(),
             settingsStore: FixtureSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
+            sleep: noBackoff
         )
         let sourceURL = URL(string: "https://example.com/playlist?list=abc")!
         do {
@@ -714,7 +716,8 @@ final class DownloaderUseCaseTests: XCTestCase {
             helperProbe: helperProbe(runner: AvailableVersionRunner()),
             jobRunner: SpyJobRunner(),
             settingsStore: FixtureSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
+            sleep: noBackoff
         )
         let sourceURL = URL(string: "https://example.com/watch?v=same")!
         let outputs = try await useCase.download(
@@ -738,7 +741,8 @@ final class DownloaderUseCaseTests: XCTestCase {
             helperProbe: helperProbe(runner: AvailableVersionRunner()),
             jobRunner: jobRunner,
             settingsStore: FixtureSettingsStore(),
-            simulateRunner: AvailableVersionRunner()
+            simulateRunner: AvailableVersionRunner(),
+            sleep: noBackoff
         )
         let url = URL(string: "https://example.com/watch?v=same")!
         let job = try await useCase.simulateAndEnqueue(
@@ -760,7 +764,8 @@ final class DownloaderUseCaseTests: XCTestCase {
             helperProbe: helperProbe(runner: AvailableVersionRunner()),
             jobRunner: jobRunner,
             settingsStore: FixtureSettingsStore(),
-            simulateRunner: AvailableVersionRunner()
+            simulateRunner: AvailableVersionRunner(),
+            sleep: noBackoff
         )
         let url = URL(string: "https://example.com/watch?v=empty-final")!
         let job = try await useCase.simulateAndEnqueue(
@@ -812,7 +817,8 @@ final class DownloaderUseCaseTests: XCTestCase {
             helperProbe: helperProbe(runner: AvailableVersionRunner()),
             jobRunner: SpyJobRunner(),
             settingsStore: FixtureSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
+            sleep: noBackoff
         )
         let sourceURL = URL(string: "https://example.com/watch?v=retry-format")!
 
@@ -837,7 +843,8 @@ final class DownloaderUseCaseTests: XCTestCase {
             helperProbe: helperProbe(runner: AvailableVersionRunner()),
             jobRunner: jobRunner,
             settingsStore: FixtureSettingsStore(),
-            simulateRunner: AvailableVersionRunner()
+            simulateRunner: AvailableVersionRunner(),
+            sleep: noBackoff
         )
         let url = URL(string: "https://example.com/watch?v=retry-format")!
         let job = try await useCase.simulateAndEnqueue(
@@ -918,38 +925,15 @@ final class DownloaderUseCaseTests: XCTestCase {
     }
 
     private func waitForJob(_ id: Job.ID, in runner: JobRunner) async throws -> Job {
-        // Bounded wait covering real retry backoff (2s for the first retry).
-        // Uses the terminal Job updates stream with a bounded timeout.
-        do {
-            return try await withThrowingTaskGroup(of: Job.self) { group in
-                group.addTask {
-                    for await job in runner.updates(for: id) {
-                        if job.state == .completed || job.state == .failed {
-                            return job
-                        }
-                    }
-                    throw DownloaderUseCaseTestError.timeout
-                }
-                group.addTask {
-                    try await Task.sleep(nanoseconds: 10_000_000_000)
-                    throw DownloaderUseCaseTestError.timeout
-                }
-                guard let result = try await group.next() else {
-                    throw DownloaderUseCaseTestError.timeout
-                }
-                group.cancelAll()
-                return result
-            }
-        } catch {
-            XCTFail("Timed out waiting for downloader job to finish")
-            throw error
+        try await waitUntil("the download job's end", onEachOf: runner.allUpdates()) {
+            runner.job(id: id)?.state.isTerminal == true
         }
+        return try XCTUnwrap(runner.job(id: id))
     }
 }
 
-private enum DownloaderUseCaseTestError: Error {
-    case timeout
-}
+/// The retry backoff without the wait, so a retry test runs at once.
+private let noBackoff: @Sendable (TimeInterval) async throws -> Void = { _ in }
 
 private final class CapturingSimulateRunner: ExternalProcessRunning, @unchecked Sendable {
     private let lock = NSLock()
