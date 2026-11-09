@@ -150,6 +150,8 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         await fulfillment(of: [teardownEntered], timeout: 1)
         let result = try await session.stop()
         latch.release()
+        // Proves a negative with no barrier: after the held teardown the rebuild resumes on
+        // the session actor and only returns, and nothing a test can await follows that.
         try await Task.sleep(for: .milliseconds(100))
 
         XCTAssertGreaterThan(result.frameCount, 0)
@@ -570,9 +572,8 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         await viewModel.startRecording()
-        for _ in 0..<200 {
-            if case .error = viewModel.recordingState { break }
-            try await Task.sleep(for: .milliseconds(10))
+        try await waitUntil("the failed start to show its error", on: viewModel) {
+            if case .error = viewModel.recordingState { true } else { false }
         }
 
         guard case .error(.writeError(let message)) = viewModel.recordingState else {

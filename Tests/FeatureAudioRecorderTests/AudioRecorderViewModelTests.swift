@@ -127,9 +127,8 @@ final class AudioRecorderViewModelTests: XCTestCase {
         await vm.startRecording()
 
         // The capture failure surfaces from the recording task; wait for it.
-        for _ in 0..<100 {
-            if case .error = vm.recordingState { break }
-            try await Task.sleep(for: .milliseconds(10))
+        try await waitUntil("the capture failure to surface", on: vm) {
+            if case .error = vm.recordingState { true } else { false }
         }
         guard case .error = vm.recordingState else {
             XCTFail("Expected .error but got \(vm.recordingState)")
@@ -217,7 +216,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntilRecording(port)
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         XCTAssertEqual(vm.recordingState, .idle)
@@ -279,7 +278,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntilRecording(port)
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         XCTAssertTrue(vm.showSaveConfirmation)
@@ -307,7 +306,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntilRecording(port)
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         let recordedURL = try XCTUnwrap(vm.lastRecordedURL)
@@ -333,7 +332,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntil { port.recording }
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         var isDirectory: ObjCBool = false
@@ -360,7 +359,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntil { vm.showSaveConfirmation }
+        try await waitUntil("the take to be saved", on: vm) { vm.showSaveConfirmation }
 
         XCTAssertEqual(port.stopCallCount, 1)
         XCTAssertEqual(vm.recordingState, .idle)
@@ -385,7 +384,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         vm.maxDurationMinutes = 1
 
         await vm.startRecording()
-        try await waitUntil { vm.showSaveConfirmation }
+        try await waitUntil("the take to be saved", on: vm) { vm.showSaveConfirmation }
 
         let receivedMaxDuration = try XCTUnwrap(port.receivedMaxDuration)
         XCTAssertEqual(receivedMaxDuration, 60, accuracy: 0.001)
@@ -421,7 +420,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         XCTAssertTrue(center.quitBlockingWork.isEmpty)
 
         await vm.startRecording()
-        try await waitUntilRecording(port)
+        try await port.started.wait("the capture to start")
 
         let work = center.quitBlockingWork
         XCTAssertEqual(work.count, 1)
@@ -435,7 +434,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         }
 
         center.cancelAllForQuit()
-        try await waitUntil { vm.showSaveConfirmation }
+        try await waitUntil("the take to be saved", on: vm) { vm.showSaveConfirmation }
 
         XCTAssertFalse(port.recording)
         XCTAssertEqual(vm.recordingState, .idle)
@@ -465,12 +464,14 @@ final class AudioRecorderViewModelTests: XCTestCase {
             outputInboxStore: inbox
         )
 
-        async let first: Void = vm.startRecording()
-        async let second: Void = vm.startRecording()
-        _ = await (first, second)
+        let first = Task { await vm.startRecording() }
+        try await port.permissionChecked.wait("the first start to check permission")
+        await vm.startRecording() // The duplicate, while the first start is still in flight.
+        port.permissionAnswer.signal()
+        await first.value
 
-        try await waitUntil { port.startRecordingCallCount == 1 }
-        try await Task.sleep(for: .milliseconds(20))
+        try await port.started.wait("the capture to start")
+        // Both starts have returned, so no other start of the capture can follow.
         XCTAssertEqual(port.startRecordingCallCount, 1)
 
         await vm.stopRecording()
@@ -492,7 +493,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntil { port.recording }
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         XCTAssertEqual(vm.recordingState, .error(.apiError("forced stop failure")))
@@ -500,8 +501,8 @@ final class AudioRecorderViewModelTests: XCTestCase {
         XCTAssertEqual(try inbox.listItems().count, 0)
 
         await vm.startRecording()
-        try await waitUntil { port.startRecordingCallCount == 2 }
-        try await waitUntil { port.recording }
+        try await port.started.wait("the second capture to start", times: 2)
+        XCTAssertEqual(port.startRecordingCallCount, 2)
         await vm.stopRecording()
         XCTAssertEqual(vm.recordingState, .idle)
     }
@@ -522,7 +523,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntilRecording(port)
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         guard case .error(.noAudioCaptured) = vm.recordingState else {
@@ -548,7 +549,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntil { vm.recordingState == .permissionNeeded }
+        try await waitUntil("the permission card", on: vm) { vm.recordingState == .permissionNeeded }
 
         XCTAssertEqual(vm.recordingState, .permissionNeeded)
     }
@@ -617,7 +618,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntilRecording(port)
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         guard case .error(.verificationFailed(let message)) = vm.recordingState else {
@@ -647,7 +648,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntilRecording(port)
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         guard case .error(.writeError(let message)) = vm.recordingState else {
@@ -681,7 +682,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntilRecording(port)
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         let recorded = try XCTUnwrap(port.recordedOutputURL)
@@ -726,7 +727,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
 
         await vm.startRecording()
-        try await waitUntil { port.recording }
+        try await port.started.wait("the capture to start")
         await vm.stopRecording()
 
         let failedURL = try XCTUnwrap(port.recordedOutputURL)
@@ -734,29 +735,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         XCTAssertEqual(try inbox.listItems().count, 0)
         XCTAssertNil(vm.keptPartialTakeURL, "a removed empty take is not offered")
     }
-}
-
-private func waitUntilRecording(_ port: WritingCapturePort) async throws {
-    try await waitUntil { port.recording }
-}
-
-private func waitUntil(
-    timeoutAttempts: Int = 50,
-    _ predicate: @escaping @MainActor () -> Bool
-) async throws {
-    for _ in 0..<timeoutAttempts {
-        if await predicate() { return }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    XCTFail("Timed out waiting for condition")
-}
-
-private func legacyWaitUntilRecording(_ port: WritingCapturePort) async throws {
-    for _ in 0..<20 {
-        if port.recording { return }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    XCTFail("Timed out waiting for mock recorder to start")
 }
 
 private final class DenyingCapturePort: AudioCapturePort, @unchecked Sendable {
@@ -822,13 +800,9 @@ private final class MockAudioCapturePort: AudioCapturePort, @unchecked Sendable 
         true
     }
 
+    /// No test in this file starts it; a started take would end by itself at once.
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        AsyncStream { continuation in
-            Task {
-                try? await Task.sleep(for: .milliseconds(100))
-                continuation.finish()
-            }
-        }
+        AsyncStream { $0.finish() }
     }
 
     func stopRecording() async throws -> RecorderResult {
@@ -878,6 +852,8 @@ private final class WritingCapturePort: AudioCapturePort, @unchecked Sendable {
         get { lock.withLock { storedRecording } }
         set { lock.withLock { storedRecording = newValue } }
     }
+    /// Signals each start, once the port records.
+    let started = TestEvent()
 
     private let reportedSampleRate: Int
 
@@ -912,6 +888,7 @@ private final class WritingCapturePort: AudioCapturePort, @unchecked Sendable {
             continuation.yield(RecorderAudioLevel(peak: 0.5, average: 0.25, elapsedTime: 0.1))
         }
         recording = true
+        started.signal()
         return stream
     }
 
@@ -1089,12 +1066,10 @@ private final class NaturalEndCapturePort: AudioCapturePort, @unchecked Sendable
         self.outputURL = outputURL
         receivedMaxDuration = maxDuration
         recording = true
+        // One level, then the stream ends by itself, as at the duration limit.
         return AsyncStream { continuation in
-            Task {
-                continuation.yield(RecorderAudioLevel(peak: 0.4, average: 0.2, elapsedTime: 0.1))
-                try? await Task.sleep(for: .milliseconds(10))
-                continuation.finish()
-            }
+            continuation.yield(RecorderAudioLevel(peak: 0.4, average: 0.2, elapsedTime: 0.1))
+            continuation.finish()
         }
     }
 
@@ -1137,6 +1112,8 @@ private final class NaturalEndCapturePort: AudioCapturePort, @unchecked Sendable
     }
 }
 
+/// The permission check waits until the test signals `permissionAnswer`, so a second
+/// start can arrive while the first one is in flight.
 private final class DelayedStartCapturePort: AudioCapturePort, @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: AsyncStream<RecorderAudioLevel>.Continuation?
@@ -1145,9 +1122,13 @@ private final class DelayedStartCapturePort: AudioCapturePort, @unchecked Sendab
     private var storedStartRecordingCallCount = 0
     var recording: Bool { lock.withLock { storedRecording } }
     var startRecordingCallCount: Int { lock.withLock { storedStartRecordingCallCount } }
+    let permissionChecked = TestEvent()
+    let permissionAnswer = TestEvent()
+    let started = TestEvent()
 
     func checkPermission() async -> RecorderPermissionState {
-        try? await Task.sleep(for: .milliseconds(50))
+        permissionChecked.signal()
+        await permissionAnswer.parkUntilSignaled()
         return .authorized
     }
 
@@ -1155,7 +1136,7 @@ private final class DelayedStartCapturePort: AudioCapturePort, @unchecked Sendab
     func isCompatibleMacOS() -> Bool { true }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        lock.withLock {
+        let stream = lock.withLock {
             storedStartRecordingCallCount += 1
             self.outputURL = outputURL
             let stream = AsyncStream<RecorderAudioLevel> { continuation in
@@ -1165,6 +1146,8 @@ private final class DelayedStartCapturePort: AudioCapturePort, @unchecked Sendab
             storedRecording = true
             return stream
         }
+        started.signal()
+        return stream
     }
 
     func stopRecording() async throws -> RecorderResult {
@@ -1192,13 +1175,14 @@ private final class StopFailingOnceCapturePort: AudioCapturePort, @unchecked Sen
     private var storedStartRecordingCallCount = 0
     var recording: Bool { lock.withLock { storedRecording } }
     var startRecordingCallCount: Int { lock.withLock { storedStartRecordingCallCount } }
+    let started = TestEvent()
 
     func checkPermission() async -> RecorderPermissionState { .authorized }
     func requestPermission() async -> RecorderPermissionState { .authorized }
     func isCompatibleMacOS() -> Bool { true }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        lock.withLock {
+        let stream = lock.withLock {
             storedStartRecordingCallCount += 1
             self.outputURL = outputURL
             let stream = AsyncStream<RecorderAudioLevel> { continuation in
@@ -1208,6 +1192,8 @@ private final class StopFailingOnceCapturePort: AudioCapturePort, @unchecked Sen
             storedRecording = true
             return stream
         }
+        started.signal()
+        return stream
     }
 
     func stopRecording() async throws -> RecorderResult {
