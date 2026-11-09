@@ -60,6 +60,38 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         XCTAssertEqual(playerChanges, 0, "a playing preview must not publish on the player")
     }
 
+    /// A time-observer tick sampled before a seek can reach the player after it. It set the
+    /// position back to the older time, so the playhead jumped back until the next tick, and
+    /// near the end it could trip the auto-pause. Ticks wait for the seek to complete.
+    func testATickFromBeforeASeekDoesNotMoveThePlayheadBack() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nmh-stale-tick-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeSilentWAV(seconds: 12, at: url)
+
+        let player = ArchivePreviewPlayer(metadataRevisionLoader: { _ in nil })
+        defer { player.forceStop() }
+        player.setVolume(0)
+        player.load(url: url, position: 0, autoplay: false)
+        let duration = try await waitForDuration(on: player)
+
+        // The seek and the stale tick run in one main-actor turn, as when the tick was
+        // queued on main before the seek: the seek cannot have completed yet.
+        player.seek(to: 8, url: url)
+        player.receivePlaybackTick(at: 3, requestGeneration: player.requestGeneration)
+        XCTAssertEqual(player.currentTime, 8, accuracy: 0.001, "a tick from before the seek moved the playhead back")
+
+        // Near the end, a stale tick at the end must not pause the play request.
+        player.toggle(at: url)
+        player.seek(to: duration - 2, url: url)
+        player.receivePlaybackTick(at: duration, requestGeneration: player.requestGeneration)
+        XCTAssertTrue(player.playbackIntentActive, "a stale tick at the end paused playback")
+        XCTAssertEqual(player.currentTime, duration - 2, accuracy: 0.001)
+
+        // Once the seek completes, the ticks drive the position again.
+        _ = try await waitForPosition(on: player, atLeast: duration - 1.8)
+    }
+
     func testSeekWhileLoadingRetargetsStartAndFinishesLoading() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-120-seek-\(UUID().uuidString).wav")

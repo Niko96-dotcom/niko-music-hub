@@ -313,6 +313,12 @@ plays at a time by construction; no coordinator sits between players.
   everything else reads `currentTime`. `ArchivePreviewSeekRelativeTests.testPlaybackPublishesThePositionNotThePlayer`
   plays a preview and fails on any player publish while the position moves.
   `script/benchmark_archive_startup.sh playback` measures the main-thread cost of a playing preview.
+- The time observer runs on the main queue, and the player handles each tick in that turn
+  (`receivePlaybackTick`). A transport seek (`seek(to:)`, the hook seek) sets the position at once and holds the
+  ticks until its completion handler runs (`seekInFlight`; a newer seek or `stop()` supersedes it): a tick sampled
+  before the seek carries the older time, which jumped the playhead back and, near the end, could trip the
+  auto-pause. `ArchivePreviewSeekRelativeTests.testATickFromBeforeASeekDoesNotMoveThePlayheadBack` delivers such a
+  tick after a seek.
 
 ## Archive scan list
 

@@ -54,10 +54,6 @@ final class AsyncTestWaitSourceTests: XCTestCase {
             .init("testRootResetSerializesBehindHeldOlderWrite",
                   "proves a negative with no barrier: the newer index write parks in the coordinator's private task chain, and nothing signals that"),
         ],
-        "Tests/FeatureArchiveBrowserTests/ArchiveMiniPlayerMetadataCacheTests.swift": [
-            .init("testLateValidatedCachedHookSeeksForTheStillActivePlayRequest",
-                  "possible product race: seekToHook sets the position to the hook, and a time-observer tick queued before the seek lands sets it back; an event wait reads the older time"),
-        ],
         "Tests/FeatureArchiveBrowserTests/ProjectVaultQueueLivePhaseTests.swift": [
             .init("testLiveArchivePhaseMessageTracksPersistedSnapshotsWhilePerformGated",
                   "time is the subject: no snapshot poll across twice the production 750 ms phase cadence, which takes no clock"),

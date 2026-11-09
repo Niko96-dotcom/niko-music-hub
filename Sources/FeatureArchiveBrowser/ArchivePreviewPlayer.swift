@@ -28,7 +28,14 @@ final class ArchivePreviewPlayer: ObservableObject {
     @Published private(set) var isLoading = false
     private var statusObservation: NSKeyValueObservation?
     private var pendingStart: Double?
-    private var requestGeneration: UInt64 = 0
+    /// Counts `stop()`s: a time-observer tick or seek completion of a released player
+    /// carries an older generation.
+    private(set) var requestGeneration: UInt64 = 0
+    /// The number of the latest transport seek (`seek(to:)`, the hook seek) until its
+    /// completion handler runs. Until then a time-observer tick can carry a time from
+    /// before the seek, so `receivePlaybackTick` ignores every tick while one is set.
+    private var seekInFlight: UInt64?
+    private var seekCount: UInt64 = 0
     private var startSeekToken: UInt64 = 0
     private var volume: Float = 1
     /// The metadata warm-up. Readable so a test can await a warm-up to its end.
@@ -246,8 +253,31 @@ final class ArchivePreviewPlayer: ObservableObject {
             return
         }
         pendingStart = nil
-        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
+        seekPlayer(player, to: clamped, exact: false)
         position.seconds = clamped
+    }
+
+    /// Starts a transport seek and holds the time-observer ticks until it completes, so
+    /// a tick sampled before the seek cannot set the position back (or, near the end,
+    /// trip the auto-pause). A newer seek or `stop()` supersedes the hold of an older one.
+    private func seekPlayer(_ player: AVPlayer, to seconds: Double, exact: Bool) {
+        seekCount &+= 1
+        let seek = seekCount
+        seekInFlight = seek
+        let time = CMTime(seconds: seconds, preferredTimescale: 600)
+        // AVPlayer calls the handler once, `finished == false` when a newer seek or the
+        // player's release interrupts it; the thread is not specified.
+        let completion: @Sendable (Bool) -> Void = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.seekInFlight == seek else { return }
+                self.seekInFlight = nil
+            }
+        }
+        if exact {
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: completion)
+        } else {
+            player.seek(to: time, completionHandler: completion)
+        }
     }
 
     /// Explicit auditioning starts from zero; Compare carries a timestamp. Readiness,
@@ -443,8 +473,7 @@ final class ArchivePreviewPlayer: ObservableObject {
 
     private func seekToHook(_ hook: TimeInterval) {
         guard let player else { return }
-        let time = CMTime(seconds: hook, preferredTimescale: 600)
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        seekPlayer(player, to: hook, exact: true)
         position.seconds = hook
         hookSeekPending = false
     }
@@ -452,6 +481,7 @@ final class ArchivePreviewPlayer: ObservableObject {
     private func stop() {
         requestGeneration &+= 1
         pendingStart = nil
+        seekInFlight = nil
         statusObservation = nil
         playbackError = nil
         isLoading = false
@@ -484,16 +514,24 @@ final class ArchivePreviewPlayer: ObservableObject {
         guard let player else { return }
         let generation = requestGeneration
         let interval = CMTime(seconds: 0.1, preferredTimescale: 600)
+        // The queue is main, so the tick is handled in its own main-queue turn, in order
+        // with the seeks; a hop through a `Task` would let a tick land after a later seek.
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let seconds = CMTimeGetSeconds(time)
-            guard seconds.isFinite else { return }
-            Task { @MainActor [weak self] in
-                guard let self, self.requestGeneration == generation, !self.isLoading else { return }
-                self.position.seconds = seconds
-                if self.duration > 0, seconds >= self.duration - 0.02, self.playbackIntentActive {
-                    self.pause()
-                }
+            MainActor.assumeIsolated {
+                self?.receivePlaybackTick(at: seconds, requestGeneration: generation)
             }
+        }
+    }
+
+    /// One time-observer tick of the player of `generation`. Ignored for a released
+    /// player, while the start seek loads, and while a transport seek is in flight
+    /// (`seekInFlight`): such a tick can carry the time from before the seek.
+    func receivePlaybackTick(at seconds: Double, requestGeneration generation: UInt64) {
+        guard seconds.isFinite, requestGeneration == generation, !isLoading, seekInFlight == nil else { return }
+        position.seconds = seconds
+        if duration > 0, seconds >= duration - 0.02, playbackIntentActive {
+            pause()
         }
     }
 }
