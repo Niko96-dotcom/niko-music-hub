@@ -756,12 +756,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
 
         XCTAssertEqual(viewModel.roots.map(\.path), [root.standardizedFileURL.path])
-        // Possible product defect, so this wait stays: the warning changes only `footer`, whose
-        // `@Published` does not send through the view model's declared `objectWillChange`, so a
-        // wait on the view model's changes never wakes (AsyncTestWaitSourceTests lists this site).
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.statusMessage?.contains("Archive cache could not be loaded") != true, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+        // A footer change does not send through the view model's `objectWillChange`, so this
+        // wait follows the footer itself.
+        try await waitUntil("the cache load warning", onEachOf: viewModel.$footer) {
+            viewModel.statusMessage?.contains("Archive cache could not be loaded") == true
         }
         XCTAssertTrue(viewModel.statusMessage?.contains("Archive cache could not be loaded") == true)
     }
