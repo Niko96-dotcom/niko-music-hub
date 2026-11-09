@@ -428,6 +428,22 @@ where the source text can show them.
   `openSettingsPane` consumed by `HubSettingsRoot`). Settings-pane deep links go through
   `router.requestSettingsPane` only — no `NotificationCenter` routing; feature views use
   `ToolContext.router`.
+- A command or view reaches another view through an owner handed in by initializer, never a notification
+  name (2026-11-09; four app-defined names carried the commands below). `NotificationRoutingSourceTests` fails on
+  an app-defined `Notification.Name` under `Sources/` and on a post; the one exception is the Output Inbox
+  store's own change signal ([Tool recent outputs](#tool-recent-outputs)). Observing a system notification
+  (AppKit windows, the audio engine) stays allowed.
+  - **Find** (⌘F, ⌥⌘F, Search Archive…): the command raises `router.archiveSearchFocusRequest`. The shell claims it
+    once (`HubShellSession.claimArchiveSearchFocusRequest`, so a reopened window does not replay it), selects the
+    archive, and one main-queue turn later calls `router.deliverArchiveSearchFocus()`, when the pane is visible. The
+    board and the list get the router by initializer and put the keyboard in their search field on
+    `archiveSearchFocus` (`ArchiveFindFocusTests`).
+  - **New Song Draft** (Song menu): the archive pane's focused scene value `archiveSongActions` carries
+    `newSongDraft`, like every other Song menu item, so the item acts only while the archive is the visible tool.
+  - **Show Versions** (Song menu, the letter d): `ArchivePageModel.showVersions()` raises the one-shot
+    `versionsRequest`, and the song detail shows its Versions tab.
+  - **Dock reveal** (Dock menu, Dock click): `HubMainWindowReveal`, built in `AppComposition`, calls the `openWindow`
+    of the Tools menu commands, which exist even when no window is open ([menu bar](menu-bar-quick-access.md#dock)).
 - Durable settings are observed through `ToolContext.appSettings` (`AppSettingsObserver`, fed by
   `SettingsStore.settingsChanges`) — never snapshotted in `onAppear` (cached panes never re-appear).
 - Tool panes stay mounted; `@Environment(\.hubToolIsActive)` tells a pane when it is the visible one.

@@ -33,7 +33,14 @@ public final class QuickAccessRouter: ObservableObject {
     @Published public private(set) var prefilledConverterURLs: [URL] = []
 
     /// Monotonic request counter so repeated Find (⌘F / ⌥⌘F) and Search Archive… commands are observable.
+    /// The shell claims each request, selects the Archive Browser and then hands it on with
+    /// `deliverArchiveSearchFocus()`.
     @Published public private(set) var archiveSearchFocusRequest: UInt64 = 0
+
+    /// One-shot "put the keyboard in the archive search field now". The shell raises it once the
+    /// archive pane is the visible tool; the archive's board and list read it through
+    /// `ToolContext.router`. Repeating the request produces a new value.
+    @Published public private(set) var archiveSearchFocus: UInt64 = 0
 
     /// One-shot "open the helper-tool Set Up sheet" request, mirroring
     /// `archiveSearchFocusRequest`: repeating the request produces a new value.
@@ -78,8 +85,11 @@ public final class QuickAccessRouter: ObservableObject {
         toolRequest = QuickAccessToolRequest(sequence: toolRequestSequence, toolID: id)
     }
 
-    public func consumeArchiveSearchFocusRequest() {
-        NotificationCenter.default.post(name: .archiveSearchFocusRequested, object: nil)
+    /// Hands a claimed search-focus request to the archive pane (`archiveSearchFocus`). The shell
+    /// calls it one main-queue turn after it selected the archive, so the pane is visible and can
+    /// take the keyboard.
+    public func deliverArchiveSearchFocus() {
+        archiveSearchFocus &+= 1
     }
 
     /// Reset the Output Inbox reveal trigger.
@@ -122,10 +132,4 @@ public final class QuickAccessRouter: ObservableObject {
     public func clearOpenSettingsPane() {
         openSettingsPane = nil
     }
-}
-
-public extension Notification.Name {
-    static let archiveSearchFocusRequested = Notification.Name("NikoMusicHub.archiveSearchFocusRequested")
-    /// Opens Archive Browser New Song Draft sheet (NMH-138 Accept / Song menu).
-    static let archiveNewSongDraftRequested = Notification.Name("NikoMusicHub.archiveNewSongDraftRequested")
 }

@@ -5,6 +5,9 @@ final class HubSongCommandsTests: XCTestCase {
     func testSongMenuSourceContract() throws {
         let commands = try SourceTestSupport.read("Sources/NikoMusicHub/Commands/HubSongCommands.swift")
         XCTAssertTrue(commands.contains("CommandMenu(\"Song\")"))
+        // New Song Draft reaches the archive pane through its focused actions, like every other Song item.
+        XCTAssertTrue(commands.contains("songActions?.newSongDraft()"))
+        XCTAssertFalse(commands.contains("NotificationCenter"))
         XCTAssertTrue(commands.contains("SongItemCommandCopy.previewTitle(isPlaying:"))
         XCTAssertTrue(commands.contains("Space when the archive is focused"))
         XCTAssertFalse(commands.contains(".keyboardShortcut(.space"))
@@ -54,14 +57,14 @@ final class HubSongCommandsTests: XCTestCase {
         XCTAssertTrue(browser.contains("onKeyPress(.space)"))
         XCTAssertTrue(browser.contains(".focusedSceneValue(\\.archiveSongActions"))
         XCTAssertFalse(commands.contains("ArchiveSongCommandContext"))
-        XCTAssertTrue(browser.contains("archiveShowSongVersions"))
-
+        XCTAssertTrue(browser.contains("newSongDraft: { showNewSongSheet = true }"))
+        XCTAssertTrue(browser.contains("viewModel.page.showVersions()"))
 
         let policy = try SourceTestSupport.read("Sources/FeatureArchiveBrowser/ArchiveShortcutFocusPolicy.swift")
         XCTAssertTrue(policy.contains(".option, .command, .control"))
 
         let detail = try SourceTestSupport.read("Sources/FeatureArchiveBrowser/SongDetailView.swift")
-        XCTAssertTrue(detail.contains("archiveShowSongVersions"))
+        XCTAssertTrue(detail.contains(".onChange(of: viewModel.page.versionsRequest)"))
         XCTAssertTrue(detail.contains("workspaceTab = .versions"))
     }
 }

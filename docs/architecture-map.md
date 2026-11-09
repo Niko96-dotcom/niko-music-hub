@@ -266,6 +266,7 @@ These rules are documented and, where named, enforced. The full table is in
 | The archive song catalog is written only through `applyCatalogEdit(_:)` | [architecture.md § Archive song catalog](architecture.md#archive-song-catalog) | the compiler (`songCatalog`'s setter is private to its file), `SongCatalogTests`, `ArchiveCatalogEditTests` |
 | A tool page reads its recent outputs only through `ToolRecentOutputs`, off the main actor | [architecture.md § Tool recent outputs](architecture.md#tool-recent-outputs) | `HandoffSurfacingSourceTests`, `ToolRecentOutputsTests` |
 | The `App` observes only scene-structural state; one owner for selection | [architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership) | `SwiftUIStateOwnershipSourceTests` |
+| A command reaches another view through an owner handed in by initializer; no app-defined notification name but the Output Inbox's change signal | [architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership) | `NotificationRoutingSourceTests`, `ArchiveFindFocusTests` |
 | One UI scaffold, header and chrome material | [design-contract.md](design-contract.md) | `HubDesignContractSourceTests` |
 
 ## Where the code differs from the intent (observed)
@@ -323,6 +324,13 @@ These rules are documented and, where named, enforced. The full table is in
     `HubInspectorPage` now binds the shell's Esc (`HubShellEscape`) while it has no enabled cancel key. Checked live
     on the WAV Converter (the second Esc stops the file in flight) and on Stem Separation
     ([architecture.md § Tool page keys](architecture.md#tool-page-keys)).
+11. Closed on 2026-11-09: no command travels by notification. Find's search focus, New Song Draft, Show Versions
+    and the Dock reveal used four app-defined `NotificationCenter` names between views, so no initializer said who
+    sends a command or who acts on it. They now go through owners handed in by initializer: one-shot values on
+    `QuickAccessRouter` (`archiveSearchFocus`) and `ArchivePageModel` (`versionsRequest`), the archive pane's
+    focused Song menu actions (`newSongDraft`), and `HubMainWindowReveal` from the composition
+    ([architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership)). The Output Inbox's own
+    change signal is the one name left; `NotificationRoutingSourceTests` fails on another.
 
 Documents that disagree with the code: none known. (Closed on 2026-10-25:
 [vault-durability.md § Capabilities note](vault-durability.md#capabilities-note) now names the two places where

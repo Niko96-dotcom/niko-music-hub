@@ -15,7 +15,7 @@ struct HubSongCommands: Commands {
     var body: some Commands {
         CommandMenu("Song") {
             Button("New Song Draft") {
-                NotificationCenter.default.post(name: .archiveNewSongDraftRequested, object: nil)
+                songActions?.newSongDraft()
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             // The draft sheet belongs to the archive pane; from another tool it

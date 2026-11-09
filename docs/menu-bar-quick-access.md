@@ -22,8 +22,10 @@ download-to-stems entry in the menu (ROUT-06).
 Closing the main window (⌘W or the close button) does not quit the app. A click on the
 Dock icon then opens the main window again, and a minimized main window comes back the
 same way. SwiftUI reopens nothing for a `Window` scene, so `AppDelegate` answers the
-reopen itself (`applicationShouldHandleReopen`, through `HubMainWindow.reveal()`). The
-Dock menu (Open, the tools, Output Inbox) uses the same reveal.
+reopen itself (`applicationShouldHandleReopen`, through `HubMainWindowReveal.reveal()`). The
+Dock menu (Open, the tools, Output Inbox) uses the same reveal. `AppComposition` builds the one
+`HubMainWindowReveal`; the Tools menu commands, which exist even with no window open, hand it
+their `openWindow`, and the delegate gets it through `HubAppDelegateServices`.
 
 ## Why direct job controls are not in the menu (v1.8)
 

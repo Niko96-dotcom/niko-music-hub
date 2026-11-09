@@ -51,6 +51,9 @@ final class ArchivePageModel: ObservableObject {
     /// keyboard shortcut can toggle it.
     @Published var songDetailsExpanded = false
     @Published var pluginsSectionExpanded = false
+    /// One-shot "show the Versions tab" for the song detail (`showVersions()`). Repeating the
+    /// request produces a new value, so the detail switches back after the person picked another tab.
+    @Published private(set) var versionsRequest: UInt64 = 0
     @Published private(set) var analyticsSnapshot: ArchiveAnalyticsSnapshot?
 
     /// Called after every write of `selectedSong`, with the previous song's id.
@@ -123,6 +126,12 @@ final class ArchivePageModel: ObservableObject {
         case .boardDetail, .analytics:
             return nil
         }
+    }
+
+    /// The Song menu's Show Versions and the letter d (NMH-034): the song detail shows its Versions tab.
+    func showVersions() {
+        songDetailsExpanded = true
+        versionsRequest &+= 1
     }
 
     /// The selected song a diagnostics export describes.

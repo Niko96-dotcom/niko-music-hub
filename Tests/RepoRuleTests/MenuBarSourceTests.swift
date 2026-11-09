@@ -80,10 +80,6 @@ final class MenuBarSourceTests: XCTestCase {
 
     func testDockRevealFrontsOnlyTheMainWindow() {
         Self.rule.expect(Self.dock, contains: ["HubMainWindowIdentity.identifierRawValue"], lacks: ["first(where: { $0.canBecomeMain })"])
-        let app = SourceTree.read(Self.app)
-        guard let helpScene = app.range(of: "HubHelpWindow(routing: composition.helpRouting)") else { return Self.rule.check(["\(Self.app) has no Help window scene"]) }
-        Self.rule.require(app[helpScene.upperBound...].prefix(200).contains(".hubOpensMainWindowFromDock()"),
-                          "the Help window no longer observes Dock reveals, so no live openWindow exists when only Help is open")
     }
 
     func testDockIconClickReopensTheClosedMainWindow() {
@@ -91,14 +87,14 @@ final class MenuBarSourceTests: XCTestCase {
         guard let reopen = app.range(of: "func applicationShouldHandleReopen") else {
             return Self.rule.check(["\(Self.app) has no applicationShouldHandleReopen: a Dock click with the main window closed shows no window"])
         }
-        Self.rule.require(app[reopen.upperBound...].prefix(250).contains("HubMainWindow.reveal()"),
+        Self.rule.require(app[reopen.upperBound...].prefix(250).contains("mainWindowReveal.reveal()"),
                           "the Dock-click reopen no longer reveals the main window; SwiftUI reopens nothing for a Window scene")
     }
 
     func testDockRevealOpensMainWindowWhenNoWindowIsOpen() {
-        Self.rule.expect(Self.dock, contains: ["commandsOpenWindow?(id: windowID)"],
-                         because: "reveal() calls a live openWindow, not only observers in open windows")
-        Self.rule.expect("Sources/NikoMusicHub/Commands/HubToolsCommands.swift", contains: ["HubMainWindow.keepOpenWindow(openWindow)"],
+        Self.rule.expect(Self.dock, contains: ["openWindow?(id: HubMainWindowIdentity.sceneID)"],
+                         because: "reveal() calls a live openWindow, which reopens a closed main window")
+        Self.rule.expect("Sources/NikoMusicHub/Commands/HubToolsCommands.swift", contains: ["mainWindowReveal.keep(openWindow)"],
                          because: "the always-present menu commands hand their openWindow to the Dock reveal")
     }
 }

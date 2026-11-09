@@ -36,6 +36,8 @@ struct AppComposition {
     let processGroups: LiveProcessGroupRegistry
     /// The Help menu's topic request, read by the one Help window.
     let helpRouting: HubHelpRouting
+    /// The Tools menu commands keep their `openWindow` here; the app delegate's Dock menu and Dock click reveal through it.
+    let mainWindowReveal: HubMainWindowReveal
     /// AppKit saves the main window frame into the standard defaults domain, so
     /// an isolated settings suite (tests, E2E) must not autosave it.
     let persistsWindowFrame: Bool
@@ -290,6 +292,7 @@ struct AppComposition {
             termination: HubTerminationCoordinator(jobStatusCenter: jobStatusCenter),
             processGroups: processGroups,
             helpRouting: HubHelpRouting(),
+            mainWindowReveal: HubMainWindowReveal(),
             persistsWindowFrame: !runtime.usesIsolatedSettingsSuite
         )
     }

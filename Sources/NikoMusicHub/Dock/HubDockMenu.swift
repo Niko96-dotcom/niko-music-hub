@@ -2,23 +2,23 @@ import AppCore
 import AppKit
 import SwiftUI
 
-enum HubMainWindow {
-    static let windowID = "main"
-    static let revealNotification = Notification.Name("NikoMusicHub.revealMainWindow")
+/// Brings the main window back from AppKit: the Dock menu's items and a Dock click with no
+/// window open (`AppDelegate`).
+///
+/// SwiftUI hands `openWindow` only to scenes and commands. The Tools menu commands exist even
+/// when no window is open, so they hand theirs here (`keep(_:)`) and the delegate calls
+/// `reveal()`. `AppComposition` builds the one instance; the delegate gets it through
+/// `HubAppDelegateServices`, the commands through their initializer.
+@MainActor
+final class HubMainWindowReveal {
+    private var openWindow: OpenWindowAction?
 
-    /// `openWindow` from the menu-bar commands, which exist even when no window
-    /// is open; the notification observers live only in open windows.
-    @MainActor private static var commandsOpenWindow: OpenWindowAction?
-
-    @MainActor
-    static func keepOpenWindow(_ action: OpenWindowAction) {
-        commandsOpenWindow = action
+    func keep(_ action: OpenWindowAction) {
+        openWindow = action
     }
 
-    @MainActor
-    static func reveal() {
-        NotificationCenter.default.post(name: revealNotification, object: nil)
-        commandsOpenWindow?(id: windowID)
+    func reveal() {
+        openWindow?(id: HubMainWindowIdentity.sceneID)
         NSApp.activate()
         // Front the main window itself (it may be closed but still held), never
         // whichever other window (Help, Settings) happens to come first.
@@ -63,22 +63,5 @@ enum HubDockMenu {
     private static func isInbox(_ entry: QuickAccessEntry) -> Bool {
         if case .revealOutputInbox = entry.command { return true }
         return false
-    }
-}
-
-struct HubRevealMainWindowModifier: ViewModifier {
-    @Environment(\.openWindow) private var openWindow
-
-    func body(content: Content) -> some View {
-        content.onReceive(NotificationCenter.default.publisher(for: HubMainWindow.revealNotification)) { _ in
-            openWindow(id: HubMainWindow.windowID)
-            NSApp.activate()
-        }
-    }
-}
-
-extension View {
-    func hubOpensMainWindowFromDock() -> some View {
-        modifier(HubRevealMainWindowModifier())
     }
 }

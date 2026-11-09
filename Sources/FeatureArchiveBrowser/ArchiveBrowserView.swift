@@ -16,9 +16,12 @@ struct ArchiveBrowserView: View {
     /// their subtrees: disclosure flags and the column projection live here.
     @StateObject private var sidebarUI = ArchiveSidebarUIState()
     @StateObject private var boardProjectionCache: ArchiveBoardProjectionCache
+    /// Find's search-focus request reaches the board and the list through it (`archiveSearchFocus`).
+    private let router: QuickAccessRouter
 
-    init(context _: ToolContext, viewModel: ArchiveBrowserViewModel) {
+    init(context: ToolContext, viewModel: ArchiveBrowserViewModel) {
         self.viewModel = viewModel
+        self.router = context.router
         self._previewSession = ObservedObject(wrappedValue: viewModel.previewSession)
         self._previewPlayer = ObservedObject(wrappedValue: viewModel.previewSession.player)
         _boardProjectionCache = StateObject(
@@ -49,6 +52,7 @@ struct ArchiveBrowserView: View {
                         ArchiveBoardView(
                             viewModel: viewModel,
                             projectionCache: boardProjectionCache,
+                            router: router,
                             onChooseRoot: chooseRoot,
                             keyboardFocus: $keyboardFocus
                         )
@@ -76,6 +80,7 @@ struct ArchiveBrowserView: View {
                             ArchiveSidebarView(
                                 viewModel: viewModel,
                                 sidebarUI: sidebarUI,
+                                router: router,
                                 compactList: compactList,
                                 showNewSongSheet: $showNewSongSheet,
                                 onChooseRoot: chooseRoot,
@@ -288,9 +293,6 @@ struct ArchiveBrowserView: View {
             NewSongSheet(viewModel: viewModel)
                 .hubAllowsApplicationQuit()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .archiveNewSongDraftRequested)) { _ in
-            showNewSongSheet = true
-        }
         .sheet(isPresented: Binding(
             get: { viewModel.library.needsFirstRunOnboarding },
             set: { _ in /* Skip keeps the archive empty; roots can be added from the board or Settings */ }
@@ -400,6 +402,7 @@ struct ArchiveBrowserView: View {
             ArchiveBoardView(
                 viewModel: viewModel,
                 projectionCache: boardProjectionCache,
+                router: router,
                 onChooseRoot: chooseRoot,
                 keyboardFocus: $keyboardFocus
             )
@@ -478,6 +481,7 @@ struct ArchiveBrowserView: View {
             isPreviewPlaying: previewSession.isPlaying && previewSession.songID == viewModel.page.selectedSong?.id,
             canSkipPreview: previewSession.preview != nil && previewPlayer.duration > 0 && ArchiveShortcutFocusPolicy.allowsSongShortcuts(archiveFocused: true),
             playPausePreview: { playPausePreviewChange()?() },
+            newSongDraft: { showNewSongSheet = true },
             openPreview: performOpenPreview,
             openProject: performOpenProject,
             revealInFinder: performRevealInFinder,
@@ -612,8 +616,7 @@ struct ArchiveBrowserView: View {
 
     private func performShowVersions() {
         guard viewModel.page.selectedSong != nil else { return }
-        viewModel.page.songDetailsExpanded = true
-        NotificationCenter.default.post(name: .archiveShowSongVersions, object: nil)
+        viewModel.page.showVersions()
     }
 
     private func performApplyWorkflowStatus(_ status: ProjectWorkflowStatus?) {

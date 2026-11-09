@@ -127,7 +127,8 @@ struct SongDetailView: View {
         .onChange(of: viewModel.page.songDetailsExpanded) { _, expanded in
             if expanded { workspaceTab = .versions }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .archiveShowSongVersions)) { _ in
+        // Show Versions again after the person picked another tab (`songDetailsExpanded` is already true then).
+        .onChange(of: viewModel.page.versionsRequest) { _, _ in
             workspaceTab = .versions
         }
         .onChange(of: workspaceTab) { _, tab in
