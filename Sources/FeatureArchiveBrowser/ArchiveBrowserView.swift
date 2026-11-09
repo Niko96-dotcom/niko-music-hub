@@ -192,7 +192,13 @@ struct ArchiveBrowserView: View {
             keyboardFocus = .archive
             updateArrowKeyMonitor(active: isActiveTool)
             viewModel.presentPendingIdentityReviewsIfNeeded()
-            focusSearchIfRequested()
+            // A pending Find waits for this focus to land (below): on the first build the
+            // search field cannot take the keyboard yet.
+        }
+        // The pane's own focus landed, so its fields are in the window: on the first build
+        // this is the moment a pending Find can take the keyboard.
+        .onChange(of: keyboardFocus) { _, focus in
+            if focus == .archive { focusSearchIfRequested() }
         }
         .onDisappear {
             ArchiveShortcutFocusPolicy.removeArchiveArrowKeyMonitor()
