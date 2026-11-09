@@ -65,6 +65,21 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
         republish()
     }
 
+    /// Registers `status` for `sourceID` only while that source has no entry, and says whether it did.
+    /// The entry is then the one guard against a second run of the same work: a view's own state
+    /// cannot be that guard, because SwiftUI may rebuild the view while the first run goes on.
+    /// The work registers no cancel; quit waits for it (ADR-019). Remove the entry with
+    /// `setExtraJob(sourceID:status: nil)` once the work has ended.
+    public func claimExtraJob(sourceID: ShellJobExtraSourceID, status: ShellJobStatus) -> Bool {
+        let claimed = lock.withLock { () -> Bool in
+            guard extraJobs[sourceID.rawValue] == nil else { return false }
+            extraJobs[sourceID.rawValue] = status
+            return true
+        }
+        if claimed { republish() }
+        return claimed
+    }
+
     public func cancel(id: String) {
         let extra: (@Sendable () -> Void)? = lock.withLock {
             extraCancels[id]

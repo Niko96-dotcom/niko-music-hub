@@ -64,14 +64,15 @@ struct ProjectVaultRecoverySection: View {
         }
     }
 
-    /// Shows Working… and keeps quit asking (ADR-019) while a recovery copy is exported or opened.
-    /// The copy and its checks cannot stop part-way, so the entry has no cancel: a confirmed quit
-    /// waits for it, up to the termination deadline. It ends where Working… ends, also when the
-    /// Settings window closed meanwhile.
-    private func setWork(_ status: ShellJobStatus?) {
-        isWorking = status != nil
-        context.jobStatusCenter.setExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: status)
+    /// The export and the open run through it: it refuses a second run while one goes on (the job
+    /// center's entry, not `isWorking`, is the guard), runs the file work off the main actor and keeps
+    /// quit asking while it runs (ADR-019).
+    private var runs: ProjectVaultRecoveryRuns {
+        ProjectVaultRecoveryRuns(jobStatusCenter: context.jobStatusCenter)
     }
+
+    private static let alreadyRunningMessage =
+        "A recovery copy is already being exported or opened. Try again when it’s done. Nothing was changed."
 
     // MARK: - Export
 
@@ -87,23 +88,19 @@ struct ProjectVaultRecoverySection: View {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        setWork(ShellJobStatusCopy.exportingRecoveryCopy)
+        isWorking = true
         message = nil
         Task {
-            do {
-                try await Task.detached(priority: .userInitiated) {
-                    try service.exportRecoveryBundle(to: destination)
-                }.value
-                await MainActor.run {
-                    message = "Exported the recovery copy. Back up the Vault folders separately."
-                    context.fileActions.revealInFinder(destination)
-                    setWork(nil)
-                }
-            } catch {
-                await MainActor.run {
-                    message = friendlyRecoveryError(error)
-                    setWork(nil)
-                }
+            let outcome = await runs.exportRecoveryCopy(with: service, to: destination)
+            isWorking = false
+            switch outcome {
+            case nil:
+                message = Self.alreadyRunningMessage
+            case .success?:
+                message = "Exported the recovery copy. Back up the Vault folders separately."
+                context.fileActions.revealInFinder(destination)
+            case .failure(let error)?:
+                message = friendlyRecoveryError(error)
             }
         }
     }
@@ -118,23 +115,21 @@ struct ProjectVaultRecoverySection: View {
         panel.prompt = "Open"
         panel.message = "Choose the exported recovery folder. It opens as a separate library."
         guard panel.runModal() == .OK, let bundleURL = panel.url else { return }
-        setWork(ShellJobStatusCopy.openingRecoveryCopy)
+        isWorking = true
         message = nil
         Task {
-            do {
-                let recovered = try await Task.detached(priority: .userInitiated) {
-                    try ProjectVaultRecoveryService.importRecoveredLibrary(from: bundleURL)
-                }.value
-                await MainActor.run {
-                    launchRecoveredLibrary(recovered)
-                }
-            } catch {
-                await MainActor.run {
-                    message = friendlyRecoveryError(error)
-                    // The bundle originals are preserved; reveal them for safekeeping.
-                    context.fileActions.revealInFinder(bundleURL)
-                    setWork(nil)
-                }
+            switch await runs.openRecoveryCopy(at: bundleURL) {
+            case nil:
+                isWorking = false
+                message = Self.alreadyRunningMessage
+            case .success(let recovered)?:
+                // Working… stays until the separate library answers.
+                launchRecoveredLibrary(recovered)
+            case .failure(let error)?:
+                isWorking = false
+                message = friendlyRecoveryError(error)
+                // The bundle originals are preserved; reveal them for safekeeping.
+                context.fileActions.revealInFinder(bundleURL)
             }
         }
     }
@@ -163,7 +158,7 @@ struct ProjectVaultRecoverySection: View {
                         message =
                             "Opened the recovered library as a separate copy with automation paused."
                     }
-                    setWork(nil)
+                    isWorking = false
                 }
             }
         }

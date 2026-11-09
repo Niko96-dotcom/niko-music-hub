@@ -403,31 +403,24 @@ struct ProjectVaultSettingsView: View {
         }
     }
 
+    /// The test restore runs off the main actor through `ProjectVaultRecoveryRuns`, which keeps quit
+    /// asking while it runs (ADR-019) and refuses a second one.
     private func runRestoreDrill() {
-        setRestoreDrillRunning(true)
+        isRunningDrill = true
         Task {
-            do {
-                let result = try ProjectVaultRestoreDrill().run()
-                await MainActor.run {
-                    // The drill uses its own temp fixture, so it never verifies the real Vault.
-                    updateVault { $0.lastRestoreDrillAt = result.completedAt }
-                    message = "Test restore passed. \(CountCopy.count(result.fileCount, "file")) verified."
-                    setRestoreDrillRunning(false)
-                }
-            } catch {
-                await MainActor.run { message = "Test restore failed: \(error.localizedDescription). Your projects weren’t touched."; setRestoreDrillRunning(false) }
+            let outcome = await ProjectVaultRecoveryRuns(jobStatusCenter: context.jobStatusCenter).testRestore()
+            isRunningDrill = false
+            switch outcome {
+            case nil:
+                message = "A test restore is already running. Try again when it’s done."
+            case .success(let result)?:
+                // The drill uses its own temp fixture, so it never verifies the real Vault.
+                updateVault { $0.lastRestoreDrillAt = result.completedAt }
+                message = "Test restore passed. \(CountCopy.count(result.fileCount, "file")) verified."
+            case .failure(let error)?:
+                message = "Test restore failed: \(error.localizedDescription). Your projects weren’t touched."
             }
         }
-    }
-
-    /// Shows Testing… and keeps quit asking (ADR-019) while the test restore runs, until its date is
-    /// saved. It cannot stop part-way, so the entry has no cancel.
-    private func setRestoreDrillRunning(_ running: Bool) {
-        isRunningDrill = running
-        context.jobStatusCenter.setExtraJob(
-            sourceID: ShellJobExtraSourceID.restoreDrill,
-            status: running ? ShellJobStatusCopy.testingRestore : nil
-        )
     }
 
     /// NMH-055: vault diagnostics export goes through the system Save panel with a

@@ -288,9 +288,10 @@ These rules are documented and, where named, enforced. The full table is in
    archive scan and the Vault queue are named extra sources, each with its reason, and `ToolWorkSourceTests` lists
    every `Task` a tool module creates ([architecture.md § How a tool runs its work](architecture.md#how-a-tool-runs-its-work)).
    The WAV Converter is the one tool run that could be a job and is not; the reason and what it would take are there.
-   Closed on 2026-11-09: the Settings recovery copy export and import and the test restore register as the extra
-   sources `recoveryCopy` and `restoreDrill`, unlisted and with no cancel, so quit asks and waits for them
-   (`SettingsVaultWorkQuitTests`); the check fails on a case that nothing registers.
+   Closed on 2026-11-09: the Settings recovery copy export and import and the test restore run through
+   `ProjectVaultRecoveryRuns` as the extra sources `recoveryCopy` and `restoreDrill`: off the main actor, unlisted and
+   with no cancel, and a second run is refused by the center's entry. Quit asks and waits for them
+   (`ProjectVaultRecoveryRunsTests`, `SettingsVaultWorkQuitTests`); the check fails on a case that nothing registers.
 4. **The inbox handoff sits at a different layer per tool** (table above). Admission is one rule since
    2026-10-22: every run admits through one `ToolOutputDestination`. The handoff differences are mostly
    intended ([architecture.md § Tool output destination](architecture.md#tool-output-destination)). The

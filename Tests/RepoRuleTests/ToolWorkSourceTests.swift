@@ -47,7 +47,7 @@ final class ToolWorkSourceTests: XCTestCase {
         let declared = Set(ShellJobExtraSourceID.allCases.map { String(describing: $0) })
         Self.rule.require(declared == Set(Self.extraSources.keys),
                           "ShellJobExtraSourceID has \(declared.sorted()) but extraSources lists \(Self.extraSources.keys.sorted()); a real exception gets its reason here and in the docs")
-        let registration = SourceTree.regex(#"(?<!func )\bsetExtraJob\s*\(\s*sourceID\s*:\s*([^,)]*)"#)
+        let registration = SourceTree.regex(#"(?<!func )\b(?:setExtraJob|claimExtraJob)\s*\(\s*sourceID\s*:\s*([^,)]*)"#)
         var registered: Set<String> = []
         for file in SourceTree.swiftFiles(under: "Sources/") {
             let source = SourceTree.read(file, .codeAndStrings) as NSString
@@ -180,15 +180,15 @@ final class ToolWorkSourceTests: XCTestCase {
             "the Project Vault queue (ProjectVaultOperationCoordinator) owns its order, retries and stop sheet"
         ),
         "recoveryCopy": (
-            "Sources/NikoMusicHub/Settings/",
-            "Settings work of no tool: exporting or opening a recovery copy shows Working… in Settings, so it "
-                + "registers unlisted, and a runner job is always listed; the copy and its checks cannot stop "
-                + "part-way, so it has no cancel and a confirmed quit waits for it"
+            "Sources/ProjectVaultRuntime/",
+            "Settings work of no tool (ProjectVaultRecoveryRuns): exporting or opening a recovery copy shows "
+                + "Working… in Settings, so it registers unlisted, and a runner job is always listed; the copy and "
+                + "its checks cannot stop part-way, so it has no cancel and a confirmed quit waits for it"
         ),
         "restoreDrill": (
-            "Sources/NikoMusicHub/Settings/",
-            "Settings work of no tool on its own temporary fixture: Testing… stays in Settings (unlisted), and "
-                + "it cannot stop part-way, so a confirmed quit waits for it"
+            "Sources/ProjectVaultRuntime/",
+            "Settings work of no tool on its own temporary fixture (ProjectVaultRecoveryRuns): Testing… stays in "
+                + "Settings (unlisted), and it cannot stop part-way, so a confirmed quit waits for it"
         ),
     ]
 
@@ -265,17 +265,15 @@ final class ToolWorkSourceTests: XCTestCase {
             ("runSampleJob", "refreshes the job list after the sample job, which runs as a job"),
         ],
         "Sources/NikoMusicHub/Settings/ProjectVaultRecoverySection.swift": [
-            ("exportRecovery", "the recovery copy export, extra source recoveryCopy"),
-            ("exportRecovery", "the export's file work off the main actor, awaited by the run above"),
-            ("importRecovery", "opening a recovery copy, extra source recoveryCopy"),
-            ("importRecovery", "the import's file work off the main actor, awaited by the run above"),
-            ("launchRecoveredLibrary", "main-actor hop from the open-application callback; it ends the recoveryCopy entry"),
+            ("exportRecovery", "awaits ProjectVaultRecoveryRuns.exportRecoveryCopy, which holds the recoveryCopy entry"),
+            ("importRecovery", "awaits ProjectVaultRecoveryRuns.openRecoveryCopy, which holds the recoveryCopy entry"),
+            ("launchRecoveredLibrary", "main-actor hop from the open-application callback"),
         ],
         "Sources/NikoMusicHub/Settings/SettingsView.swift": [
             ("refreshLaunchAtLogin", "the login item read off the main actor, awaited by the window's .task"),
         ],
         "Sources/NikoMusicHub/Settings/ProjectVaultSettingsView.swift": [
-            ("runRestoreDrill", "the test restore, extra source restoreDrill"),
+            ("runRestoreDrill", "awaits ProjectVaultRecoveryRuns.testRestore, which holds the restoreDrill entry"),
         ],
     ]
 
