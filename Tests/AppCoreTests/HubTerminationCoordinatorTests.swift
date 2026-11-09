@@ -176,10 +176,8 @@ final class HubTerminationCoordinatorTests: XCTestCase {
             jobStatusCenter: center,
             deadline: .seconds(5),
             pollInterval: .milliseconds(50),
-            sleep: { _ in
-                ticks.signal()
-                await Task.yield()
-            }
+            // Each poll returns at once: the 5 s deadline passes in 100 polls and no real time.
+            sleep: { _ in ticks.signal() }
         )
 
         let replied = TestEvent()

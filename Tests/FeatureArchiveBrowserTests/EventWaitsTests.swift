@@ -2,7 +2,7 @@ import Combine
 import XCTest
 
 /// The waits in `EventWaits.swift` end on the event and fail without it. Every XCTest target has
-/// the same copy of that file (`AsyncTestWaitSourceTests.testEveryXCTestTargetHasTheSameEventWaits`),
+/// the same copy of that file (`AsyncTestWaitSourceTests.testEveryTargetThatWaitsHasTheSameEventWaits`),
 /// so these tests cover all of them.
 @MainActor
 final class EventWaitsTests: XCTestCase {
