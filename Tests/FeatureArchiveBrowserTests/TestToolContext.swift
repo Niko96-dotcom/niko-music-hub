@@ -15,7 +15,7 @@ enum TestToolContext {
     static func make(
         settingsStore: SettingsStore,
         fileActions: (any FileActions)? = nil,
-        diagnostics: CapturingDiagnostics = CapturingDiagnostics()
+        diagnostics: any Diagnostics = CapturingDiagnostics()
     ) -> ToolContext {
         ToolContext(
             settingsStore: settingsStore,

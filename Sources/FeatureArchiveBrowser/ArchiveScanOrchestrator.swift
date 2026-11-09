@@ -55,6 +55,9 @@ final class ArchiveScanOrchestrator {
     private var activeFullScanTask: Task<ScanResult, Error>?
     private var pendingIncrementalPaths: Set<String> = []
     private var fullRescanPending = false
+    /// The drain of queued watcher work that was started last. Nothing here awaits it; a test
+    /// awaits it to know that queued work has run (or found nothing to do) before it asserts.
+    private(set) var queuedDrain: Task<Void, Never>?
     private var userCancelRequested = false
     /// Monotonic id for each incremental batch. The in-flight batch owns `isScanning`
     /// via `activeIncrementalGeneration`.
@@ -263,7 +266,7 @@ final class ArchiveScanOrchestrator {
         activeFullScanTask = nil
         activeScanGeneration = nil
         host.isScanning = false
-        Task { await drainPendingIncrementalRescan() }
+        queueDrain()
     }
 
     private func isCurrentScan(_ request: ScanRequest) -> Bool {
@@ -315,7 +318,11 @@ final class ArchiveScanOrchestrator {
 
     private func schedulePendingRescanDrainIfIdle() {
         guard let host, !host.isScanning else { return }
-        Task { await drainPendingIncrementalRescan() }
+        queueDrain()
+    }
+
+    private func queueDrain() {
+        queuedDrain = Task { await drainPendingIncrementalRescan() }
     }
 
     private func drainPendingIncrementalRescan() async {
@@ -370,7 +377,7 @@ final class ArchiveScanOrchestrator {
             }
             host.diagnostics.log(.info, "Incremental archive rescan finished")
             if isOwner {
-                Task { await drainPendingIncrementalRescan() }
+                queueDrain()
             }
         }
 

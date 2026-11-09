@@ -44,10 +44,12 @@ extension ArchiveBrowserViewModel {
     /// Cache integrity is applied only for a current loaded result, after those freshness
     /// checks, so a late cache read can neither clear a newer corrupt-row gate nor block a
     /// clean newer scan. Empty/failed cache results never touch the gate.
-    func loadCachedIndexIfAvailable() {
+    /// Returns the load's task; nothing in the app awaits it, a test does.
+    @discardableResult
+    func loadCachedIndexIfAvailable() -> Task<Void, Never> {
         let rootsSnapshot = library.roots
         let generation = library.rootGeneration
-        Task { @MainActor [weak self] in
+        return Task { @MainActor [weak self] in
             guard let self else { return }
             let report = await self.catalog.loadCachedSongsReportDetached(
                 roots: rootsSnapshot,

@@ -1,4 +1,5 @@
 import Combine
+@testable import FeatureArchiveBrowser
 import Foundation
 import os
 import XCTest
@@ -194,3 +195,53 @@ private func waitForExpectation(
 }
 
 // MARK: - This target
+
+/// Awaits `task` to its end, or records a failure after the bound: a task under test that
+/// parks forever fails with a name instead of hanging the run.
+func waitFor<Value: Sendable>(
+    _ what: String,
+    _ task: Task<Value, Never>,
+    timeout: TimeInterval = eventWaitTimeout,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) async throws -> Value {
+    let finished = TestEvent()
+    let watcher = Task {
+        let value = await task.value
+        finished.signal()
+        return value
+    }
+    try await finished.wait(what, timeout: timeout, file: file, line: line)
+    return await watcher.value
+}
+
+extension ArchiveBrowserViewModel {
+    /// Awaits the Project Vault queue until it holds no operation: every operation queued so far,
+    /// and each one queued after it, has finished. All Vault work an action starts runs there, so
+    /// this is also the barrier after actions that must start nothing.
+    func waitForVaultQueueToDrain(file: StaticString = #filePath, line: UInt = #line) async throws {
+        while let queue = vaultOperations.queueTask {
+            try await waitFor("the Project Vault queue", queue, file: file, line: line)
+            if vaultOperations.queueTask == queue { return }
+        }
+    }
+
+    /// The barrier after Vault actions that must start nothing. An authorization capture and a
+    /// restore-options load start at once and run outside the queue, so neither may be in
+    /// flight; the queue then runs whatever it holds, so a queued operation reaches the runtime
+    /// before the caller counts the runtime's calls.
+    func waitForRefusedVaultActionsToSettle(file: StaticString = #filePath, line: UInt = #line) async throws {
+        XCTAssertNil(vaultDialogs.captureSongID, "a refused action started an authorization capture", file: file, line: line)
+        XCTAssertFalse(vaultDialogs.restoreOptionsLoading, "a refused action started a restore-options load", file: file, line: line)
+        try await waitForVaultQueueToDrain(file: file, line: line)
+    }
+
+    /// Awaits the scan orchestrator's drains of queued watcher work, and each drain one of them
+    /// queued, until the last one has finished (or found nothing to do).
+    func waitForQueuedScanDrains(file: StaticString = #filePath, line: UInt = #line) async throws {
+        while let drain = scanOrchestrator.queuedDrain {
+            try await waitFor("the queued scan drain", drain, file: file, line: line)
+            if scanOrchestrator.queuedDrain == drain { return }
+        }
+    }
+}
