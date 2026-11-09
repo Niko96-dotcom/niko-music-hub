@@ -731,14 +731,15 @@ Swift 6 checks every member of a `Sendable` type. An `@unchecked Sendable`, a `n
   property `@SendableFileManager` ([SendableFileManager.swift](../Sources/NikoMusicCore/Support/SendableFileManager.swift)),
   and the compiler checks the rest of the type; the classes that stay unchecked for a lock or a handle hold it the
   same way. The Vault engines (actors) wrap their file manager the same way when they hand it to a `@Sendable`
-  closure. No type in `Sources/` is a `FileManagerDelegate`.
+  closure. No type in `Sources/` or `Tests/` is a `FileManagerDelegate`.
 - `@unchecked Sendable` stays only where the compiler cannot see the guard: a class whose mutable state is under an
   `NSLock`, state confined to one dispatch queue or thread, a C, CoreAudio or SQLite handle, and the main-thread
   `ObservableObject`s that the nonisolated `ToolContext.init` builds (`AppSettingsObserver`, `SettingsRepairModel`,
   `HelperToolHealth`). Outside the recorder, the comment on each such type says what keeps it safe: its lock, its
   queue or thread, or the main actor.
 - `UncheckedSendableSourceTests` (RepoRuleTests) lists every site that stays, per file, with its reason, and fails
-  on a new one or on a listed one that is gone. The same holds for `nonisolated(unsafe)` and `@preconcurrency import`.
+  on a new one or on a listed one that is gone: each `@unchecked` conformance, however the protocol is spelled, each
+  `nonisolated(unsafe)` by name, and each `@preconcurrency import`. A `@preconcurrency` conformance fails at once.
 - The recorder (`FeatureAudioRecorder`) was read on 2026-11-09 and not changed: every access there is guarded, and
   the test's reasons name each lock or queue. The list marks the recorder sites that could become checked in a
   recorder change (`Session`, `StopFlight`, `RecorderBackendCallbacks`, the seven `@preconcurrency import`s in five

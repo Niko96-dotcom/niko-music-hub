@@ -43,7 +43,7 @@ final class UncheckedSendableSourceTests: XCTestCase {
         "Sources/NikoMusicCore/Vault/VaultAutomation.swift": ["VaultActivityProcessExecution": lock],
         // AppCore
         "Sources/AppCore/Settings/UserDefaultsSettingsStore.swift": [
-            "UserDefaultsSettingsStore": "UserDefaults (documented thread-safe) and a Combine subject; the stored JSON is read and written under serializationLock",
+            "UserDefaultsSettingsStore": "UserDefaults (documented thread-safe) and a Combine subject; the stored JSON is read and written under serializationLock, and sends run outside it (AppSettingsObserver reads the store again on each notice)",
         ],
         "Sources/AppCore/Preferences/PreferenceStore.swift": [
             "UserDefaultsPreferenceStore": "its one member is UserDefaults, documented thread-safe; a wrapper for one site would move the claim, not narrow it",
@@ -82,7 +82,9 @@ final class UncheckedSendableSourceTests: XCTestCase {
         "Sources/FeatureAudioConverter/NativeAudioConverter.swift": [
             "ConverterInputState": "state of AVAudioConverter's @Sendable input block, which the converter calls synchronously on the converting thread",
         ],
-        "Sources/FeatureDownloader/YtDlpOutputCollector.swift": ["YtDlpOutputCollector": lock],
+        "Sources/FeatureDownloader/YtDlpOutputCollector.swift": [
+            "YtDlpOutputCollector": lock + "; it calls its two handlers with the lock held, so they must not call back into it",
+        ],
         "Sources/FeatureDownloader/DownloadStallMonitor.swift": ["DownloadStallMonitor": lock],
         "Sources/FeatureStemSeparation/DemucsMLXBackend.swift": ["DemucsMLXBackend": lock, "DemucsProgressTracker": lock],
         "Sources/FeatureArchiveBrowser/ArchiveCatalogCoordinator.swift": ["SongMetadataIntegrityState": lock],
@@ -135,12 +137,15 @@ final class UncheckedSendableSourceTests: XCTestCase {
         ],
     ]
 
-    /// `nonisolated(unsafe)` declarations that stay, per file: how many, and why.
-    static let nonisolatedUnsafe: [String: (count: Int, reason: String)] = [
-        "Sources/NikoMusicCore/Scanning/CPRPluginSummaryService.swift":
-            (2, "the plug-in cache and its access counter, read and written only under cacheLock"),
-        "Sources/FeatureArchiveBrowser/ArchiveBrowserViewModel.swift":
-            (1, "objectWillChange: the protocol requirement is nonisolated and ObservableObjectPublisher is not Sendable; every send is on the main actor"),
+    /// `nonisolated(unsafe)` declarations that stay, per file, by name, with the reason.
+    static let nonisolatedUnsafe: [String: [String: String]] = [
+        "Sources/NikoMusicCore/Scanning/CPRPluginSummaryService.swift": [
+            "cache": "the plug-in cache, read and written only under cacheLock",
+            "accessCounter": "the cache's access stamp, read and written only under cacheLock",
+        ],
+        "Sources/FeatureArchiveBrowser/ArchiveBrowserViewModel.swift": [
+            "objectWillChange": "the protocol requirement is nonisolated and ObservableObjectPublisher is not Sendable; every send is on the main actor",
+        ],
     ]
 
     private static let recorderImport = "recorder module, listed only: no use that needs it was found on 2026-11-09; remove it in a recorder change and let the strict build confirm"
@@ -156,11 +161,17 @@ final class UncheckedSendableSourceTests: XCTestCase {
         "Sources/FeatureAudioRecorder/SystemAudioProcessTapSession.swift": ["AVFAudio": recorderImport],
     ]
 
+    /// Any `@unchecked` conformance on a type or an extension, whatever the protocol is spelled as
+    /// (`Sendable`, `Swift.Sendable`, a typealias).
     static let uncheckedDeclaration =
-        #"\b(?:class|struct|enum|actor|extension)\s+([A-Za-z_]\w*)(?:\s*<[^>{]*>)?\s*:[^{]*?@unchecked\s+Sendable\b"#
-    static let uncheckedAttribute = #"@unchecked\s+Sendable\b"#
+        #"\b(?:class|struct|enum|actor|extension)\s+([A-Za-z_][\w.]*)(?:\s*<[^>{]*>)?\s*:[^{]*?@unchecked\b"#
+    static let uncheckedAttribute = #"@unchecked\b"#
     static let nonisolatedUnsafePattern = #"\bnonisolated\s*\(\s*unsafe\s*\)"#
+    static let nonisolatedUnsafeDeclaration =
+        #"\bnonisolated\s*\(\s*unsafe\s*\)\s+(?:(?:public|private|fileprivate|internal|package|open|static|class|final|lazy|override|weak|unowned)\s+)*(?:let|var)\s+([A-Za-z_]\w*)"#
     static let preconcurrencyImport = #"@preconcurrency\s+import\s+(\w+)"#
+    /// `@preconcurrency` anywhere but an import: a conformance (`extension X: @preconcurrency P`) or a declaration.
+    static let preconcurrencyOutsideAnImport = #"@preconcurrency\b(?!\s+import\b)"#
     static let fileManagerDelegate = #"\bFileManagerDelegate\b"#
 
     private static var sources: [String] { SourceTree.swiftFiles(under: "Sources/", atLeast: 300) }
@@ -172,7 +183,7 @@ final class UncheckedSendableSourceTests: XCTestCase {
             let declarations = Self.uncheckedTypes(in: code, path: path)
             let attributes = SourceTree.matches(SourceTree.regex(Self.uncheckedAttribute), in: code, path: path)
             Self.rule.require(attributes.count == declarations.count,
-                              "\(path) has \(attributes.count) `@unchecked Sendable`, \(declarations.count) of them on a type declaration the detector reads: \(attributes)")
+                              "\(path) has \(attributes.count) `@unchecked`, \(declarations.count) of them on a type declaration the detector reads: \(attributes)")
             for (name, match) in declarations {
                 found[path, default: []].append(name)
                 if Self.uncheckedSendable[path]?[name] == nil {
@@ -188,12 +199,24 @@ final class UncheckedSendableSourceTests: XCTestCase {
     }
 
     func testEveryNonisolatedUnsafeIsListedWithItsReason() {
-        let found = Dictionary(grouping: SourceTree.matches(Self.nonisolatedUnsafePattern, in: Self.sources), by: \.path)
-        for path in Set(found.keys).union(Self.nonisolatedUnsafe.keys).sorted() {
-            let count = found[path]?.count ?? 0
-            let allowed = Self.nonisolatedUnsafe[path]?.count ?? 0
-            Self.rule.require(count == allowed,
-                              "\(path) has \(count) `nonisolated(unsafe)`, the list allows \(allowed); check the new one or update nonisolatedUnsafe: \(found[path] ?? [])")
+        var found: [String: [String]] = [:]
+        for path in Self.sources {
+            let code = SourceTree.read(path, .code)
+            let attributes = SourceTree.matches(SourceTree.regex(Self.nonisolatedUnsafePattern), in: code, path: path)
+            let declarations = Self.named(Self.nonisolatedUnsafeDeclaration, in: code, path: path)
+            Self.rule.require(attributes.count == declarations.count,
+                              "\(path) has \(attributes.count) `nonisolated(unsafe)`, \(declarations.count) of them on a `let` or `var` the detector reads: \(attributes)")
+            for (name, match) in declarations {
+                found[path, default: []].append(name)
+                if Self.nonisolatedUnsafe[path]?[name] == nil {
+                    Self.rule.check(["\(match) makes `\(name)` nonisolated(unsafe), and the list does not name it"])
+                }
+            }
+        }
+        for (path, names) in Self.nonisolatedUnsafe.sorted(by: { $0.key < $1.key }) {
+            for name in names.keys.sorted() where !(found[path] ?? []).contains(name) {
+                Self.rule.check(["\(path): `\(name)` is no longer nonisolated(unsafe); remove it from nonisolatedUnsafe"])
+            }
         }
     }
 
@@ -213,9 +236,17 @@ final class UncheckedSendableSourceTests: XCTestCase {
         }
     }
 
-    /// `SendableFileManager` vouches for a file manager only while nothing gives one a delegate.
+    /// A `@preconcurrency` conformance turns off the same checks as an unchecked one. `Sources/` has none.
+    func testNoPreconcurrencyOutsideAnImport() {
+        Self.rule.check(SourceTree.matches(Self.preconcurrencyOutsideAnImport, in: Self.sources),
+                        "uses @preconcurrency on a conformance or a declaration, which turns Sendable checking off there; conform plainly, or make the type checked")
+    }
+
+    /// `SendableFileManager` vouches for a file manager only while nothing gives one a delegate; a test's
+    /// `FileManager` subclass is injected into the same types, so `Tests/` counts too.
     func testNoTypeIsAFileManagerDelegate() {
-        Self.rule.check(SourceTree.matches(Self.fileManagerDelegate, in: Self.sources),
+        let files = Self.sources + SourceTree.swiftFiles(under: "Tests/", atLeast: 100)
+        Self.rule.check(SourceTree.matches(Self.fileManagerDelegate, in: files),
                         "makes a FileManager delegate, which breaks the invariant SendableFileManager vouches for")
     }
 
@@ -235,6 +266,12 @@ final class UncheckedSendableSourceTests: XCTestCase {
         XCTAssertEqual(names("private struct Job<Input: Sendable, Output: Sendable>: @unchecked Sendable {"), ["Job"])
         XCTAssertEqual(names("extension NSRegularExpression: @unchecked Sendable {}"), ["NSRegularExpression"])
         XCTAssertEqual(names("public struct PathSafety: Sendable {"), [])
+        // Review of 5492e2c: two spellings that compile and named no `Sendable` after `@unchecked`.
+        XCTAssertEqual(names("final class A: @unchecked Swift.Sendable { var x = 0 }"), ["A"])
+        XCTAssertEqual(names("typealias S = Sendable; final class B: @unchecked S { var x = 0 }"), ["B"])
+        let attribute = SourceTree.regex(Self.uncheckedAttribute)
+        XCTAssertEqual(SourceTree.matches(attribute, in: "final class A: @unchecked Swift.Sendable { var x = 0 }").count, 1)
+        XCTAssertEqual(SourceTree.matches(attribute, in: "typealias S = Sendable; final class B: @unchecked S { var x = 0 }").count, 1)
         XCTAssertEqual(names("/// `@unchecked`: `value` is read and written only under `lock`.\nfinal class Counter: @unchecked Sendable {"), ["Counter"])
         XCTAssertEqual(names(#"let note = "struct Fake: @unchecked Sendable {""#), [], "inside a string")
         XCTAssertEqual(names("// struct Old: @unchecked Sendable {"), [], "inside a comment")
@@ -242,6 +279,17 @@ final class UncheckedSendableSourceTests: XCTestCase {
         let unsafe = SourceTree.regex(Self.nonisolatedUnsafePattern)
         XCTAssertEqual(SourceTree.matches(unsafe, in: "private nonisolated(unsafe) static var cache: [String: CacheEntry] = [:]").count, 1)
         XCTAssertEqual(SourceTree.matches(unsafe, in: "nonisolated let id: UUID").count, 0)
+        XCTAssertEqual(Self.named(Self.nonisolatedUnsafeDeclaration, in: "private nonisolated(unsafe) static var cache: [String: CacheEntry] = [:]", path: "").map(\.name),
+                       ["cache"])
+        XCTAssertEqual(Self.named(Self.nonisolatedUnsafeDeclaration, in: "public nonisolated(unsafe) let objectWillChange = ObservableObjectPublisher()", path: "").map(\.name),
+                       ["objectWillChange"])
+        XCTAssertEqual(Self.named(Self.nonisolatedUnsafeDeclaration, in: "nonisolated(unsafe) var replacement = 0", path: "").map(\.name),
+                       ["replacement"], "a new site under an old site's count")
+
+        let outsideImport = SourceTree.regex(Self.preconcurrencyOutsideAnImport)
+        XCTAssertEqual(SourceTree.matches(outsideImport, in: "extension Coordinator: @preconcurrency NSWindowDelegate {}").count, 1)
+        XCTAssertEqual(SourceTree.matches(outsideImport, in: "@preconcurrency protocol LegacyObserving {}").count, 1)
+        XCTAssertEqual(SourceTree.matches(outsideImport, in: "@preconcurrency import AVFAudio").count, 0)
 
         let preconcurrency = SourceTree.regex(Self.preconcurrencyImport)
         XCTAssertEqual(SourceTree.matches(preconcurrency, in: "@preconcurrency import Sparkle").map(\.text), ["@preconcurrency import Sparkle"])
@@ -253,7 +301,12 @@ final class UncheckedSendableSourceTests: XCTestCase {
 
     /// Each type declaration in `code` (already stripped of comments and strings) that is `@unchecked Sendable`.
     private static func uncheckedTypes(in code: String, path: String) -> [(name: String, match: SourceTree.Match)] {
-        let regex = SourceTree.regex(uncheckedDeclaration)
+        named(uncheckedDeclaration, in: code, path: path)
+    }
+
+    /// Each match of `pattern` in `code`, with the name its first group captures.
+    private static func named(_ pattern: String, in code: String, path: String) -> [(name: String, match: SourceTree.Match)] {
+        let regex = SourceTree.regex(pattern)
         let ns = code as NSString
         return regex.matches(in: code, range: NSRange(location: 0, length: ns.length)).map { result in
             let name = ns.substring(with: result.range(at: 1))
