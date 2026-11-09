@@ -1,5 +1,6 @@
 import AppCore
 import AppKit
+import Combine
 import NikoMusicCore
 import SwiftUI
 import XCTest
@@ -27,7 +28,7 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
 
     /// VoiceOver's "Open song detail" (like the Song menu or history Back/Forward)
     /// opens the detail without a click. Esc must still return to the board.
-    func testEscClosesADetailOpenedWithoutAClick() throws {
+    func testEscClosesADetailOpenedWithoutAClick() async throws {
         let context = TestToolContext.make()
         let model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         let song = Song(folderPath: URL(fileURLWithPath: "/fixture/keyboard-focus/Song", isDirectory: true),
@@ -52,10 +53,10 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
         XCTAssertEqual(model.page.viewMode, .boardDetail)
         // The page change reaches the view on its next update; with the fix the archive takes
         // the keyboard again. Without it this wait runs out and Esc goes nowhere.
-        waitUntil { (window.firstResponder as? NSView)?.isDescendant(of: host) == true }
+        try await waitForArchiveKeyboard(in: window, host: host)
 
         window.sendEvent(try escapeKey(in: window))
-        waitUntil { model.page.viewMode == .board }
+        try await waitUntil("Esc to return to the board", on: model.page) { model.page.viewMode == .board }
 
         XCTAssertEqual(model.page.viewMode, .board, "Esc must leave a detail that was opened without a click")
     }
@@ -64,7 +65,7 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
     /// then belong to the visible page: the hidden archive gives the keyboard up, so
     /// Esc there does not close its song detail (nor stop a Vault transfer or cancel a
     /// scan), and it takes the keyboard back when it is shown again.
-    func testHiddenArchiveGivesTheKeyboardUpAndTakesItBackWhenShown() throws {
+    func testHiddenArchiveGivesTheKeyboardUpAndTakesItBackWhenShown() async throws {
         let context = TestToolContext.make()
         let model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         let song = Song(folderPath: URL(fileURLWithPath: "/fixture/keyboard-focus/Song", isDirectory: true),
@@ -79,18 +80,20 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
         defer { window.close() }
         spin()
         model.openSongDetail(song)
-        waitUntil { (window.firstResponder as? NSView)?.isDescendant(of: host) == true }
+        try await waitForArchiveKeyboard(in: window, host: host)
 
         host.rootView = MountedArchivePane(context: context, model: model, isActiveTool: false)
-        waitUntil { window.firstResponder === window }
+        try await waitUntil("the hidden archive to give the keyboard up", onEachOf: firstResponderChanges(of: window)) {
+            window.firstResponder === window
+        }
         XCTAssertTrue(window.firstResponder === window, "the hidden archive gives the keyboard up")
         window.sendEvent(try escapeKey(in: window))
 
         host.rootView = MountedArchivePane(context: context, model: model, isActiveTool: true)
-        waitUntil { (window.firstResponder as? NSView)?.isDescendant(of: host) == true }
+        try await waitForArchiveKeyboard(in: window, host: host)
         XCTAssertEqual(model.page.viewMode, .boardDetail, "Esc on another tool's page must not close the hidden song detail")
         window.sendEvent(try escapeKey(in: window))
-        waitUntil { model.page.viewMode == .board }
+        try await waitUntil("Esc to return to the board", on: model.page) { model.page.viewMode == .board }
 
         XCTAssertEqual(model.page.viewMode, .board, "shown again, the archive takes the keyboard back without a click")
     }
@@ -108,11 +111,21 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
-    /// Runs the main run loop until `condition` holds or two seconds pass.
-    private func waitUntil(_ condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(2)
-        while !condition(), Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    /// The window's first-responder changes (KVO), including the current one.
+    private func firstResponderChanges(of window: NSWindow) -> AnyPublisher<Void, Never> {
+        window.publisher(for: \.firstResponder).map { _ in () }.eraseToAnyPublisher()
+    }
+
+    /// Waits until a view inside the archive's host has the keyboard.
+    private func waitForArchiveKeyboard(
+        in window: NSWindow,
+        host: NSView,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        try await waitUntil("the archive to take the keyboard", onEachOf: firstResponderChanges(of: window),
+                            file: file, line: line) {
+            (window.firstResponder as? NSView)?.isDescendant(of: host) == true
         }
     }
 }

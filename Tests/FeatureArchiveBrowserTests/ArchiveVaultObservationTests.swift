@@ -30,6 +30,8 @@ final class ArchiveVaultObservationTests: XCTestCase {
         private var _dueCalls = 0
         private var _recoverCalls = 0
         var dueDate: Date?
+        /// Signalled after each `nextAutomaticRecoveryDate()` call is counted.
+        let dueDateRead = TestEvent()
 
         var snapshotsCalls: Int { lock.withLock { _snapshotsCalls } }
         var dueCalls: Int { lock.withLock { _dueCalls } }
@@ -70,6 +72,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
 
         func nextAutomaticRecoveryDate() async throws -> Date? {
             lock.withLock { _dueCalls += 1 }
+            dueDateRead.signal()
             return lock.withLock { dueDate }
         }
     }
@@ -248,7 +251,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let song = makeSong(in: harness.active, named: "Live Phase Song")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
         // Settle init background recovery before subscribing.
-        try await waitUntil { runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1 }
+        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
+            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
+        }
 
         var publications = 0
         let cancellable = viewModel.objectWillChange.sink { _ in publications += 1 }
@@ -382,7 +387,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let song = makeSong(in: harness.active, named: "Transfer Gate Song")
         runtime.setServed([makeTransferSnapshot(song: song, recordID: ProjectID(), state: .copyingToArchiveStaging)])
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
-        try await waitUntil { runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1 }
+        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
+            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
+        }
         _ = await viewModel.refreshProjectVaultSnapshots()
 
         XCTAssertEqual(viewModel.projectVaultPresentation(for: song)?.state, .archiving)
@@ -401,7 +408,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let song = makeSong(in: harness.archive, named: "Linked Archive Song")
         runtime.setServed([makeLinkedArchiveSnapshot(song: song, harness: harness)])
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
-        try await waitUntil { runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1 }
+        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
+            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
+        }
         _ = await viewModel.refreshProjectVaultSnapshots()
 
         let card = try XCTUnwrap(viewModel.projectVaultPresentation(for: song))
@@ -445,7 +454,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
         ])
         let songs = [noRecord, activeLocal, keepLocal, copying, linkedArchive, superseded, supersededBy, paused, removalReview]
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: songs)
-        try await waitUntil { runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1 }
+        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
+            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
+        }
         _ = await viewModel.refreshProjectVaultSnapshots()
 
         for song in songs {
@@ -470,7 +481,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let archivedSong = makeSong(in: harness.active, named: "Archived From Cache")
         let keptSong = makeSong(in: harness.active, named: "Kept From Cache")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [])
-        try await waitUntil { runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1 }
+        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
+            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
+        }
         runtime.setServed([try archivedOnlySnapshot(of: archivedSong, in: viewModel)])
         _ = await viewModel.refreshProjectVaultSnapshots()
         XCTAssertEqual(viewModel.archivedProjectCount, 1, "fixture must be archived-only")
@@ -490,7 +503,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let archivedSong = makeSong(in: harness.active, named: "Archived Later")
         let keptSong = makeSong(in: harness.active, named: "Kept Later")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [])
-        try await waitUntil { runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1 }
+        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
+            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
+        }
         viewModel.library.roots = [harness.active]
         viewModel.applyCatalogEdit(.load([archivedSong, keptSong]))
         let beforeArchive = viewModel.indexPersistTask
@@ -539,7 +554,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
         runtime.setServed([makeTransferSnapshot(song: song, recordID: recordID, state: .copyingToArchiveStaging)])
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
         // Settle init background recovery (empty serve) before seeding.
-        try await waitUntil { runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1 }
+        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
+            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
+        }
 
         let initialRefresh = await viewModel.refreshProjectVaultSnapshots()
         XCTAssertTrue(initialRefresh)
@@ -586,7 +603,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
             transfer: transfer
         )
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
-        try await waitUntil { runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1 }
+        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
+            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
+        }
         let uploadWait = ProjectVaultActivityExplanation.transfer(.awaitingProviderDurability)
 
         runtime.setServed([waiting])
@@ -628,12 +647,16 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let observation = ArchiveVaultObservation()
         var recoveries = 0
         var didRecover = 0
+        let recovered = TestEvent()
         let due = Date().addingTimeInterval(0.2)
         observation.scheduleRecovery(
             isBusy: { false },
             dueDate: due,
             recover: { recoveries += 1 },
-            didRecover: { didRecover += 1 }
+            didRecover: {
+                didRecover += 1
+                recovered.signal()
+            }
         )
         XCTAssertNotNil(observation.recoveryDeadline)
         // Same deadline: deduped, existing timer kept.
@@ -643,7 +666,8 @@ final class ArchiveVaultObservationTests: XCTestCase {
             recover: { recoveries += 1 },
             didRecover: { didRecover += 1 }
         )
-        try await waitUntil { recoveries == 1 && didRecover == 1 }
+        try await recovered.wait("the recovery at the deadline")
+        XCTAssertEqual(didRecover, 1)
         XCTAssertNil(observation.recoveryDeadline)
         XCTAssertEqual(recoveries, 1)
     }
@@ -666,15 +690,22 @@ final class ArchiveVaultObservationTests: XCTestCase {
             func setBusy(_ value: Bool) { lock.withLock { _busy = value } }
         }
         let box = BusyBox()
+        // Asked once at schedule time and once when the timer fires.
+        let busyChecks = TestEvent()
         observation.scheduleRecovery(
-            isBusy: { box.isBusy },
+            isBusy: {
+                busyChecks.signal()
+                return box.isBusy
+            },
             dueDate: Date().addingTimeInterval(0.1),
             recover: { recoveries += 1 },
             didRecover: {}
         )
         XCTAssertNotNil(observation.recoveryDeadline)
         box.setBusy(true)
-        try await waitUntil { observation.recoveryDeadline == nil }
+        // The fired timer clears its deadline in the same main-actor turn as the check.
+        try await busyChecks.wait("the busy check when the timer fires", times: 2)
+        XCTAssertNil(observation.recoveryDeadline)
         XCTAssertEqual(recoveries, 0, "busy at fire clears without recovering")
     }
 
@@ -688,25 +719,30 @@ final class ArchiveVaultObservationTests: XCTestCase {
             didRecover: {}
         )
         XCTAssertNotNil(observation.recoveryDeadline)
+        let timer = try XCTUnwrap(observation.recoveryTask)
         observation.cancelRecovery()
         XCTAssertNil(observation.recoveryDeadline)
-        // Wait beyond the original short deadline: a non-canceled timer would
-        // have fired by now, so zero recoveries proves the cancel landed.
-        try await Task.sleep(for: .milliseconds(500))
+        // The cancelled timer ends without firing, so zero recoveries proves the cancel landed.
+        await timer.value
         XCTAssertEqual(recoveries, 0)
     }
 
     func testRecoveryBackoffWithoutLongSleepAndPastDueFiresPromptly() async throws {
         let observation = ArchiveVaultObservation()
         var recoveries = 0
+        let recovered = TestEvent()
         // Past-due with no prior attempt fires promptly.
         observation.scheduleRecovery(
             isBusy: { false },
             dueDate: Date().addingTimeInterval(-5),
-            recover: { recoveries += 1 },
+            recover: {
+                recoveries += 1
+                recovered.signal()
+            },
             didRecover: {}
         )
-        try await waitUntil { recoveries == 1 }
+        try await recovered.wait("the past-due recovery")
+        XCTAssertEqual(recoveries, 1)
         XCTAssertNotNil(observation.lastRecoveryAttemptAt)
 
         // Same overdue record now backs off ~30s instead of spinning.
@@ -719,9 +755,11 @@ final class ArchiveVaultObservationTests: XCTestCase {
         )
         let deadline = try XCTUnwrap(observation.recoveryDeadline)
         XCTAssertGreaterThan(deadline.timeIntervalSinceNow, 20, "overdue record must back off locally")
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(secondRecoveries, 0)
+        // The backed-off timer never ran: cancelled, it ends without recovering.
+        let timer = try XCTUnwrap(observation.recoveryTask)
         observation.cancelRecovery()
+        await timer.value
+        XCTAssertEqual(secondRecoveries, 0)
     }
 
     func testFutureDeadlineFiresOnceOnFreshOwner() async throws {
@@ -730,13 +768,18 @@ final class ArchiveVaultObservationTests: XCTestCase {
         // push this deadline out and time out.
         let observation = ArchiveVaultObservation()
         var futureRecoveries = 0
+        let recovered = TestEvent()
         observation.scheduleRecovery(
             isBusy: { false },
             dueDate: Date().addingTimeInterval(0.15),
-            recover: { futureRecoveries += 1 },
+            recover: {
+                futureRecoveries += 1
+                recovered.signal()
+            },
             didRecover: {}
         )
-        try await waitUntil { futureRecoveries == 1 }
+        try await recovered.wait("the recovery at the future deadline")
+        XCTAssertEqual(futureRecoveries, 1)
     }
 
     func testObservationDeinitCancelsPendingRecovery() async throws {
@@ -749,8 +792,11 @@ final class ArchiveVaultObservationTests: XCTestCase {
             didRecover: {}
         )
         XCTAssertNotNil(observation?.recoveryDeadline)
+        let timer = try XCTUnwrap(observation?.recoveryTask)
         observation = nil
-        try await Task.sleep(for: .milliseconds(400))
+        // The timer cancelled in `deinit` ends without firing.
+        await timer.value
+        XCTAssertTrue(timer.isCancelled, "deinit must cancel the pending timer")
         XCTAssertEqual(recoveries, 0, "deinit must cancel the pending timer")
     }
 
@@ -761,7 +807,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let song = makeSong(in: harness.active, named: "Busy Song")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
         // Settle init background recovery (nil due date) before the busy check.
-        try await waitUntil { runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1 }
+        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
+            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
+        }
         viewModel.vaultObservation.cancelRecovery()
         runtime.dueDate = Date().addingTimeInterval(60)
 
@@ -780,22 +828,5 @@ final class ArchiveVaultObservationTests: XCTestCase {
         await viewModel.scheduleProjectVaultRecovery()
         XCTAssertEqual(runtime.dueCalls, callsBefore, "busy view model must not fetch a due date")
         XCTAssertNil(viewModel.projectVaultRecoveryDeadline)
-    }
-
-    // MARK: - Clock
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        file: StaticString = #filePath,
-        line: UInt = #line,
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for vault observation state", file: file, line: line)
     }
 }

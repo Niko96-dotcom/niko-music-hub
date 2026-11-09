@@ -91,12 +91,12 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     private final class HeldFirstWriteIndexStore: ArchiveIndexStoring, @unchecked Sendable {
         private let lock = NSLock()
         private var saveCalls = 0
-        private var enteredFirst = false
         private var saved: [ArchiveIndexSnapshot] = []
         let gate = DispatchSemaphore(value: 0)
+        /// Signalled when the first save starts and is held at `gate`.
+        let firstWriteEntered = TestEvent()
 
         var saveCallCount: Int { lock.withLock { saveCalls } }
-        var didEnterFirstWrite: Bool { lock.withLock { enteredFirst } }
         var savedSnapshots: [ArchiveIndexSnapshot] { lock.withLock { saved } }
 
         func loadLatest() throws -> ArchiveIndexSnapshot? { nil }
@@ -107,7 +107,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
                 return saveCalls == 1
             }
             if isFirst {
-                lock.withLock { enteredFirst = true }
+                firstWriteEntered.signal()
                 gate.wait()
             }
             lock.withLock { saved.append(snapshot) }
@@ -160,19 +160,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
             diagnostics: CapturingDiagnostics()
         )
         return ArchiveMetadataEditingCoordinator(catalog: catalog, host: box.makeHost())
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for metadata owner state")
     }
 
     // MARK: - Single-commit normalization
@@ -639,7 +626,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
 
         // Old write enters the detached save and holds it.
         coordinator.scheduleIndexPersist(afterNanoseconds: 0)
-        try await waitUntil { indexStore.didEnterFirstWrite }
+        try await indexStore.firstWriteEntered.wait("the old write held in the store")
         let first = coordinator.indexPersistTask
         XCTAssertNotNil(first)
         XCTAssertTrue(indexStore.savedSnapshots.isEmpty)

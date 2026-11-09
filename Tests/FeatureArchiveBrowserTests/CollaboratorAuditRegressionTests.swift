@@ -71,14 +71,15 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         viewModel.cacheProjectVaultSnapshot(ProjectVaultRuntimeSnapshot(record: record, transfer: transfer))
     }
 
+    /// The pending collaborator suggestions; the intelligence owner publishes them through the view model.
     private func waitForSuggestions(
         _ viewModel: ArchiveBrowserViewModel,
         count: Int,
-        timeout: TimeInterval = 3
-    ) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while viewModel.intelligence.pendingCollaboratorSuggestions.count != count, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 10_000_000)
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        try await waitUntil("the pending suggestions to reach \(count)", on: viewModel, file: file, line: line) {
+            viewModel.intelligence.pendingCollaboratorSuggestions.count == count
         }
     }
 
@@ -615,7 +616,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([song]))
 
         viewModel.refreshIntelligenceNow()
-        await waitForSuggestions(viewModel, count: 1)
+        try await waitForSuggestions(viewModel, count: 1)
         let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
         XCTAssertEqual(suggestion.suggestedCollaboratorID, jamie.id)
 
@@ -643,7 +644,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([song]))
 
         viewModel.refreshIntelligenceNow()
-        await waitForSuggestions(viewModel, count: 1)
+        try await waitForSuggestions(viewModel, count: 1)
         let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
 
         // Schedule the debounced refresh, then dismiss before it applies: the
@@ -669,7 +670,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([song]))
 
         viewModel.refreshIntelligenceNow()
-        await waitForSuggestions(viewModel, count: 1)
+        try await waitForSuggestions(viewModel, count: 1)
         let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
         viewModel.intelligence.dismiss(suggestion)
         XCTAssertTrue(viewModel.intelligence.pendingCollaboratorSuggestions.isEmpty)
@@ -679,7 +680,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         // A reset stands in for the next scan's fresh catalog.
         viewModel.applyCatalogEdit(.load([song]))
         viewModel.refreshIntelligenceNow()
-        await waitForSuggestions(viewModel, count: 1)
+        try await waitForSuggestions(viewModel, count: 1)
         XCTAssertEqual(viewModel.intelligence.pendingCollaboratorSuggestions.first?.id, suggestion.id)
     }
 
@@ -702,14 +703,14 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([song]))
 
         viewModel.refreshIntelligenceNow()
-        await waitForSuggestions(viewModel, count: 1)
+        try await waitForSuggestions(viewModel, count: 1)
         let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
         viewModel.intelligence.dismiss(suggestion)
 
         // A fresh successful scan ends the dismissal: the suggestion returns.
         await viewModel.scan()
         viewModel.refreshIntelligenceNow()
-        await waitForSuggestions(viewModel, count: 1)
+        try await waitForSuggestions(viewModel, count: 1)
         XCTAssertEqual(viewModel.intelligence.pendingCollaboratorSuggestions.first?.id, suggestion.id)
     }
 
@@ -789,7 +790,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([song]))
 
         viewModel.refreshIntelligenceNow()
-        await waitForSuggestions(viewModel, count: 1)
+        try await waitForSuggestions(viewModel, count: 1)
         let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
 
         viewModel.acceptCollaboratorSuggestion(suggestion)

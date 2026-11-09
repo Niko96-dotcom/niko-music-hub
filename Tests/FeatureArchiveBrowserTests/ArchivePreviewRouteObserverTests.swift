@@ -38,9 +38,10 @@ final class ArchivePreviewRouteObserverTests: XCTestCase {
         XCTAssertNotNil(session.preview)
     }
 
-    private func ready(_ player: ArchivePreviewPlayer) async throws {
-        let deadline = Date().addingTimeInterval(6)
-        while player.isLoading, player.playbackError == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    private func ready(_ player: ArchivePreviewPlayer, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await waitUntil("the preview to load", on: player, file: file, line: line) {
+            !player.isLoading || player.playbackError != nil
+        }
         XCTAssertNil(player.playbackError)
         XCTAssertFalse(player.isLoading)
     }

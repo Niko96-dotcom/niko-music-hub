@@ -36,45 +36,32 @@ final class ArchiveSongAnalysisCoordinatorTests: XCTestCase {
             isStillSelected: { _, _ in true },
             apply: { _, _, _ in didApply = true }
         )
-        try await waitUntil { await probe.started }
+        let analysis = try XCTUnwrap(coordinator.analysisTask)
+        try await probe.started.wait("the estimator to start")
         coordinator.cancel()
-        try await waitUntil { await probe.canceled }
+        try await probe.canceled.wait("the estimator to see the cancel")
+        // The analysis returns from the estimator and ends without applying.
+        await analysis.value
 
         XCTAssertFalse(didApply)
     }
-
-    private func waitUntil(
-        _ condition: @escaping @Sendable () async -> Bool,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) async throws {
-        for _ in 0..<100 {
-            if await condition() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for analysis state", file: file, line: line)
-        throw AnalysisTestError.timeout
-    }
 }
 
-private actor CancelableEstimatorProbe {
-    private(set) var started = false
-    private(set) var canceled = false
+/// An estimator that runs until its task is cancelled and signals both ends.
+private final class CancelableEstimatorProbe: Sendable {
+    let started = TestEvent()
+    let canceled = TestEvent()
 
     func run() async -> MixdownBPMEstimate? {
-        started = true
+        started.signal()
         do {
-            try await Task.sleep(for: .seconds(10))
+            try await runUntilCancelled()
             return MixdownBPMEstimate(bpm: 120, confidence: "test")
         } catch is CancellationError {
-            canceled = true
+            canceled.signal()
             return nil
         } catch {
             return nil
         }
     }
-}
-
-private enum AnalysisTestError: Error {
-    case timeout
 }

@@ -31,7 +31,8 @@ actor ArchiveBrowseProjector: ArchiveBrowseProjecting {
 /// Debounces and computes live search; immediate browse actions remain synchronous.
 @MainActor
 final class ArchiveBrowseRefreshDriver {
-    private var debounceTask: Task<Void, Never>?
+    /// The pending search. Readable so a test can await a cancelled search to its end.
+    private(set) var debounceTask: Task<Void, Never>?
     private let debounceNanoseconds: UInt64
     private let projector: any ArchiveBrowseProjecting
 

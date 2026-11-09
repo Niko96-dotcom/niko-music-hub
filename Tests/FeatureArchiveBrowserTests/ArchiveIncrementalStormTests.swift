@@ -132,12 +132,13 @@ final class ArchiveIncrementalStormTests: XCTestCase {
     private func applyDelivered(_ rawPaths: [String]) async throws -> [Song] {
         let watcher = FSEventsArchiveRootWatcher(debounceInterval: 0.01)
         let delivered = DeliveredEvents()
-        XCTAssertTrue(watcher.setRoots([archive.root]) { delivered.events.append($0) })
+        XCTAssertTrue(watcher.setRoots([archive.root]) { event in
+            delivered.events.append(event)
+            delivered.arrived.signal()
+        })
         defer { watcher.stop() }
         watcher.simulateFSEventBatch(paths: rawPaths, eventFlags: [])
-        for _ in 0..<200 where delivered.events.isEmpty {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await delivered.arrived.wait("the watcher's debounced batch")
         guard case .paths(let changedPaths) = try XCTUnwrap(delivered.events.first) else {
             XCTFail("expected an incremental batch, got \(delivered.events)")
             return existing
@@ -162,4 +163,6 @@ final class ArchiveIncrementalStormTests: XCTestCase {
 @MainActor
 private final class DeliveredEvents {
     var events: [ArchiveRootWatchEvent] = []
+    /// Signalled after each delivered event is recorded.
+    let arrived = TestEvent()
 }

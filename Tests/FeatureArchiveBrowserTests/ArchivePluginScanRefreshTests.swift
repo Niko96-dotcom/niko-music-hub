@@ -26,22 +26,17 @@ final class ArchivePluginScanRefreshTests: XCTestCase {
         return url
     }
 
+    /// The selected song's plug-in list; the analysis owner publishes it through the view model.
     private func waitForPlugins(
         _ viewModel: ArchiveBrowserViewModel,
-        timeout: TimeInterval = 5
-    ) async -> CPRPluginSummary? {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if let selected = viewModel.page.selectedSong,
-               let summary = viewModel.songAnalysis.pluginSummary(for: selected) {
-                return summary
-            }
-            try? await Task.sleep(nanoseconds: 20_000_000)
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws -> CPRPluginSummary? {
+        let selectedSummary = { viewModel.page.selectedSong.flatMap { viewModel.songAnalysis.pluginSummary(for: $0) } }
+        try await waitUntil("the selected song's plug-in list", on: viewModel, file: file, line: line) {
+            selectedSummary() != nil
         }
-        if let selected = viewModel.page.selectedSong {
-            return viewModel.songAnalysis.pluginSummary(for: selected)
-        }
-        return nil
+        return selectedSummary()
     }
 
     func testOpenPluginsPopulatesAfterUnrelatedCPRChange() async throws {
@@ -105,7 +100,7 @@ final class ArchivePluginScanRefreshTests: XCTestCase {
         XCTAssertTrue(viewModel.page.pluginsSectionExpanded)
         XCTAssertEqual(viewModel.page.selectedSong?.id, selected.id)
 
-        let summary = await waitForPlugins(viewModel)
+        let summary = try await waitForPlugins(viewModel)
         let populated = try XCTUnwrap(summary, "open plugins section never populated after catalog update")
         XCTAssertEqual(Set(populated.pluginNames), ["Comp", "EQ"])
     }
@@ -144,7 +139,7 @@ final class ArchivePluginScanRefreshTests: XCTestCase {
         viewModel.selectSongOnBoard(selected)
         viewModel.page.pluginsSectionExpanded = true
         viewModel.songAnalysis.refreshPluginSummary(for: selected)
-        let first = await waitForPlugins(viewModel)
+        let first = try await waitForPlugins(viewModel)
         XCTAssertNotNil(first)
 
         // An unrelated CPR change must preserve the cached selected summary:

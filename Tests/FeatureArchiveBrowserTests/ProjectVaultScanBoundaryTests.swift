@@ -55,8 +55,8 @@ final class ProjectVaultScanBoundaryTests: XCTestCase {
         // Settings saves; nothing calls the archive. It follows the store's publish.
         try store.saveSettings(settings)
 
-        for _ in 0..<200 where !model.songs.contains(where: { $0.originalFolderName == "Fresh Project" }) {
-            try await Task.sleep(for: .milliseconds(10))
+        try await waitUntil("the scan of the updated Active folder", on: model) {
+            model.songs.contains(where: { $0.originalFolderName == "Fresh Project" })
         }
 
         XCTAssertEqual(model.roots.map(\.standardizedFileURL), [updatedActive.standardizedFileURL])
