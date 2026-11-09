@@ -30,7 +30,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         let outputFolder = backend.requests.first?.outputFolderURL
         #expect(outputFolder?.path.hasPrefix(root.path) == true)
@@ -52,7 +52,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
         _ = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: runner.listJobs().first!)
+        try await waitUntilEnded(runner.listJobs().first!, on: runner)
 
         let newAttributes = try FileManager.default.attributesOfItem(atPath: input.path)
         let newModificationDate = newAttributes[.modificationDate] as? Date
@@ -72,7 +72,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(inbox.items.count == 4)
         #expect(Set(inbox.items.map(\.sourceToolID.rawValue)) == ["stem-separation"])
@@ -92,7 +92,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4, title: "Neon Hook")
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         let names = Set(inbox.items.map(\.fileURL.lastPathComponent))
         #expect(names == [
@@ -121,7 +121,7 @@ struct StemSeparationServiceTests {
         backend.filesToWrite = StemSeparationPreset.experimental6.expectedStemRoles.map { ($0, "\($0.rawValue).wav") }
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(runner.job(id: job.id)?.state == .completed)
         let folder = try #require(backend.requests.first?.outputFolderURL)
@@ -144,7 +144,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(inbox.items.isEmpty)
         #expect(runner.job(id: job.id)?.state == .failed)
@@ -161,7 +161,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: makeInputFile(), destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(runner.job(id: job.id)?.state == .canceled)
         let runFolder = try #require(backend.requests.first?.outputFolderURL)
@@ -182,7 +182,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: makeInputFile(), destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(runner.job(id: job.id)?.state == .failed)
         let runFolder = try #require(backend.requests.first?.outputFolderURL)
@@ -202,7 +202,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: makeInputFile(), destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(runner.job(id: job.id)?.state == .canceled)
         let runFolder = try #require(backend.requests.first?.outputFolderURL)
@@ -222,7 +222,7 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: StemSeparationRequest(
             inputURL: makeInputFile(), destination: .noProtectedRoots(at: root), preset: preset, title: "Neon Hook"
         ))
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         let finished = try #require(runner.job(id: job.id))
         #expect(finished.state == .completed)
@@ -244,7 +244,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: makeInputFile(), destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let failedJob = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: failedJob)
+        try await waitUntilEnded(failedJob, on: runner)
 
         let failed = try #require(runner.job(id: failedJob.id))
         let folder = try #require(backend.requests.first?.outputFolderURL)
@@ -259,7 +259,7 @@ struct StemSeparationServiceTests {
         inbox.failBatches = false
         for _ in 0..<2 {
             let job = service.startJob(request: request)
-            try await waitUntilFinished(runner: runner, job: job)
+            try await waitUntilEnded(job, on: runner)
             #expect(runner.job(id: job.id)?.state == .completed)
         }
         // Each run separates into its own folder; the failed run left no rows behind,
@@ -281,7 +281,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         let finished = try #require(runner.job(id: job.id))
         #expect(finished.state == .failed)
@@ -300,7 +300,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         let finished = try #require(runner.job(id: job.id))
         #expect(finished.state == .failed)
@@ -331,7 +331,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         let finished = try #require(runner.job(id: job.id))
         #expect(finished.state == .failed)
@@ -352,7 +352,7 @@ struct StemSeparationServiceTests {
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
         let job = service.startJob(request: request)
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(runner.job(id: job.id)?.state == .failed)
         #expect(inbox.items.isEmpty)
@@ -368,12 +368,11 @@ struct StemSeparationServiceTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let (service, runner, _) = makeService(backend: backend)
 
-        _ = service.startJob(request: StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4))
-        _ = service.startJob(request: StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4))
+        let first = service.startJob(request: StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4))
+        let second = service.startJob(request: StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4))
 
-        while runner.listJobs().contains(where: { $0.state == .queued || $0.state == .running }) {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntilEnded(first, on: runner)
+        try await waitUntilEnded(second, on: runner)
 
         let folders = backend.requests.map(\.outputFolderURL.path)
         #expect(Set(folders).count == 2)
@@ -403,7 +402,7 @@ struct StemSeparationServiceTests {
         let job = service.startJob(
             request: StemSeparationRequest(inputURL: input, destination: .protecting([configuredArchiveAlias], output: archive), preset: .fast4)
         )
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(runner.job(id: job.id)?.state == .failed)
         #expect(backend.requests.isEmpty)
@@ -436,7 +435,7 @@ struct StemSeparationServiceTests {
                     preset: .fast4
                 )
             )
-            try await waitUntilFinished(runner: runner, job: job)
+            try await waitUntilEnded(job, on: runner)
 
             #expect(runner.job(id: job.id)?.state == .failed, "\(destination.label)")
             #expect(backend.requests.isEmpty, "\(destination.label)")
@@ -468,7 +467,7 @@ struct StemSeparationServiceTests {
                 preset: .fast4
             )
         )
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(backend.requests.count == 1)
         let outputFolder = backend.requests.first?.outputFolderURL
@@ -510,27 +509,24 @@ struct StemSeparationServiceTests {
             )
         )
 
-        for _ in 0..<100 where !processRunner.didStart {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await processRunner.started.wait("the demucs process")
         #expect(processRunner.didStart)
 
         runner.cancelJob(id: job.id)
 
-        var cancellationReachedProcessRunner = processRunner.cancellationRequested
-        for _ in 0..<100 where !cancellationReachedProcessRunner {
-            try await Task.sleep(nanoseconds: 10_000_000)
-            cancellationReachedProcessRunner = processRunner.cancellationRequested
-        }
-        if !cancellationReachedProcessRunner {
+        do {
+            try await processRunner.terminated.wait("the cancel at the process runner")
+        } catch {
             // Keep a regression failure from leaving its intentionally blocking fake running.
             backend.cancel()
+            throw error
         }
 
-        #expect(cancellationReachedProcessRunner)
+        #expect(processRunner.cancellationRequested)
         #expect(runner.job(id: job.id)?.state == .canceled)
         // Esc and the page's Cancel both reach `cancelJob`, which marks the job canceled at once;
-        // the run folder goes once the job's operation has returned.
+        // the run folder goes once the job's operation has returned. The runner announces
+        // nothing when a canceled job's operation returns, so this wait still polls.
         for _ in 0..<500 where runner.hasUnfinishedWork {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -585,24 +581,16 @@ private func makeInputFile() -> URL {
     return url
 }
 
-private func waitUntilFinished(runner: JobRunner, job: Job) async throws {
-    for _ in 0..<500 {
-        guard let current = runner.job(id: job.id) else { return }
-        if current.state == .completed || current.state == .failed || current.state == .canceled {
-            return
-        }
-        try await Task.sleep(nanoseconds: 10_000_000)
-    }
-}
-
 private final class BlockingCancellationAwareProcessRunner: StreamingExternalProcessRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<ExternalProcessResult, any Error>?
-    private var started = false
     private var didReceiveCancellation = false
     private var recordedOutputDirectory: URL?
+    /// Signaled when the process starts and when its cancellation arrives.
+    let started = TestEvent()
+    let terminated = TestEvent()
 
-    var didStart: Bool { lock.withLock { started } }
+    var didStart: Bool { started.hasHappened }
     var cancellationRequested: Bool { lock.withLock { didReceiveCancellation } }
     var outputDirectory: URL? { lock.withLock { recordedOutputDirectory } }
 
@@ -616,7 +604,6 @@ private final class BlockingCancellationAwareProcessRunner: StreamingExternalPro
         onStandardError: @escaping @Sendable (String) -> Void
     ) async throws -> ExternalProcessResult {
         lock.withLock {
-            started = true
             if let outputArgumentIndex = request.arguments.firstIndex(of: "--out"),
                request.arguments.indices.contains(outputArgumentIndex + 1) {
                 recordedOutputDirectory = URL(
@@ -625,6 +612,7 @@ private final class BlockingCancellationAwareProcessRunner: StreamingExternalPro
                 )
             }
         }
+        started.signal()
 
         return try await withTaskCancellationHandler(operation: {
             try await self.waitForTermination()
@@ -655,6 +643,7 @@ private final class BlockingCancellationAwareProcessRunner: StreamingExternalPro
             self.continuation = nil
             return continuation
         }
+        terminated.signal()
         continuation?.resume(throwing: CancellationError())
     }
 }

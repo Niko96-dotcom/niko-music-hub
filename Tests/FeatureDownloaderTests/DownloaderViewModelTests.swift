@@ -50,7 +50,9 @@ final class DownloaderViewModelTests: XCTestCase {
     }
 
     func testSlowURLAResultCannotOverwriteURLB() async throws {
-        let runner = SequencedHealthRunner(firstDelay: .milliseconds(150), firstExitCode: 1)
+        let lateAnswer = TestEvent()
+        defer { lateAnswer.signal() }
+        let runner = SequencedHealthRunner(firstAnswerGate: lateAnswer, firstExitCode: 1)
         let checker = HelperToolProbe(
             runner: runner,
             locator: HelperToolLocator(
@@ -69,11 +71,14 @@ final class DownloaderViewModelTests: XCTestCase {
         )
         viewModel.urlText = "https://example.com/a"
         viewModel.urlTextDidChange()
-        try await waitUntil { runner.callCount == 1 }
+        try await runner.calls.wait("the check of URL A")
 
         viewModel.urlText = "https://example.com/b"
         viewModel.urlTextDidChange()
-        try await waitUntil { viewModel.downloadState == .readyToDownload }
+        try await waitUntil("URL B ready to download", on: viewModel) { viewModel.downloadState == .readyToDownload }
+        // URL A's slow answer arrives only now. The canceled check drops it without a trace,
+        // so no event marks the drop: this wait outlasts it.
+        lateAnswer.signal()
         try await Task.sleep(for: .milliseconds(180))
 
         XCTAssertEqual(viewModel.downloadState, .readyToDownload)
@@ -101,7 +106,8 @@ final class DownloaderViewModelTests: XCTestCase {
         )
         viewModel.urlText = "https://example.com/a"
         viewModel.urlTextDidChange()
-        try await waitUntil { runner.callCount == 1 && viewModel.downloadState != .checkingURL }
+        try await runner.calls.wait("the yt-dlp check")
+        try await waitUntil("the check's answer", on: viewModel) { viewModel.downloadState != .checkingURL }
 
         XCTAssertEqual(
             viewModel.downloadState,
@@ -131,12 +137,12 @@ final class DownloaderViewModelTests: XCTestCase {
         )
         viewModel.urlText = "https://example.com/a"
         viewModel.urlTextDidChange()
-        try await waitUntil { viewModel.downloadState == .ytDlpUnavailable(.missing) }
+        try await waitUntil("the missing yt-dlp answer", on: viewModel) { viewModel.downloadState == .ytDlpUnavailable(.missing) }
 
         installed.add("/fixture/yt-dlp")
         viewModel.context.helperHealth.helpersChanged() // what Set Up does after an install
 
-        try await waitUntil { viewModel.downloadState == .readyToDownload }
+        try await waitUntil("the URL ready after the install", on: viewModel) { viewModel.downloadState == .readyToDownload }
         XCTAssertEqual(viewModel.urlText, "https://example.com/a")
     }
 
@@ -162,12 +168,13 @@ final class DownloaderViewModelTests: XCTestCase {
         )
         viewModel.urlText = "https://example.com/a"
         viewModel.urlTextDidChange()
-        try await waitUntil { runner.didStart }
+        try await runner.started.wait("the yt-dlp check")
 
         viewModel.clearInput()
-        runner.release()
+        runner.answer.signal()
 
-        try await waitUntil { viewModel.context.helperHealth.statuses[.ytDlp] != nil }
+        let helperHealth = viewModel.context.helperHealth
+        try await waitUntil("the helper owner's answer", on: helperHealth) { helperHealth.statuses[.ytDlp] != nil }
         XCTAssertEqual(viewModel.downloadState, .idle)
     }
 
@@ -201,7 +208,9 @@ final class DownloaderViewModelTests: XCTestCase {
             progress: 1,
             message: "Downloaded"
         )
-        let useCase = FakeDownloaderUseCase(job: job, delay: .milliseconds(10))
+        let lookup = TestEvent()
+        defer { lookup.signal() }
+        let useCase = FakeDownloaderUseCase(job: job, lookup: lookup)
         let viewModel = makeViewModel(
             useCase: useCase,
             jobRunner: StaticJobRunner(job: job),
@@ -222,7 +231,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.downloadState = .readyToDownload
         viewModel.submitIfReady()
         XCTAssertEqual(viewModel.downloadState, .downloading)
-        try await waitUntil { useCase.callCount == 1 }
+        try await useCase.calls.wait("the download start")
         XCTAssertEqual(useCase.receivedURLs, [URL(string: "https://example.com/first")!])
     }
 
@@ -235,7 +244,9 @@ final class DownloaderViewModelTests: XCTestCase {
             message: "Downloaded"
         )
         let inbox = RecordingOutputInboxStore()
-        let useCase = FakeDownloaderUseCase(job: job, delay: .milliseconds(10))
+        let lookup = TestEvent()
+        defer { lookup.signal() }
+        let useCase = FakeDownloaderUseCase(job: job, lookup: lookup)
         let viewModel = makeViewModel(
             useCase: useCase,
             jobRunner: StaticJobRunner(job: job),
@@ -248,7 +259,7 @@ final class DownloaderViewModelTests: XCTestCase {
 
         XCTAssertEqual(viewModel.downloadState, .downloading)
         viewModel.startDownload()
-        try await waitUntil { useCase.callCount == 1 }
+        try await useCase.calls.wait("the download start")
         XCTAssertEqual(useCase.receivedURLs, [URL(string: "https://example.com/first")!])
     }
 
@@ -266,7 +277,8 @@ final class DownloaderViewModelTests: XCTestCase {
             outputFileURLs: [outputURL]
         )
         let inbox = RecordingOutputInboxStore()
-        let useCase = FakeDownloaderUseCase(job: job, delay: .milliseconds(20))
+        let lookup = TestEvent()
+        let useCase = FakeDownloaderUseCase(job: job, lookup: lookup)
         let viewModel = makeViewModel(
             outputFolder: directory,
             useCase: useCase,
@@ -278,8 +290,9 @@ final class DownloaderViewModelTests: XCTestCase {
 
         viewModel.startDownload()
         viewModel.urlText = "https://example.com/edited"
+        lookup.signal()
 
-        try await waitUntil { inbox.items.count == 1 }
+        try await inbox.added.wait("the inbox item")
         XCTAssertEqual(inbox.items.first?.metadata["dlSourceURL"], "https://example.com/original")
         XCTAssertEqual(viewModel.outputURLs, [outputURL])
         XCTAssertEqual(viewModel.detectedFileName, "Me at the zoo")
@@ -310,7 +323,7 @@ final class DownloaderViewModelTests: XCTestCase {
 
         viewModel.startDownload()
 
-        try await waitUntil { viewModel.outputURLs == [outputURL] }
+        try await waitUntil("the verified output", on: viewModel) { viewModel.outputURLs == [outputURL] }
         XCTAssertEqual(viewModel.downloadState, .completed)
         XCTAssertTrue(viewModel.errorMessage?.contains("Output Inbox") == true)
     }
@@ -318,7 +331,7 @@ final class DownloaderViewModelTests: XCTestCase {
     func testCancelDownloadSetsCanceledState() async throws {
         let runner = JobRunner()
         let runningJob = runner.enqueue(title: "Download", sourceToolID: "downloader") { _ in
-            try await Task.sleep(for: .seconds(30))
+            try await runUntilCancelled()
         }
         let inbox = RecordingOutputInboxStore()
         let viewModel = makeViewModel(
@@ -330,11 +343,11 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.downloadState = .readyToDownload
 
         viewModel.startDownload()
-        try await waitUntil { viewModel.job != nil }
+        try await waitUntil("the started job", on: viewModel) { viewModel.job != nil }
 
         viewModel.cancelDownload()
 
-        try await waitUntil { viewModel.downloadState == .canceled }
+        try await waitUntil("the canceled state", on: viewModel) { viewModel.downloadState == .canceled }
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertEqual(viewModel.statusMessage, DownloaderCopy.downloadCanceledDetail)
         XCTAssertTrue(inbox.items.isEmpty)
@@ -363,7 +376,7 @@ final class DownloaderViewModelTests: XCTestCase {
 
         viewModel.startDownload()
 
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         XCTAssertEqual(viewModel.downloadState, .canceled)
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertEqual(viewModel.statusMessage, DownloaderCopy.downloadCanceledDetail)
@@ -406,12 +419,12 @@ final class DownloaderViewModelTests: XCTestCase {
 
     func testShowsDeterminateProgress() async throws {
         let runner = JobRunner()
-        let progressGate = DownloadTestGate()
-        let finishGate = DownloadTestGate()
+        let progressGate = TestEvent()
+        let finishGate = TestEvent()
         let job = runner.enqueue(title: "Download", sourceToolID: "downloader") { progress in
-            await progressGate.wait()
+            await progressGate.parkUntilSignaled()
             progress.update(progress: 0.42, message: nil)
-            await finishGate.wait()
+            await finishGate.parkUntilSignaled()
         }
         let viewModel = makeViewModel(
             useCase: FakeDownloaderUseCase(job: job),
@@ -425,12 +438,12 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.job != nil }
+        try await waitUntil("the started job", on: viewModel) { viewModel.job != nil }
         XCTAssertEqual(viewModel.progress, 0)
         XCTAssertFalse(viewModel.showsDeterminateProgress)
 
         progressGate.signal()
-        try await waitUntil { viewModel.progress > 0 }
+        try await waitUntil("the reported progress", on: viewModel) { viewModel.progress > 0 }
         XCTAssertEqual(viewModel.progress, 0.42, accuracy: 0.0001)
         XCTAssertTrue(viewModel.showsDeterminateProgress)
 
@@ -440,17 +453,17 @@ final class DownloaderViewModelTests: XCTestCase {
 
     func testPostProcessingShowsConvertingStatusAndNextItemClearsIt() async throws {
         let runner = JobRunner()
-        let convertGate = DownloadTestGate()
-        let nextItemGate = DownloadTestGate()
-        let finishGate = DownloadTestGate()
+        let convertGate = TestEvent()
+        let nextItemGate = TestEvent()
+        let finishGate = TestEvent()
         let job = runner.enqueue(title: "Download", sourceToolID: "downloader") { progress in
             progress.log("NIKO_PROGRESS:{'status': 'finished', '_percent_str': '100.0%'}")
             progress.update(progress: 1, message: nil)
-            await convertGate.wait()
+            await convertGate.parkUntilSignaled()
             progress.log("NIKO_POSTPROCESS:started:ExtractAudio")
-            await nextItemGate.wait()
+            await nextItemGate.parkUntilSignaled()
             progress.log("NIKO_PROGRESS:{'status': 'downloading', '_percent_str': '  3.0%'}")
-            await finishGate.wait()
+            await finishGate.parkUntilSignaled()
         }
         let viewModel = makeViewModel(
             useCase: FakeDownloaderUseCase(job: job),
@@ -461,16 +474,16 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.progress == 1 }
+        try await waitUntil("the finished download", on: viewModel) { viewModel.progress == 1 }
         XCTAssertNil(viewModel.postProcessingStatus)
 
         convertGate.signal()
-        try await waitUntil { viewModel.postProcessingStatus != nil }
+        try await waitUntil("the converting status", on: viewModel) { viewModel.postProcessingStatus != nil }
         XCTAssertEqual(viewModel.postProcessingStatus, DownloaderCopy.convertingAudio)
         XCTAssertFalse(viewModel.slowHintVisible)
 
         nextItemGate.signal()
-        try await waitUntil { viewModel.postProcessingStatus == nil }
+        try await waitUntil("the next item's download", on: viewModel) { viewModel.postProcessingStatus == nil }
 
         finishGate.signal()
         runner.cancelJob(id: job.id)
@@ -502,7 +515,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState == .completed }
+        try await waitUntil("the completed download", on: viewModel) { viewModel.downloadState == .completed }
         XCTAssertEqual(viewModel.statusMessage, DownloaderCopy.alreadyExistsInInbox)
         XCTAssertEqual(viewModel.outputURLs, [outputURL.standardizedFileURL])
         XCTAssertEqual(inbox.items.count, 1)
@@ -532,7 +545,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         XCTAssertEqual(viewModel.downloadState, .failed("No output files found after download."))
         XCTAssertTrue(inbox.items.isEmpty)
         XCTAssertTrue(viewModel.outputURLs.isEmpty)
@@ -562,7 +575,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         XCTAssertEqual(viewModel.downloadState, .failed("No output files found after download."))
         XCTAssertTrue(inbox.items.isEmpty)
     }
@@ -592,7 +605,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         XCTAssertEqual(viewModel.downloadState, .failed("No output files found after download."))
         XCTAssertTrue(inbox.items.isEmpty)
         XCTAssertTrue(viewModel.outputURLs.isEmpty)
@@ -634,7 +647,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         XCTAssertEqual(viewModel.downloadState, .failed("No output files found after download."))
         XCTAssertTrue(inbox.items.isEmpty)
     }
@@ -662,7 +675,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         guard case let .failed(message) = viewModel.downloadState else {
             XCTFail("Expected failed when inbox handoff fails, got \(viewModel.downloadState)")
             return
@@ -693,7 +706,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState == .completed }
+        try await waitUntil("the completed download", on: viewModel) { viewModel.downloadState == .completed }
         XCTAssertEqual(viewModel.statusMessage, "Downloaded")
         XCTAssertEqual(viewModel.outputURLs, [outputURL])
         XCTAssertEqual(inbox.items.count, 1)
@@ -721,7 +734,8 @@ final class DownloaderViewModelTests: XCTestCase {
         )
         let inbox = RecordingOutputInboxStore()
         let store = MutableFolderSettingsStore(outputFolder: originalDir)
-        let useCase = FakeDownloaderUseCase(job: job, delay: .milliseconds(30))
+        let lookup = TestEvent()
+        let useCase = FakeDownloaderUseCase(job: job, lookup: lookup)
         let context = ToolContext(
             settingsStore: store,
             preferences: InMemoryPreferenceStore(),
@@ -737,7 +751,8 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.startDownload()
         // Mutate settings while the start is still queued.
         store.outputFolder = mutatedDir
-        try await waitUntil { viewModel.downloadState != .downloading }
+        lookup.signal()
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         XCTAssertEqual(viewModel.downloadState, .failed("No output files found after download."))
         XCTAssertTrue(viewModel.outputURLs.isEmpty)
         XCTAssertTrue(inbox.items.isEmpty)
@@ -771,7 +786,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         guard case let .failed(message) = viewModel.downloadState else {
             XCTFail("Expected failed when a real error follows an already marker, got \(viewModel.downloadState)")
             return
@@ -812,7 +827,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         guard case let .failed(message) = viewModel.downloadState else {
             XCTFail("Expected failed when stall follows an already marker, got \(viewModel.downloadState)")
             return
@@ -852,7 +867,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         guard case let .failed(message) = viewModel.downloadState else {
             XCTFail("Expected failed for non-ERROR failure with marker, got \(viewModel.downloadState)")
             return
@@ -888,7 +903,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/original"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState == .completed }
+        try await waitUntil("the completed download", on: viewModel) { viewModel.downloadState == .completed }
         XCTAssertEqual(viewModel.statusMessage, DownloaderCopy.alreadyExistsInInbox)
         XCTAssertEqual(viewModel.outputURLs, [outputURL.standardizedFileURL])
         XCTAssertEqual(inbox.items.count, 1)
@@ -923,7 +938,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         XCTAssertEqual(viewModel.downloadState, .failed("No output files found after download."))
         XCTAssertNotEqual(viewModel.statusMessage, DownloaderCopy.alreadyExistsInInbox)
         XCTAssertEqual(viewModel.outputURLs, [outputURL.standardizedFileURL])
@@ -958,7 +973,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         XCTAssertEqual(viewModel.downloadState, .failed("No output files found after download."))
         XCTAssertTrue(viewModel.outputURLs.isEmpty)
         XCTAssertTrue(inbox.items.isEmpty)
@@ -991,7 +1006,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/original-playlist"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         guard case let .failed(message) = viewModel.downloadState else {
             XCTFail("Expected failed for partial playlist, got \(viewModel.downloadState)")
             return
@@ -1027,7 +1042,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         guard case let .failed(message) = viewModel.downloadState else {
             XCTFail("Expected failed when completed job has no verified outputs, got \(viewModel.downloadState)")
             return
@@ -1062,7 +1077,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.urlText = "https://example.com/audio"
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         guard case .failed = viewModel.downloadState else {
             XCTFail("Expected failed when completed outputs are outside containment, got \(viewModel.downloadState)")
             return
@@ -1108,7 +1123,7 @@ final class DownloaderViewModelTests: XCTestCase {
         XCTAssertTrue(prompt.message.contains("Downloading “example.com”"), prompt.message)
 
         useCase.release()
-        try await waitUntil { viewModel.job != nil }
+        try await waitUntil("the enqueued job", on: viewModel) { viewModel.job != nil }
         let runningJob = try XCTUnwrap(viewModel.job)
         XCTAssertTrue(center.quitBlockingWork.map(\.id).contains(runningJob.id.uuidString))
         XCTAssertFalse(center.quitBlockingWork.map(\.id).contains(ShellJobExtraSourceID.downloadStart.rawValue))
@@ -1133,7 +1148,14 @@ final class DownloaderViewModelTests: XCTestCase {
 
         center.cancelAllForQuit()
 
-        try await waitUntil { center.hasUnfinishedQuitBlockingWork == false }
+        try await useCase.cancellations.wait("the canceled lookup")
+        // No event marks the unregistration: the pending start is an unlisted entry, which
+        // the center does not publish, and the view model's start task that removes it is
+        // private. This wait still polls.
+        for _ in 0..<500 where center.hasUnfinishedQuitBlockingWork {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(center.hasUnfinishedQuitBlockingWork)
         XCTAssertTrue(useCase.sawCancellation)
         XCTAssertTrue(runner.snapshot().isEmpty)
         XCTAssertTrue(center.quitBlockingWork.isEmpty)
@@ -1157,7 +1179,7 @@ final class DownloaderViewModelTests: XCTestCase {
         XCTAssertEqual(center.quitBlockingWork.map(\.id), [ShellJobExtraSourceID.downloadStart.rawValue])
 
         useCase.release()
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the refused start", on: viewModel) { viewModel.downloadState != .downloading }
         XCTAssertEqual(viewModel.downloadState, .ytDlpUnavailable(.broken(message: "x")))
         XCTAssertTrue(center.quitBlockingWork.isEmpty)
     }
@@ -1186,14 +1208,14 @@ final class DownloaderViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.downloadState, .canceled)
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
-        try await waitUntil { useCase.callCount == 2 }
+        try await useCase.calls.wait("the newer start", times: 2)
 
         // Let the cancelled older start unwind; it must not clear the newer entry.
-        try await waitUntil { useCase.sawCancellation }
+        try await useCase.cancellations.wait("the older start's canceled lookup")
         XCTAssertEqual(center.quitBlockingWork.map(\.id), [ShellJobExtraSourceID.downloadStart.rawValue])
 
         useCase.release()
-        try await waitUntil { viewModel.job != nil }
+        try await waitUntil("the enqueued job", on: viewModel) { viewModel.job != nil }
         XCTAssertFalse(center.quitBlockingWork.map(\.id).contains(ShellJobExtraSourceID.downloadStart.rawValue))
     }
 
@@ -1219,7 +1241,13 @@ final class DownloaderViewModelTests: XCTestCase {
             viewModel.downloadState = .readyToDownload
 
             viewModel.startDownload()
-            try await Task.sleep(for: .milliseconds(50))
+            // The refusal is synchronous, and every start registers its pending entry before
+            // `startDownload` returns: no entry means no start task can reach the use case.
+            XCTAssertFalse(
+                viewModel.context.jobStatusCenter.quitBlockingWork.map(\.id)
+                    .contains(ShellJobExtraSourceID.downloadStart.rawValue),
+                destination.label
+            )
 
             guard case .failed(let message) = viewModel.downloadState else {
                 return XCTFail("\(destination.label): expected .failed but got \(viewModel.downloadState)")
@@ -1253,7 +1281,7 @@ final class DownloaderViewModelTests: XCTestCase {
         viewModel.startDownload()
 
         XCTAssertEqual(viewModel.downloadState, .downloading)
-        try await waitUntil { useCase.callCount == 1 }
+        try await useCase.calls.wait("the download start")
         XCTAssertEqual(try fixture.archiveSnapshot(), before)
     }
 
@@ -1274,7 +1302,9 @@ final class DownloaderViewModelTests: XCTestCase {
 
         viewModel.urlText = "https://example.com/first"
         viewModel.urlTextDidChange()
-        try await waitUntil { viewModel.downloadState != .idle && viewModel.downloadState != .checkingURL }
+        try await waitUntil("the refused URL check", on: viewModel) {
+            viewModel.downloadState != .idle && viewModel.downloadState != .checkingURL
+        }
         XCTAssertEqual(viewModel.downloadState, .failed(DownloaderCopy.settingsUnreadable))
 
         viewModel.downloadState = .readyToDownload
@@ -1342,12 +1372,15 @@ final class DownloaderViewModelTests: XCTestCase {
 
 private final class SequencedHealthRunner: ExternalProcessRunning, @unchecked Sendable {
     private let lock = NSLock()
-    private let firstDelay: Duration?
+    /// When set, the first check answers only once the test signals it.
+    private let firstAnswerGate: TestEvent?
     private let firstExitCode: Int32
     private var storedCallCount = 0
+    /// Signaled at each check.
+    let calls = TestEvent()
 
-    init(firstDelay: Duration? = nil, firstExitCode: Int32 = 0) {
-        self.firstDelay = firstDelay
+    init(firstAnswerGate: TestEvent? = nil, firstExitCode: Int32 = 0) {
+        self.firstAnswerGate = firstAnswerGate
         self.firstExitCode = firstExitCode
     }
 
@@ -1361,8 +1394,9 @@ private final class SequencedHealthRunner: ExternalProcessRunning, @unchecked Se
             storedCallCount += 1
             return current
         }
-        if index == 0, let firstDelay {
-            try? await Task.sleep(for: firstDelay)
+        calls.signal()
+        if index == 0, let firstAnswerGate {
+            await firstAnswerGate.parkUntilSignaled()
         }
         let exitCode = index == 0 ? firstExitCode : 0
         return ExternalProcessResult(
@@ -1373,48 +1407,32 @@ private final class SequencedHealthRunner: ExternalProcessRunning, @unchecked Se
     }
 }
 
-/// Holds the version check until `release()`.
-private final class GatedHealthRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedDidStart = false
-    private var pending: CheckedContinuation<Void, Never>?
-    private var released = false
-
-    var didStart: Bool { lock.downloaderTestWithLock { storedDidStart } }
+/// Holds the version check until the test signals `answer`.
+private final class GatedHealthRunner: ExternalProcessRunning {
+    /// Signaled when the check starts.
+    let started = TestEvent()
+    let answer = TestEvent()
 
     func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        await withCheckedContinuation { continuation in
-            let resumeNow = lock.downloaderTestWithLock { () -> Bool in
-                storedDidStart = true
-                if released { return true }
-                pending = continuation
-                return false
-            }
-            if resumeNow { continuation.resume() }
-        }
+        started.signal()
+        await answer.parkUntilSignaled()
         return ExternalProcessResult(exitCode: 0, standardOutput: "2099.01.01\n", standardError: "")
-    }
-
-    func release() {
-        let continuation = lock.downloaderTestWithLock { () -> CheckedContinuation<Void, Never>? in
-            released = true
-            defer { pending = nil }
-            return pending
-        }
-        continuation?.resume()
     }
 }
 
 private final class FakeDownloaderUseCase: DownloaderUseCaseRunning, @unchecked Sendable {
     private let lock = NSLock()
     private let job: Job
-    private let delay: Duration?
+    /// When set, the title lookup returns only once the test signals it.
+    private let lookup: TestEvent?
     private var storedURLs: [URL] = []
     private var storedOptions: [DownloadJobOptions] = []
+    /// Signaled at each start.
+    let calls = TestEvent()
 
-    init(job: Job, delay: Duration? = nil) {
+    init(job: Job, lookup: TestEvent? = nil) {
         self.job = job
-        self.delay = delay
+        self.lookup = lookup
     }
 
     var callCount: Int {
@@ -1430,9 +1448,8 @@ private final class FakeDownloaderUseCase: DownloaderUseCaseRunning, @unchecked 
             storedURLs.append(url)
             storedOptions.append(options)
         }
-        if let delay {
-            try? await Task.sleep(for: delay)
-        }
+        calls.signal()
+        await lookup?.parkUntilSignaled()
         return job
     }
 }
@@ -1447,16 +1464,17 @@ private final class GatedDownloaderUseCase: DownloaderUseCaseRunning, @unchecked
     private let failure: DownloadUseCaseError?
     private var released = false
     private var waiters: [DownloadStartWaiterBox] = []
-    private var storedCallCount = 0
-    private var storedSawCancellation = false
+    /// Signaled at each start, and when a waiting start sees its cancellation.
+    let calls = TestEvent()
+    let cancellations = TestEvent()
 
     init(runner: JobRunner, failure: DownloadUseCaseError? = nil) {
         self.runner = runner
         self.failure = failure
     }
 
-    var callCount: Int { lock.downloaderTestWithLock { storedCallCount } }
-    var sawCancellation: Bool { lock.downloaderTestWithLock { storedSawCancellation } }
+    var callCount: Int { calls.count }
+    var sawCancellation: Bool { cancellations.hasHappened }
 
     func release() {
         let boxes = lock.downloaderTestWithLock { () -> [DownloadStartWaiterBox] in
@@ -1471,18 +1489,18 @@ private final class GatedDownloaderUseCase: DownloaderUseCaseRunning, @unchecked
     }
 
     func simulateAndEnqueue(url: URL, options: DownloadJobOptions) async throws -> Job {
-        lock.downloaderTestWithLock { storedCallCount += 1 }
+        calls.signal()
         do {
             try await waitForRelease()
         } catch {
-            lock.downloaderTestWithLock { storedSawCancellation = true }
+            cancellations.signal()
             throw error
         }
         if let failure {
             throw failure
         }
         return runner.enqueue(title: "Download: gated", sourceToolID: ToolFeatureID("downloader")) { _ in
-            try await Task.sleep(for: .seconds(30))
+            try await runUntilCancelled()
         }
     }
 
@@ -1589,6 +1607,8 @@ private final class RecordingOutputInboxStore: OutputInboxStore, @unchecked Send
     private let lock = NSLock()
     private let addError: Error?
     private var storedItems: [OutputInboxItem] = []
+    /// Signaled at each stored item.
+    let added = TestEvent()
 
     init(addError: Error? = nil) {
         self.addError = addError
@@ -1607,6 +1627,7 @@ private final class RecordingOutputInboxStore: OutputInboxStore, @unchecked Send
         lock.downloaderTestWithLock {
             storedItems.append(item)
         }
+        added.signal()
     }
 
     func updateItem(_ item: OutputInboxItem) throws {}
@@ -1705,49 +1726,6 @@ private struct FixtureFileActions: FileActions {
 
 private struct FixtureDiagnostics: Diagnostics {
     func log(_ level: DiagnosticLevel, _ message: String) {}
-}
-
-private func waitUntil(
-    timeoutAttempts: Int = 50,
-    _ predicate: @escaping @MainActor () -> Bool
-) async throws {
-    for _ in 0..<timeoutAttempts {
-        if await predicate() { return }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    XCTFail("Timed out waiting for condition")
-}
-
-private final class DownloadTestGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var signaled = false
-
-    func wait() async {
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            if signaled {
-                signaled = false
-                lock.unlock()
-                continuation.resume()
-            } else {
-                self.continuation = continuation
-                lock.unlock()
-            }
-        }
-    }
-
-    func signal() {
-        lock.lock()
-        if let continuation {
-            self.continuation = nil
-            lock.unlock()
-            continuation.resume()
-        } else {
-            signaled = true
-            lock.unlock()
-        }
-    }
 }
 
 /// Paths the fake locator treats as installed helpers; tests add one to install it.

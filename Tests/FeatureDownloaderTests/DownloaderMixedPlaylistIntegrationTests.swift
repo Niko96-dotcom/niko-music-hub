@@ -62,7 +62,7 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
 
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the playlist download's end", on: viewModel) { viewModel.downloadState != .downloading }
         guard case let .failed(message) = viewModel.downloadState else {
             XCTFail("Expected failed for mixed playlist with nonzero exit, got \(viewModel.downloadState)")
             return
@@ -144,7 +144,7 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
         viewModel.downloadState = .readyToDownload
         viewModel.startDownload()
 
-        try await waitUntil { viewModel.downloadState != .downloading }
+        try await waitUntil("the download's end", on: viewModel) { viewModel.downloadState != .downloading }
         guard case .failed = viewModel.downloadState else {
             XCTFail("Expected failed when failure has no outputs, got \(viewModel.downloadState)")
             return
@@ -189,17 +189,6 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
             .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
-    }
-
-    private func waitUntil(
-        timeoutAttempts: Int = 100,
-        _ predicate: @escaping @MainActor () -> Bool
-    ) async throws {
-        for _ in 0..<timeoutAttempts {
-            if predicate() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for condition")
     }
 }
 

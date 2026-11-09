@@ -121,9 +121,7 @@ struct StemSeparationViewModelTests {
 
         vm.startSeparation()
 
-        for _ in 0..<200 where vm.isRunning {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the separation's end", on: vm) { !vm.isRunning }
 
         #expect(vm.outputFolderURL == outputRoot)
         #expect(backend.configuredDemucsURL == helperURL)
@@ -141,10 +139,7 @@ struct StemSeparationViewModelTests {
         #expect(vm.isRunning == true)
         #expect(vm.currentJobID != nil)
 
-        // Wait for completion
-        while vm.isRunning {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the separation's end", on: vm) { !vm.isRunning }
 
         await vm.recentOutputs.waitForIdle()
         #expect(vm.recentOutputs.items.count == 4)
@@ -192,9 +187,7 @@ struct StemSeparationViewModelTests {
         #expect(vm.isRunning == true)
         #expect(vm.currentJobID != nil)
 
-        while vm.isRunning {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the YouTube separation's end", on: vm) { !vm.isRunning }
 
         await vm.recentOutputs.waitForIdle()
         #expect(vm.recentOutputs.items.count == 4)
@@ -212,9 +205,7 @@ struct StemSeparationViewModelTests {
 
         vm.cancelSeparation()
 
-        while vm.isRunning {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the canceled separation's end", on: vm) { !vm.isRunning }
 
         #expect(vm.statusMessage.contains("Canceled") || vm.errorMessage != nil || vm.statusMessage.contains("complete"))
     }
@@ -262,12 +253,10 @@ struct StemSeparationViewModelTests {
         }
         let jobID = try #require(vm.currentJobID)
 
-        for _ in 0..<300 where backend.writtenStemURL == nil {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await backend.wroteStem.wait("the first stem")
         let writtenStem = try #require(backend.writtenStemURL)
-        for _ in 0..<300 where !center.jobs.contains(where: { $0.id == jobID.uuidString }) {
-            try await Task.sleep(nanoseconds: 10_000_000)
+        try await waitUntil("the job in the jobs strip", on: center) {
+            center.jobs.contains(where: { $0.id == jobID.uuidString })
         }
 
         // Route as Esc does on the real feature's pane: the feature says that its pane
@@ -280,9 +269,7 @@ struct StemSeparationViewModelTests {
             center.cancel(id: status.cancelActionID ?? status.id)
         }
 
-        for _ in 0..<300 where vm.isRunning {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the canceled separation's end", on: vm) { !vm.isRunning }
         #expect(runner.job(id: jobID)?.state == .canceled)
         #expect(vm.isRunning == false)
         #expect(vm.currentJobID == nil)
@@ -391,9 +378,7 @@ struct StemSeparationViewModelTests {
         _ = vm.handleDrop(urls: [URL(fileURLWithPath: "/Users/music/song.wav")])
         #expect(vm.canStart == true)
         vm.refreshHelperHealth()
-        for _ in 0..<100 where vm.helperNeedsSetup == false && vm.errorMessage == nil {
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
+        try await waitUntil("the missing helper's answer", on: vm) { vm.helperNeedsSetup || vm.errorMessage != nil }
         #expect(vm.helperNeedsSetup == true)
         #expect(vm.canStart == false)
         #expect(vm.errorMessage == StemSeparationHelperCopy.missingBody)
@@ -439,9 +424,7 @@ struct StemSeparationViewModelTests {
         vm.youtubeURLText = "https://youtu.be/test"
         #expect(vm.canStartYouTube == true)
         vm.refreshHelperHealth()
-        for _ in 0..<100 where vm.helperNeedsSetup == false {
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
+        try await waitUntil("the missing helper's answer", on: vm) { vm.helperNeedsSetup }
         #expect(vm.helperNeedsSetup == true)
         #expect(vm.canStartYouTube == false)
 
@@ -489,9 +472,7 @@ struct StemSeparationViewModelTests {
             service: service
         )
         vm.refreshHelperHealth()
-        for _ in 0..<100 where vm.helperNeedsSetup == false {
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
+        try await waitUntil("the broken helper's answer", on: vm) { vm.helperNeedsSetup }
         #expect(vm.helperNeedsSetup == true)
         #expect(vm.errorMessage == "demucs-mlx could not start: boom line1")
 
@@ -550,9 +531,7 @@ struct StemSeparationViewModelTests {
         _ = vm.handleDrop(urls: [URL(fileURLWithPath: "/Users/music/song.wav")])
 
         vm.startSeparation()
-        for _ in 0..<200 where vm.isRunning {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the failed separation's end", on: vm) { !vm.isRunning }
 
         #expect(vm.helperNeedsSetup == true)
         #expect(vm.errorMessage == customWording)
@@ -592,9 +571,7 @@ struct StemSeparationViewModelTests {
         vm.youtubeURLText = "https://youtu.be/test"
 
         vm.startYouTubeSeparation()
-        for _ in 0..<200 where vm.isRunning {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the failed YouTube separation's end", on: vm) { !vm.isRunning }
 
         #expect(vm.helperNeedsSetup == true)
         #expect(vm.errorMessage == customWording)
@@ -624,9 +601,7 @@ struct StemSeparationViewModelTests {
         _ = vm.handleDrop(urls: [URL(fileURLWithPath: "/Users/music/song.wav")])
 
         vm.startSeparation()
-        for _ in 0..<200 where vm.isRunning {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the failed separation's end", on: vm) { !vm.isRunning }
 
         #expect(vm.errorMessage == StemSeparationHelperCopy.missingBody)
         #expect(vm.helperNeedsSetup == false)
@@ -674,16 +649,12 @@ struct StemSeparationViewModelTests {
         let vm = StemSeparationViewModel(context: context, service: service)
         _ = vm.handleDrop(urls: [URL(fileURLWithPath: "/Users/music/song.wav")])
         vm.startSeparation()
-        for _ in 0..<200 where vm.isRunning {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the failed separation's end", on: vm) { !vm.isRunning }
         #expect(vm.helperNeedsSetup == true)
         #expect(vm.errorMessage == "custom helper down XYZ")
 
         vm.refreshHelperHealth()
-        for _ in 0..<100 where vm.helperNeedsSetup == true {
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
+        try await waitUntil("the ready helper's answer", on: vm) { !vm.helperNeedsSetup }
         #expect(vm.helperNeedsSetup == false)
         #expect(vm.errorMessage == nil)
 
@@ -691,11 +662,13 @@ struct StemSeparationViewModelTests {
         _ = vm.handleDrop(urls: [URL(fileURLWithPath: "/Users/music/song.txt")])
         let unrelated = try #require(vm.errorMessage)
         #expect(vm.helperNeedsSetup == false)
+        // The ready answer stores `helperNeedsSetup` again, so the view model announces a
+        // change once it applies the answer; only then is the unrelated error proven kept.
+        var appliedAnswer = false
+        let announcements = vm.objectWillChange.sink { _ in appliedAnswer = true }
+        defer { announcements.cancel() }
         vm.refreshHelperHealth()
-        for _ in 0..<40 {
-            try await Task.sleep(nanoseconds: 5_000_000)
-            if vm.helperNeedsSetup != false { break }
-        }
+        try await waitUntil("the second ready answer", on: vm) { appliedAnswer }
         #expect(vm.errorMessage == unrelated)
         #expect(vm.helperNeedsSetup == false)
     }
@@ -782,16 +755,12 @@ struct StemSeparationViewModelTests {
             service: StemSeparationService(backend: MockStemSeparationBackend(), outputInboxStore: inbox, jobRunner: jobRunner)
         )
         vm.onAppear()
-        for _ in 0..<200 where vm.helperNeedsSetup == false {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the missing helper's answer", on: vm) { vm.helperNeedsSetup }
         #expect(vm.helperNeedsSetup == true)
 
         try settingsStore.updateSettings { $0.helperTools.demucsMlx = URL(fileURLWithPath: custom) }
 
-        for _ in 0..<200 where vm.helperNeedsSetup == true {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the saved helper's answer", on: vm) { !vm.helperNeedsSetup }
         #expect(vm.helperNeedsSetup == false)
     }
 
@@ -932,6 +901,10 @@ private final class BlockingAfterFirstStemBackend: StemSeparationBackend, @unche
     private let lock = NSLock()
     private var stemURL: URL?
     private var canceled = false
+    /// Signaled once the first stem is on disk.
+    let wroteStem = TestEvent()
+    /// Signaled by `cancel()` or by the job task's cancellation.
+    private let stopped = TestEvent()
 
     var writtenStemURL: URL? { lock.withLock { stemURL } }
     var cancelRequested: Bool { lock.withLock { canceled } }
@@ -947,13 +920,18 @@ private final class BlockingAfterFirstStemBackend: StemSeparationBackend, @unche
         FileManager.default.createFile(atPath: url.path, contents: StemAudioFixture.wavData)
         onProgress(0.25, "Wrote vocals.wav")
         lock.withLock { stemURL = url }
-        while !Task.isCancelled && !cancelRequested {
-            try? await Task.sleep(nanoseconds: 10_000_000)
+        wroteStem.signal()
+        let stopped = stopped
+        await withTaskCancellationHandler {
+            await stopped.parkUntilSignaled()
+        } onCancel: {
+            stopped.signal()
         }
         return .canceled
     }
 
     func cancel() {
         lock.withLock { canceled = true }
+        stopped.signal()
     }
 }

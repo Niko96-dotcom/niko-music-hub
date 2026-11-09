@@ -31,7 +31,7 @@ struct YouTubeStemSeparationWorkflowTests {
         let job = workflow.startJob(
             request: YouTubeStemSeparationRequest(sourceURL: sourceURL, destination: .noProtectedRoots(at: root), preset: .fast4)
         )
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(runner.job(id: job.id)?.state == .completed)
         #expect(downloader.requests == [sourceURL])
@@ -65,7 +65,7 @@ struct YouTubeStemSeparationWorkflowTests {
         let job = workflow.startJob(
             request: YouTubeStemSeparationRequest(sourceURL: sourceURL, destination: .noProtectedRoots(at: root), preset: .fast4)
         )
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         let finished = try #require(runner.job(id: job.id))
         #expect(finished.state == .failed)
@@ -106,7 +106,7 @@ struct YouTubeStemSeparationWorkflowTests {
                 preset: .fast4
             )
         )
-        try await waitUntilFinished(runner: runner, job: job)
+        try await waitUntilEnded(job, on: runner)
 
         #expect(runner.job(id: job.id)?.state == .failed)
         #expect(downloader.requests.isEmpty)
@@ -138,15 +138,5 @@ private final class FakeYouTubeAudioDownloader: YouTubeAudioDownloading, @unchec
         progress.update(progress: 1, message: "Downloaded")
         progress.setOutputFileURLs([outputURL])
         return outputURL
-    }
-}
-
-private func waitUntilFinished(runner: JobRunner, job: Job) async throws {
-    for _ in 0..<500 {
-        guard let current = runner.job(id: job.id) else { return }
-        if current.state == .completed || current.state == .failed || current.state == .canceled {
-            return
-        }
-        try await Task.sleep(nanoseconds: 10_000_000)
     }
 }

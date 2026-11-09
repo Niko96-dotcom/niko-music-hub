@@ -142,7 +142,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         let task = Task {
             try await downloader.download(request) { _ in }
         }
-        try await Task.sleep(nanoseconds: 30_000_000)
+        try await runner.started.wait("the silent download")
         clock.advance(by: 121)
         do {
             _ = try await task.value
@@ -536,7 +536,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         let task = Task {
             try await downloader.download(request) { _ in }
         }
-        try await Task.sleep(nanoseconds: 30_000_000)
+        try await runner.emittedMarker.wait("the finished playlist item")
         clock.advance(by: 121)
         do {
             _ = try await task.value
@@ -565,7 +565,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         let task = Task {
             try await downloader.download(request) { _ in }
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await runner.emittedMarker.wait("the finished playlist item")
         task.cancel()
         do {
             _ = try await task.value
@@ -846,6 +846,8 @@ private struct TimedOutAfterMarkerRunner: StreamingExternalProcessRunning {
 
 private final class MarkerThenHangRunner: StreamingExternalProcessRunning, @unchecked Sendable {
     let markerPath: String
+    /// Signaled once the marker line is out.
+    let emittedMarker = TestEvent()
 
     init(markerPath: String) {
         self.markerPath = markerPath
@@ -861,9 +863,8 @@ private final class MarkerThenHangRunner: StreamingExternalProcessRunning, @unch
         onStandardError: @escaping @Sendable (String) -> Void
     ) async throws -> ExternalProcessResult {
         onStandardOutput("NIKO_MUSIC_HUB_FILE:\(markerPath)\n")
-        while !Task.isCancelled {
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
+        emittedMarker.signal()
+        try await runUntilCancelled()
         throw CancellationError()
     }
 }
@@ -893,6 +894,9 @@ private final class CapturingRunner: ExternalProcessRunning, @unchecked Sendable
 }
 
 private final class SilentStreamingRunner: StreamingExternalProcessRunning, @unchecked Sendable {
+    /// Signaled when the silent process starts.
+    let started = TestEvent()
+
     func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
         try await run(request, onStandardOutput: { _ in }, onStandardError: { _ in })
     }
@@ -902,9 +906,8 @@ private final class SilentStreamingRunner: StreamingExternalProcessRunning, @unc
         onStandardOutput: @escaping @Sendable (String) -> Void,
         onStandardError: @escaping @Sendable (String) -> Void
     ) async throws -> ExternalProcessResult {
-        while !Task.isCancelled {
-            try await Task.sleep(nanoseconds: 100_000_000)
-        }
+        started.signal()
+        try await runUntilCancelled()
         throw CancellationError()
     }
 }
