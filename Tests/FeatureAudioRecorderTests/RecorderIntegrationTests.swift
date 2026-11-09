@@ -100,34 +100,3 @@ private func requireRecordingPermission(_ adapter: CoreAudioTapAdapter) async th
         throw XCTSkip("System audio recording permission required; current state: \(state)")
     }
 }
-
-private final class MockAudioCapturePort: AudioCapturePort, @unchecked Sendable {
-    var recording: Bool = false
-
-    func checkPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
-    func requestPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
-    func isCompatibleMacOS() -> Bool {
-        true
-    }
-
-    func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        recording = true
-        return AsyncStream { continuation in
-            Task {
-                try? await Task.sleep(for: .milliseconds(100))
-                continuation.finish()
-            }
-        }
-    }
-
-    func stopRecording() async throws -> RecorderResult {
-        recording = false
-        return RecorderResult(outputURL: URL(fileURLWithPath: "/tmp/test.wav"), duration: 0.1, sampleRate: 44100, bitDepth: 24, channelCount: 2)
-    }
-}

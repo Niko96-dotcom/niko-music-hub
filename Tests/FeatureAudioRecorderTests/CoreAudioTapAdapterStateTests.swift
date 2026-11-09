@@ -17,16 +17,16 @@ final class CoreAudioTapAdapterStateTests: XCTestCase {
         let probe = StreamProbe()
         let consumeTask = Task {
             for await _ in stream {
-                await probe.recordValue()
+                probe.levelReceived.signal()
             }
-            await probe.recordFinished()
+            probe.finished.signal()
         }
 
         session.emitThresholdBurst(count: 100)
-        try await waitUntil { await probe.finished }
+        try await probe.finished.wait("the level stream to finish after the auto stop")
         let result = try await adapter.stopRecording()
         _ = await consumeTask.value
-        let finishCount = await probe.finishCount
+        let finishCount = probe.finished.count
 
         XCTAssertEqual(session.stopCallCount, 1)
         XCTAssertEqual(finishCount, 1)
@@ -58,7 +58,8 @@ final class CoreAudioTapAdapterStateTests: XCTestCase {
     }
 
     func testManualAndAutomaticStopsShareOneInFlightResult() async throws {
-        let session = CountingStopSession(stopDelayMicroseconds: 25_000)
+        let releaseStop = TestEvent()
+        let session = CountingStopSession(holdingStopUntil: releaseStop)
         let adapter = CoreAudioTapAdapter(sessionFactory: { session })
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("adapter_stop_race_\(UUID().uuidString).wav")
@@ -68,11 +69,13 @@ final class CoreAudioTapAdapterStateTests: XCTestCase {
             maxDuration: 1
         )
 
+        let callers = TestEvent()
         let resultsTask = Task {
             try await withThrowingTaskGroup(of: RecorderResult.self) { group in
                 for _ in 0..<20 {
                     group.addTask {
-                        try await adapter.stopRecording()
+                        callers.signal()
+                        return try await adapter.stopRecording()
                     }
                 }
                 var results: [RecorderResult] = []
@@ -83,6 +86,10 @@ final class CoreAudioTapAdapterStateTests: XCTestCase {
             }
         }
         session.emitThresholdBurst(count: 100)
+        // The one stop holds in the session until every caller has asked to stop.
+        try await session.stopEntered.wait("the first stop to reach the session")
+        try await callers.wait("all twenty manual stops", times: 20)
+        releaseStop.signal()
         let results = try await resultsTask.value
 
         XCTAssertEqual(results.count, 20)
@@ -120,13 +127,13 @@ final class CoreAudioTapAdapterStateTests: XCTestCase {
         let stream = try await adapter.startRecording(outputURL: outputURL, preset: .cubaseDefault, maxDuration: nil)
         let consumeTask = Task {
             for await _ in stream {
-                await probe.recordValue()
+                probe.levelReceived.signal()
             }
-            await probe.recordFinished()
+            probe.finished.signal()
         }
         defer { consumeTask.cancel() }
 
-        try await waitUntil { await probe.valueCount > 0 }
+        try await probe.levelReceived.wait("the first level")
         XCTAssertTrue(adapter.recording)
 
         do {
@@ -139,7 +146,7 @@ final class CoreAudioTapAdapterStateTests: XCTestCase {
         }
 
         XCTAssertFalse(adapter.recording)
-        try await waitUntil { await probe.finished }
+        try await probe.finished.wait("the level stream to finish after the failed stop")
     }
 
     func testAutoStopFailureIsReportedOnceByNextStop() async throws {
@@ -152,13 +159,13 @@ final class CoreAudioTapAdapterStateTests: XCTestCase {
         let stream = try await adapter.startRecording(outputURL: outputURL, preset: .cubaseDefault, maxDuration: 1)
         let consumeTask = Task {
             for await _ in stream {
-                await probe.recordValue()
+                probe.levelReceived.signal()
             }
-            await probe.recordFinished()
+            probe.finished.signal()
         }
         defer { consumeTask.cancel() }
 
-        try await waitUntil { await probe.finished }
+        try await probe.finished.wait("the level stream to finish after the auto stop")
         XCTAssertFalse(adapter.recording)
 
         do {
@@ -223,29 +230,24 @@ private final class StopFailingSession: SystemAudioRecordingSession, @unchecked 
     }
 }
 
-private actor StreamProbe {
-    private(set) var valueCount = 0
-    private(set) var finishCount = 0
-    var finished: Bool { finishCount > 0 }
-
-    func recordValue() {
-        valueCount += 1
-    }
-
-    func recordFinished() {
-        finishCount += 1
-    }
+/// What the test's consumer saw of the adapter's level stream.
+private struct StreamProbe: Sendable {
+    let levelReceived = TestEvent()
+    let finished = TestEvent()
 }
 
 private final class CountingStopSession: SystemAudioRecordingSession, @unchecked Sendable {
     private let lock = NSLock()
-    private let stopDelayMicroseconds: useconds_t
+    private let stopRelease: TestEvent?
     private var levelHandler: (@Sendable (RecorderAudioLevel) -> Void)?
     private var outputURL: URL?
     private var _stopCallCount = 0
+    /// Signals each `stop()` call as it reaches the session.
+    let stopEntered = TestEvent()
 
-    init(stopDelayMicroseconds: useconds_t = 0) {
-        self.stopDelayMicroseconds = stopDelayMicroseconds
+    /// With `stopRelease`, `stop()` holds until the test signals it.
+    init(holdingStopUntil stopRelease: TestEvent? = nil) {
+        self.stopRelease = stopRelease
     }
 
     var stopCallCount: Int {
@@ -290,9 +292,8 @@ private final class CountingStopSession: SystemAudioRecordingSession, @unchecked
             _stopCallCount += 1
             return outputURL
         }
-        if stopDelayMicroseconds > 0 {
-            usleep(stopDelayMicroseconds)
-        }
+        stopEntered.signal()
+        await stopRelease?.parkUntilSignaled()
         guard let url else {
             throw RecorderError.apiError("Missing output URL")
         }
@@ -306,19 +307,3 @@ private final class CountingStopSession: SystemAudioRecordingSession, @unchecked
         )
     }
 }
-
-private func waitUntil(
-    timeout: TimeInterval = 1.0,
-    _ predicate: @escaping @Sendable () async -> Bool
-) async throws {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if await predicate() {
-            return
-        }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    throw TestTimeoutError()
-}
-
-private struct TestTimeoutError: Error {}

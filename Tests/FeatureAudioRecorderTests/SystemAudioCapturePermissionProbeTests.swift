@@ -64,7 +64,7 @@ final class SystemAudioCapturePermissionProbeTests: XCTestCase {
         XCTAssertEqual(outcome.verdict, .inconclusive)
         XCTAssertLessThan(started.duration(to: .now), .seconds(1))
         scenario.releaseHangs()
-        try await waitUntil { scenario.logged("tap.stop") }
+        try await scenario.occurrences(of: "tap.stop").wait("the late tap start to be stopped")
         XCTAssertFalse(scenario.logged("tone.start"), "a tap that started after the deadline must not get a tone")
     }
 
@@ -90,9 +90,10 @@ final class SystemAudioCapturePermissionProbeTests: XCTestCase {
 
         XCTAssertEqual(outcome.verdict, .inconclusive)
         XCTAssertLessThan(started.duration(to: .now), .seconds(1))
-        try await waitUntil { scenario.logged("tap.abandon") }
+        try await scenario.occurrences(of: "tap.abandon").wait("the deadline to abandon the tap")
         scenario.releaseHangs()
-        try await waitUntil { scenario.logged("tone.stop") && scenario.logged("tap.stop") }
+        try await scenario.occurrences(of: "tone.stop").wait("the late tone start to be stopped")
+        try await scenario.occurrences(of: "tap.stop").wait("the tap to be stopped")
         try scenario.assertOrder("tone.stop", before: "tap.stop")
     }
 
@@ -116,14 +117,6 @@ final class SystemAudioCapturePermissionProbeTests: XCTestCase {
         XCTAssertFalse(scenario.logged("tone.start"))
         XCTAssertTrue(scenario.logged("tap.stop"))
     }
-
-    private func waitUntil(timeout: TimeInterval = 2, _ condition: @escaping @Sendable () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() {
-            guard Date() < deadline else { return XCTFail("condition not met in \(timeout) s") }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
 }
 
 // MARK: - Fakes shared with the session tests
@@ -132,6 +125,7 @@ final class SystemAudioCapturePermissionProbeTests: XCTestCase {
 final class ProbeScenario: @unchecked Sendable {
     private let lock = NSLock()
     private var events: [String] = []
+    private var eventOccurrences: [String: TestEvent] = [:]
     private var tapRunning = false
     private var toneOn = false
     private var unmutedRenderTicks = 0
@@ -179,7 +173,25 @@ final class ProbeScenario: @unchecked Sendable {
         XCTAssertLessThan(a, b, "\(snapshot)", file: file, line: line)
     }
 
-    func log(_ event: String) { lock.withLock { events.append(event) } }
+    /// Signals each time `event` is logged; it counts the ones logged before this call too.
+    func occurrences(of event: String) -> TestEvent {
+        lock.withLock { occurrencesLocked(of: event) }
+    }
+
+    func log(_ event: String) {
+        let occurrences = lock.withLock { () -> TestEvent in
+            events.append(event)
+            return occurrencesLocked(of: event)
+        }
+        occurrences.signal()
+    }
+
+    private func occurrencesLocked(of event: String) -> TestEvent {
+        if let existing = eventOccurrences[event] { return existing }
+        let created = TestEvent()
+        eventOccurrences[event] = created
+        return created
+    }
     func setTapRunning(_ running: Bool) { lock.withLock { tapRunning = running } }
 
     func setToneOn(_ on: Bool) {

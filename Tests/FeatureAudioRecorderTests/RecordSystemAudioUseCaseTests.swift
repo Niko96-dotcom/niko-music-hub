@@ -245,14 +245,10 @@ private final class MockAudioCapturePort: AudioCapturePort, @unchecked Sendable 
         true
     }
 
+    /// The take ends by itself at once, so `execute` goes on to stop it.
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
         recording = true
-        return AsyncStream { continuation in
-            Task {
-                try? await Task.sleep(for: .milliseconds(100))
-                continuation.finish()
-            }
-        }
+        return AsyncStream { $0.finish() }
     }
 
     func stopRecording() async throws -> RecorderResult {
