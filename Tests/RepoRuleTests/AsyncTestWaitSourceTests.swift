@@ -35,6 +35,9 @@ final class AsyncTestWaitSourceTests: XCTestCase {
         "Tests/FeatureArchiveBrowserTests/ArchiveMetadataEditingOwnerTests.swift": [
             "proves a negative with no barrier: the newer index write parks in the coordinator's private task chain, and nothing signals that",
         ],
+        "Tests/FeatureArchiveBrowserTests/ArchiveMiniPlayerMetadataCacheTests.swift": [
+            "possible product race: seekToHook sets the position to the hook, and a time-observer tick queued before the seek lands sets it back; an event wait reads the older time",
+        ],
         "Tests/FeatureArchiveBrowserTests/ArchiveWorkflowUndoWiringTests.swift": [
             "one run-loop pass that waits for no time: only the run loop's observer may close UndoManager's event group",
         ],
