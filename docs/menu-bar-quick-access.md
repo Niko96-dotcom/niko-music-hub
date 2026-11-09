@@ -24,8 +24,10 @@ Dock icon then opens the main window again, and a minimized main window comes ba
 same way. SwiftUI reopens nothing for a `Window` scene, so `AppDelegate` answers the
 reopen itself (`applicationShouldHandleReopen`, through `HubMainWindowReveal.reveal()`). The
 Dock menu (Open, the tools, Output Inbox) uses the same reveal. `AppComposition` builds the one
-`HubMainWindowReveal`; the Tools menu commands, which exist even with no window open, hand it
-their `openWindow`, and the delegate gets it through `HubAppDelegateServices`.
+`HubMainWindowReveal` (AppCore); the delegate gets it through `HubAppDelegateServices`. It opens the
+main window through every `openWindow` it holds: the Tools menu commands', which exist even with no
+window open, and that of each open window (main, Help, Settings), which takes its action back when it
+closes (`HubMainWindowRevealTests`).
 
 ## Why direct job controls are not in the menu (v1.8)
 

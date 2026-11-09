@@ -446,8 +446,9 @@ where the source text can show them.
     `newSongDraft`, like every other Song menu item, so the item acts only while the archive is the visible tool.
   - **Show Versions** (Song menu, the letter d): `ArchivePageModel.showVersions()` raises the one-shot
     `versionsRequest`, and the song detail shows its Versions tab.
-  - **Dock reveal** (Dock menu, Dock click): `HubMainWindowReveal`, built in `AppComposition`, calls the `openWindow`
-    of the Tools menu commands, which exist even when no window is open ([menu bar](menu-bar-quick-access.md#dock)).
+  - **Dock reveal** (Dock menu, Dock click): `HubMainWindowReveal` (AppCore), built in `AppComposition`, calls every
+    `openWindow` it holds: the Tools menu commands', which exist even when no window is open, and that of each open
+    window (main, Help, Settings) as the fallback the notification observers were ([menu bar](menu-bar-quick-access.md#dock)).
 - Durable settings are observed through `ToolContext.appSettings` (`AppSettingsObserver`, fed by
   `SettingsStore.settingsChanges`) — never snapshotted in `onAppear` (cached panes never re-appear).
 - Tool panes stay mounted; `@Environment(\.hubToolIsActive)` tells a pane when it is the visible one.

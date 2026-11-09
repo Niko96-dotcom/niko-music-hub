@@ -16,7 +16,7 @@ struct HubToolsCommands: Commands {
     var body: some Commands {
         CommandMenu("Tools") {
             // These commands exist even when no window is open, so their action can reopen the main window.
-            let _ = mainWindowReveal.keep(openWindow)
+            let _ = mainWindowReveal.keep(openWindow, from: .toolsCommands)
             ForEach(HubToolsShortcutMap.menuMetadata(from: registry.metadata), id: \.id) { metadata in
                 toolMenuItem(metadata)
             }

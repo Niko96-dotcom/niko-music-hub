@@ -72,6 +72,7 @@ struct NikoMusicHubApp: App {
                 persistenceIssues: composition.persistenceIssues,
                 persistsWindowFrame: composition.persistsWindowFrame
             )
+            .hubKeepsMainWindowReveal(composition.mainWindowReveal, as: .mainWindow)
             .preferredColorScheme(appearanceController.preferredColorScheme)
             // `@AppStorage` reads must hit the same suite as every other preference.
             .defaultAppStorage(composition.userDefaults)
@@ -106,12 +107,14 @@ struct NikoMusicHubApp: App {
                 router: composition.router,
                 shellSession: shellSession
             )
+            .hubKeepsMainWindowReveal(composition.mainWindowReveal, as: .settingsWindow)
             .preferredColorScheme(appearanceController.preferredColorScheme)
             .defaultAppStorage(composition.userDefaults)
         }
 
         Window(HubHelpTopics.windowTitle, id: HubHelpTopics.windowID) {
             HubHelpWindow(routing: composition.helpRouting)
+                .hubKeepsMainWindowReveal(composition.mainWindowReveal, as: .helpWindow)
                 .preferredColorScheme(appearanceController.preferredColorScheme)
         }
         .windowResizability(.contentMinSize)
