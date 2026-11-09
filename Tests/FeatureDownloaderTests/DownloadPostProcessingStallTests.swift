@@ -19,7 +19,7 @@ final class DownloadPostProcessingStallTests: XCTestCase {
         await assertCompletes(script: downloadedLines.map(ScriptStep.emit) + [
             .emit("[ExtractAudio] Destination: \(outputURL.path)\n"),
             .advanceClock(180),
-            .pause,
+            .awaitStallCheck,
             .finish(outputURL),
         ], output: outputURL)
     }
@@ -31,7 +31,7 @@ final class DownloadPostProcessingStallTests: XCTestCase {
         await assertCompletes(script: downloadedLines.map(ScriptStep.emit) + [
             .emit("NIKO_POSTPROCESS:started:ExtractAudio\n"),
             .advanceClock(20 * 60),
-            .pause,
+            .awaitStallCheck,
             .emit("NIKO_POSTPROCESS:finished:ExtractAudio\n"),
             .finish(outputURL),
         ], output: outputURL)
@@ -53,7 +53,7 @@ final class DownloadPostProcessingStallTests: XCTestCase {
             script: downloadedLines.map(ScriptStep.emit) + [
                 .emit("NIKO_POSTPROCESS:started:ExtractAudio\n"),
                 .advanceClock(10 * 60),
-                .pause,
+                .awaitStallCheck,
                 .emit("NIKO_POSTPROCESS:finished:ExtractAudio\n"),
                 .emit("NIKO_MUSIC_HUB_FILE:/tmp/item-1.wav\n"),
                 .emit("NIKO_PROGRESS:{'status': 'downloading', '_percent_str': '  3.0%'}\n"),
@@ -69,7 +69,7 @@ final class DownloadPostProcessingStallTests: XCTestCase {
             script: downloadedLines.map(ScriptStep.emit) + [
                 .emit("NIKO_POSTPROCESS:started:ExtractAudio\n"),
                 .advanceClock(29 * 60),
-                .pause,
+                .awaitStallCheck,
                 .advanceClock(61),
                 .hang,
             ],
@@ -91,7 +91,7 @@ final class DownloadPostProcessingStallTests: XCTestCase {
         line: UInt = #line
     ) async {
         do {
-            let result = try await download(script: script)
+            let result = try await Self.download(script: script)
             XCTAssertNil(result.failure, file: file, line: line)
             XCTAssertEqual(result.outputURLs, [outputURL], file: file, line: line)
         } catch {
@@ -99,7 +99,7 @@ final class DownloadPostProcessingStallTests: XCTestCase {
         }
     }
 
-    private func download(script: [ScriptStep]) async throws -> DownloadResult {
+    private static func download(script: [ScriptStep]) async throws -> DownloadResult {
         let clock = FakeDownloadStallClock(start: Date(timeIntervalSince1970: 0))
         let downloader = YtDlpDownloader(
             runner: ScriptedStreamingRunner(script: script, clock: clock),
@@ -121,7 +121,9 @@ final class DownloadPostProcessingStallTests: XCTestCase {
         line: UInt = #line
     ) async throws {
         do {
-            _ = try await download(script: script)
+            // A `.hang` step ends only when the stall rule cancels it.
+            let downloading = Task { try await Self.download(script: script) }
+            _ = try await waitFor("the stall rule to end the download", downloading, file: file, line: line)
             XCTFail("Expected a stall failure", file: file, line: line)
         } catch let DownloadError.failed(failure) {
             XCTAssertEqual(failure.message, expected, file: file, line: line)
@@ -135,8 +137,8 @@ final class DownloadPostProcessingStallTests: XCTestCase {
 private enum ScriptStep: Sendable {
     case emit(String)
     case advanceClock(TimeInterval)
-    /// Real time for the stall poller to observe the advanced clock.
-    case pause
+    /// Waits until the stall poller has read the advanced clock.
+    case awaitStallCheck
     case finish(URL)
     /// Stays silent until the downloader cancels the process.
     case hang
@@ -166,15 +168,16 @@ private final class ScriptedStreamingRunner: StreamingExternalProcessRunning, @u
                 onStandardOutput(text)
             case let .advanceClock(seconds):
                 clock.advance(by: seconds)
-            case .pause:
-                try await Task.sleep(nanoseconds: 200_000_000)
+            case .awaitStallCheck:
+                // The script reads the clock only while it emits, so the next read is the
+                // poller's, and the poller decides under the monitor's lock before any
+                // further output can record activity.
+                try await clock.reads.wait("the stall check of the advanced clock", times: clock.reads.count + 1)
             case let .finish(outputURL):
                 FileManager.default.createFile(atPath: outputURL.path, contents: Data("audio".utf8))
                 onStandardOutput("NIKO_MUSIC_HUB_FILE:\(outputURL.path)\n")
             case .hang:
-                while true {
-                    try await Task.sleep(nanoseconds: 50_000_000)
-                }
+                try await runUntilCancelled()
             }
         }
         return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")

@@ -24,7 +24,7 @@ import XCTest
 /// front.
 @MainActor
 final class HubInspectorPageLayoutTests: XCTestCase {
-    func testLongListAndLiveActionsKeepChromeStableAndTailReachable() {
+    func testLongListAndLiveActionsKeepChromeStableAndTailReachable() async throws {
         let rootWidth: CGFloat = 900
         let rootHeight: CGFloat = 700
         let tolerance: CGFloat = 1.0
@@ -53,12 +53,12 @@ final class HubInspectorPageLayoutTests: XCTestCase {
         defer { window.close() }
 
         // State A: idle — no live strip, primary action only, 80-row list.
-        guard waitFor(
+        try await geometry(
             "initial header/primary/action geometry",
-            timeout: 3.0,
+            in: frames,
             diagnostics: { "have keys: \(frames.value.keys.sorted())" },
             predicate: { Self.hasNonzero(frames.value, keys: ["header", "primary", "actionPrimary", "tail"]) }
-        ) else { return }
+        )
         guard let headerA = require(frames.value["header"], "header"),
               let primaryA = require(frames.value["primary"], "primary"),
               let actionA = require(frames.value["actionPrimary"], "actionPrimary"),
@@ -75,9 +75,9 @@ final class HubInspectorPageLayoutTests: XCTestCase {
         // State B: same instance, live strip on + two secondary actions.
         state.showsLive = true
         state.secondaryCount = 2
-        guard waitFor(
+        try await geometry(
             "live + secondary action geometry after state change",
-            timeout: 3.0,
+            in: frames,
             diagnostics: { "have keys: \(frames.value.keys.sorted())" },
             predicate: {
                 Self.hasNonzero(
@@ -85,7 +85,7 @@ final class HubInspectorPageLayoutTests: XCTestCase {
                     keys: ["header", "primary", "actionPrimary", "live", "actionSecondary1", "actionSecondary2", "tail"]
                 )
             }
-        ) else { return }
+        )
         guard let headerB = require(frames.value["header"], "header"),
               let primaryB = require(frames.value["primary"], "primary"),
               let actionB = require(frames.value["actionPrimary"], "actionPrimary"),
@@ -111,11 +111,11 @@ final class HubInspectorPageLayoutTests: XCTestCase {
         )
 
         // State C: scroll the same instance to the tail; chrome must not move.
-        guard waitFor("ScrollViewProxy capture", timeout: 3.0, predicate: { proxyBox.proxy != nil }) else { return }
+        try await waitUntil("ScrollViewProxy capture", on: proxyBox) { proxyBox.proxy != nil }
         proxyBox.proxy?.scrollTo(tailID, anchor: .bottom)
-        guard waitFor(
+        try await geometry(
             "tail row visible after scrolling to bottom (offscreen window, never ordered front)",
-            timeout: 3.0,
+            in: frames,
             diagnostics: { "tail: \(String(describing: frames.value["tail"]))" },
             predicate: {
                 guard let tail = frames.value["tail"], tail.width > 0, tail.height > 0,
@@ -124,7 +124,7 @@ final class HubInspectorPageLayoutTests: XCTestCase {
                 return tail.minY >= primary.maxY - tolerance
                     && tail.maxY <= rootHeight - HubToolLayout.bottomPadding + tolerance
             }
-        ) else { return }
+        )
         guard let headerC = require(frames.value["header"], "header"),
               let primaryC = require(frames.value["primary"], "primary"),
               let actionC = require(frames.value["actionPrimary"], "actionPrimary")
@@ -149,24 +149,22 @@ final class HubInspectorPageLayoutTests: XCTestCase {
         }
     }
 
-    @discardableResult
-    private func waitFor(
+    /// Waits on the frame probes' reports (`waitUntil(on:)`) and adds the probes' state to a
+    /// timeout. The run loop turns while the test awaits, so SwiftUI lays out and reports.
+    private func geometry(
         _ description: String,
-        timeout: TimeInterval,
-        diagnostics: () -> String = { "" },
+        in frames: LayoutFrameBox,
+        diagnostics: @escaping @MainActor () -> String,
         file: StaticString = #filePath,
         line: UInt = #line,
-        predicate: () -> Bool
-    ) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !predicate() {
-            if Date() > deadline {
-                XCTFail("Timed out after \(timeout)s waiting for \(description). \(diagnostics())", file: file, line: line)
-                return false
-            }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        predicate: @escaping @MainActor () -> Bool
+    ) async throws {
+        do {
+            try await waitUntil(description, on: frames, file: file, line: line, predicate)
+        } catch {
+            XCTFail("Probe state at the timeout: \(diagnostics())", file: file, line: line)
+            throw error
         }
-        return true
     }
 
     private func require(_ rect: CGRect?, _ name: String, file: StaticString = #filePath, line: UInt = #line) -> CGRect? {
@@ -196,14 +194,15 @@ private final class LayoutFixtureState: ObservableObject {
     @Published var secondaryCount = 0
 }
 
+/// The probes' latest report; the view does not observe it, the test does.
 @MainActor
-private final class LayoutFrameBox {
-    var value: [String: CGRect] = [:]
+private final class LayoutFrameBox: ObservableObject {
+    @Published var value: [String: CGRect] = [:]
 }
 
 @MainActor
-private final class LayoutProxyBox {
-    var proxy: ScrollViewProxy?
+private final class LayoutProxyBox: ObservableObject {
+    @Published var proxy: ScrollViewProxy?
 }
 
 private struct LayoutRectProbeKey: PreferenceKey {

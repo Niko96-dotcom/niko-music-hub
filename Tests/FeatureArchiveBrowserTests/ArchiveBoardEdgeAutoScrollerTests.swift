@@ -33,15 +33,20 @@ final class ArchiveBoardEdgeAutoScrollerTests: XCTestCase {
         XCTAssertEqual(targets, [2], "pointer-move churn must not fire repeated immediate advances")
     }
 
-    func testLiveLeadingResyncStepsFromLiveWithoutImmediateRescroll() async {
+    func testLiveLeadingResyncStepsFromLiveWithoutImmediateRescroll() async throws {
         let scroller = ArchiveBoardEdgeAutoScroller()
         var targets: [Int] = []
+        // The held edge's timer steps through this first callback.
+        let scrolled = TestEvent()
         scroller.update(
             pointerX: 20,
             viewportWidth: 800,
             leadingColumnIndex: 3,
             columnCount: 8
-        ) { target, _ in targets.append(target) }
+        ) { target, _ in
+            targets.append(target)
+            scrolled.signal()
+        }
         XCTAssertEqual(targets, [2])
 
         // Live viewport caught up to lane 2 while still held at the left edge.
@@ -54,7 +59,7 @@ final class ArchiveBoardEdgeAutoScrollerTests: XCTestCase {
         ) { target, _ in targets.append(target) }
         XCTAssertEqual(targets, [2], "resync must not immediately rescroll")
 
-        try? await Task.sleep(nanoseconds: 400_000_000)
+        try await scrolled.wait("the timer's step after the resync", times: 2)
         scroller.stop()
         XCTAssertGreaterThanOrEqual(targets.count, 2, "timer must advance after resync")
         XCTAssertEqual(Array(targets.prefix(2)), [2, 1], "timer must step from live leading 2 to lane 1")

@@ -108,9 +108,7 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
         let vm = makeViewModel(port: port) { try ToolOutputDestination.load(from: store) }
 
         await vm.startRecording()
-        for _ in 0..<200 where port.startedURLs.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await port.started.wait("the capture start")
 
         XCTAssertEqual(port.startedURLs.count, 1)
         XCTAssertEqual(
@@ -153,9 +151,7 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
         let vm = makeViewModel(port: port) { try ToolOutputDestination.load(from: store) }
 
         await vm.startRecording()
-        for _ in 0..<200 where port.startedURLs.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await port.started.wait("the capture start")
 
         XCTAssertEqual(port.startedURLs.count, 1)
         XCTAssertEqual(
@@ -192,6 +188,7 @@ private final class CountingCapturePort: AudioCapturePort, @unchecked Sendable {
     private let lock = NSLock()
     private var urls: [URL] = []
     var startedURLs: [URL] { lock.withLock { urls } }
+    let started = TestEvent()
     var recording: Bool { false }
 
     func checkPermission() async -> RecorderPermissionState { .authorized }
@@ -204,6 +201,7 @@ private final class CountingCapturePort: AudioCapturePort, @unchecked Sendable {
         maxDuration: TimeInterval?
     ) async throws -> AsyncStream<RecorderAudioLevel> {
         lock.withLock { urls.append(outputURL) }
+        started.signal()
         throw RecorderError.apiError("stub start failure")
     }
 

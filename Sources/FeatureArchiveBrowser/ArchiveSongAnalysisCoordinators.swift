@@ -8,7 +8,8 @@ final class ArchiveMixdownAnalysisCoordinator {
     typealias BPMEstimator = @Sendable (URL) async -> MixdownBPMEstimate?
     typealias KeyEstimator = @Sendable (URL) async -> MixdownKeyEstimate?
 
-    private var analysisTask: Task<Void, Never>?
+    /// The running analysis. Readable so a test can await a cancelled analysis to its end.
+    private(set) var analysisTask: Task<Void, Never>?
     private let bpmEstimator: BPMEstimator
     private let keyEstimator: KeyEstimator
 

@@ -948,7 +948,9 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             try await runtime.archive(song: song, trigger: .backupCopy)
         }
         await provider.waitUntilFirstBarrier()
+        let secondFinished = TestEvent()
         let second = Task { () -> Bool in
+            defer { secondFinished.signal() }
             do {
                 _ = try await runtime.archive(song: song, trigger: .backupCopy)
                 return false
@@ -956,7 +958,15 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
                 return true
             }
         }
-        await Task.yield()
+        // The held mutation lease refuses the second archive at once.
+        do {
+            try await secondFinished.wait("the second archive to return")
+        } catch {
+            // A second archive the lease let through parks at the barrier: release both,
+            // so this test fails alone instead of leaving them parked.
+            await provider.releaseBarriers()
+            throw error
+        }
         await provider.releaseBarriers()
 
         _ = try await first.value
@@ -1008,22 +1018,22 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
 
         let first = Task { await runtime.recoverAtLaunch() }
         await provider.waitUntilFirstBarrier()
-        let secondEntered = ThreadSafeFlag()
-        let secondFinished = ThreadSafeFlag()
+        let secondEntered = TestEvent()
+        let secondFinished = TestEvent()
         let second = Task {
-            secondEntered.set()
+            secondEntered.signal()
             await runtime.recoverAtLaunch()
-            secondFinished.set()
+            secondFinished.signal()
         }
-        for _ in 0..<100 where !secondEntered.value {
+        try await secondEntered.wait("the second launch recovery to start")
+        // No event marks that the second caller joined the blocked recovery, so it gets
+        // half a second to return early.
+        for _ in 0..<100 where !secondFinished.hasHappened {
             try await Task.sleep(for: .milliseconds(5))
         }
-        for _ in 0..<100 where !secondFinished.value {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        XCTAssertTrue(secondEntered.value)
+        XCTAssertTrue(secondEntered.hasHappened)
         XCTAssertFalse(
-            secondFinished.value,
+            secondFinished.hasHappened,
             "a concurrent launch caller must join the blocked recovery instead of returning early"
         )
         await provider.releaseBarriers()
@@ -1046,13 +1056,13 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         let capacity = BlockingCapacityProbe(snapshot: .safe)
         let firstRuntime = try fixture.runtime(capacityProbe: capacity)
         let secondRuntime = try fixture.runtime(capacityProbe: capacity)
-        let secondFinished = ThreadSafeFlag()
+        let secondFinished = TestEvent()
         let firstSong = fixture.song
 
         let first = Task { try await firstRuntime.archive(song: firstSong, trigger: .workflowDone) }
-        await capacity.waitUntilFirstLookup()
+        try await capacity.lookups.wait("the first capacity lookup")
         let second = Task { () -> Bool in
-            defer { secondFinished.set() }
+            defer { secondFinished.signal() }
             do {
                 _ = try await secondRuntime.archive(song: secondSong, trigger: .workflowDone)
                 return false
@@ -1060,8 +1070,15 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
                 return error as? ProjectVaultRuntimeError == .mutationInProgress
             }
         }
-        for _ in 0..<100 where capacity.callCount < 2 && !secondFinished.value {
-            try await Task.sleep(for: .milliseconds(5))
+        // The shared lease refuses the second archive at once; a second capacity lookup
+        // would park it in the probe until the release below.
+        do {
+            try await secondFinished.wait("the second archive to return")
+        } catch {
+            // A second archive the lease let through blocks in the probe: release both
+            // threads, so this test fails alone instead of leaving them blocked.
+            capacity.release()
+            throw error
         }
         let lookupsBeforeRelease = capacity.callCount
         capacity.release()
@@ -1080,13 +1097,13 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         let capacity = BlockingCapacityProbe(snapshot: .safe)
         let firstRuntime = try fixture.runtime(capacityProbe: capacity)
         let secondRuntime = try fixture.runtime(capacityProbe: capacity)
-        let secondFinished = ThreadSafeFlag()
+        let secondFinished = TestEvent()
         let song = fixture.song
 
         let first = Task { try await firstRuntime.archive(song: song, trigger: .workflowDone) }
-        await capacity.waitUntilFirstLookup()
+        try await capacity.lookups.wait("the first capacity lookup")
         let second = Task { () -> Bool in
-            defer { secondFinished.set() }
+            defer { secondFinished.signal() }
             do {
                 _ = try await secondRuntime.archive(song: song, trigger: .workflowDone)
                 return false
@@ -1094,8 +1111,15 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
                 return error as? ProjectVaultRuntimeError == .mutationInProgress
             }
         }
-        for _ in 0..<100 where capacity.callCount < 2 && !secondFinished.value {
-            try await Task.sleep(for: .milliseconds(5))
+        // The shared lease refuses the second archive at once; a second capacity lookup
+        // would park it in the probe until the release below.
+        do {
+            try await secondFinished.wait("the second archive to return")
+        } catch {
+            // A second archive the lease let through blocks in the probe: release both
+            // threads, so this test fails alone instead of leaving them blocked.
+            capacity.release()
+            throw error
         }
         capacity.release()
 
@@ -1346,7 +1370,7 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         let operation = Task {
             try await runtime.archive(song: song, trigger: .backupCopy)
         }
-        await probe.waitUntilBlocked()
+        try await probe.blockedAtProjection.wait("the projection call to block")
         try fixture.settingsStore.updateSettings {
             $0.vault.transferFreeSpaceReserveGiB = 500
         }
@@ -3841,6 +3865,9 @@ private final class BlockingCapacityProbe: ProjectVaultCapacityProbing, @uncheck
     private var calls = 0
     private var released = false
 
+    /// Signaled at each lookup, before it parks until `release()`.
+    let lookups = TestEvent()
+
     init(snapshot: ProjectVaultCapacitySnapshot) { snapshotValue = snapshot }
 
     var callCount: Int {
@@ -3852,14 +3879,10 @@ private final class BlockingCapacityProbe: ProjectVaultCapacityProbing, @uncheck
     func snapshot(sourceURL: URL, archiveRootURL: URL) throws -> ProjectVaultCapacitySnapshot {
         condition.lock()
         calls += 1
-        condition.broadcast()
+        lookups.signal()
         while !released { condition.wait() }
         condition.unlock()
         return snapshotValue
-    }
-
-    func waitUntilFirstLookup() async {
-        while callCount == 0 { await Task.yield() }
     }
 
     func release() {
@@ -3875,8 +3898,9 @@ private final class BlockingProjectionCapacityProbe: ProjectVaultCapacityProbing
     private let snapshotValue: ProjectVaultCapacitySnapshot
     private let blockOnProjectionCall: Int
     private var projectionCalls = 0
-    private var blocked = false
     private var released = false
+    /// Signaled when the chosen projection call parks until `release()`.
+    let blockedAtProjection = TestEvent()
 
     init(snapshot: ProjectVaultCapacitySnapshot, blockOnProjectionCall: Int) {
         self.snapshotValue = snapshot
@@ -3904,10 +3928,6 @@ private final class BlockingProjectionCapacityProbe: ProjectVaultCapacityProbing
         snapshotValue.archiveAvailableCapacityBytes
     }
 
-    func waitUntilBlocked() async {
-        while !hasBlocked { await Task.yield() }
-    }
-
     func release() {
         condition.lock()
         released = true
@@ -3919,26 +3939,11 @@ private final class BlockingProjectionCapacityProbe: ProjectVaultCapacityProbing
         condition.lock()
         projectionCalls += 1
         if projectionCalls == blockOnProjectionCall {
-            blocked = true
-            condition.broadcast()
+            blockedAtProjection.signal()
             while !released { condition.wait() }
         }
         condition.unlock()
     }
-
-    private var hasBlocked: Bool {
-        condition.lock()
-        defer { condition.unlock() }
-        return blocked
-    }
-}
-
-private final class ThreadSafeFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedValue = false
-
-    var value: Bool { lock.withLock { storedValue } }
-    func set() { lock.withLock { storedValue = true } }
 }
 
 private actor SettingsFloorRaisingProvider: ArchiveStorageProvider {

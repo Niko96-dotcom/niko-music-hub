@@ -131,7 +131,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.archiveInProjectVault(song, trigger: .manual)
-        try await waitUntil {
+        try await waitUntil("the identity review", on: viewModel) {
             viewModel.vaultDialogs.identityReviewPresentation != nil && viewModel.projectVaultBusySongIDs.isEmpty
         }
 
@@ -149,7 +149,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         // initiating song earns a fresh explicit Archive Now confirmation.
         // V3: that fresh confirmation captures its bound authorization first.
         viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
         XCTAssertTrue(viewModel.identityReviewViewModel.pendingReviews.isEmpty)
@@ -171,7 +171,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
 
         viewModel.confirmPendingArchive()
 
-        try await waitUntil {
+        try await waitUntil("the confirmed archive to finish", on: viewModel) {
             viewModel.vaultDialogs.pendingArchiveConfirmation == nil && viewModel.projectVaultBusySongIDs.isEmpty
         }
         let transfers = try fixture.transferStore().allTransferRecords()
@@ -525,7 +525,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.archiveInProjectVault(song, trigger: .manual)
-        try await waitUntil {
+        try await waitUntil("the identity review", on: viewModel) {
             viewModel.vaultDialogs.identityReviewPresentation != nil && viewModel.projectVaultBusySongIDs.isEmpty
         }
         let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
@@ -569,7 +569,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         // Done without a removal choice backs up at once; the backup stops at
         // the identity question.
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil {
+        try await waitUntil("the identity review", on: viewModel) {
             viewModel.vaultDialogs.identityReviewPresentation != nil && viewModel.projectVaultBusySongIDs.isEmpty
         }
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
@@ -580,7 +580,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
 
         // Resolving it captures a fresh token and backs up without asking again.
         viewModel.resolvePresentedIdentityReview(as: .link)
-        try await waitUntil {
+        try await waitUntil("the backup after the review", on: viewModel) {
             viewModel.projectVaultBusySongIDs.isEmpty
                 && (try? fixture.transferStore().allTransferRecords().isEmpty) == false
         }
@@ -613,7 +613,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         await browser.scan()
         let song = try XCTUnwrap(browser.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         browser.archiveInProjectVault(song, trigger: .manual)
-        try await waitUntil {
+        try await waitUntil("the identity review", on: browser) {
             browser.vaultDialogs.identityReviewPresentation != nil && browser.projectVaultBusySongIDs.isEmpty
         }
         let presentedID = try XCTUnwrap(browser.vaultDialogs.identityReviewPresentation?.review.id)
@@ -631,7 +631,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
 
         browser.identityReviewViewModel.persistenceOverride = nil
         browser.resolvePresentedIdentityReview(as: .keepSeparate)
-        try await waitUntil { browser.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: browser) { browser.vaultDialogs.pendingArchiveConfirmation != nil }
 
         XCTAssertNil(browser.vaultDialogs.identityReviewPresentation)
         XCTAssertEqual(browser.vaultDialogs.pendingArchiveConfirmation?.trigger, .manual)
@@ -653,7 +653,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.archiveInProjectVault(song, trigger: .backupCopy)
-        try await waitUntil {
+        try await waitUntil("the identity review", on: viewModel) {
             viewModel.vaultDialogs.identityReviewPresentation != nil && viewModel.projectVaultBusySongIDs.isEmpty
         }
         XCTAssertEqual(viewModel.vaultDialogs.identityReviewPresentation?.trigger, .backupCopy)
@@ -675,7 +675,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         let current = try XCTUnwrap(viewModel.songs.first { $0.id == song.id })
         XCTAssertTrue(viewModel.canArchiveInProjectVault(current))
         viewModel.archiveInProjectVault(current, trigger: .backupCopy)
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertFalse(try fixture.transferStore().allTransferRecords().isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
@@ -1058,19 +1058,6 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         try fixture.catalogStore().apply(
             ProjectCatalogReconciliation(entries: entries, reviews: [], metadataMigrations: [:])
         )
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(8),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for identity review UI state")
     }
 
     private func removeDatabase(at url: URL) {

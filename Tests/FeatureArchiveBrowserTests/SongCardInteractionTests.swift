@@ -93,8 +93,8 @@ final class SongCardInteractionTests: XCTestCase {
         window.setContentSize(host.fittingSize)
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
+        // Lays the hosted view out at once, so its buttons and gestures exist before the clicks.
         host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
 
         try perform(window)
     }
@@ -109,6 +109,7 @@ final class SongCardInteractionTests: XCTestCase {
             ))
             window.sendEvent(event)
         }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        // AppKit hands the click to SwiftUI inside `sendEvent`: the row's action, or the lack
+        // of one, is settled when this returns, so the counts can be read at once.
     }
 }

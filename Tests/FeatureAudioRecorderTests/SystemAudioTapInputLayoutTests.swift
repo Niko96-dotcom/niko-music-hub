@@ -138,7 +138,7 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
 
     // MARK: Session
 
-    func testSessionDeliversTapPCMNotStructuralNoDataWhenTheInterfaceHasInputs() throws {
+    func testSessionDeliversTapPCMNotStructuralNoDataWhenTheInterfaceHasInputs() async throws {
         let hal = FakeTapHAL(hang: .none, outputDeviceInputChannels: [10], interfaceInputIsLive: true)
         let session = SystemAudioProcessTapSession(
             makeTapDescription: { CATapDescription(stereoMixdownOfProcesses: []) },
@@ -148,7 +148,7 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
         try session.startSynchronously(generation: 3, callbacks: record.callbacks)
         defer { session.stopSynchronously() }
 
-        try waitUntil { record.snapshot.pcm >= 3 }
+        try await record.pcmDelivered.wait("three PCM buffers", times: 3)
         let snapshot = record.snapshot
         XCTAssertEqual(snapshot.structural, 0, "every 2-buffer cycle must wrap, not report structural no-data")
         XCTAssertEqual(snapshot.channels, 2)
@@ -158,7 +158,7 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
         XCTAssertEqual(snapshot.generations, [3])
     }
 
-    func testSessionDeliversTheTapSignalAlongsideASilentInterface() throws {
+    func testSessionDeliversTheTapSignalAlongsideASilentInterface() async throws {
         let hal = FakeTapHAL(hang: .none, echoesTone: { true }, outputDeviceInputChannels: [10])
         let session = SystemAudioProcessTapSession(
             makeTapDescription: { CATapDescription(stereoMixdownOfProcesses: []) },
@@ -168,7 +168,7 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
         try session.startSynchronously(generation: 1, callbacks: record.callbacks)
         defer { session.stopSynchronously() }
 
-        try waitUntil { record.snapshot.pcm >= 3 }
+        try await record.pcmDelivered.wait("three PCM buffers", times: 3)
         XCTAssertTrue(record.snapshot.sawNonZero, "the tap's audio is what gets recorded")
         XCTAssertEqual(record.snapshot.structural, 0)
     }
@@ -244,14 +244,6 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
         }
         return format
     }
-
-    private func waitUntil(timeout: TimeInterval = 2, _ condition: () -> Bool) throws {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() {
-            guard Date() < deadline else { return XCTFail("condition not met in \(timeout) s") }
-            Thread.sleep(forTimeInterval: 0.01)
-        }
-    }
 }
 
 /// What a session handed to its callbacks.
@@ -269,6 +261,8 @@ private final class DeliveryRecord: @unchecked Sendable {
     private let lock = NSLock()
     private var value = Snapshot()
     var snapshot: Snapshot { lock.withLock { value } }
+    /// Signals each buffer handed to `onPCM`, after the snapshot counts it.
+    let pcmDelivered = TestEvent()
 
     var callbacks: RecorderBackendCallbacks {
         RecorderBackendCallbacks(
@@ -282,6 +276,7 @@ private final class DeliveryRecord: @unchecked Sendable {
                     value.sawNonZero = value.sawNonZero || nonZero
                     value.generations.insert(generation)
                 }
+                pcmDelivered.signal()
                 return true
             },
             onStructuralNoData: { [self] _ in lock.withLock { value.structural += 1 } },

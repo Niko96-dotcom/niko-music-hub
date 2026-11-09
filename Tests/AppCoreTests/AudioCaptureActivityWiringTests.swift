@@ -24,7 +24,10 @@ final class AudioCaptureActivityWiringTests: XCTestCase {
         defer { session.clear() }
 
         archive.audition(song)
-        try await Self.waitUntilLoaded(session.player)
+        let player = session.player
+        try await waitUntil("the preview to load", on: player) { !player.isLoading || player.playbackError != nil }
+        XCTAssertNil(player.playbackError)
+        XCTAssertFalse(player.isLoading)
         XCTAssertTrue(session.isPlaying)
 
         let recorder = AudioRecorderFeature.makeViewModel(context: context, capturePort: TakeUntilStoppedCapturePort())
@@ -74,13 +77,6 @@ final class AudioCaptureActivityWiringTests: XCTestCase {
                                        modifiedAt: Date(), detectedRole: .mainMix)
         return Song(folderPath: folder, originalFolderName: "Fixture", displayTitle: "Fixture",
                     previewCandidates: [preview], mainPreviewCandidateID: preview.id)
-    }
-
-    private static func waitUntilLoaded(_ player: ArchivePreviewPlayer) async throws {
-        let deadline = Date().addingTimeInterval(6)
-        while player.isLoading, player.playbackError == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertNil(player.playbackError)
-        XCTAssertFalse(player.isLoading)
     }
 }
 

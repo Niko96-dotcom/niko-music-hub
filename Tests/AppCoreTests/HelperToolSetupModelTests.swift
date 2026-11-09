@@ -1,4 +1,4 @@
-import AppCore
+@testable import AppCore
 import CryptoKit
 import Foundation
 import XCTest
@@ -76,7 +76,7 @@ final class HelperToolSetupModelTests: XCTestCase {
         model.install(.downloadAndConvert)
         XCTAssertTrue(model.isInstalling)
 
-        try await waitUntilNotInstalling(model)
+        try await waitUntil("the install finishing", on: model) { !model.isInstalling }
 
         XCTAssertFalse(model.isInstalling)
         guard case .failed(let message) = model.states[.downloadAndConvert] else {
@@ -110,7 +110,7 @@ final class HelperToolSetupModelTests: XCTestCase {
         XCTAssertTrue(model.isInstalling)
         model.cancelInstalls()
 
-        try await waitUntilNotInstalling(model)
+        try await waitUntil("the install finishing", on: model) { !model.isInstalling }
 
         XCTAssertFalse(model.isInstalling)
         XCTAssertEqual(model.states[.downloadAndConvert], .notInstalled)
@@ -137,20 +137,22 @@ final class HelperToolSetupModelTests: XCTestCase {
         model.refresh()
 
         model.install(.downloadAndConvert)
+        let cancelledRun = try XCTUnwrap(model.installTask)
         model.cancelInstalls()
         // Second run starts before the cancelled run has observed its cancellation.
         model.install(.downloadAndConvert)
         XCTAssertTrue(model.isInstalling)
 
-        // Let the cancelled run finish; it must not reset the row the new run owns.
-        try await Task.sleep(for: .milliseconds(300))
+        // The cancelled run's task returns after its last step; it must not reset the row
+        // the new run owns.
+        try await waitFor("the cancelled install run", cancelledRun)
         guard case .installing = model.states[.downloadAndConvert] else {
             return XCTFail("Cancelled run reset the newer install: \(String(describing: model.states[.downloadAndConvert]))")
         }
         XCTAssertTrue(model.isInstalling)
 
         model.cancelInstalls()
-        try await waitUntilNotInstalling(model)
+        try await waitUntil("the install finishing", on: model) { !model.isInstalling }
         XCTAssertEqual(model.states[.downloadAndConvert], .notInstalled)
         XCTAssertEqual(model.installGeneration, 0)
 
@@ -158,7 +160,7 @@ final class HelperToolSetupModelTests: XCTestCase {
         model.install(.downloadAndConvert)
         XCTAssertTrue(model.isInstalling)
         model.cancelInstalls()
-        try await waitUntilNotInstalling(model)
+        try await waitUntil("the install finishing", on: model) { !model.isInstalling }
     }
 
     func testSuccessfulInstallEndsReadyAndBumpsGeneration() async throws {
@@ -183,9 +185,10 @@ final class HelperToolSetupModelTests: XCTestCase {
         XCTAssertEqual(model.states[.downloadAndConvert], .notInstalled)
 
         model.install(.downloadAndConvert)
-        try await waitUntilNotInstalling(model)
-        // Let any late progress hop run; it must not flip the row back.
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil("the install finishing", on: model) { !model.isInstalling }
+        // Let any late progress hop run; it must not flip the row back. The hops are
+        // main-actor tasks the install queued before its last step, so before this barrier.
+        await drainMainQueue()
 
         XCTAssertEqual(model.states[.downloadAndConvert], .installed)
         XCTAssertEqual(model.installGeneration, 1)
@@ -209,7 +212,7 @@ final class HelperToolSetupModelTests: XCTestCase {
             appSettings: AppSettingsObserver(store: store)
         )
         health.check(.ytDlp)
-        try await waitUntil { health.statuses[.ytDlp] == .missing }
+        try await waitUntil("yt-dlp missing", on: health) { health.statuses[.ytDlp] == .missing }
         let model = HelperToolSetupModel(
             locator: locator,
             installer: HelperToolInstaller(locator: locator, pins: ChecksummedSetupDownloader.pins, downloader: ChecksummedSetupDownloader(), processRunner: ExtractingSetupRunner()),
@@ -219,7 +222,9 @@ final class HelperToolSetupModelTests: XCTestCase {
 
         model.install(.downloadAndConvert)
 
-        try await waitUntil { health.statuses[.ytDlp] == .ready(version: "2027.01.01") }
+        try await waitUntil("the installed yt-dlp ready", on: health) {
+            health.statuses[.ytDlp] == .ready(version: "2027.01.01")
+        }
     }
 
     func testStemCancellationAfterPublicationAndDuringWarmupIsRetryable() async throws {
@@ -235,7 +240,7 @@ final class HelperToolSetupModelTests: XCTestCase {
             await runner.waitUntilReached()
             model.cancelInstalls()
             await runner.release()
-            try await waitUntilNotInstalling(model)
+            try await waitUntil("the install finishing", on: model) { !model.isInstalling }
             XCTAssertFalse(installer.isInstalled(.stemSeparation))
             XCTAssertNil(locator.resolve(.demucsMlx, settings: HelperToolSettings()))
             XCTAssertEqual(model.states[.stemSeparation], .notInstalled)
@@ -245,7 +250,7 @@ final class HelperToolSetupModelTests: XCTestCase {
             let staging = root.appendingPathComponent(".staging")
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [])
             model.install(.stemSeparation)
-            try await waitUntilNotInstalling(model)
+            try await waitUntil("the install finishing", on: model) { !model.isInstalling }
             XCTAssertEqual(model.states[.stemSeparation], .installed)
             XCTAssertEqual(model.installGeneration, 1)
         }
@@ -260,21 +265,6 @@ final class HelperToolSetupModelTests: XCTestCase {
         return root
     }
 
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(2)
-        while !condition() {
-            guard Date() < deadline else { return XCTFail("condition did not hold within two seconds") }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-    }
-
-    private func waitUntilNotInstalling(_ model: HelperToolSetupModel) async throws {
-        for _ in 0..<200 {
-            if !model.isInstalling { return }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTFail("Timed out waiting for install to finish")
-    }
 }
 
 private final class ExecutablePathSet: @unchecked Sendable {
@@ -310,14 +300,12 @@ private final class HangingSetupDownloader: HelperDownloading, @unchecked Sendab
         to destinationFile: URL,
         progress: @escaping @Sendable (Double?) -> Void
     ) async throws -> URL {
-        try await Task.sleep(for: .seconds(30))
-        try Task.checkCancellation()
+        try await runUntilCancelled()
         throw CancellationError()
     }
 
     func fetchText(_ url: URL) async throws -> String {
-        try await Task.sleep(for: .seconds(30))
-        try Task.checkCancellation()
+        try await runUntilCancelled()
         throw CancellationError()
     }
 }

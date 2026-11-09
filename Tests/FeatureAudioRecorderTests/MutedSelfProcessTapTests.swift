@@ -9,7 +9,7 @@ final class MutedSelfProcessTapTests: XCTestCase {
         let hal = FakeTapHAL(hang: .aggregateCreation)
         defer { hal.releaseHang() }
         let scenario = ProbeScenario()
-        let tap = MutedSelfProcessTap(lookupProcessObject: { 1_234 }, makeSession: hal.makeSession)
+        let tap = StopReportingProbeTap(MutedSelfProcessTap(lookupProcessObject: { 1_234 }, makeSession: hal.makeSession))
         let probe = SystemAudioCapturePermissionProbe(
             timing: SystemAudioCapturePermissionProbe.Timing(deadline: .milliseconds(300)),
             makeTap: { tap },
@@ -20,13 +20,17 @@ final class MutedSelfProcessTapTests: XCTestCase {
 
         XCTAssertEqual(outcome.verdict, .inconclusive)
         XCTAssertTrue(hal.hangPending, "the start call is still stuck")
-        try await waitUntil { !hal.muted }
+        try await hal.muteLifted.wait("the give-up to destroy the tap")
+        XCTAssertFalse(hal.muted)
         XCTAssertEqual(hal.destroyedTaps, [FakeTapHAL.tapID])
 
         // The stuck call finishes late: it must tear down, not resurrect the tap.
         hal.releaseHang()
-        try await waitUntil { hal.destroyedAggregates == [FakeTapHAL.aggregateID] }
-        try await Task.sleep(for: .milliseconds(100))
+        try await hal.aggregateDestroyed.wait("the late start to destroy its aggregate")
+        XCTAssertEqual(hal.destroyedAggregates, [FakeTapHAL.aggregateID])
+        // The failed start makes the probe stop its tap; when that stop returns, the tap's
+        // HAL queue has run the late start and the stop to their ends.
+        try await tap.stopReturned.wait("the probe's stop of the failed tap")
         XCTAssertEqual(hal.destroyedTaps, [FakeTapHAL.tapID], "destroy is idempotent")
         XCTAssertEqual(hal.createdTaps, 1)
         XCTAssertFalse(hal.muted)
@@ -39,14 +43,14 @@ final class MutedSelfProcessTapTests: XCTestCase {
         let lookupThread = LookupThreadRecord()
         defer { lookupGate.signal() }
         let scenario = ProbeScenario()
-        let tap = MutedSelfProcessTap(
+        let tap = StopReportingProbeTap(MutedSelfProcessTap(
             lookupProcessObject: {
                 lookupThread.record(onTapQueue: MutedSelfProcessTap.isOnTapQueue)
                 lookupGate.wait()
                 return 1_234
             },
             makeSession: hal.makeSession
-        )
+        ))
         let probe = SystemAudioCapturePermissionProbe(
             timing: SystemAudioCapturePermissionProbe.Timing(deadline: .milliseconds(300)),
             makeTap: { tap },
@@ -61,7 +65,9 @@ final class MutedSelfProcessTapTests: XCTestCase {
         XCTAssertEqual(lookupThread.onTapQueue, true, "the blocking lookup must not pin a cooperative thread")
 
         lookupGate.signal()
-        try await Task.sleep(for: .milliseconds(300))
+        // The late lookup's start fails and the probe stops the tap; when that stop returns,
+        // the start has finished on the tap's HAL queue.
+        try await tap.stopReturned.wait("the probe's stop after the late lookup")
         XCTAssertEqual(hal.createdTaps, 0, "a lookup that returns after the deadline must not create a tap")
         XCTAssertFalse(hal.muted)
     }
@@ -81,16 +87,18 @@ final class MutedSelfProcessTapTests: XCTestCase {
 
         XCTAssertEqual(outcome.verdict, .authorized, "the fake tap echoed the tone")
         XCTAssertTrue(scenario.logged("tone.stop"))
-        try await waitUntil { hal.hangPending }
+        try await hal.hangEntered.wait("the teardown to hang in AudioDeviceStop")
         let stopBegan = ContinuousClock.now
-        try await waitUntil { !hal.muted }
+        try await hal.muteLifted.wait("the stop deadline to destroy the tap")
+        XCTAssertFalse(hal.muted)
         XCTAssertLessThan(stopBegan.duration(to: .now), .milliseconds(800))
         XCTAssertEqual(hal.destroyedTaps, [FakeTapHAL.tapID])
         XCTAssertTrue(hal.hangPending, "the stuck AudioDeviceStop is still stuck")
 
         // The stuck stop finishes late: the rest is torn down, the tap is not destroyed twice.
         hal.releaseHang()
-        try await waitUntil { hal.destroyedAggregates == [FakeTapHAL.aggregateID] }
+        try await hal.aggregateDestroyed.wait("the late teardown to destroy the aggregate")
+        XCTAssertEqual(hal.destroyedAggregates, [FakeTapHAL.aggregateID])
         XCTAssertEqual(hal.destroyedTaps, [FakeTapHAL.tapID])
         XCTAssertEqual(hal.createdTaps, 1)
     }
@@ -158,14 +166,26 @@ final class MutedSelfProcessTapTests: XCTestCase {
         XCTAssertTrue(hal.startCalls.isEmpty, "device must never start after release")
         XCTAssertEqual(hal.createdTaps, 1)
     }
+}
 
-    private func waitUntil(timeout: TimeInterval = 1, _ condition: @escaping @Sendable () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() {
-            guard Date() < deadline else { return XCTFail("condition not met in \(timeout) s") }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+/// The probe's tap, passed through, with one event: `stopReturned` signals when the probe's
+/// `stop()` returns. The probe stops a tap only after its start returned or threw.
+private final class StopReportingProbeTap: SystemAudioCaptureProbeTap {
+    let stopReturned = TestEvent()
+    private let base: MutedSelfProcessTap
+
+    init(_ base: MutedSelfProcessTap) { self.base = base }
+
+    func start(onEvent: @escaping @Sendable (SystemAudioCaptureProbeTapEvent) -> Void) async throws {
+        try await base.start(onEvent: onEvent)
     }
+
+    func stop() async {
+        await base.stop()
+        stopReturned.signal()
+    }
+
+    func abandon() { base.abandon() }
 }
 
 private final class LookupThreadRecord: @unchecked Sendable {
@@ -217,6 +237,12 @@ final class FakeTapHAL: @unchecked Sendable {
     private var startCallIDs: [AudioObjectID] = []
     private var sampleRateHook: (() -> Void)?
     private var ioProcHook: (() -> Void)?
+
+    /// Destroying the process tap lifted the app's mute.
+    let muteLifted = TestEvent()
+    let aggregateDestroyed = TestEvent()
+    /// A configured hang began; `releaseHang()` ends it.
+    let hangEntered = TestEvent()
 
     /// `outputDeviceInputChannels`: the output device's input streams (a UAD2 has one
     /// 10-channel stream). `interfaceInputIsLive` fills them with nonzero "mic" signal.
@@ -273,6 +299,7 @@ final class FakeTapHAL: @unchecked Sendable {
     private func hangIfConfigured(_ point: Hang) {
         guard hang == point else { return }
         lock.withLock { pending = true }
+        hangEntered.signal()
         hangGate.wait()
         lock.withLock { pending = false }
     }
@@ -340,6 +367,7 @@ final class FakeTapHAL: @unchecked Sendable {
                     tapDestroys.append(id)
                     if id == Self.tapID { isMuted = false }
                 }
+                if id == Self.tapID { muteLifted.signal() }
             },
             readDefaultSystemOutputDevice: { (Self.outputDeviceID, "fake-output") },
             createAggregateDevice: { [self] _ in
@@ -348,6 +376,7 @@ final class FakeTapHAL: @unchecked Sendable {
             },
             destroyAggregateDevice: { [self] id in
                 lock.withLock { aggregateDestroys.append(id) }
+                aggregateDestroyed.signal()
             },
             readTapFormat: { [self] tapID in
                 lock.withLock { tapFormatCallIDs.append(tapID) }

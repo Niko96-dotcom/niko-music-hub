@@ -51,7 +51,8 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
-        let execGate = BoundArchiveAuthorizationTests.CaptureGate()
+        let execGate = TestGate()
+        defer { execGate.open() } // A failed wait must not leave the operation parked.
         runtime.archiveAuthImpl = { song, _, _ in
             if song.id == first.id {
                 await execGate.enterAndWait()
@@ -62,15 +63,15 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
 
         // Occupy the transfer slot so the Done request stays queued.
         viewModel.requestArchiveNow(for: first)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
 
         // Production path: Done registers on the owned stack (no injection).
         viewModel.requestWorkflowDoneArchive(for: second)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == second.id })?.workflowStatus, .done)
         let owned = try XCTUnwrap(viewModel.workflowUndoManager)
         XCTAssertEqual(owned.undoActionName, "Mark Done")
@@ -79,8 +80,8 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         XCTAssertNil(viewModel.songs.first(where: { $0.id == second.id })?.workflowStatus)
         XCTAssertFalse(viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }))
 
-        await execGate.open()
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        execGate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(runtime.authCalls.filter { $0.songID == second.id }.isEmpty)
         XCTAssertTrue(runtime.copyCalls.filter { $0.songID == second.id }.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.folderPath.path))
@@ -623,7 +624,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         XCTAssertTrue(window.stubUndoManager.canUndo)
         XCTAssertFalse(owned.canUndo)
 
-        closeEventUndoGroup()
+        closeEventUndoGroup(of: window.stubUndoManager)
         bridge.sync(viewModel: viewModel, isActive: false)
         XCTAssertNil(viewModel.boundWindowUndoManager)
         XCTAssertFalse(window.undoManager!.canUndo)
@@ -655,7 +656,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         viewModel.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(window.stubUndoManager.canUndo)
 
-        closeEventUndoGroup()
+        closeEventUndoGroup(of: window.stubUndoManager)
         bridge.detach()
         XCTAssertNil(viewModel.boundWindowUndoManager)
         XCTAssertFalse(window.undoManager!.canUndo)
@@ -690,7 +691,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         viewModel.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(window.stubUndoManager.canUndo)
 
-        closeEventUndoGroup()
+        closeEventUndoGroup(of: window.stubUndoManager)
         bridge.sync(viewModel: second, isActive: true)
         XCTAssertNil(viewModel.boundWindowUndoManager)
         XCTAssertTrue(second.boundWindowUndoManager === window.stubUndoManager)
@@ -763,7 +764,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
             target.didUndo = true
         }
 
-        closeEventUndoGroup()
+        closeEventUndoGroup(of: window.stubUndoManager)
         bridge.sync(viewModel: viewModel, isActive: false)
         XCTAssertNil(viewModel.boundWindowUndoManager)
         // The foreign action survives the workflow scrub.
@@ -775,24 +776,14 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
     }
 
     /// UndoManager (groupsByEvent) keeps a registration in an open group until
-    /// the run loop cycles; `removeAllActions(withTarget:)` ignores open groups.
-    /// Live, a tool switch is always a later event, so close the group here the
-    /// way the next event would.
-    private func closeEventUndoGroup() {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for workflow undo state")
+    /// the run loop pass ends; `removeAllActions(withTarget:)` ignores open groups.
+    /// Live, a tool switch is always a later event, so end the event's pass here:
+    /// one pass that waits for nothing. Only the run loop's own observer may close
+    /// that group; `endUndoGrouping()` here makes the observer throw later.
+    private func closeEventUndoGroup(of manager: UndoManager) {
+        XCTAssertEqual(manager.groupingLevel, 1, "the registration opened the event's group")
+        RunLoop.current.run(mode: .default, before: .distantPast)
+        XCTAssertEqual(manager.groupingLevel, 0, "the end of the pass closed the event's group")
     }
 }
 

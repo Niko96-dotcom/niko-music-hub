@@ -53,7 +53,7 @@ final class HubDesignComponentsTests: XCTestCase {
         )
     }
 
-    func testChoiceChipsWrapAtNarrowWidthAndMeetDefaultHeight() throws {
+    func testChoiceChipsWrapAtNarrowWidthAndMeetDefaultHeight() async throws {
         XCTAssertEqual(HubDesignSystem.Size.chipHeight, 28)
 
         let chips = HubChoiceChips(
@@ -66,7 +66,7 @@ final class HubDesignComponentsTests: XCTestCase {
             ]
         )
 
-        let wideHeight = try hostedLaidOutHeight(chips, width: 480)
+        let wideHeight = try await hostedLaidOutHeight(chips, width: 480)
         XCTAssertGreaterThanOrEqual(wideHeight, HubDesignSystem.Size.chipHeight)
         XCTAssertLessThan(
             wideHeight,
@@ -74,7 +74,7 @@ final class HubDesignComponentsTests: XCTestCase {
             "Wide proposal must keep Appearance chips on one row"
         )
 
-        let narrowHeight = try hostedLaidOutHeight(chips, width: 72)
+        let narrowHeight = try await hostedLaidOutHeight(chips, width: 72)
         XCTAssertGreaterThan(
             narrowHeight,
             HubDesignSystem.Size.chipHeight + 4,
@@ -312,12 +312,15 @@ private struct ChipHeightProbe<Content: View>: View {
     }
 }
 
-private final class ChipHeightBox {
-    var value: CGFloat = 0
+/// The probe's latest height report; the view does not observe it, the test does.
+private final class ChipHeightBox: ObservableObject {
+    @Published var value: CGFloat = 0
 }
 
+/// The height the hosted view reports once laid out; the run loop turns while the
+/// test awaits the report.
 @MainActor
-private func hostedLaidOutHeight<V: View>(_ view: V, width: CGFloat) throws -> CGFloat {
+private func hostedLaidOutHeight<V: View>(_ view: V, width: CGFloat) async throws -> CGFloat {
     let box = ChipHeightBox()
     let probe = ChipHeightProbe(
         width: width,
@@ -338,7 +341,7 @@ private func hostedLaidOutHeight<V: View>(_ view: V, width: CGFloat) throws -> C
     window.contentView = host
     window.layoutIfNeeded()
     host.layoutSubtreeIfNeeded()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     defer { window.close() }
+    try await waitUntil("the hosted view's height report", on: box) { box.value > 0 }
     return box.value
 }

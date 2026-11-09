@@ -70,17 +70,14 @@ final class CPRPluginSummaryServiceTests: XCTestCase {
                 subprocessRunner: { _ in await probe.run() }
             )
         }
-        for _ in 0..<100 where await !probe.started {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let didStart = await probe.started
-        XCTAssertTrue(didStart)
+        try await probe.started.wait("the subprocess path to start")
+        XCTAssertTrue(probe.started.hasHappened)
         task.cancel()
+        try await probe.canceled.wait("the subprocess path to see the cancel")
         let canceledSummary = await task.value
-        let didCancel = await probe.canceled
 
         XCTAssertTrue(canceledSummary.pluginNames.isEmpty)
-        XCTAssertTrue(didCancel)
+        XCTAssertTrue(probe.canceled.hasHappened)
 
         let uncanceledSummary = await CPRPluginSummaryService.loadPlugins(
             cprURL: file,
@@ -136,16 +133,16 @@ private actor PluginSubprocessCallCounter {
 }
 
 private actor PluginSubprocessProbe {
-    private(set) var started = false
-    private(set) var canceled = false
+    nonisolated let started = TestEvent()
+    nonisolated let canceled = TestEvent()
 
     func run() async -> [String]? {
-        started = true
+        started.signal()
         do {
-            try await Task.sleep(for: .seconds(10))
+            try await runUntilCancelled()
             return ["Should Not Complete"]
         } catch is CancellationError {
-            canceled = true
+            canceled.signal()
             return nil
         } catch {
             return nil

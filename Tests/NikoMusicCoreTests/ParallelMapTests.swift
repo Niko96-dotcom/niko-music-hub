@@ -16,12 +16,20 @@ final class ParallelMapTests: XCTestCase {
     func testRunsOnSeveralThreadsForLargeInput() throws {
         let lock = NSLock()
         nonisolated(unsafe) var threads = Set<Thread>()
+        let severalCores = ProcessInfo.processInfo.activeProcessorCount > 1
+        // The first thread holds its element until a second thread has claimed one, so the
+        // result does not depend on how fast one thread gets through the input.
+        let secondThread = DispatchSemaphore(value: 0)
         _ = ParallelMap.map(Array(0..<2_000), minimumParallelCount: 8) { value -> Int in
-            lock.withLock { _ = threads.insert(Thread.current) }
-            Thread.sleep(forTimeInterval: 0.0002)
+            let newThreadCount = lock.withLock { threads.insert(Thread.current).inserted ? threads.count : 0 }
+            if newThreadCount == 2 { secondThread.signal() }
+            if newThreadCount == 1, severalCores,
+               secondThread.wait(timeout: .now() + eventWaitTimeout) == .timedOut {
+                XCTFail("timed out waiting for a second thread to claim an element")
+            }
             return value
         }
-        if ProcessInfo.processInfo.activeProcessorCount > 1 {
+        if severalCores {
             XCTAssertGreaterThan(lock.withLock { threads.count }, 1)
         }
     }
@@ -43,6 +51,8 @@ final class ParallelMapTests: XCTestCase {
         nonisolated(unsafe) var peak = 0
         _ = ParallelMap.map(Array(0..<400), minimumParallelCount: 2, maximumThreads: 3) { value -> Int in
             lock.withLock { running += 1; peak = max(peak, running) }
+            // Slow work, so that threads overlap: a thread beyond the budget would show in
+            // `peak`. Its absence has no event to wait for.
             Thread.sleep(forTimeInterval: 0.0005)
             lock.withLock { running -= 1 }
             return value

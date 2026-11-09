@@ -51,14 +51,22 @@ final class ArchiveVaultObservation: ObservableObject {
     /// catalog in their persisted workflow stage. Off by default so the active
     /// workspace stays calm; a root change turns it off.
     private(set) var showsArchivedProjects = false
-    /// Automatic-recovery timer deadline. Plain observation state: tests poll
-    /// it; changes do not publish (matches the former plain view-model var).
+    /// Automatic-recovery timer deadline. Plain observation state: changes do
+    /// not publish (matches the former plain view-model var).
     private(set) var recoveryDeadline: Date?
-    private var recoveryTask: Task<Void, Never>?
+    /// The timer. Readable so a test can await a cancelled timer to its end.
+    private(set) var recoveryTask: Task<Void, Never>?
     /// Local backoff anchor so an unchanged overdue record does not spin.
     private(set) var lastRecoveryAttemptAt: Date?
 
-    init() {}
+    /// Waits out the recovery timer; a test passes one that records the wait.
+    private let sleep: @Sendable (Duration) async throws -> Void
+
+    init(sleep: (@Sendable (Duration) async throws -> Void)? = nil) {
+        // The default lives here, not in the signature: an async closure as a default
+        // argument is emitted into every calling module (see `HubTerminationCoordinator`).
+        self.sleep = sleep ?? { try await Task.sleep(for: $0) }
+    }
 
     /// `recoveryTask` is a Sendable task handle and `Task.cancel()` is
     /// thread-safe, so `deinit` cancels it directly with no actor-isolated
@@ -533,9 +541,10 @@ final class ArchiveVaultObservation: ObservableObject {
         guard recoveryDeadline != deadline else { return }
         cancelRecovery()
         recoveryDeadline = deadline
+        let sleep = sleep
         recoveryTask = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+                try await sleep(.seconds(max(0, deadline.timeIntervalSinceNow)))
             } catch { return }
             guard let self, !Task.isCancelled else { return }
             guard !isBusy() else {

@@ -51,7 +51,8 @@ final class ArchiveBrowseModel: ObservableObject {
     /// Reused across recomputes and synced with the current shelf; see the type comment.
     private(set) var searchIndex = MusicSearchIndex()
 
-    private let refreshDriver: ArchiveBrowseRefreshDriver
+    /// Readable so a test can await a search this model superseded; only this model drives it.
+    let refreshDriver: ArchiveBrowseRefreshDriver
     private let source: ArchiveBrowseSource
 
     init(refreshDriver: ArchiveBrowseRefreshDriver, source: ArchiveBrowseSource) {

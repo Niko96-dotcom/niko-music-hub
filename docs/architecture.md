@@ -797,4 +797,6 @@ Vault destinations are restore/review handles, never generic filesystem authorit
 | User E2E | `script/e2e_user_smoke.sh` + env vars `NIKO_MUSIC_HUB_FIXTURE_ROOT`, `NIKO_MUSIC_HUB_DRY_RUN_OPEN=1` |
 
 - Fixture-backed Vault tests use `FriendsWorkflowFixture` (temporary Active/Archive roots, `LiveProjectVaultRuntime` with safe probes); no real music data.
-- Fake-runtime timing uses deterministic entry gates plus bounded polling; no blanket timeout increases.
+- Tests wait for events, not for time: deterministic entry gates and each target's `EventWaits.swift` (a model's
+  announced change, a `TestEvent` a fake signals, the task under test), each wait bounded by `XCTWaiter`.
+  `AsyncTestWaitSourceTests` lists the time waits that stay, each with its reason; no blanket timeout increases.

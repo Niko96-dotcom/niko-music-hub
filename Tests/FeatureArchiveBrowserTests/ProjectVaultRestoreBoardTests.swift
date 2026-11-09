@@ -20,7 +20,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         await model.scan()
         let song = try XCTUnwrap(model.songs.first)
         model.archiveInProjectVault(song, trigger: .backupCopy)
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         await model.refreshProjectVaultSnapshots()
 
         // Keep Local stored by catalog project ID alone must still pin the card.
@@ -44,7 +44,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         await model.scan()
         let song = try XCTUnwrap(model.songs.first)
         model.archiveInProjectVault(song, trigger: .backupCopy)
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
         await model.refreshProjectVaultSnapshots()
 
         // Archive verification is reported separately from workflow status and
@@ -145,7 +145,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
             let song = try XCTUnwrap(model.songs.first { $0.originalFolderName == name })
             model.archiveInProjectVault(song, trigger: .backupCopy)
         }
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
 
         // Pending and error states stay on the normal board: only the
         // completed archive-only project is governed by the toggle.
@@ -194,7 +194,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         await model.scan()
         let song = try XCTUnwrap(model.songs.first)
         model.archiveInProjectVault(song, trigger: .backupCopy)
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
 
         // A restored-equivalent Done project offers Resume; nothing else
         // changes workflow on the restore path.
@@ -215,19 +215,6 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
             }
         }
     }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(10),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for restore board state")
-    }
 }
 
 /// Unified confirmation routing: manual Archive Now and Done choices share one
@@ -247,7 +234,7 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
         XCTAssertNil(song.workflowStatus)
 
         model.requestArchiveNow(for: song)
-        try await waitUntil { model.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: model) { model.vaultDialogs.pendingArchiveConfirmation != nil }
         let pending = try XCTUnwrap(model.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(pending.trigger, .manual)
         XCTAssertEqual(pending.songID, song.id)
@@ -262,7 +249,7 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
         let enqueued = [model.projectVaultActiveOperation].compactMap { $0 }
             + model.projectVaultPendingOperations
         XCTAssertEqual(enqueued.map(\.trigger), [.manual])
-        try await waitUntil { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
     }
 
     func testManualCancelKeepsActiveAndQueueEmpty() async throws {
@@ -274,7 +261,7 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
         let song = try XCTUnwrap(model.songs.first)
 
         model.requestArchiveNow(for: song)
-        try await waitUntil { model.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: model) { model.vaultDialogs.pendingArchiveConfirmation != nil }
         XCTAssertNotNil(model.vaultDialogs.pendingArchiveConfirmation)
         model.cancelPendingArchive()
 
@@ -295,7 +282,7 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
         let song = try XCTUnwrap(model.songs.first)
 
         model.requestArchiveNow(for: song)
-        try await waitUntil { model.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: model) { model.vaultDialogs.pendingArchiveConfirmation != nil }
 
         // Every Done-only choice must ignore a manual pending: the dialog,
         // the workflow status, and the queue all stay untouched.
@@ -312,19 +299,6 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
         model.cancelPendingArchive()
         XCTAssertNil(model.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(10),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for archive confirmation routing state")
     }
 }
 

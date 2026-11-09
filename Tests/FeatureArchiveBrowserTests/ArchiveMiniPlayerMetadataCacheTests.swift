@@ -104,7 +104,12 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
         _ = try await waitForCurrentTime(on: player, atLeast: 0.5)
 
         await revisions.releaseDelayedResponse(revision)
-        _ = try await waitForCurrentTime(on: player, atLeast: cachedHook - 0.1)
+        // Possible product race, so this wait stays a poll: `seekToHook` sets the position to the
+        // hook at once, and a time-observer tick queued before the seek lands can set it back.
+        // An event wait resumes a turn after the hook and then reads the older time (2 of 5 runs).
+        for _ in 0..<200 where player.currentTime < cachedHook - 0.1 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
         XCTAssertGreaterThan(
             player.currentTime,
             cachedHook - 0.1,
@@ -140,11 +145,15 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
 
         player.toggle(at: url)
         await revisions.waitUntilDelayedCall()
+        let playWarmUp = try XCTUnwrap(player.prepareTask)
         // This is intentionally before the revision gate is released. The pending hook must
         // not surprise-seek after the user has paused, even if AVPlayer was still buffering.
         player.toggle(at: url)
         await revisions.releaseDelayedResponse(revision)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        // The play's warm-up applies its metadata, and a hook seek would move the position,
+        // before it ends; a warm-up the pause started ends as well.
+        await playWarmUp.value
+        await player.prepareTask?.value
 
         XCTAssertLessThan(
             player.currentTime,
@@ -217,9 +226,11 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
             player.hookTime,
             "Fresh hook output must stay private until its post-analysis revision check passes"
         )
+        let analysis = try XCTUnwrap(player.prepareTask)
 
         await revisions.releaseDelayedResponse(replacementRevision)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        // The analysis reads the changed revision and ends without committing.
+        await analysis.value
 
         XCTAssertNil(player.hookTime)
         let revisionCallCount = await revisions.callCount()
@@ -296,74 +307,26 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
         XCTAssertNil(ArchivePreviewPlayer.cachedHookForTests(url: url, modifiedAt: secondRevision))
     }
 
-    private func waitForHook(
-        on player: ArchivePreviewPlayer,
-        attempts: Int = 150
-    ) async throws -> Double {
-        for _ in 0..<attempts {
-            if let hook = player.hookTime {
-                return hook
-            }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        throw NSError(
-            domain: "ArchiveMiniPlayerMetadataCacheTests",
-            code: 1,
-            userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for preview hook analysis"]
-        )
+    /// The analysed hook; the player publishes it.
+    private func waitForHook(on player: ArchivePreviewPlayer) async throws -> Double {
+        try await waitUntil("the preview hook analysis", on: player) { player.hookTime != nil }
+        return try XCTUnwrap(player.hookTime)
     }
 
-    private func waitForDuration(
-        on player: ArchivePreviewPlayer,
-        attempts: Int = 150
-    ) async throws -> Double {
-        for _ in 0..<attempts {
-            if player.duration > 0 {
-                return player.duration
-            }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        throw NSError(
-            domain: "ArchiveMiniPlayerMetadataCacheTests",
-            code: 2,
-            userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for preview duration metadata"]
-        )
+    /// The duration metadata; the player publishes it.
+    private func waitForDuration(on player: ArchivePreviewPlayer) async throws -> Double {
+        try await waitUntil("the preview duration metadata", on: player) { player.duration > 0 }
+        return player.duration
     }
 
-    private func waitForCurrentTime(
-        on player: ArchivePreviewPlayer,
-        atLeast minimum: Double,
-        attempts: Int = 200
-    ) async throws -> Double {
-        for _ in 0..<attempts {
-            if player.currentTime >= minimum {
-                return player.currentTime
-            }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        throw NSError(
-            domain: "ArchiveMiniPlayerMetadataCacheTests",
-            code: 3,
-            userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for preview playback progress"]
-        )
+    /// The playback position; `player.position` publishes it as playback runs.
+    private func waitForCurrentTime(on player: ArchivePreviewPlayer, atLeast minimum: Double) async throws -> Double {
+        try await waitUntil("playback to reach \(minimum) s", on: player.position) { player.currentTime >= minimum }
+        return player.currentTime
     }
 
-    private func waitForRevisionCalls(
-        on revisions: RevisionGate,
-        atLeast minimum: Int,
-        attempts: Int = 150
-    ) async throws {
-        for _ in 0..<attempts {
-            if await revisions.callCount() >= minimum {
-                return
-            }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        throw NSError(
-            domain: "ArchiveMiniPlayerMetadataCacheTests",
-            code: 4,
-            userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for metadata revision validation"]
-        )
+    private func waitForRevisionCalls(on revisions: RevisionGate, atLeast minimum: Int) async throws {
+        try await revisions.loaded.wait("metadata revision read \(minimum)", times: minimum)
     }
 
     private func makeMono16BitWAV(seconds: Int, loudBurstAt: Int, at url: URL) throws {
@@ -417,6 +380,8 @@ private actor RevisionGate {
     private var calls = 0
     private var delayedRequestWaiters: [CheckedContinuation<Void, Never>] = []
     private var delayedResponse: CheckedContinuation<Date?, Never>?
+    /// Signalled as each revision read starts.
+    nonisolated let loaded = TestEvent()
 
     init(responses: [Date?], delayedCall: Int? = nil) {
         self.responses = responses
@@ -425,6 +390,7 @@ private actor RevisionGate {
 
     func load() async -> Date? {
         calls += 1
+        loaded.signal()
         let call = calls
         if delayedCall == call {
             let waiters = delayedRequestWaiters

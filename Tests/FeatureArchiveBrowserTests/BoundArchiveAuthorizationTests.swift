@@ -6,8 +6,8 @@ import ProjectVaultRuntime
 import XCTest
 
 /// Bound-authorization UI consumer. Uses the real view-model queue
-/// with a deterministic fake `ProjectVaultOperating` seam; no sleeps except
-/// bounded test-clock polling.
+/// with a deterministic fake `ProjectVaultOperating` seam; every wait ends on an
+/// event (a model change, a fake's call, a gate's entry or a finished task).
 @MainActor
 final class BoundArchiveAuthorizationTests: XCTestCase {
     // MARK: - Deterministic fake seam
@@ -29,6 +29,10 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         private var _authCalls: [AuthCall] = []
         private var _copyCalls: [(songID: String, trigger: ProjectVaultArchiveTrigger)] = []
         private var _stableSnapshots: [String: ProjectVaultRuntimeSnapshot] = [:]
+        /// Signalled after each call is recorded, before its impl runs.
+        let captureCalled = TestEvent()
+        let authorizedArchiveCalled = TestEvent()
+        let copyArchiveCalled = TestEvent()
         var captureCalls: [CaptureCall] { lock.withLock { _captureCalls } }
         var authCalls: [AuthCall] { lock.withLock { _authCalls } }
         var copyCalls: [(songID: String, trigger: ProjectVaultArchiveTrigger)] {
@@ -47,6 +51,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             lock.withLock {
                 _captureCalls.append(CaptureCall(songID: song.id, trigger: trigger, removing: removingActiveCopy, catalog: catalogProjectID))
             }
+            captureCalled.signal()
             if let impl = captureImpl {
                 return try await impl(song, trigger, removingActiveCopy, catalogProjectID)
             }
@@ -55,6 +60,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
 
         func archive(song: Song, trigger: ProjectVaultArchiveTrigger) async throws -> ProjectVaultRuntimeSnapshot {
             lock.withLock { _copyCalls.append((song.id, trigger)) }
+            copyArchiveCalled.signal()
             if let impl = archiveCopyImpl {
                 return try await impl(song, trigger)
             }
@@ -65,6 +71,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
 
         func archive(song: Song, trigger: ProjectVaultArchiveTrigger, authorization: ProjectVaultArchiveAuthorization) async throws -> ProjectVaultRuntimeSnapshot {
             lock.withLock { _authCalls.append(AuthCall(songID: song.id, trigger: trigger, auth: authorization)) }
+            authorizedArchiveCalled.signal()
             if let impl = archiveAuthImpl {
                 return try await impl(song, trigger, authorization)
             }
@@ -152,25 +159,6 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         }
     }
 
-    actor CaptureGate {
-        var isOpen = false
-        var entered = 0
-        var waiters: [CheckedContinuation<Void, Never>] = []
-        func enterAndWait() async {
-            entered += 1
-            if isOpen { return }
-            await withCheckedContinuation { continuation in
-                waiters.append(continuation)
-            }
-        }
-        func open() {
-            isOpen = true
-            let pending = waiters
-            waiters.removeAll()
-            for waiter in pending { waiter.resume() }
-        }
-    }
-
     // MARK: - Suspended capture: cancel prevents a stale late modal
 
     func testSuspendedCaptureCancelPreventsLateModal() async throws {
@@ -180,18 +168,20 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: runtime)
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let gate = CaptureGate()
+        let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await gate.enterAndWait() }
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { await gate.entered >= 1 }
+        try await gate.waitForEntry("the capture at its gate")
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
 
+        let capture = try XCTUnwrap(viewModel.vaultDialogs.captureTask)
         viewModel.cancelPendingArchive()
-        await gate.open()
-        // Let the cancelled capture resume and exit without presenting.
-        for _ in 0..<20 { await Task.yield() }
-        try await waitUntil(timeout: .milliseconds(300)) { runtime.captureCalls.isEmpty || viewModel.vaultDialogs.pendingArchiveConfirmation == nil }
+        gate.open()
+        // The cancelled capture resumes and exits without presenting.
+        await capture.value
+        XCTAssertTrue(runtime.captureCalls.isEmpty || viewModel.vaultDialogs.pendingArchiveConfirmation == nil)
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
         XCTAssertNil(viewModel.projectVaultActiveOperation)
@@ -210,16 +200,17 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
-        let gate = CaptureGate()
+        let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await gate.enterAndWait() }
 
         viewModel.requestArchiveNow(for: first)
-        try await waitUntil { await gate.entered >= 1 }
+        try await gate.waitForEntry("the capture at its gate")
         // Replacement bumps the generation and cancels the first capture.
         viewModel.requestArchiveNow(for: second)
-        try await waitUntil { await gate.entered >= 2 }
-        await gate.open()
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await gate.waitForEntry("the replacement capture at its gate", times: 2)
+        gate.open()
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(pending.songID, second.id)
@@ -255,13 +246,13 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         }
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         let captured = try XCTUnwrap(try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation).authorization)
         XCTAssertEqual(runtime.captureCalls.count, 1)
         XCTAssertEqual(runtime.captureCalls.first?.trigger, .workflowDone)
 
         viewModel.confirmPendingArchive()
-        try await waitUntil(timeout: .seconds(5)) { runtime.authCalls.count >= 1 }
+        try await runtime.authorizedArchiveCalled.wait("the queued archive with the captured token")
         XCTAssertEqual(runtime.authCalls.count, 1)
         XCTAssertEqual(runtime.authCalls.first?.auth, captured)
         XCTAssertTrue(runtime.copyCalls.isEmpty, "queue must use the exact token, not a fresh capture")
@@ -269,7 +260,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         // A delayed automatic retry NEVER reuses the destructive approval: it
         // carries the same bound token downgraded to copy-only, without
         // minting a fresh authorization.
-        try await waitUntil(timeout: .seconds(5)) { runtime.authCalls.count >= 2 }
+        try await runtime.authorizedArchiveCalled.wait("the bounded retry", times: 2)
         XCTAssertEqual(runtime.authCalls.count, 2)
         XCTAssertEqual(captured.maximumDestructiveness, .mayRemoveActiveCopy)
         let retried = try XCTUnwrap(runtime.authCalls.dropFirst().first?.auth)
@@ -288,7 +279,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertEqual(retried.archiveRootFileSystemIdentity, captured.archiveRootFileSystemIdentity)
         XCTAssertEqual(retried.authorizedAt, captured.authorizedAt)
         XCTAssertEqual(runtime.captureCalls.count, 1, "retry must not mint a fresh authorization")
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
     }
 
     // MARK: - Settings escalation after dialog retains copy-only
@@ -315,9 +306,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil(timeout: .seconds(5)) {
-            runtime.authCalls.count >= 1 && viewModel.projectVaultBusySongIDs.isEmpty
-        }
+        try await runtime.authorizedArchiveCalled.wait("the queued backup")
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(runtime.captureCalls.count, 1)
         XCTAssertEqual(runtime.captureCalls.first?.removing, false)
@@ -339,7 +329,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
-        let execGate = CaptureGate()
+        let execGate = TestGate()
+        defer { execGate.open() } // A failed wait must not leave the operation parked.
         runtime.archiveAuthImpl = { song, _, _ in
             if song.id == first.id {
                 await execGate.enterAndWait()
@@ -352,14 +343,14 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         viewModel.bindInjectedUndoManager(undoManager)
 
         viewModel.requestArchiveNow(for: first)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
 
         viewModel.requestWorkflowDoneArchive(for: second)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
         XCTAssertEqual(viewModel.projectVaultActiveOperation?.songID, first.id)
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == second.id })?.workflowStatus, .done)
 
@@ -369,8 +360,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertNil(viewModel.projectVaultRetryTasks[second.id])
         XCTAssertNil(viewModel.projectVaultRetryAttemptCounts[second.id])
 
-        await execGate.open()
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        execGate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(runtime.authCalls.filter { $0.songID == second.id }.isEmpty)
         XCTAssertTrue(runtime.copyCalls.filter { $0.songID == second.id }.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.folderPath.path))
@@ -389,7 +380,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
-        let execGate = CaptureGate()
+        let execGate = TestGate()
+        defer { execGate.open() } // A failed wait must not leave the operation parked.
         runtime.archiveAuthImpl = { song, _, _ in
             if song.id == first.id {
                 await execGate.enterAndWait()
@@ -402,16 +394,16 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         viewModel.bindInjectedUndoManager(undoManager)
 
         viewModel.requestArchiveNow(for: first)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
 
         undoManager.beginUndoGrouping()
         viewModel.requestWorkflowDoneArchive(for: second)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
         undoManager.endUndoGrouping()
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
         XCTAssertEqual(undoManager.undoActionName, "Mark Done")
 
         // Moving away from Done revokes the queued Done operation before it
@@ -427,8 +419,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertFalse(viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }))
         XCTAssertNil(viewModel.projectVaultRetryTasks[second.id])
 
-        await execGate.open()
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        execGate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(runtime.authCalls.filter { $0.songID == second.id }.isEmpty)
         XCTAssertTrue(runtime.copyCalls.filter { $0.songID == second.id }.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.folderPath.path))
@@ -456,29 +448,32 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let undoManager = UndoManager()
         viewModel.bindInjectedUndoManager(undoManager)
 
-        let gate = CaptureGate()
+        let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await gate.enterAndWait() }
         viewModel.requestWorkflowDoneArchive(for: viewModel.songs.first(where: { $0.id == song.id })!)
-        try await waitUntil { await gate.entered >= 1 }
+        try await gate.waitForEntry("the capture at its gate")
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
-        await gate.open()
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        gate.open()
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.vaultDialogs.captureProbe = nil
         viewModel.confirmPendingArchive()
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .done)
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
 
-        let reconfirmGate = CaptureGate()
+        let reconfirmGate = TestGate()
+        defer { reconfirmGate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await reconfirmGate.enterAndWait() }
         let doneSong = try XCTUnwrap(viewModel.songs.first(where: { $0.id == song.id }))
         viewModel.requestWorkflowDoneReconfirmation(for: doneSong)
-        try await waitUntil { await reconfirmGate.entered >= 1 }
+        try await reconfirmGate.waitForEntry("the reconfirmation capture at its gate")
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        let reconfirmation = try XCTUnwrap(viewModel.vaultDialogs.captureTask)
         undoManager.undo()
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .prod)
-        await reconfirmGate.open()
-        for _ in 0..<20 { await Task.yield() }
-        try await Task.sleep(for: .milliseconds(100))
+        reconfirmGate.open()
+        // The revoked capture resumes and ends without presenting.
+        await reconfirmation.value
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
         viewModel.vaultDialogs.captureProbe = nil
@@ -493,15 +488,16 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
-        let gate = CaptureGate()
+        let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await gate.enterAndWait() }
 
         viewModel.requestWorkflowDoneArchive(for: second)
-        try await waitUntil { await gate.entered >= 1 }
+        try await gate.waitForEntry("the capture at its gate")
         viewModel.vaultDialogs.cancelCapture(for: first.id)
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
-        await gate.open()
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        gate.open()
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         XCTAssertEqual(viewModel.vaultDialogs.pendingArchiveConfirmation?.songID, second.id)
         viewModel.vaultDialogs.captureProbe = nil
         viewModel.cancelPendingArchive()
@@ -527,21 +523,28 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         viewModel.bindInjectedUndoManager(undoManager)
 
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
-        try await waitUntil(timeout: .seconds(5)) { runtime.authCalls.count >= 1 }
+        try await runtime.authorizedArchiveCalled.wait("the postponed archive")
         XCTAssertEqual(runtime.authCalls.count, 1)
-        try await waitUntil { viewModel.projectVaultRetryTasks[song.id] != nil }
+        // The postponed operation schedules its retry before it leaves the queue.
+        try await waitUntil("the postponed operation to leave the queue", on: viewModel) {
+            viewModel.projectVaultBusySongIDs.isEmpty
+        }
+        let retry = try XCTUnwrap(viewModel.projectVaultRetryTasks[song.id])
 
         undoManager.undo()
         XCTAssertNil(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus)
         XCTAssertNil(viewModel.projectVaultRetryTasks[song.id])
         XCTAssertNil(viewModel.projectVaultRetryAttemptCounts[song.id])
 
-        try await Task.sleep(for: .milliseconds(350))
+        // The revoked retry ends without running again. A retry that ran would have queued its
+        // archive, which reaches the runtime in the Vault queue: count after the queue is empty.
+        try await waitFor("the revoked retry", retry)
+        try await viewModel.waitForVaultQueueToDrain()
         XCTAssertEqual(runtime.authCalls.count, 1)
         XCTAssertEqual(runtime.captureCalls.count, 1)
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -582,10 +585,12 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
 
         await viewModel.refreshProjectVaultSnapshots()
         // Unrelated Done song still gets its automatic copy-only archive.
-        try await waitUntil(timeout: .seconds(5)) { runtime.copyCalls.contains(where: { $0.songID == second.id }) }
-        // Same-song blocked: no automatic copy, capture, or bound execution.
-        for _ in 0..<20 { await Task.yield() }
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil("the unrelated song's automatic copy", onEachOf: runtime.copyArchiveCalled) {
+            runtime.copyCalls.contains(where: { $0.songID == second.id })
+        }
+        // Same-song blocked: no automatic copy, capture, or bound execution. The
+        // refresh queues its automatic copies at once, so a drained queue has run them all.
+        try await waitUntil("the automatic copies to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(runtime.copyCalls.filter { $0.songID == first.id }.isEmpty)
         XCTAssertTrue(runtime.authCalls.filter { $0.songID == first.id }.isEmpty)
         XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(first.id))
@@ -596,7 +601,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
 
         // Explicit resolution resumes normally via a fresh Done confirmation.
         viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         let confirmation = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertEqual(confirmation.songID, first.id)
         XCTAssertEqual(confirmation.trigger, .workflowDone)
@@ -604,8 +609,10 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertTrue(runtime.copyCalls.filter { $0.songID == first.id }.isEmpty)
 
         viewModel.confirmPendingArchive()
-        try await waitUntil(timeout: .seconds(5)) { runtime.authCalls.contains(where: { $0.songID == first.id }) }
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the first song's confirmed archive", onEachOf: runtime.authorizedArchiveCalled) {
+            runtime.authCalls.contains(where: { $0.songID == first.id })
+        }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
     }
 
     private func seedDuplicateCatalogEntriesForAutomaticDone(on fixture: FriendsWorkflowFixture, projectIDs: [ProjectID]) throws {
@@ -647,7 +654,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
-        let gate = CaptureGate()
+        let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -656,13 +664,13 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             model.setProjectVaultStatusMessage("Backup copy verified. The project remains in Active Projects.")
             return true
         }
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
 
         viewModel.requestStopActiveProjectVaultTransfer()
         XCTAssertTrue(viewModel.vaultDialogs.pendingStopTransferConfirmation)
         viewModel.confirmStopActiveProjectVaultTransfer()
-        await gate.open()
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        gate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
 
         // Per-song recovery message for the interrupted operation stays truthful.
         let stoppedPerSong = try XCTUnwrap(viewModel.projectVaultOperationMessages[first.id])
@@ -707,7 +715,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             model.setProjectVaultStatusMessage("Backup copy verified. The project remains in Active Projects.")
             return true
         }
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertEqual(viewModel.statusMessage, "Project Vault queue finished.")
         XCTAssertTrue(viewModel.projectVaultQueueFailures.isEmpty)
     }
@@ -723,7 +731,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
-        let gate = CaptureGate()
+        let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -732,8 +741,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             model.setProjectVaultStatusMessage("Backup copy verified. The project remains in Active Projects.")
             return true
         }
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
 
         // Cancel the queued item before the active one finishes. It never
         // executes, so the final footer must not count it as completed.
@@ -747,8 +756,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         viewModel.requestStopActiveProjectVaultTransfer()
         XCTAssertTrue(viewModel.vaultDialogs.pendingStopTransferConfirmation)
         viewModel.confirmStopActiveProjectVaultTransfer()
-        await gate.open()
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        gate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
 
         let stoppedPerSong = try XCTUnwrap(viewModel.projectVaultOperationMessages[first.id])
         XCTAssertTrue(stoppedPerSong.contains("Transfer stopped"))
@@ -785,7 +794,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertEqual(viewModel.commitWorkflowStatus(.done, for: second), .saved)
         viewModel.registerWorkflowStatusUndo(songID: second.id, previousStatus: nil, previousPosition: nil, actionName: "Mark Done")
 
-        let gate = CaptureGate()
+        let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -799,8 +809,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             model.setProjectVaultStatusMessage("Backup copy verified. The project remains in Active Projects.")
             return true
         }
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
 
         // Undo revokes the queued Done before it runs. It never executes.
         undoManager.undo()
@@ -813,8 +823,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
 
         viewModel.requestStopActiveProjectVaultTransfer()
         viewModel.confirmStopActiveProjectVaultTransfer()
-        await gate.open()
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        gate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
 
         let footer = try XCTUnwrap(viewModel.statusMessage)
         XCTAssertTrue(footer.contains("Transfer stopped"))
@@ -839,7 +849,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
-        let gate = CaptureGate()
+        let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -848,8 +859,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             model.setProjectVaultStatusMessage("Backup copy verified. The project remains in Active Projects.")
             return true
         }
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
 
         // First cancel: one cancelled request.
         viewModel.cancelQueuedProjectVaultOperation(for: second)
@@ -864,7 +875,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             return true
         }
         XCTAssertEqual(viewModel.projectVaultQueueBatchCount, 3)
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
 
         // Second cancel: two cancelled requests for one songID.
         viewModel.cancelQueuedProjectVaultOperation(for: liveSecond)
@@ -876,8 +887,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
 
         viewModel.requestStopActiveProjectVaultTransfer()
         viewModel.confirmStopActiveProjectVaultTransfer()
-        await gate.open()
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        gate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
 
         XCTAssertEqual(viewModel.projectVaultQueueBatchCount, 3)
         XCTAssertEqual(viewModel.vaultQueueStoppedRequestCountForBatch, 1)
@@ -908,7 +919,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertEqual(viewModel.commitWorkflowStatus(.done, for: second), .saved)
         viewModel.registerWorkflowStatusUndo(songID: second.id, previousStatus: nil, previousPosition: nil, actionName: "Mark Done")
 
-        let gate = CaptureGate()
+        let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -922,8 +934,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             model.setProjectVaultStatusMessage("Backup copy verified. The project remains in Active Projects.")
             return true
         }
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
 
         // First Undo revokes the queued Done: one cancelled request.
         undoManager.undo()
@@ -946,7 +958,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             return true
         }
         XCTAssertEqual(viewModel.projectVaultQueueBatchCount, 3)
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
 
         // Second Undo revokes again: two cancelled requests, one songID.
         undoManager.undo()
@@ -959,8 +971,8 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
 
         viewModel.requestStopActiveProjectVaultTransfer()
         viewModel.confirmStopActiveProjectVaultTransfer()
-        await gate.open()
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        gate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
 
         let footer = try XCTUnwrap(viewModel.statusMessage)
         XCTAssertTrue(footer.contains("0 completed"), "footer was: \(footer)")
@@ -982,9 +994,12 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
-        let gateA = CaptureGate()
-        let gateB = CaptureGate()
-        let gateA2 = CaptureGate()
+        let gateA = TestGate()
+        defer { gateA.open() } // A failed wait must not leave the operation parked.
+        let gateB = TestGate()
+        defer { gateB.open() } // A failed wait must not leave the operation parked.
+        let gateA2 = TestGate()
+        defer { gateA2.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gateA.enterAndWait()
             return false
@@ -994,14 +1009,14 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             model.setProjectVaultStatusMessage("Backup copy verified. The project remains in Active Projects.")
             return true
         }
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
 
         // First stop: A interrupted while B waits.
         viewModel.requestStopActiveProjectVaultTransfer()
         viewModel.confirmStopActiveProjectVaultTransfer()
-        await gateA.open()
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == second.id }
+        gateA.open()
+        try await waitUntil("the second song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == second.id }
         XCTAssertEqual(viewModel.vaultQueueStoppedRequestCountForBatch, 1)
         XCTAssertEqual(viewModel.vaultQueueStoppedIDsForBatch, [first.id])
 
@@ -1012,15 +1027,15 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             return false
         }
         XCTAssertEqual(viewModel.projectVaultQueueBatchCount, 3)
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == first.id }) }
+        try await waitUntil("the first song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == first.id }) }
 
         // B completes, requeued A becomes active, then stops again.
-        await gateB.open()
-        try await waitUntil { viewModel.projectVaultActiveOperation?.songID == first.id }
+        gateB.open()
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
         viewModel.requestStopActiveProjectVaultTransfer()
         viewModel.confirmStopActiveProjectVaultTransfer()
-        await gateA2.open()
-        try await waitUntil(timeout: .seconds(5)) { viewModel.projectVaultBusySongIDs.isEmpty }
+        gateA2.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
 
         XCTAssertEqual(viewModel.projectVaultQueueBatchCount, 3)
         XCTAssertEqual(viewModel.vaultQueueStoppedRequestCountForBatch, 2)
@@ -1049,7 +1064,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         // Free Up Space routes through the manual capture, which mints a fresh
         // token for the same source with its own trigger.
         viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         let staleDone = try XCTUnwrap(try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation).authorization)
         XCTAssertEqual(staleDone.trigger, .workflowDone)
         viewModel.cancelPendingArchive()
@@ -1058,7 +1073,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         // The free-space path is the existing manual capture: a fresh
         // confirmation that rechecks every live gate at execution.
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         let freshManual = try XCTUnwrap(try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation).authorization)
         XCTAssertEqual(freshManual.trigger, .manual)
         XCTAssertEqual(freshManual.maximumDestructiveness, .mayRemoveActiveCopy)
@@ -1083,20 +1098,5 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertEqual(downgraded.authorizedAt, freshManual.authorizedAt)
         XCTAssertEqual(downgraded.maximumDestructiveness, .copyOnly)
         XCTAssertNotEqual(downgraded, freshManual)
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        file: StaticString = #filePath,
-        line: UInt = #line,
-        condition: @escaping @MainActor () async -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if await condition() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for bound authorization state", file: file, line: line)
     }
 }

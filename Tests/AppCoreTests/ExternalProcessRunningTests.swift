@@ -364,6 +364,9 @@ final class ExternalProcessRunningTests: XCTestCase {
 
         let pidText = try String(contentsOf: pidFile, encoding: .utf8)
         let descendantPID = try XCTUnwrap(pid_t(pidText))
+        // No event says the descendant is gone: the kernel posts a process's exit before it
+        // takes the process out of its group and the process table, and the reap of a
+        // grandchild posts nothing, so `kill(pid, 0)` can still find it after the exit event.
         for _ in 0..<100 where kill(descendantPID, 0) == 0 {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -393,15 +396,18 @@ final class ExternalProcessRunningTests: XCTestCase {
         let perlURL = URL(fileURLWithPath: "/usr/bin/perl")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: perlURL.path))
         let runner = FoundationExternalProcessRunner(terminationGraceSeconds: 0.05, processGroups: LiveProcessGroupRegistry())
+        let ready = TestEvent()
         let task = Task {
             try await runner.run(
                 ExternalProcessRequest(
                     executableURL: perlURL,
-                    arguments: ["-e", "$SIG{TERM}='IGNORE'; sleep 10"]
-                )
+                    arguments: ["-e", "$|=1; $SIG{TERM}='IGNORE'; print \"ready\\n\"; sleep 10"]
+                ),
+                onStandardOutput: { _ in ready.signal() },
+                onStandardError: { _ in }
             )
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await ready.wait("the helper ignoring TERM")
         let canceledAt = ContinuousClock.now
         task.cancel()
 
@@ -423,30 +429,33 @@ final class ExternalProcessRunningTests: XCTestCase {
         let pidFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("process-sigterm-\(UUID().uuidString).pid")
         defer { try? FileManager.default.removeItem(at: pidFile) }
-        let runner = FoundationExternalProcessRunner(terminationGraceSeconds: 30, processGroups: LiveProcessGroupRegistry())
+        let groupForgotten = TestEvent()
+        let registry = LiveProcessGroupRegistry(groupForgotten: { _ in groupForgotten.signal() })
+        let runner = FoundationExternalProcessRunner(terminationGraceSeconds: 30, processGroups: registry)
+        let ready = TestEvent()
         let task = Task.detached {
             try await runner.run(
                 ExternalProcessRequest(
                     executableURL: perlURL,
                     arguments: [
                         "-e",
-                        "open($fh, '>', $ARGV[0]) or die $!; print $fh $$; close($fh); sleep 10;",
+                        "open($fh, '>', $ARGV[0]) or die $!; print $fh $$; close($fh); $|=1; print \"ready\\n\"; sleep 60;",
                         pidFile.path
                     ]
-                )
+                ),
+                onStandardOutput: { _ in ready.signal() },
+                onStandardError: { _ in }
             )
         }
-        for _ in 0..<200 where (try? String(contentsOf: pidFile, encoding: .utf8))?.isEmpty ?? true {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await ready.wait("the helper writing its PID")
         let childPID = try XCTUnwrap(pid_t(String(contentsOf: pidFile, encoding: .utf8)))
 
         task.cancel()
         _ = try? await task.value
 
-        for _ in 0..<200 where kill(childPID, 0) == 0 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        // The KILL escalation comes only after 30 s and the helper would sleep 60 s, so a reap
+        // within the wait's bound is TERM's.
+        try await groupForgotten.wait("the registry forgetting the helper's group once TERM ends it")
         XCTAssertEqual(kill(childPID, 0), -1, "SIGTERM did not reach the helper process")
         XCTAssertEqual(errno, ESRCH)
     }
@@ -469,16 +478,25 @@ final class ExternalProcessRunningTests: XCTestCase {
     /// ADR-019: the registry holds the group of a running helper and forgets it once the
     /// helper's leader is reaped, so a later reap never signals a reused PID.
     func testLiveProcessGroupRegistryTracksRunningHelperAndForgetsFinishedOne() async throws {
-        let registry = LiveProcessGroupRegistry()
+        let groupsForgotten = TestEvent()
+        let registry = LiveProcessGroupRegistry(groupForgotten: { _ in groupsForgotten.signal() })
         let runner = FoundationExternalProcessRunner(terminationGraceSeconds: 0.05, processGroups: registry)
+        let ready = TestEvent()
         let sleeper = Task.detached {
             try await runner.run(
-                ExternalProcessRequest(executableURL: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"])
+                ExternalProcessRequest(
+                    executableURL: URL(fileURLWithPath: "/bin/sh"),
+                    arguments: ["-c", "echo ready; exec /bin/sleep 30"]
+                ),
+                onStandardOutput: { _ in ready.signal() },
+                onStandardError: { _ in }
             )
         }
         defer { sleeper.cancel() }
 
-        let sleeperGroup = try await waitForSingleLiveGroup(in: registry)
+        // The registry records a helper's group before the runner reads its output.
+        try await ready.wait("the sleeper helper running")
+        let sleeperGroup = try singleLiveGroup(in: registry)
         XCTAssertEqual(kill(-sleeperGroup, 0), 0, "The registered group must be a live process group")
 
         let result = try await runner.run(
@@ -489,10 +507,8 @@ final class ExternalProcessRunningTests: XCTestCase {
 
         sleeper.cancel()
         _ = try? await sleeper.value
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !registry.liveGroupIDs.isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        // The finished helper's group was forgotten first, before its run returned.
+        try await groupsForgotten.wait("the registry forgetting the cancelled sleeper's group", times: 2)
         XCTAssertEqual(registry.liveGroupIDs, [], "A cancelled helper's group must be forgotten once reaped")
     }
 
@@ -507,6 +523,7 @@ final class ExternalProcessRunningTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: pidFile) }
         let registry = LiveProcessGroupRegistry()
         let runner = FoundationExternalProcessRunner(processGroups: registry)
+        // The descendant says "ready" once its PID file is written.
         let script = """
         $child=fork();
         if ($child == 0) {
@@ -514,23 +531,26 @@ final class ExternalProcessRunningTests: XCTestCase {
           open($fh, '>', $ARGV[0]) or die $!;
           print $fh $$;
           close($fh);
+          $| = 1;
+          print "ready\\n";
           sleep 30;
           exit 0;
         }
         sleep 30;
         """
+        let ready = TestEvent()
         let helper = Task.detached {
             try await runner.run(
-                ExternalProcessRequest(executableURL: perlURL, arguments: ["-e", script, pidFile.path])
+                ExternalProcessRequest(executableURL: perlURL, arguments: ["-e", script, pidFile.path]),
+                onStandardOutput: { _ in ready.signal() },
+                onStandardError: { _ in }
             )
         }
         defer { helper.cancel() }
 
-        let group = try await waitForSingleLiveGroup(in: registry)
-        let pidDeadline = ContinuousClock.now + .seconds(5)
-        while (try? String(contentsOf: pidFile, encoding: .utf8))?.isEmpty ?? true, ContinuousClock.now < pidDeadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        // The registry records a helper's group before the runner reads its output.
+        try await ready.wait("the descendant writing its PID")
+        let group = try singleLiveGroup(in: registry)
         let descendantPID = try XCTUnwrap(pid_t(String(contentsOf: pidFile, encoding: .utf8)))
 
         let signalled = registry.reapLiveProcessGroups(graceSeconds: 0.2)
@@ -541,6 +561,9 @@ final class ExternalProcessRunningTests: XCTestCase {
             return XCTFail("Expected a typed signal termination, got \(result.termination)")
         }
 
+        // No event says the descendant and its group are gone: the kernel posts a process's
+        // exit before it takes the process out of its group and the process table, and the
+        // reap of a grandchild posts nothing (the group then answers EPERM, not ESRCH).
         let deadline = ContinuousClock.now + .seconds(5)
         while kill(-group, 0) == 0 || kill(descendantPID, 0) == 0, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -574,11 +597,7 @@ final class ExternalProcessRunningTests: XCTestCase {
         XCTAssertEqual(registry.liveGroupIDs, [])
     }
 
-    private func waitForSingleLiveGroup(in registry: LiveProcessGroupRegistry) async throws -> pid_t {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while registry.liveGroupIDs.isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+    private func singleLiveGroup(in registry: LiveProcessGroupRegistry) throws -> pid_t {
         let groups = registry.liveGroupIDs
         XCTAssertEqual(groups.count, 1, "Expected exactly one live helper group, got \(groups)")
         return try XCTUnwrap(groups.first)

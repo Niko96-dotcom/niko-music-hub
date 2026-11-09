@@ -89,9 +89,8 @@ final class ArchivePreviewSessionTests: XCTestCase {
         XCTAssertTrue(session.isPlaying)
 
         session.player.pause()
-        let deadline = Date().addingTimeInterval(5)
-        while session.songID != fixture.songs[0].id, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+        try await waitUntil("the selection to arm after the pause", on: session) {
+            session.songID == fixture.songs[0].id
         }
         XCTAssertEqual(session.songID, fixture.songs[0].id)
         XCTAssertEqual(session.player.activeURL, fixture.songs[0].mainPreviewURL)
@@ -329,8 +328,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
         XCTAssertFalse(session.isPlaying)
         let missing = PreviewCandidate(filePath: fixture.root.appendingPathComponent("missing.wav"), fileName: "missing.wav", folderRole: .mixdown, modifiedAt: Date(), detectedRole: .mainMix)
         session.audition(song: fixture.song, candidate: missing, openSong: {})
-        let deadline = Date().addingTimeInterval(5)
-        while session.player.playbackError == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try await waitUntil("the missing preview's error", on: session.player) { session.player.playbackError != nil }
         XCTAssertNotNil(session.player.playbackError)
         XCTAssertFalse(session.isPlaying)
         session.audition(song: fixture.song, candidate: fixture.previews[0], openSong: {})
@@ -349,9 +347,10 @@ final class ArchivePreviewSessionTests: XCTestCase {
         XCTAssertFalse(session.isPlaying, "Selection never starts audio", file: file, line: line)
     }
 
-    private func ready(_ player: ArchivePreviewPlayer) async throws {
-        let deadline = Date().addingTimeInterval(6)
-        while player.isLoading, player.playbackError == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    private func ready(_ player: ArchivePreviewPlayer, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await waitUntil("the preview to load", on: player, file: file, line: line) {
+            !player.isLoading || player.playbackError != nil
+        }
         XCTAssertNil(player.playbackError)
         XCTAssertFalse(player.isLoading)
     }

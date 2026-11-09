@@ -14,7 +14,7 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         XCTAssertEqual(viewModel.vaultDialogs.pendingArchiveConfirmation?.trigger, .manual)
         // V3: the dialog carries the exact captured token and agrees it.
@@ -34,7 +34,7 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         XCTAssertEqual(enqueued.map(\.trigger), [.manual])
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
 
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
     }
 
     func testCancelLeavesActiveAndQueueEmpty() async throws {
@@ -45,7 +45,7 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         XCTAssertNotNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         viewModel.cancelPendingArchive()
 
@@ -63,10 +63,13 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         viewModel.vaultOperations.doneRetryDelay = .milliseconds(20)
-        XCTAssertTrue(viewModel.vaultOperations.scheduleRetry(for: song.id) {})
-        try await waitUntil { viewModel.projectVaultRetryTasks[song.id] == nil }
-        XCTAssertTrue(viewModel.vaultOperations.scheduleRetry(for: song.id) {})
-        try await waitUntil { viewModel.projectVaultRetryTasks[song.id] == nil }
+        let retried = TestEvent()
+        XCTAssertTrue(viewModel.vaultOperations.scheduleRetry(for: song.id) { retried.signal() })
+        try await retried.wait("the first retry")
+        XCTAssertNil(viewModel.projectVaultRetryTasks[song.id])
+        XCTAssertTrue(viewModel.vaultOperations.scheduleRetry(for: song.id) { retried.signal() })
+        try await retried.wait("the second retry", times: 2)
+        XCTAssertNil(viewModel.projectVaultRetryTasks[song.id])
         viewModel.vaultOperations.doneRetryDelay = .seconds(60)
         XCTAssertTrue(viewModel.vaultOperations.scheduleRetry(for: song.id) {})
         XCTAssertEqual(viewModel.projectVaultRetryAttemptCounts[song.id], 3)
@@ -74,14 +77,14 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         defer { staleRetry.cancel() }
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         viewModel.confirmPendingArchive()
 
         XCTAssertNil(viewModel.projectVaultRetryTasks[song.id])
         XCTAssertNil(viewModel.projectVaultRetryAttemptCounts[song.id])
         XCTAssertTrue(staleRetry.isCancelled)
 
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
     }
 
     /// Archive Now pressed in "Manage storage": the board presents the
@@ -96,7 +99,7 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         XCTAssertFalse(viewModel.vaultDialogs.hasPendingDialog)
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
         XCTAssertTrue(viewModel.vaultDialogs.hasPendingDialog)
 
         viewModel.cancelPendingArchive()
@@ -124,7 +127,7 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         viewModel.setProjectKeepLocal(true, for: song)
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         let bound = try XCTUnwrap(pending.authorization)
@@ -153,7 +156,7 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         )
 
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -165,7 +168,7 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         viewModel.requestArchiveNow(for: song)
-        try await waitUntil { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
 
         let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
         let bound = try XCTUnwrap(pending.authorization)
@@ -190,19 +193,6 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         )
 
         viewModel.confirmPendingArchive()
-        try await waitUntil { viewModel.projectVaultBusySongIDs.isEmpty }
-    }
-
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for Archive Now confirmation state")
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
     }
 }

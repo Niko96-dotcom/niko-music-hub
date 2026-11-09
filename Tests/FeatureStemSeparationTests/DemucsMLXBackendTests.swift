@@ -86,7 +86,7 @@ struct DemucsMLXBackendTests {
     }
 
     @Test
-    func separate_canceled_returnsCanceledAndDoesNotPublishStems() async {
+    func separate_canceled_returnsCanceledAndDoesNotPublishStems() async throws {
         let outputFolder = makeOutputFolder()
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
@@ -103,11 +103,21 @@ struct DemucsMLXBackendTests {
         )
         let backend = makeBackend(settings: settings, runner: runner)
 
+        let finished = TestEvent()
         let task = Task {
-            await backend.separate(request: request) { _, _ in }
+            let result = await backend.separate(request: request) { _, _ in }
+            finished.signal()
+            return result
         }
-        try? await Task.sleep(nanoseconds: 1_000_000)
+        try await runner.reachedCancellationPoint.wait("the demucs process at its cancellation point")
         backend.cancel()
+        do {
+            try await finished.wait("the canceled separation's end")
+        } catch {
+            // Keep a regression failure from leaving the fake parked at its cancellation point.
+            task.cancel()
+            throw error
+        }
         let result = await task.value
 
         #expect(result == .canceled)
@@ -136,23 +146,25 @@ struct DemucsMLXBackendTests {
         let firstTask = Task {
             await backend.separate(request: firstRequest) { _, _ in }
         }
-        for _ in 0..<100 where runner.invocationCount < 1 {
-            try await Task.sleep(nanoseconds: 1_000_000)
-        }
+        try await runner.invoked.wait("the first demucs process")
         #expect(runner.invocationCount == 1)
 
-        let secondResult = StemSeparationResultCollector()
+        let secondReturned = TestEvent()
         let secondTask = Task {
-            await secondResult.set(await backend.separate(request: secondRequest) { _, _ in })
+            let result = await backend.separate(request: secondRequest) { _, _ in }
+            secondReturned.signal()
+            return result
         }
-        for _ in 0..<100 {
-            if await secondResult.value != nil || runner.invocationCount > 1 {
-                break
-            }
-            try await Task.sleep(nanoseconds: 1_000_000)
+        do {
+            try await secondReturned.wait("the second separation's refusal")
+        } catch {
+            // A regression that started a second process blocks it; release every call so
+            // the test leaves no intentionally blocked task behind.
+            runner.releaseAll()
+            throw error
         }
 
-        let capturedSecondResult = await secondResult.value
+        let capturedSecondResult = await secondTask.value
         #expect(runner.invocationCount == 1)
         #expect(capturedSecondResult == .failed(message: "A stem separation is already running."))
 
@@ -518,19 +530,13 @@ private final class MessageCollector: @unchecked Sendable {
     func add(_ message: String) { lock.withLock { messages.append(message) } }
 }
 
-private actor StemSeparationResultCollector {
-    private(set) var value: StemSeparationResult?
-
-    func set(_ result: StemSeparationResult) {
-        value = result
-    }
-}
-
 private final class BlockingConcurrentRunner: StreamingExternalProcessRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var continuations: [UUID: CheckedContinuation<ExternalProcessResult, any Error>] = [:]
     private var invocationTotal = 0
     private var wasReleased = false
+    /// Signaled at each process start.
+    let invoked = TestEvent()
 
     var invocationCount: Int { lock.withLock { invocationTotal } }
 
@@ -544,6 +550,7 @@ private final class BlockingConcurrentRunner: StreamingExternalProcessRunning, @
         onStandardError: @escaping @Sendable (String) -> Void
     ) async throws -> ExternalProcessResult {
         lock.withLock { invocationTotal += 1 }
+        invoked.signal()
         let invocationID = UUID()
         return try await withCheckedThrowingContinuation { continuation in
             let releaseImmediately = lock.withLock { () -> Bool in
@@ -574,11 +581,15 @@ private final class BlockingConcurrentRunner: StreamingExternalProcessRunning, @
     )
 }
 
-private final class FakeStreamingRunner: StreamingExternalProcessRunning, @unchecked Sendable {    private let exitCode: Int32
+private final class FakeStreamingRunner: StreamingExternalProcessRunning, @unchecked Sendable {
+    private let exitCode: Int32
     private let outputLines: [String]
     private let errorLines: [String]
     private let filesToWrite: [(URL, Data)]
+    /// Before this output line the fake parks until its task is cancelled.
     private let cancellationPoint: Int?
+    /// Signaled when the fake parks at its cancellation point.
+    let reachedCancellationPoint = TestEvent()
 
     init(
         exitCode: Int32,
@@ -604,16 +615,16 @@ private final class FakeStreamingRunner: StreamingExternalProcessRunning, @unche
         onStandardError: @escaping @Sendable (String) -> Void
     ) async throws -> ExternalProcessResult {
         if let cancellationPoint, cancellationPoint == 0 {
-            try await Task.sleep(nanoseconds: 50_000_000)
-            try Task.checkCancellation()
+            reachedCancellationPoint.signal()
+            try await runUntilCancelled()
         }
 
         for (index, line) in outputLines.enumerated() {
             try Task.checkCancellation()
             onStandardOutput(line + "\n")
             if let cancellationPoint, cancellationPoint == index + 1 {
-                try await Task.sleep(nanoseconds: 50_000_000)
-                try Task.checkCancellation()
+                reachedCancellationPoint.signal()
+                try await runUntilCancelled()
             }
         }
 

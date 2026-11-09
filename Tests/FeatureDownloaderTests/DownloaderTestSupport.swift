@@ -4,13 +4,16 @@ import Foundation
 final class FakeDownloadStallClock: DownloadStallClock, @unchecked Sendable {
     private let lock = NSLock()
     private var current: Date
+    /// Signaled at each read: a stall check reads the clock once.
+    let reads = TestEvent()
 
     init(start: Date) {
         current = start
     }
 
     var now: Date {
-        lock.withLock { current }
+        defer { reads.signal() }
+        return lock.withLock { current }
     }
 
     func advance(by seconds: TimeInterval) {

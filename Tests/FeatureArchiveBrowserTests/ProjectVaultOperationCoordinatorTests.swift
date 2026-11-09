@@ -6,27 +6,10 @@ import XCTest
 
 /// Focused owner tests for `ProjectVaultOperationCoordinator`: serial
 /// dispatch, cancel/requeue per-request accounting, bounded retry
-/// cancellation/reset, and observation/lifetime. Deterministic entry gates
-/// (no blanket sleeps); bounded polling only for MainActor state transitions.
+/// cancellation/reset, and observation/lifetime. Deterministic entry gates;
+/// every wait ends on a published change, a callback or a finished task.
 @MainActor
 final class ProjectVaultOperationCoordinatorTests: XCTestCase {
-    actor Gate {
-        var entered = 0
-        var isOpen = false
-        var waiters: [CheckedContinuation<Void, Never>] = []
-        func enterAndWait() async {
-            entered += 1
-            if isOpen { return }
-            await withCheckedContinuation { waiters.append($0) }
-        }
-        func open() {
-            isOpen = true
-            let pending = waiters
-            waiters.removeAll()
-            for waiter in pending { waiter.resume() }
-        }
-    }
-
     final class StatusBox {
         var last: String?
         var all: [String] = []
@@ -49,49 +32,15 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         return (coordinator, box)
     }
 
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        file: StaticString = #filePath,
-        line: UInt = #line,
-        condition: @escaping @MainActor () async -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if await condition() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for operation coordinator state", file: file, line: line)
-    }
-
-    /// Deterministic gate-entry wait: polls the actor's `entered` count via an
-    /// async-safe condition and releases the gate if the wait times out so a
-    /// failed test cannot hang a gated `perform` forever.
-    private func waitForEntry(
-        _ gate: Gate,
-        count: Int = 1,
-        timeout: Duration = .seconds(5),
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) async throws {
-        do {
-            try await waitUntil(timeout: timeout, file: file, line: line) {
-                await gate.entered >= count
-            }
-        } catch {
-            await gate.open()
-            throw error
-        }
-    }
-
     // MARK: - Serial queue with deterministic entry
 
     func testSerialDispatchRunsOneAtATimeInOrder() async throws {
         let (coordinator, _) = makeTrackedCoordinator(rootIDs: [nil, nil])
-        let gateA = Gate()
-        let gateB = Gate()
+        let gateA = TestGate()
+        let gateB = TestGate()
         defer {
-            Task { await gateA.open(); await gateB.open() }
+            gateA.open()
+            gateB.open()
         }
         var order: [String] = []
 
@@ -114,7 +63,7 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             return true
         }
 
-        try await waitForEntry(gateA)
+        try await gateA.waitForEntry("the first operation at its gate")
         XCTAssertEqual(coordinator.activeOperation?.songID, "a")
         XCTAssertEqual(coordinator.pendingOperations.map(\.songID), ["b"])
         XCTAssertEqual(coordinator.busySongIDs, ["a", "b"])
@@ -130,12 +79,12 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             rootIDs: [nil, nil], trigger: .manual
         ) { true })
 
-        await gateA.open()
-        try await waitForEntry(gateB)
+        gateA.open()
+        try await gateB.waitForEntry("the second operation at its gate")
         XCTAssertEqual(coordinator.activeOperation?.songID, "b")
         XCTAssertTrue(coordinator.pendingOperations.isEmpty)
-        await gateB.open()
-        try await waitUntil { coordinator.isIdle && coordinator.activeOperation == nil }
+        gateB.open()
+        try await waitUntil("the queue to finish", on: coordinator) { coordinator.isIdle && coordinator.activeOperation == nil }
         XCTAssertEqual(order, ["a", "b"])
         XCTAssertEqual(coordinator.queueBatchCount, 2)
         XCTAssertTrue(coordinator.queueFailures.isEmpty)
@@ -146,8 +95,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
 
     func testCancelRequeueKeepsPerRequestCounts() async throws {
         let (coordinator, box) = makeTrackedCoordinator(rootIDs: [nil, nil])
-        let gateA = Gate()
-        defer { Task { await gateA.open() } }
+        let gateA = TestGate()
+        defer { gateA.open() }
         coordinator.enqueue(
             songID: "a", projectKey: "key-a", songName: "A",
             label: "Archive", startMessage: "Starting A",
@@ -161,7 +110,7 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             label: "Archive", startMessage: "Starting B",
             rootIDs: [nil, nil], trigger: nil
         ) { true }
-        try await waitUntil { coordinator.pendingOperations.contains(where: { $0.songID == "b" }) }
+        try await waitUntil("song b's waiting request", on: coordinator) { coordinator.pendingOperations.contains(where: { $0.songID == "b" }) }
 
         coordinator.cancelQueued(songID: "b", songTitle: "B")
         XCTAssertFalse(coordinator.pendingOperations.contains(where: { $0.songID == "b" }))
@@ -180,8 +129,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.canceledIDsForBatch, ["b"])
 
         coordinator.confirmStopActiveTransfer()
-        await gateA.open()
-        try await waitUntil { coordinator.isIdle }
+        gateA.open()
+        try await waitUntil("the queue to finish", on: coordinator) { coordinator.isIdle }
         XCTAssertEqual(coordinator.stoppedRequestCountForBatch, 1)
         XCTAssertEqual(coordinator.stoppedIDsForBatch, ["a"])
         let footer = try XCTUnwrap(box.last)
@@ -193,8 +142,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
 
     func testCancelAllPendingCountsEveryRequest() async throws {
         let (coordinator, _) = makeTrackedCoordinator(rootIDs: [nil, nil])
-        let gate = Gate()
-        defer { Task { await gate.open() } }
+        let gate = TestGate()
+        defer { gate.open() }
         coordinator.enqueue(
             songID: "a", projectKey: "key-a", songName: "A",
             label: "Archive", startMessage: "A",
@@ -213,15 +162,15 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             label: "Archive", startMessage: "C",
             rootIDs: [nil, nil], trigger: nil
         ) { true }
-        try await waitUntil { coordinator.pendingOperations.count == 2 }
+        try await waitUntil("two waiting requests", on: coordinator) { coordinator.pendingOperations.count == 2 }
         // Active holds the first; cancel-all records one request per pending item.
         coordinator.cancelAllPending()
         XCTAssertTrue(coordinator.pendingOperations.isEmpty)
         XCTAssertEqual(coordinator.canceledRequestCountForBatch, 2)
         XCTAssertEqual(coordinator.canceledIDsForBatch, ["b", "c"])
         XCTAssertTrue(coordinator.busySongIDs.contains("a"))
-        await gate.open()
-        try await waitUntil { coordinator.isIdle }
+        gate.open()
+        try await waitUntil("the queue to finish", on: coordinator) { coordinator.isIdle }
     }
 
     // MARK: - Done revoke preserves manual work
@@ -232,8 +181,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
     /// leaves it untouched; revoking Done removes only Done.
     func testRevokeDonePreservesManualRequests() async throws {
         let (coordinator, _) = makeTrackedCoordinator(rootIDs: [nil, nil])
-        let gate = Gate()
-        defer { Task { await gate.open() } }
+        let gate = TestGate()
+        defer { gate.open() }
         coordinator.enqueue(
             songID: "a", projectKey: "key-a", songName: "A",
             label: "Archive", startMessage: "A",
@@ -252,7 +201,7 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             label: "Archive", startMessage: "C manual",
             rootIDs: [nil, nil], trigger: .manual
         ) { true }
-        try await waitUntil { coordinator.pendingOperations.count == 2 }
+        try await waitUntil("two waiting requests", on: coordinator) { coordinator.pendingOperations.count == 2 }
 
         // Revoking the manual song is a no-op: Done-only revocation never
         // touches manual triggers.
@@ -281,8 +230,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         coordinator.cancelQueued(songID: "c", songTitle: "C")
         XCTAssertFalse(coordinator.busySongIDs.contains("c"))
         coordinator.confirmStopActiveTransfer()
-        await gate.open()
-        try await waitUntil { coordinator.isIdle }
+        gate.open()
+        try await waitUntil("the queue to finish", on: coordinator) { coordinator.isIdle }
     }
 
     // MARK: - Bounded retry + capacity
@@ -293,29 +242,38 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         var legitimateFires = 0
         var canceledFires = 0
         XCTAssertTrue(coordinator.scheduleRetry(for: "s") { canceledFires += 1 })
-        XCTAssertNotNil(coordinator.retryTasks["s"])
+        let cancelledRetry = try XCTUnwrap(coordinator.retryTasks["s"])
         XCTAssertEqual(coordinator.retryAttemptCounts["s"], 1)
         // A second schedule while one waits is refused (same budget).
         XCTAssertFalse(coordinator.scheduleRetry(for: "s") { legitimateFires += 1 })
         coordinator.cancelPendingRetry(for: "s")
         XCTAssertNil(coordinator.retryTasks["s"])
         XCTAssertNil(coordinator.retryAttemptCounts["s"])
-        // Let the cancelled timer pass its deadline: a missed cancel would
-        // fire here and increment the canceled counter.
-        try await Task.sleep(for: .milliseconds(60))
+        // The cancelled timer ends without firing: a missed cancel would fire
+        // and increment the canceled counter.
+        await cancelledRetry.value
         XCTAssertEqual(canceledFires, 0, "cancelled retry must never fire")
 
         // Exhaust the budget: three schedules succeed, the fourth is refused.
-        for _ in 0..<3 {
-            XCTAssertTrue(coordinator.scheduleRetry(for: "s") { legitimateFires += 1 })
-            try await waitUntil { coordinator.retryTasks["s"] == nil }
+        let fired = TestEvent()
+        for attempt in 1...3 {
+            XCTAssertTrue(coordinator.scheduleRetry(for: "s") {
+                legitimateFires += 1
+                fired.signal()
+            })
+            try await fired.wait("retry \(attempt)", times: attempt)
+            XCTAssertNil(coordinator.retryTasks["s"])
         }
         XCTAssertEqual(coordinator.retryAttemptCounts["s"], 3)
         XCTAssertFalse(coordinator.scheduleRetry(for: "s") { legitimateFires += 1 })
         // Explicit confirmation restarts the budget.
         coordinator.cancelPendingRetry(for: "s")
-        XCTAssertTrue(coordinator.scheduleRetry(for: "s") { legitimateFires += 1 })
-        try await waitUntil { coordinator.retryTasks["s"] == nil }
+        XCTAssertTrue(coordinator.scheduleRetry(for: "s") {
+            legitimateFires += 1
+            fired.signal()
+        })
+        try await fired.wait("the retry after the reset", times: 4)
+        XCTAssertNil(coordinator.retryTasks["s"])
         XCTAssertEqual(legitimateFires, 4, "exactly 4 legitimate retries must fire")
         XCTAssertEqual(canceledFires, 0, "cancelled retry must never fire")
     }
@@ -369,7 +327,7 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             performRan = true
             return true
         }
-        try await waitUntil { coordinator.isIdle && coordinator.activeOperation == nil }
+        try await waitUntil("the queue to finish", on: coordinator) { coordinator.isIdle && coordinator.activeOperation == nil }
         XCTAssertTrue(didRefresh, "dispatch must refresh presentation before the folder check")
         XCTAssertFalse(performRan, "no transfer may run without folder validation")
         XCTAssertEqual(coordinator.queueFailures, ["A"])
@@ -392,8 +350,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
     /// performs and fails closed through normal advance/drain.
     func testRemovedFolderValidationFailsWaitingRequestBehindGatedOperation() async throws {
         let (coordinator, box) = makeTrackedCoordinator(rootIDs: [nil, nil])
-        let gateA = Gate()
-        defer { Task { await gateA.open() } }
+        let gateA = TestGate()
+        defer { gateA.open() }
         var order: [String] = []
         var finishes: [(label: String, succeeded: Bool, stopped: Bool)] = []
         coordinator.onLogFinish = { label, succeeded, stopped in
@@ -422,11 +380,11 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
 
         // The first operation is already inside `perform`, so it passed the
         // folder check before the callback disappears.
-        try await waitForEntry(gateA)
+        try await gateA.waitForEntry("the first operation at its gate")
         XCTAssertEqual(coordinator.pendingOperations.map(\.songID), ["b"])
         coordinator.currentRootIDs = nil
-        await gateA.open()
-        try await waitUntil { coordinator.isIdle && coordinator.activeOperation == nil }
+        gateA.open()
+        try await waitUntil("the queue to finish", on: coordinator) { coordinator.isIdle && coordinator.activeOperation == nil }
         XCTAssertEqual(order, ["a"], "waiting request must never perform after validation disappears")
         XCTAssertEqual(coordinator.queueFailures, ["B"])
         XCTAssertTrue(coordinator.pendingOperations.isEmpty)
@@ -448,10 +406,11 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         coordinator.doneRetryDelay = .milliseconds(50)
         var fired = false
         XCTAssertTrue(coordinator.scheduleRetry(for: "s") { fired = true })
-        XCTAssertNotNil(coordinator.retryTasks["s"])
+        let retry = try XCTUnwrap(coordinator.retryTasks["s"])
         coordinator.cancelForTeardown()
         XCTAssertNil(coordinator.retryTasks["s"])
-        try await Task.sleep(for: .milliseconds(120))
+        // The cancelled timer ends without firing.
+        await retry.value
         XCTAssertFalse(fired)
     }
 
@@ -463,8 +422,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
     /// bookkeeping stays non-published.
     func testCoordinatorForwardsStatusActiveLogAndDrain() async throws {
         let (coordinator, box) = makeTrackedCoordinator(rootIDs: [nil, nil])
-        let gate = Gate()
-        defer { Task { await gate.open() } }
+        let gate = TestGate()
+        defer { gate.open() }
         var didEnterActive = false
         var didExitActive = false
         var didLogStart = false
@@ -490,12 +449,12 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             await gate.enterAndWait()
             return true
         }
-        try await waitForEntry(gate)
+        try await gate.waitForEntry("the operation at its gate")
         XCTAssertTrue(didEnterActive, "active-change must fire on entry")
         XCTAssertTrue(didLogStart, "log-start must fire on entry")
         XCTAssertEqual(box.last, "Starting A")
-        await gate.open()
-        try await waitUntil { coordinator.isIdle && coordinator.activeOperation == nil }
+        gate.open()
+        try await waitUntil("the queue to finish", on: coordinator) { coordinator.isIdle && coordinator.activeOperation == nil }
         XCTAssertTrue(didExitActive, "active-change must fire on exit")
         XCTAssertTrue(didLogFinish, "log-finish must fire on exit")
         XCTAssertTrue(didDrain, "drain must fire after the last operation")
@@ -512,8 +471,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
         defer { viewModel.vaultOperations.cancelForTeardown() }
-        let gate = Gate()
-        defer { Task { await gate.open() } }
+        let gate = TestGate()
+        defer { gate.open() }
         let rootIDs = viewModel.vaultQueueRootIDs
         viewModel.vaultOperations.enqueue(
             songID: "fwd-a", projectKey: "fwd-key-a", songName: "Fwd A",
@@ -528,7 +487,7 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             label: "Archive", startMessage: "Starting Fwd B",
             rootIDs: rootIDs, trigger: .manual
         ) { true }
-        try await waitUntil { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == "fwd-b" }) }
+        try await waitUntil("the second request waiting", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == "fwd-b" }) }
 
         // Build a real per-song message by canceling the queued request while
         // a different operation is gated.
@@ -550,8 +509,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         XCTAssertNil(viewModel.projectVaultOperationMessages["fwd-b"])
         XCTAssertTrue(flag.didNotify, "VM must forward coordinator operationMessages removal")
 
-        await gate.open()
-        try await waitUntil { viewModel.projectVaultActiveOperation == nil && viewModel.projectVaultBusySongIDs.isEmpty }
+        gate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultActiveOperation == nil && viewModel.projectVaultBusySongIDs.isEmpty }
     }
 
     /// View-model mirror: the shell job row appears while the coordinator owns
@@ -563,8 +522,8 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
         defer { viewModel.vaultOperations.cancelForTeardown() }
-        let gate = Gate()
-        defer { Task { await gate.open() } }
+        let gate = TestGate()
+        defer { gate.open() }
         let rootIDs = viewModel.vaultQueueRootIDs
         viewModel.vaultOperations.enqueue(
             songID: "vm-job", projectKey: "vm-job-key", songName: "VM Job",
@@ -574,7 +533,7 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             await gate.enterAndWait()
             return true
         }
-        try await waitUntil { viewModel.projectVaultActiveOperation != nil }
+        try await waitUntil("the transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation != nil }
         XCTAssertTrue(
             viewModel.jobStatusCenter.jobs.contains(where: { $0.id == ShellJobExtraSourceID.vaultTransfer.rawValue }),
             "vault-transfer job must be present while active"
@@ -583,9 +542,9 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         XCTAssertEqual(vaultRow.displayLine, "Transferring “VM Job”")
         XCTAssertEqual(vaultRow.cancelTarget, .vaultTransfer)
         XCTAssertNil(vaultRow.sourceToolID)
-        await gate.open()
-        try await waitUntil { viewModel.projectVaultActiveOperation == nil && viewModel.projectVaultBusySongIDs.isEmpty }
-        try await waitUntil {
+        gate.open()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultActiveOperation == nil && viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the transfer row to leave the jobs", on: viewModel.jobStatusCenter) {
             !viewModel.jobStatusCenter.jobs.contains(where: { $0.id == ShellJobExtraSourceID.vaultTransfer.rawValue })
         }
     }
@@ -597,25 +556,30 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
     func testWeakLifetimeCancelsPendingRetry() async throws {
         weak var weakCoordinator: ProjectVaultOperationCoordinator?
         var fired = false
+        let retry: Task<Void, Never>
         do {
             let coordinator = ProjectVaultOperationCoordinator()
             weakCoordinator = coordinator
             coordinator.doneRetryDelay = .milliseconds(50)
             XCTAssertTrue(coordinator.scheduleRetry(for: "s") { fired = true })
+            retry = try XCTUnwrap(coordinator.retryTasks["s"])
         }
         XCTAssertNil(weakCoordinator, "coordinator must deallocate with its owner scope")
-        try await Task.sleep(for: .milliseconds(150))
+        // The timer cancelled in `deinit` ends without firing.
+        await retry.value
+        XCTAssertTrue(retry.isCancelled, "deinit must cancel the pending retry")
         XCTAssertFalse(fired, "pending retry must not fire after owner released")
     }
 
     /// The view model solely owns its coordinator, so releasing the view
-    /// model releases the owner and cancels any pending retry. Uses a long
-    /// retry delay so init recovery settles before the timer could fire.
+    /// model releases the owner and cancels any pending retry. The retry
+    /// delay outlasts every wait here, so only the cancel can end the timer.
     func testViewModelReleaseCancelsPendingRetry() async throws {
         // The closure holds the weak references itself: capturing local `weak var`s in the
         // escaping condition fails region-based isolation checking in release builds.
         let released: @MainActor () -> Bool
         var fired = false
+        let retry: Task<Void, Never>
         do {
             let viewModel = ArchiveBrowserViewModel(
                 context: TestToolContext.make(),
@@ -623,11 +587,20 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             )
             let operations = viewModel.vaultOperations
             released = { [weak viewModel, weak operations] in viewModel == nil && operations == nil }
-            operations.doneRetryDelay = .milliseconds(200)
+            operations.doneRetryDelay = .seconds(60)
             XCTAssertTrue(operations.scheduleRetry(for: "vm-lifetime") { fired = true })
+            retry = try XCTUnwrap(operations.retryTasks["vm-lifetime"])
         }
-        try await waitUntil(timeout: .seconds(5)) { released() }
-        try await Task.sleep(for: .milliseconds(350))
+        // The view model goes once its launch work ends; its coordinator's `deinit`
+        // then cancels the timer, which ends without firing.
+        let retryEnded = TestEvent()
+        Task {
+            await retry.value
+            retryEnded.signal()
+        }
+        try await retryEnded.wait("the released view model's retry to end")
+        XCTAssertTrue(released())
+        XCTAssertTrue(retry.isCancelled, "releasing the view model must cancel the pending retry")
         XCTAssertFalse(fired, "pending retry must not fire after view model released")
     }
 }

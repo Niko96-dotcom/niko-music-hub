@@ -1670,7 +1670,7 @@ final class LocalVaultTransferEngineTests: XCTestCase {
                 // throwing. The engine must recheck cancellation after all await
                 // boundaries and before the destructive synchronous remove.
                 await gate.signalEntryAndWaitForRelease()
-                try? await Task.sleep(nanoseconds: 10_000_000)
+                await Task.yield()
             }
         )
 

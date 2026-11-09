@@ -33,7 +33,11 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
 
     @MainActor
     func testStopSuppressesQueuedDebouncedDelivery() async throws {
-        let watcher = FSEventsArchiveRootWatcher(debounceInterval: 0.05)
+        let laterRoot = URL(fileURLWithPath: "/private/tmp/watcher-stop-barrier-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: laterRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: laterRoot) }
+        let eventQueue = DispatchQueue(label: "watcher-stop-suppresses")
+        let watcher = FSEventsArchiveRootWatcher(debounceInterval: 0.05, eventQueue: eventQueue)
         let delivery = DeliveryProbe()
         XCTAssertTrue(watcher.setRoots([FileManager.default.temporaryDirectory]) { event in
             delivery.record(event)
@@ -41,7 +45,18 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
 
         watcher.simulateChangedPaths(["/tmp/should-not-deliver"])
         watcher.stop()
-        try await Task.sleep(for: .milliseconds(100))
+
+        // The barrier: a second watcher on the same queue with the same window, changed
+        // after the stop. Its debounce falls due later on the same serial queue, so a
+        // delivery the stopped watcher still made would reach the main actor first.
+        let later = FSEventsArchiveRootWatcher(debounceInterval: 0.05, eventQueue: eventQueue)
+        let laterDelivery = DeliveryProbe()
+        XCTAssertTrue(later.setRoots([laterRoot]) { event in
+            laterDelivery.record(event)
+        })
+        defer { later.stop() }
+        later.simulateChangedPaths([laterRoot.appendingPathComponent("Later.cpr").path])
+        try await laterDelivery.delivered.wait("the later watcher's delivery")
 
         XCTAssertEqual(delivery.count, 0)
     }
@@ -65,8 +80,10 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
         })
 
         queueSeparateBatches(watcher, eventQueue: eventQueue, root: root)
-        try await waitForDelivery(delivery)
-        try await Task.sleep(for: .milliseconds(100))
+        try await delivery.delivered.wait("the first batch's delivery")
+        XCTAssertEqual(delivery.count, 1)
+        // The second batch's delivery was queued on the main actor before this barrier.
+        await drainMainQueue()
 
         XCTAssertEqual(delivery.count, 1)
     }
@@ -98,8 +115,10 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
         })
 
         queueSeparateBatches(watcher, eventQueue: eventQueue, root: oldRoot)
-        try await waitForDelivery(newDelivery)
-        try await Task.sleep(for: .milliseconds(100))
+        try await newDelivery.delivered.wait("the new generation's delivery")
+        XCTAssertEqual(newDelivery.count, 1)
+        // The old generation's second delivery was queued on the main actor before this barrier.
+        await drainMainQueue()
 
         XCTAssertEqual(oldDelivery.count, 1)
         XCTAssertEqual(newDelivery.count, 1)
@@ -116,9 +135,7 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
         defer { watcher.stop() }
 
         watcher.simulateChangedPaths(["/tmp/b", "/tmp/a", "/tmp/b"])
-        for _ in 0..<100 where delivery.count == 0 {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await delivery.delivered.wait("the coalesced batch's delivery")
 
         XCTAssertEqual(delivery.paths.map(\.path), ["/tmp/a", "/tmp/b"])
         XCTAssertEqual(delivery.count, 1)
@@ -126,7 +143,8 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
 
     @MainActor
     func testEmptyDebouncedBatchDoesNotSilenceLaterEvents() async throws {
-        let watcher = FSEventsArchiveRootWatcher(debounceInterval: 0.01)
+        let eventQueue = DispatchQueue(label: "watcher-empty-batch")
+        let watcher = FSEventsArchiveRootWatcher(debounceInterval: 0, eventQueue: eventQueue)
         let delivery = DeliveryProbe()
         XCTAssertTrue(watcher.setRoots([FileManager.default.temporaryDirectory]) { event in
             delivery.record(event)
@@ -134,11 +152,13 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
         defer { watcher.stop() }
 
         watcher.simulateUndecodableFSEventBatch()
-        try await Task.sleep(for: .milliseconds(100))
+        runBatchAndItsDebounce(on: eventQueue)
+        // The empty debounce has run and queued nothing for the main actor.
         XCTAssertEqual(delivery.count, 0)
 
         watcher.simulateChangedPaths(["/tmp/after-empty-batch"])
-        try await waitForDelivery(delivery)
+        try await delivery.delivered.wait("the later batch's delivery")
+        XCTAssertEqual(delivery.count, 1)
 
         XCTAssertEqual(delivery.paths.map(\.path), ["/tmp/after-empty-batch"])
     }
@@ -181,7 +201,8 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
             paths: ["/tmp/a", "/tmp/b", "/tmp/c"],
             eventFlags: []
         )
-        try await waitForDelivery(delivery)
+        try await delivery.delivered.wait("the watcher's delivery")
+        XCTAssertEqual(delivery.count, 1)
 
         XCTAssertEqual(delivery.events, [.fullRescanRequired])
         XCTAssertTrue(delivery.paths.isEmpty)
@@ -206,7 +227,8 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
             + (0..<40).map { "\(root.path)/Song B/Mixdown/Bounce \($0).wav" }
             + ["\(root.path)/Loose.cpr"]
         watcher.simulateFSEventBatch(paths: storm, eventFlags: [])
-        try await waitForDelivery(delivery)
+        try await delivery.delivered.wait("the watcher's delivery")
+        XCTAssertEqual(delivery.count, 1)
 
         XCTAssertEqual(delivery.events.count, 1)
         XCTAssertEqual(delivery.paths.map(\.path), [
@@ -234,7 +256,8 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
             paths: (0..<6).map { "\(root.path)/Song \($0)/Song \($0).cpr" },
             eventFlags: []
         )
-        try await waitForDelivery(delivery)
+        try await delivery.delivered.wait("the watcher's delivery")
+        XCTAssertEqual(delivery.count, 1)
 
         XCTAssertEqual(delivery.events, [.fullRescanRequired])
     }
@@ -258,7 +281,8 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
                 var flags = Array(repeating: FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified), count: pathCount)
                 flags[pathCount - 1] = flag
                 watcher.simulateFSEventBatch(paths: paths, eventFlags: flags)
-                try await waitForDelivery(delivery)
+                try await delivery.delivered.wait("the watcher's delivery")
+                XCTAssertEqual(delivery.count, 1)
 
                 XCTAssertEqual(delivery.events, [.fullRescanRequired], "flag \(flag), \(pathCount) paths")
                 watcher.stop()
@@ -301,19 +325,12 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
             })
 
             watcher.simulateFSEventBatch(paths: ["/tmp/ignored"], eventFlags: [flag])
-            try await waitForDelivery(delivery)
+            try await delivery.delivered.wait("the watcher's delivery")
+            XCTAssertEqual(delivery.count, 1)
 
             XCTAssertEqual(delivery.events, [.fullRescanRequired])
             watcher.stop()
         }
-    }
-
-    @MainActor
-    private func waitForDelivery(_ delivery: DeliveryProbe) async throws {
-        for _ in 0..<100 where delivery.count == 0 {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        XCTAssertEqual(delivery.count, 1)
     }
 
     @MainActor
@@ -327,10 +344,18 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
         // queued delivery, rather than only cancelling an unfired debounce item.
         for name in ["first.cpr", "queued.cpr"] {
             watcher.simulateChangedPaths([root.appendingPathComponent(name).path])
-            let queued = DispatchSemaphore(value: 0)
-            eventQueue.asyncAfter(deadline: .now() + 0.05) { queued.signal() }
-            XCTAssertEqual(queued.wait(timeout: .now() + 1), .success)
+            runBatchAndItsDebounce(on: eventQueue)
         }
+    }
+
+    /// For a watcher with a zero debounce: returns once a batch simulated before the
+    /// call and its debounce have both run on `eventQueue`. Dispatch queues delayed work
+    /// whose deadline has already passed like plain `async` work, behind the batch that
+    /// scheduled it, so the first turn of the serial queue runs the batch and the second
+    /// its debounce.
+    private func runBatchAndItsDebounce(on eventQueue: DispatchQueue) {
+        eventQueue.sync {}
+        eventQueue.sync {}
     }
 
     private func reentrancyWatchdog(_ message: String) -> any DispatchSourceTimer {
@@ -350,8 +375,11 @@ private final class DeliveryProbe {
     private(set) var count = 0
     private(set) var paths: [URL] = []
     private(set) var events: [ArchiveRootWatchEvent] = []
+    /// Signalled after each recorded delivery.
+    let delivered = TestEvent()
 
     func record(_ event: ArchiveRootWatchEvent) {
+        defer { delivered.signal() }
         count += 1
         events.append(event)
         if case .paths(let paths) = event {

@@ -44,14 +44,20 @@ public final class JobRunner: JobRunning, @unchecked Sendable {
     private var snapshotObservers: [UUID: AsyncStream<[Job]>.Continuation] = [:]
     private var retainedLogBytes: [Job.ID: Int] = [:]
     private let jobsLogger = HubLogging.logger(category: .jobs)
+    private let taskFinished: (@Sendable (Job.ID) -> Void)?
 
+    /// `taskFinished` is called after a job's task has returned and the runner has
+    /// dropped it, so the job no longer counts in `hasUnfinishedWork`. The runner
+    /// publishes no update for that step; tests wait on this call instead.
     public init(
         maximumRetainedJobs: Int = 500,
         maximumLogEntriesPerJob: Int = 1_000,
         maximumLogBytesPerJob: Int = 256 * 1_024,
         maximumLogEntryBytes: Int = 16 * 1_024,
-        maximumSnapshotTextBytes: Int = 16 * 1_024
+        maximumSnapshotTextBytes: Int = 16 * 1_024,
+        taskFinished: (@Sendable (Job.ID) -> Void)? = nil
     ) {
+        self.taskFinished = taskFinished
         self.maximumRetainedJobs = max(1, maximumRetainedJobs)
         self.maximumLogEntriesPerJob = max(1, maximumLogEntriesPerJob)
         let logByteBudget = max(1, maximumLogBytesPerJob)
@@ -367,6 +373,7 @@ public final class JobRunner: JobRunning, @unchecked Sendable {
         _ = lock.withLock {
             tasks.removeValue(forKey: id)
         }
+        taskFinished?(id)
     }
 
     private func pruneTerminalJobsLocked() {

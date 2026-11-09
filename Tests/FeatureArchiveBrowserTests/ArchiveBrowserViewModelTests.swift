@@ -2,6 +2,7 @@ import AppCore
 import Darwin
 @testable import FeatureArchiveBrowser
 import NikoMusicCore
+import os
 import ProjectVaultRuntime
 import SQLite3
 import XCTest
@@ -126,10 +127,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
 
         viewModel.addRoot(root)
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.songs.isEmpty, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the scan of the added root", on: viewModel) { !viewModel.songs.isEmpty }
 
         XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Auto Song"])
         XCTAssertTrue(viewModel.statusMessage?.hasPrefix("1 song · ") == true, "\(viewModel.statusMessage ?? "nil")")
@@ -300,10 +298,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.browse.searchQuery, "Neon Hook")
         XCTAssertEqual(viewModel.browse.filteredSongs.count, fullCount)
 
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.browse.filteredSongs.count != 1, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the debounced search", on: viewModel) { viewModel.browse.filteredSongs.count == 1 }
 
         XCTAssertEqual(viewModel.browse.filteredSongs.count, 1)
         XCTAssertEqual(viewModel.browse.filteredSongs.first?.displayTitle, "Neon Hook")
@@ -407,10 +402,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([song]))
 
         viewModel.refreshIntelligenceNow()
-        let deadline = Date().addingTimeInterval(1)
-        while viewModel.intelligence.missingAudioReport == nil, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the missing-audio report", on: viewModel) { viewModel.intelligence.missingAudioReport != nil }
 
         let summary = try XCTUnwrap(viewModel.intelligence.missingAudioReport)
         XCTAssertEqual(summary.noPreview, ["Song"])
@@ -440,10 +432,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([secondSong]))
         viewModel.refreshIntelligenceNow()
 
-        let deadline = Date().addingTimeInterval(1)
-        while viewModel.intelligence.missingAudioReport == nil, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the missing-audio report", on: viewModel) { viewModel.intelligence.missingAudioReport != nil }
 
         let summary = try XCTUnwrap(viewModel.intelligence.missingAudioReport)
         XCTAssertEqual(summary.noPreview, ["Second"])
@@ -551,6 +540,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let indexStore = RecordingArchiveIndexStore()
         var continuation: CheckedContinuation<ScanResult, Error>?
+        let scanParked = TestEvent()
         let staleSong = Song(
             folderPath: root.appendingPathComponent("Stale Song", isDirectory: true),
             originalFolderName: "Stale Song",
@@ -571,16 +561,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             scanOverride: { _ in
                 try await withCheckedThrowingContinuation { pending in
                     continuation = pending
+                    scanParked.signal()
                 }
             }
         )
         XCTAssertEqual(viewModel.roots.count, 1)
 
         let scanTask = Task { await viewModel.scan() }
-        let deadline = Date().addingTimeInterval(2)
-        while continuation == nil, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await scanParked.wait("the scan parked in its override")
         XCTAssertNotNil(continuation)
 
         try viewModel.removeFolderAsSettingsDoes(root)
@@ -626,20 +614,15 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.library.roots = [firstRoot]
 
         let staleTask = Task { await viewModel.scan() }
-        let startDeadline = Date().addingTimeInterval(2)
-        while !staleScan.isWaiting, Date() < startDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await staleScan.entered.wait("the stale scan parked at its gate")
         XCTAssertTrue(staleScan.isWaiting)
 
         viewModel.library.roots = [secondRoot]
         let replacementTask = Task { await viewModel.scan() }
         await replacementTask.value
 
-        let cancellationDeadline = Date().addingTimeInterval(2)
-        while !staleScan.wasCancelled, Date() < cancellationDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        // On a timeout the wait records its failure; the release below still ends the stale task.
+        try? await staleScan.cancellation.wait("the cancel of the prior full scan")
         let wasCancelled = staleScan.wasCancelled
         if !wasCancelled {
             staleScan.release()
@@ -675,15 +658,12 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([existingSong]))
 
         let scanTask = Task { await viewModel.scan() }
-        let startDeadline = Date().addingTimeInterval(2)
-        while !gate.isWaiting, Date() < startDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await gate.entered.wait("the scan parked at its gate")
         XCTAssertTrue(gate.isWaiting)
         XCTAssertTrue(viewModel.isScanning)
 
         viewModel.cancelScan()
-        try await waitUntil("user cancel cleared isScanning") { !viewModel.isScanning }
+        try await waitUntil("user cancel cleared isScanning", on: viewModel) { !viewModel.isScanning }
         await scanTask.value
 
         XCTAssertFalse(viewModel.isScanning)
@@ -702,7 +682,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let gate = CancellationAwareScanGate()
         let scanCalls = LockedScanCallCount()
-        let watcher = TestArchiveRootWatcher()
+        let watcher = DirectArchiveRootWatcher()
         let viewModel = ArchiveBrowserViewModel(
             context: TestToolContext.make(),
             archiveRootWatcher: watcher,
@@ -715,23 +695,20 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.restartArchiveRootWatching()
 
         let scanTask = Task { await viewModel.scan() }
-        let startDeadline = Date().addingTimeInterval(2)
-        while !gate.isWaiting, Date() < startDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await gate.entered.wait("the scan parked at its gate")
         XCTAssertTrue(gate.isWaiting)
         XCTAssertTrue(viewModel.isScanning)
 
         // FSEvents overflow during the full scan queues a full rescan.
-        watcher.simulateFilesystemOverflow()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        watcher.deliver(.fullRescanRequired)
 
         viewModel.cancelScan()
-        try await waitUntil("user cancel cleared isScanning") { !viewModel.isScanning }
+        try await waitUntil("user cancel cleared isScanning", on: viewModel) { !viewModel.isScanning }
         await scanTask.value
 
-        // Give a queued drain time to start a replacement full scan.
-        try await Task.sleep(nanoseconds: 300_000_000)
+        // The finished scan queued a drain of watcher work; a replacement full scan would
+        // start (and park at the gate) inside it.
+        try await viewModel.waitForQueuedScanDrains()
 
         XCTAssertEqual(scanCalls.value, 1)
         XCTAssertFalse(viewModel.isScanning)
@@ -779,9 +756,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
 
         XCTAssertEqual(viewModel.roots.map(\.path), [root.standardizedFileURL.path])
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.statusMessage?.contains("Archive cache could not be loaded") != true, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+        // A footer change does not send through the view model's `objectWillChange`, so this
+        // wait follows the footer itself.
+        try await waitUntil("the cache load warning", onEachOf: viewModel.$footer) {
+            viewModel.statusMessage?.contains("Archive cache could not be loaded") == true
         }
         XCTAssertTrue(viewModel.statusMessage?.contains("Archive cache could not be loaded") == true)
     }
@@ -826,10 +804,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             }
         )
 
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.songs.first?.displayTitle != "Fresh Demo", Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the refresh from disk", on: viewModel) { viewModel.songs.first?.displayTitle == "Fresh Demo" }
         _ = await viewModel.indexPersistTask?.value
 
         XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Fresh Demo"])
@@ -972,6 +947,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let live = try XCTUnwrap(viewModel.songs.first { $0.id == scanned.id })
         XCTAssertNil(viewModel.catalog.metadataEditBlockWarning(for: live.id))
         let savedBefore = indexStore.savedSnapshots.count
+        let persistBefore = viewModel.indexPersistTask
 
         viewModel.updateVirtualTitle(for: live, title: "Visible Edit")
 
@@ -985,9 +961,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertNotNil(viewModel.catalog.metadataEditBlockWarning(for: scanned.id))
         XCTAssertEqual(metadataStore.upsertAllCount, 1)
         // The scheduled index snapshot reads live catalog state at fire time; with no
-        // replacement it cannot contain the refused edit. Wait past the debounce to
-        // prove no stale edited snapshot lands.
-        try await Task.sleep(nanoseconds: 700_000_000)
+        // replacement it cannot contain the refused edit. Await whatever write is scheduled
+        // now: a write the refused edit scheduled would run through its debounce and land.
+        XCTAssertTrue(viewModel.indexPersistTask == persistBefore, "refused edit must not schedule an index write")
+        _ = await viewModel.indexPersistTask?.value
         XCTAssertEqual(indexStore.savedSnapshots.count, savedBefore, "refused edit must not schedule an index write")
         if let last = indexStore.savedSnapshots.last {
             XCTAssertFalse(last.songs.contains { $0.effectiveDisplayTitle == "Visible Edit" })
@@ -1023,17 +1000,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             scanOverride: { _ in ScanResult(songs: [scannedSong]) }
         )
         viewModel.library.roots = [root]
-        let initialDeadline = Date().addingTimeInterval(2)
-        while !indexStore.didFinishInitialLoad, Date() < initialDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await indexStore.initialLoad.wait("the eager launch cache read")
         XCTAssertTrue(indexStore.didFinishInitialLoad)
         indexStore.arm()
-        viewModel.loadCachedIndexIfAvailable()
-        let gateDeadline = Date().addingTimeInterval(2)
-        while !indexStore.didEnterBlockedLoad, Date() < gateDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        let delayedCacheLoad = viewModel.loadCachedIndexIfAvailable()
+        try await indexStore.blockedLoad.wait("the delayed cache read parked")
         XCTAssertTrue(indexStore.didEnterBlockedLoad)
 
         await viewModel.scan()
@@ -1042,12 +1013,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.statusMessage?.contains("“Scanned Title”") == true)
 
         indexStore.release()
-        let loadDeadline = Date().addingTimeInterval(2)
-        while metadataStore.loadCallCount < 2, Date() < loadDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await metadataStore.loads.wait("the delayed cache's metadata load", times: 2)
         XCTAssertEqual(metadataStore.loadCallCount, 2)
-        try await Task.sleep(nanoseconds: 200_000_000)
+        // The delayed load has decided whether to apply its stale cache.
+        try await waitFor("the delayed cache load", delayedCacheLoad)
         XCTAssertEqual(viewModel.songs.first?.displayTitle, "Scanned Title", "stale cache must not replace fresher scan songs")
         XCTAssertNotNil(viewModel.catalog.metadataEditBlockWarning(for: sharedID), "late clean cache must not clear the newer corrupt gate")
         XCTAssertTrue(viewModel.statusMessage?.contains("“Scanned Title”") == true)
@@ -1091,17 +1060,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             scanOverride: { _ in ScanResult(songs: [scannedSong]) }
         )
         viewModel.library.roots = [root]
-        let initialDeadline = Date().addingTimeInterval(2)
-        while !indexStore.didFinishInitialLoad, Date() < initialDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await indexStore.initialLoad.wait("the eager launch cache read")
         XCTAssertTrue(indexStore.didFinishInitialLoad)
         indexStore.arm()
-        viewModel.loadCachedIndexIfAvailable()
-        let gateDeadline = Date().addingTimeInterval(2)
-        while !indexStore.didEnterBlockedLoad, Date() < gateDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        let delayedCacheLoad = viewModel.loadCachedIndexIfAvailable()
+        try await indexStore.blockedLoad.wait("the delayed cache read parked")
         XCTAssertTrue(indexStore.didEnterBlockedLoad)
 
         await viewModel.scan()
@@ -1109,12 +1072,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.catalog.metadataEditBlockWarning(for: sharedID))
 
         indexStore.release()
-        let loadDeadline = Date().addingTimeInterval(2)
-        while metadataStore.loadCallCount < 2, Date() < loadDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await metadataStore.loads.wait("the delayed cache's metadata load", times: 2)
         XCTAssertEqual(metadataStore.loadCallCount, 2)
-        try await Task.sleep(nanoseconds: 200_000_000)
+        // The delayed load has decided whether to apply its stale cache.
+        try await waitFor("the delayed cache load", delayedCacheLoad)
         XCTAssertEqual(viewModel.songs.first?.displayTitle, "Scanned Title", "stale cache must not replace fresher scan songs")
         XCTAssertNil(viewModel.catalog.metadataEditBlockWarning(for: sharedID), "late corrupt cache must not block the clean newer scan")
     }
@@ -1540,14 +1501,12 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             archiveIndexStore: indexStore,
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        let deadline = Date().addingTimeInterval(2)
         // Cache load ("Loaded 1 song from cache") or the follow-up scan ("1 song · …").
         let saysOneSong = { (message: String?) in
             message.map { $0.contains("1 song") && !$0.contains("1 songs") } == true
         }
-        while !saysOneSong(viewModel.statusMessage), Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        // The cache load publishes its songs and sets this status in one main-actor turn.
+        try await waitUntil("a status that counts one song", on: viewModel) { saysOneSong(viewModel.statusMessage) }
 
         XCTAssertEqual(viewModel.songs.count, 1)
         XCTAssertEqual(viewModel.songs.first?.displayTitle, "Cached Song")
@@ -1582,10 +1541,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.songs.isEmpty, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the launch scan", on: viewModel) { !viewModel.songs.isEmpty }
 
         XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Launch Song"])
     }
@@ -1735,12 +1691,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         // Done without a removal choice backs up at once, without a dialog.
         viewModel.updateWorkflowStatus(for: song, status: .done)
 
-        var archivedSong: Song?
-        for _ in 0..<100 {
-            archivedSong = await runtime.lastArchivedSong()
-            if archivedSong != nil { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await runtime.archiveCalled.wait("the Done backup's archive call")
+        let archivedSong = await runtime.lastArchivedSong()
         XCTAssertEqual(archivedSong?.workflowStatus, .done)
     }
 
@@ -1817,7 +1769,9 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([song]))
 
         await viewModel.refreshProjectVaultSnapshots()
-        try await Task.sleep(for: .milliseconds(100))
+        // A requeue would be in the Vault queue (enqueued during the refresh) or wait as a retry.
+        XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty, "a persisted failed transfer must not schedule a retry")
+        try await viewModel.waitForVaultQueueToDrain()
 
         let archiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(archiveCallCount, 0)
@@ -1832,11 +1786,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .retry)
 
         viewModel.performProjectVaultPrimaryAction(for: fixture.song)
-        for _ in 0..<100 {
-            if await runtime.retryCallCount() > 0,
-               !viewModel.projectVaultBusySongIDs.contains(fixture.song.id) { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
 
         let retryCallCount = await runtime.retryCallCount()
         XCTAssertEqual(retryCallCount, 1)
@@ -1854,17 +1804,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         await viewModel.refreshProjectVaultSnapshots()
 
         viewModel.performProjectVaultPrimaryAction(for: fixture.song)
-        for _ in 0..<100 where !gate.isWaiting {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await gate.entered.wait("the retry parked in the runtime")
         XCTAssertTrue(gate.isWaiting)
         XCTAssertTrue(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.statusMessage, "Retrying the preserved Project Vault transfer…")
 
         gate.release()
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
         XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .openInCubase)
     }
@@ -1880,9 +1826,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         await viewModel.refreshProjectVaultSnapshots()
 
         viewModel.performProjectVaultPrimaryAction(for: fixture.song)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
 
         XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .openInCubase)
@@ -1904,9 +1848,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         await viewModel.refreshProjectVaultSnapshots()
 
         viewModel.performProjectVaultPrimaryAction(for: fixture.song)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
 
         XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .review)
@@ -1939,17 +1881,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
 
         viewModel.retryReviewedProjectVaultRestore(for: fixture.song)
-        for _ in 0..<100 where !gate.isWaiting {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await gate.entered.wait("the restore retry parked in the runtime")
         XCTAssertTrue(gate.isWaiting)
         XCTAssertTrue(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.statusMessage, "Retrying this preserved Project Vault restore…")
 
         gate.release()
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
         let completedRetryIDs = await runtime.restoreRetryIDs()
         XCTAssertEqual(completedRetryIDs, [restoreID])
         XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
@@ -1969,9 +1907,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         await viewModel.refreshProjectVaultSnapshots()
 
         viewModel.retryReviewedProjectVaultRestore(for: fixture.song)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
 
         let failedRetryIDs = await runtime.restoreRetryIDs()
         XCTAssertEqual(failedRetryIDs, [restoreID])
@@ -2014,37 +1950,29 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             }
         )
         viewModel.applyCatalogEdit(.load([fixture.song]))
-        for _ in 0..<100 where !recoveryGate.isWaiting {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await recoveryGate.entered.wait("launch recovery parked in the runtime")
         XCTAssertTrue(recoveryGate.isWaiting)
         await viewModel.refreshProjectVaultSnapshots()
 
         viewModel.retryReviewedProjectVaultRestore(for: fixture.song)
-        for _ in 0..<100 where !retryGate.isWaiting {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await retryGate.entered.wait("the restore retry parked in the runtime")
         XCTAssertTrue(retryGate.isWaiting)
         XCTAssertTrue(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
 
         recoveryGate.release()
-        for _ in 0..<100 where !scanGate.isWaiting {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await scanGate.entered.wait("the recovery scan parked in its override")
         XCTAssertTrue(scanGate.isWaiting)
         XCTAssertEqual(viewModel.statusMessage, "Retrying this preserved Project Vault restore…")
 
         retryGate.release()
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
+        try await waitUntil("the restore retry finished", on: viewModel) {
+            !viewModel.projectVaultBusySongIDs.contains(fixture.song.id)
         }
         XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.statusMessage, "Project Vault restore retry completed and verified.")
 
         scanGate.release()
-        for _ in 0..<100 where viewModel.isScanning {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitUntil("the recovery scan finished", on: viewModel) { !viewModel.isScanning }
         XCTAssertFalse(viewModel.isScanning)
         XCTAssertEqual(viewModel.scannedSongs.map(\.id), [scannedSong.id])
         XCTAssertEqual(viewModel.statusMessage, "Project Vault restore retry completed and verified.")
@@ -2087,7 +2015,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         viewModel.performProjectVaultPrimaryAction(for: fixture.song)
         viewModel.retryReviewedProjectVaultRestore(for: fixture.song)
-        try await Task.sleep(for: .milliseconds(20))
+        try await viewModel.waitForRefusedVaultActionsToSettle()
 
         let retryIDs = await runtime.restoreRetryIDs()
         let archiveCalls = await runtime.archiveCallCount()
@@ -2164,7 +2092,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.archiveInProjectVault(sourceSong)
         viewModel.performProjectVaultPrimaryAction(for: sourceSong)
         viewModel.retryReviewedProjectVaultRestore(for: sourceSong)
-        try await Task.sleep(for: .milliseconds(20))
+        try await viewModel.waitForRefusedVaultActionsToSettle()
 
         XCTAssertEqual(metadataStore.upsertCallCount, 0)
         XCTAssertTrue(revealed.urls.isEmpty)
@@ -2262,9 +2190,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.archiveInProjectVault(sourceSong)
         viewModel.performProjectVaultPrimaryAction(for: sourceSong)
         viewModel.retryReviewedProjectVaultRestore(for: sourceSong)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(sourceSong.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForRefusedVaultActionsToSettle()
 
         let archiveCalls = await runtime.archiveCallCount()
         let retryCalls = await runtime.retryCallCount()
@@ -2377,9 +2303,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 viewModel.archiveInProjectVault(sourceSong)
                 viewModel.performProjectVaultPrimaryAction(for: sourceSong)
                 viewModel.retryReviewedProjectVaultRestore(for: sourceSong)
-                for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(sourceSong.id) {
-                    try await Task.sleep(for: .milliseconds(10))
-                }
+                try await viewModel.waitForRefusedVaultActionsToSettle()
 
                 XCTAssertEqual(metadataStore.upsertCallCount, 0, label)
                 XCTAssertTrue(revealed.urls.isEmpty, label)
@@ -2452,7 +2376,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             viewModel.fileAccess.revealInFinder(url: selectedSong.folderPath)
             try? viewModel.fileAccess.openLatestCPR(for: selectedSong)
         }
-        try await Task.sleep(for: .milliseconds(20))
+        try await viewModel.waitForRefusedVaultActionsToSettle()
 
         let retryIDs = await runtime.restoreRetryIDs()
         let archiveCalls = await runtime.archiveCallCount()
@@ -2502,7 +2426,9 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         await viewModel.refreshProjectVaultSnapshots()
         viewModel.setShowArchivedProjects(true)
-        try await Task.sleep(for: .milliseconds(20))
+        try await waitUntil("the archived projection on the board", on: viewModel) {
+            viewModel.songs.contains { $0.folderPath.standardizedFileURL == generationURL.standardizedFileURL }
+        }
         guard let archivedSong = viewModel.songs.first(where: {
             $0.folderPath.standardizedFileURL == generationURL.standardizedFileURL
         }) else {
@@ -2530,7 +2456,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             viewModel.fileAccess.revealInFinder(url: selectedSong.folderPath)
             try? viewModel.fileAccess.openLatestCPR(for: selectedSong)
         }
-        try await Task.sleep(for: .milliseconds(20))
+        try await viewModel.waitForRefusedVaultActionsToSettle()
 
         let retryIDs = await runtime.restoreRetryIDs()
         let retryCalls = await runtime.retryCallCount()
@@ -2713,9 +2639,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: selectedSong))
                 try? viewModel.fileAccess.openLatestCPR(for: selectedSong)
             }
-            for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(sourceSong.id) {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            try await viewModel.waitForRefusedVaultActionsToSettle()
 
             XCTAssertEqual(metadataStore.upsertCallCount, 0, "\(blocker)")
             XCTAssertEqual(metadataStore.upsertAllCallCount, 0, "\(blocker)")
@@ -2820,9 +2744,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.updateWorkflowStatus(for: archivedSong, status: .done)
         viewModel.archiveInProjectVault(archivedSong)
         viewModel.retryReviewedProjectVaultRestore(for: archivedSong)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(archivedSong.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForRefusedVaultActionsToSettle()
 
         let preRestoreArchiveCalls = await runtime.archiveCallCount()
         let preRestoreRetryCalls = await runtime.retryCallCount()
@@ -2839,9 +2761,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         // The dedicated Restore & Open action is the sole mutating authority.
         viewModel.performProjectVaultPrimaryAction(for: archivedSong)
-        for _ in 0..<100 where viewModel.vaultDialogs.restoreOptionsLoading || viewModel.projectVaultBusySongIDs.contains(archivedSong.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await runtime.restoreCalled.wait("the Restore & Open call")
+        try await viewModel.waitForVaultQueueToDrain()
         let restoreCalls = await runtime.restoreCallCount()
         XCTAssertEqual(restoreCalls, 1)
     }
@@ -2994,9 +2915,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.canArchiveInProjectVault(fixture.song))
 
         viewModel.archiveInProjectVault(fixture.song)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
 
         XCTAssertFalse(viewModel.canArchiveInProjectVault(fixture.song))
         XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .retry)
@@ -3013,9 +2932,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let viewModel = fixture.makeViewModel(runtime: runtime)
 
         viewModel.archiveInProjectVault(fixture.song, trigger: .workflowDone)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
 
         XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty)
         XCTAssertTrue(viewModel.projectVaultRetryAttemptCounts.isEmpty)
@@ -3033,14 +2950,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         defer { viewModel.projectVaultRetryTasks.values.forEach { $0.cancel() } }
 
         viewModel.archiveInProjectVault(fixture.song, trigger: .workflowDone)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
         XCTAssertEqual(viewModel.projectVaultRetryTasks.count, 1)
         XCTAssertEqual(viewModel.projectVaultRetryAttemptCounts[fixture.song.id], 1)
 
         await viewModel.refreshProjectVaultSnapshots()
-        try await Task.sleep(for: .milliseconds(25))
+        // A re-attempt would be queued during the refresh.
+        try await viewModel.waitForVaultQueueToDrain()
         let archiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(archiveCallCount, 1)
         XCTAssertEqual(viewModel.projectVaultRetryTasks.count, 1)
@@ -3056,9 +2972,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let viewModel = fixture.makeViewModel(runtime: runtime)
 
         viewModel.archiveInProjectVault(fixture.song, trigger: .workflowDone)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
 
         XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty)
         let initialArchiveCallCount = await runtime.archiveCallCount()
@@ -3068,15 +2982,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         // recovery timer) must not immediately re-attempt a destination known
         // to be full after a non-retryable capacity postponement.
         await viewModel.refreshProjectVaultSnapshots()
-        try await Task.sleep(for: .milliseconds(25))
+        // A re-attempt would be queued during the refresh.
+        try await viewModel.waitForVaultQueueToDrain()
         let refreshedArchiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(refreshedArchiveCallCount, 1)
 
         // A deliberate manual attempt still reaches the runtime.
         viewModel.archiveInProjectVault(fixture.song, trigger: .workflowDone)
-        for _ in 0..<100 where viewModel.projectVaultBusySongIDs.contains(fixture.song.id) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await viewModel.waitForVaultQueueToDrain()
         let manualArchiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(manualArchiveCallCount, 2)
     }
@@ -3098,22 +3011,22 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         viewModel.applyCatalogEdit(.load([fixture.song]))
         await viewModel.refreshProjectVaultSnapshots()
-        try await waitUntil("launch scan settled") { !viewModel.isScanning }
+        try await waitUntil("launch scan settled", on: viewModel) { !viewModel.isScanning }
 
         let changedURL = fixture.song.folderPath.appendingPathComponent("new-preview.wav")
         FileManager.default.createFile(atPath: changedURL.path, contents: Data("fixture".utf8))
         watcher.simulateFilesystemChange(paths: [changedURL])
-        try await waitUntil("incremental rescan claimed isScanning") { viewModel.isScanning }
-        try await waitUntil("incremental rescan is parked at the hold") { incrementalGate.isWaiting }
+        try await waitUntil("incremental rescan claimed isScanning", on: viewModel) { viewModel.isScanning }
+        try await incrementalGate.entered.wait("the incremental rescan parked at the hold")
 
         viewModel.performProjectVaultPrimaryAction(for: fixture.song)
-        try await waitUntil("vault action finished") { !viewModel.projectVaultBusySongIDs.contains(fixture.song.id) }
+        try await waitUntil("vault action finished", on: viewModel) { !viewModel.projectVaultBusySongIDs.contains(fixture.song.id) }
         let vaultMessage = "Backup copy verified. Choose Archive Now to remove the Active copy after its safety checks."
         XCTAssertEqual(viewModel.statusMessage, vaultMessage)
         XCTAssertTrue(viewModel.isScanning, "the held rescan must still be in flight when the newer status lands")
 
         incrementalGate.release()
-        try await waitUntil("incremental rescan completed") { !viewModel.isScanning }
+        try await waitUntil("incremental rescan completed", on: viewModel) { !viewModel.isScanning }
         XCTAssertEqual(viewModel.statusMessage, vaultMessage)
     }
 
@@ -3427,10 +3340,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         watcher.simulateFilesystemChange(paths: [mixdown])
 
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.songs.first(where: { $0.displayTitle == "Song A" })?.previewCandidates.isEmpty != false,
-              Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+        try await waitUntil("the incremental rescan of Song A", on: viewModel) {
+            viewModel.songs.first(where: { $0.displayTitle == "Song A" })?.previewCandidates.isEmpty == false
         }
 
         let updatedA = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Song A" })
@@ -3488,10 +3399,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         FileManager.default.createFile(atPath: looseCPR.path, contents: Data("updated fixture".utf8))
         watcher.simulateFilesystemChange(paths: [looseCPR])
 
-        let deadline = Date().addingTimeInterval(2)
-        while indexStore.savedSnapshots.count < 2, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await indexStore.saves.wait("the index save after the incremental rescan", times: 2)
 
         XCTAssertEqual(Set(viewModel.songs.map(\.displayTitle)), ["Song A", "Song B", "Loose"])
         XCTAssertEqual(indexStore.savedSnapshots.count, 2)
@@ -3534,10 +3442,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         FileManager.default.createFile(atPath: newLooseCPR.path, contents: Data("fixture".utf8))
         watcher.simulateFilesystemChange(paths: [newLooseCPR])
 
-        let deadline = Date().addingTimeInterval(2)
-        while !viewModel.songs.contains(where: { $0.displayTitle == "Brand New" }),
-              Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+        try await waitUntil("the new root-level project", on: viewModel) {
+            viewModel.songs.contains(where: { $0.displayTitle == "Brand New" })
         }
 
         XCTAssertEqual(Set(viewModel.songs.map(\.displayTitle)), ["Song A", "Brand New"])
@@ -3583,10 +3489,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
 
         watcher.simulateFilesystemOverflow()
-        let watcherOverflowDeadline = Date().addingTimeInterval(2)
-        while !viewModel.songs.contains(where: { $0.displayTitle == "Song B" }),
-              Date() < watcherOverflowDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+        try await waitUntil("the full rescan after the watcher overflow", on: viewModel) {
+            viewModel.songs.contains(where: { $0.displayTitle == "Song B" })
         }
         XCTAssertEqual(Set(viewModel.songs.map(\.displayTitle)), ["Song A", "Song B"])
 
@@ -3604,9 +3508,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             root.appendingPathComponent("storm-noise-\($0)", isDirectory: true)
         })
 
-        let deadline = Date().addingTimeInterval(2)
-        while !viewModel.songs.contains(where: { $0.displayTitle == "Song C" }), Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+        try await waitUntil("the full rescan after the pending-path overflow", on: viewModel) {
+            viewModel.songs.contains(where: { $0.displayTitle == "Song C" })
         }
 
         XCTAssertEqual(Set(viewModel.songs.map(\.displayTitle)), ["Song A", "Song B", "Song C"])
@@ -3627,8 +3530,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         fixture.watcher.simulateFilesystemChange(paths: [fixture.cpr])
         // `cancelScan` clears `isScanning` inside the load, so wait for the
         // orchestrator itself to reach its discard guard before editing.
-        try await waitUntil("orchestrator discarded the incremental") {
-            fixture.diagnostics.lines.contains("Incremental archive rescan discarded: superseded while it ran")
+        try await fixture.diagnostics.waitForLine("the orchestrator's discard of the incremental") {
+            $0 == "Incremental archive rescan discarded: superseded while it ran"
         }
         XCTAssertNil(viewModel.songs.first?.virtualTitle, "the discarded batch must not replace visible songs")
 
@@ -3651,7 +3554,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let viewModel = fixture.viewModel
 
         fixture.watcher.simulateFilesystemChange(paths: [fixture.cpr])
-        try await waitUntil("incremental applied") { viewModel.songs.first?.virtualTitle == "Stored Title" }
+        try await waitUntil("incremental applied", on: viewModel) { viewModel.songs.first?.virtualTitle == "Stored Title" }
         XCTAssertNil(viewModel.catalog.metadataEditBlockWarning(for: fixture.songID))
 
         let visible = try XCTUnwrap(viewModel.songs.first)
@@ -3706,10 +3609,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             }
         )
 
-        let scanningDeadline = Date().addingTimeInterval(2)
-        while !viewModel.isScanning, Date() < scanningDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the launch scan started", on: viewModel) { viewModel.isScanning }
         XCTAssertTrue(viewModel.isScanning)
 
         let mixdownFolder = songA.appendingPathComponent("mixdown", isDirectory: true)
@@ -3720,9 +3620,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         gate.release()
 
-        let updateDeadline = Date().addingTimeInterval(3)
-        while viewModel.songs.first?.previewCandidates.isEmpty != false, Date() < updateDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+        try await waitUntil("the queued incremental rescan", on: viewModel) {
+            viewModel.songs.first?.previewCandidates.isEmpty == false
         }
 
         XCTAssertEqual(viewModel.songs.first?.previewCandidates.count, 1)
@@ -3761,7 +3660,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             settings.archiveOnboardingCompleted = true
         }
 
-        let watcher = TestArchiveRootWatcher()
+        let watcher = DirectArchiveRootWatcher()
         let viewModel = ArchiveBrowserViewModel(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: watcher,
@@ -3776,22 +3675,18 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             }
         )
 
-        let scanDeadline = Date().addingTimeInterval(2)
-        while viewModel.songs.isEmpty, Date() < scanDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the launch scan", on: viewModel) { !viewModel.songs.isEmpty && !viewModel.isScanning }
 
         let mixdownFolder = songA.appendingPathComponent("mixdown", isDirectory: true)
         try FileManager.default.createDirectory(at: mixdownFolder, withIntermediateDirectories: true)
         let mixdown = mixdownFolder.appendingPathComponent("Song A mix.wav")
         FileManager.default.createFile(atPath: mixdown.path, contents: Data("fixture".utf8))
-        watcher.simulateFilesystemChange(paths: [mixdown])
+        // The change is queued as a pending path before the root change clears it.
+        watcher.deliver(.paths([mixdown]))
         viewModel.library.roots = [rootB]
 
-        let settleDeadline = Date().addingTimeInterval(2)
-        while Date() < settleDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        // The drain the change queued runs after the root change and must find nothing.
+        try await viewModel.waitForQueuedScanDrains()
 
         let song = try XCTUnwrap(viewModel.songs.first)
         XCTAssertTrue(song.previewCandidates.isEmpty)
@@ -3852,7 +3747,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let gate = ScanReleaseGate()
         let incrementalGate = ScanReleaseGate()
         let watcher = TestArchiveRootWatcher()
-        let diagnostics = CapturingDiagnostics()
+        let diagnostics = SignallingDiagnostics()
         let viewModel = ArchiveBrowserViewModel(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
@@ -3869,27 +3764,27 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             incrementalRescanHold: { await incrementalGate.waitForRelease() }
         )
 
-        try await waitUntil("launch scan parked at the gate") { gate.isWaiting }
+        try await gate.entered.wait("the launch scan parked at the gate")
         gate.release()
-        try await waitUntil("launch scan applied") { !viewModel.songs.isEmpty && !viewModel.isScanning }
+        try await waitUntil("launch scan applied", on: viewModel) { !viewModel.songs.isEmpty && !viewModel.isScanning }
 
         let mixdownFolder = songA.appendingPathComponent("mixdown", isDirectory: true)
         try FileManager.default.createDirectory(at: mixdownFolder, withIntermediateDirectories: true)
         let mixdown = mixdownFolder.appendingPathComponent("Song A mix.wav")
         FileManager.default.createFile(atPath: mixdown.path, contents: Data("fixture".utf8))
         watcher.simulateFilesystemChange(paths: [mixdown])
-        try await waitUntil("incremental rescan parked at its hold") { incrementalGate.isWaiting }
+        try await incrementalGate.entered.wait("the incremental rescan parked at its hold")
         XCTAssertTrue(viewModel.isScanning)
 
         // A newer full scan starts (and parks) while the incremental rescan is still held.
         viewModel.library.roots = [rootB]
         let fullScanTask = Task { await viewModel.scan() }
-        try await waitUntil("full scan parked at the gate") { gate.isWaiting }
+        try await gate.entered.wait("the full scan parked at the gate", times: 2)
 
         // Now let the stale incremental rescan finish underneath the running full scan.
         incrementalGate.release()
-        try await waitUntil("stale incremental rescan finished") {
-            diagnostics.lines.contains { $0.contains("Incremental archive rescan finished") }
+        try await diagnostics.waitForLine("the stale incremental rescan finished") {
+            $0.contains("Incremental archive rescan finished")
         }
         XCTAssertTrue(
             viewModel.isScanning,
@@ -3930,7 +3825,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         // newer scan can complete while the canceled one is still held.
         let hold = FirstIncrementalHoldGate()
         let watcher = TestArchiveRootWatcher()
-        let diagnostics = CapturingDiagnostics()
+        let diagnostics = SignallingDiagnostics()
         let viewModel = ArchiveBrowserViewModel(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
@@ -3938,7 +3833,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             incrementalRescanHold: { await hold.hold() }
         )
 
-        try await waitUntil("launch scan applied") {
+        try await waitUntil("launch scan applied", on: viewModel) {
             Set(viewModel.songs.map(\.displayTitle)) == ["Song A"] && !viewModel.isScanning
         }
 
@@ -3948,7 +3843,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let songBCPR = songB.appendingPathComponent("Song B.cpr")
         FileManager.default.createFile(atPath: songBCPR.path, contents: Data("fixture".utf8))
         watcher.simulateFilesystemChange(paths: [songBCPR])
-        try await waitUntil("incremental rescan parked at its hold") { hold.isHeld }
+        try await hold.held.wait("the incremental rescan parked at its hold")
         XCTAssertTrue(viewModel.isScanning)
 
         // Cancel preserves the old catalog and publishes the canceled status.
@@ -3964,7 +3859,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let songCCPR = songC.appendingPathComponent("Song C.cpr")
         FileManager.default.createFile(atPath: songCCPR.path, contents: Data("fixture".utf8))
         watcher.simulateFilesystemChange(paths: [songCCPR])
-        try await waitUntil("newer incremental rescan applied") {
+        try await waitUntil("newer incremental rescan applied", on: viewModel) {
             Set(viewModel.songs.map(\.displayTitle)) == ["Song A", "Song C"]
         }
         XCTAssertFalse(viewModel.isScanning)
@@ -3973,10 +3868,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         // The stale canceled completion must not publish, fail, clear newer state,
         // or drain canceled pending events.
         hold.release()
-        try await waitUntil("stale incremental rescan finished") {
-            diagnostics.lines.filter { $0.contains("Incremental archive rescan finished") }.count >= 2
+        // A batch logs "finished" as it returns, after the point where it would publish.
+        try await diagnostics.waitForLine("the stale incremental rescan finished", times: 2) {
+            $0.contains("Incremental archive rescan finished")
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertFalse(viewModel.isScanning)
         XCTAssertEqual(
             Set(viewModel.songs.map(\.displayTitle)),
@@ -4012,14 +3907,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         }
 
         let watcher = TestArchiveRootWatcher()
-        let diagnostics = CapturingDiagnostics()
+        let diagnostics = SignallingDiagnostics()
         let viewModel = ArchiveBrowserViewModel(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
             scanOverride: nil
         )
 
-        try await waitUntil("launch scan applied") {
+        try await waitUntil("launch scan applied", on: viewModel) {
             Set(viewModel.songs.map(\.displayTitle)) == ["Song A"] && !viewModel.isScanning
         }
 
@@ -4029,6 +3924,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let operationHold = FirstIncrementalHoldGate()
         defer { operationHold.release() }
         var firstObservedCancelled: Bool?
+        let observedCancellation = TestEvent()
         let claimLock = NSLock()
         var didClaimHold = false
         viewModel.catalog.incrementalTestProbe.hold = {
@@ -4040,6 +3936,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             guard isFirst else { return }
             await operationHold.hold()
             firstObservedCancelled = Task.isCancelled
+            observedCancellation.signal()
         }
 
         let songB = root.appendingPathComponent("Song B", isDirectory: true)
@@ -4047,7 +3944,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let songBCPR = songB.appendingPathComponent("Song B.cpr")
         FileManager.default.createFile(atPath: songBCPR.path, contents: Data("fixture".utf8))
         watcher.simulateFilesystemChange(paths: [songBCPR])
-        try await waitUntil("incremental operation parked in filesystem update") { operationHold.isHeld }
+        try await operationHold.held.wait("the incremental operation parked in the filesystem update")
         XCTAssertTrue(viewModel.isScanning)
 
         viewModel.cancelScan()
@@ -4060,19 +3957,19 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let songCCPR = songC.appendingPathComponent("Song C.cpr")
         FileManager.default.createFile(atPath: songCCPR.path, contents: Data("fixture".utf8))
         watcher.simulateFilesystemChange(paths: [songCCPR])
-        try await waitUntil("newer incremental rescan applied") {
+        try await waitUntil("newer incremental rescan applied", on: viewModel) {
             Set(viewModel.songs.map(\.displayTitle)) == ["Song A", "Song C"]
         }
         XCTAssertFalse(viewModel.isScanning)
         let freshStatus = viewModel.statusMessage
 
         operationHold.release()
-        try await waitUntil("canceled operation observed cancellation") { firstObservedCancelled != nil }
+        try await observedCancellation.wait("the canceled operation observed its cancellation")
         XCTAssertEqual(firstObservedCancelled, true, "cancel must reach the in-flight filesystem operation")
-        try await waitUntil("stale incremental rescan finished") {
-            diagnostics.lines.filter { $0.contains("Incremental archive rescan finished") }.count >= 2
+        // A batch logs "finished" as it returns, after the point where it would publish.
+        try await diagnostics.waitForLine("the stale incremental rescan finished", times: 2) {
+            $0.contains("Incremental archive rescan finished")
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertFalse(viewModel.isScanning)
         XCTAssertEqual(
             Set(viewModel.songs.map(\.displayTitle)),
@@ -4120,20 +4017,21 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         }
 
         let watcher = TestArchiveRootWatcher()
-        let diagnostics = CapturingDiagnostics()
+        let diagnostics = SignallingDiagnostics()
         let viewModel = ArchiveBrowserViewModel(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
             scanOverride: nil
         )
 
-        try await waitUntil("launch scan applied") {
+        try await waitUntil("launch scan applied", on: viewModel) {
             Set(viewModel.songs.map(\.displayTitle)) == ["Song A"] && !viewModel.isScanning
         }
 
         let operationHold = FirstIncrementalHoldGate()
         defer { operationHold.release() }
         var firstObservedCancelled: Bool?
+        let observedCancellation = TestEvent()
         let claimLock = NSLock()
         var didClaimHold = false
         viewModel.catalog.incrementalTestProbe.hold = {
@@ -4145,6 +4043,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             guard isFirst else { return }
             await operationHold.hold()
             firstObservedCancelled = Task.isCancelled
+            observedCancellation.signal()
         }
 
         let songB = rootA.appendingPathComponent("Song B", isDirectory: true)
@@ -4152,7 +4051,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let songBCPR = songB.appendingPathComponent("Song B.cpr")
         FileManager.default.createFile(atPath: songBCPR.path, contents: Data("fixture".utf8))
         watcher.simulateFilesystemChange(paths: [songBCPR])
-        try await waitUntil("incremental operation parked in filesystem update") { operationHold.isHeld }
+        try await operationHold.held.wait("the incremental operation parked in the filesystem update")
         XCTAssertTrue(viewModel.isScanning)
 
         viewModel.library.roots = [rootB]
@@ -4163,12 +4062,12 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.isScanning)
 
         operationHold.release()
-        try await waitUntil("replaced operation observed cancellation") { firstObservedCancelled != nil }
+        try await observedCancellation.wait("the replaced operation observed its cancellation")
         XCTAssertEqual(firstObservedCancelled, true, "root replacement must reach the in-flight filesystem operation")
-        try await waitUntil("stale incremental rescan finished") {
-            diagnostics.lines.contains { $0.contains("Incremental archive rescan finished") }
+        // A batch logs "finished" as it returns, after the point where it would publish.
+        try await diagnostics.waitForLine("the stale incremental rescan finished") {
+            $0.contains("Incremental archive rescan finished")
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertFalse(viewModel.isScanning)
         XCTAssertEqual(
             Set(viewModel.songs.map(\.displayTitle)),
@@ -4366,9 +4265,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             label: "Archive", startMessage: "Archiving Running Song",
             rootIDs: rootIDs, trigger: .manual
         ) {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(5))
-            }
+            try? await runUntilCancelled()
             return false
         }
         viewModel.vaultOperations.enqueue(
@@ -4379,13 +4276,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             ran.secondRan = true
             return true
         }
-        try await waitUntil("the first operation is active") { viewModel.projectVaultActiveOperation?.songID == "quit-a" }
+        try await waitUntil("the first operation is active", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == "quit-a" }
 
         XCTAssertEqual(center.quitBlockingWork.map(\.id), [ShellJobExtraSourceID.vaultTransfer.rawValue])
         XCTAssertTrue(center.hasUnfinishedQuitBlockingWork)
 
         center.cancelAllForQuit()
-        try await waitUntil("the Vault queue drains") {
+        try await waitUntil("the Vault queue drains", on: viewModel, center) {
             viewModel.projectVaultBusySongIDs.isEmpty && !center.hasUnfinishedQuitBlockingWork
         }
         XCTAssertFalse(ran.secondRan, "a waiting request must be cancelled, not run, on quit")
@@ -4949,6 +4846,9 @@ private final class CancellationAwareScanGate: @unchecked Sendable {
     private var continuation: CheckedContinuation<ScanResult, Error>?
     private var waiting = false
     private var cancelled = false
+    /// Signalled when the scan parks at this gate, and when its task is cancelled.
+    let entered = TestEvent()
+    let cancellation = TestEvent()
 
     var isWaiting: Bool {
         lock.lock()
@@ -4972,6 +4872,7 @@ private final class CancellationAwareScanGate: @unchecked Sendable {
                     self.continuation = continuation
                 }
                 lock.unlock()
+                entered.signal()
                 if shouldCancel {
                     continuation.resume(throwing: CancellationError())
                 }
@@ -4995,39 +4896,41 @@ private final class CancellationAwareScanGate: @unchecked Sendable {
         let continuation = continuation
         self.continuation = nil
         lock.unlock()
+        cancellation.signal()
         continuation?.resume(throwing: CancellationError())
-    }
-}
-
-/// Bounded polling with a named failure. The gates above make the *ordering* of
-/// scan phases deterministic; this only bridges the few main-actor hops between a
-/// released gate and the observable state it leads to.
-@MainActor
-private func waitUntil(
-    _ what: String,
-    timeout: TimeInterval = 5,
-    file: StaticString = #filePath,
-    line: UInt = #line,
-    _ condition: @MainActor () -> Bool
-) async throws {
-    let deadline = Date().addingTimeInterval(timeout)
-    while !condition() {
-        if Date() >= deadline {
-            XCTFail("timed out waiting for \(what)", file: file, line: line)
-            throw CancellationError()
-        }
-        try await Task.sleep(nanoseconds: 5_000_000)
     }
 }
 
 /// Parks only the first incremental rescan at a gate; later batches pass through so
 /// a newer scan can complete while the canceled one is still held.
+/// Hands a watcher event to the archive before it returns, so the test knows the event was
+/// handled. `TestArchiveRootWatcher` delivers from a task the test cannot await.
+private final class DirectArchiveRootWatcher: ArchiveRootWatching {
+    private let handler = OSAllocatedUnfairLock<(@MainActor (ArchiveRootWatchEvent) -> Void)?>(uncheckedState: nil)
+
+    func setRoots(_ roots: [URL], onChange: @escaping @MainActor (ArchiveRootWatchEvent) -> Void) -> Bool {
+        handler.withLockUnchecked { $0 = onChange }
+        return true
+    }
+
+    func stop() {
+        handler.withLockUnchecked { $0 = nil }
+    }
+
+    @MainActor
+    func deliver(_ event: ArchiveRootWatchEvent) {
+        handler.withLockUnchecked { $0 }?(event)
+    }
+}
+
 private final class FirstIncrementalHoldGate: @unchecked Sendable {
     private let lock = NSLock()
     private var calls = 0
     private let gate = ScanReleaseGate()
 
     var isHeld: Bool { gate.isWaiting }
+    /// Signalled when the first batch parks here.
+    var held: TestEvent { gate.entered }
 
     func hold() async {
         let shouldWait = lock.withLock { () -> Bool in
@@ -5047,6 +4950,8 @@ private final class FirstIncrementalHoldGate: @unchecked Sendable {
 private final class ScanReleaseGate: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Never>?
+    /// Signalled each time a caller parks here.
+    let entered = TestEvent()
 
     var isWaiting: Bool {
         lock.lock()
@@ -5059,6 +4964,7 @@ private final class ScanReleaseGate: @unchecked Sendable {
             lock.lock()
             self.continuation = continuation
             lock.unlock()
+            entered.signal()
         }
     }
 
@@ -5081,14 +4987,21 @@ private final class RecordingArchiveIndexStore: ArchiveIndexStoring, @unchecked 
 
     func loadLatest() throws -> ArchiveIndexSnapshot? { loadSnapshot }
 
+    /// Signalled after each save.
+    let saves = TestEvent()
+
     func save(_ snapshot: ArchiveIndexSnapshot) throws {
         savedSnapshots.append(snapshot)
+        saves.signal()
     }
 
     func clear() throws {}
 }
 
 private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
+    /// Signalled after each archive call and each restore call is recorded.
+    nonisolated let archiveCalled = TestEvent()
+    nonisolated let restoreCalled = TestEvent()
     private var archivedSong: Song?
     private var snapshotValues: [ProjectVaultRuntimeSnapshot]
     private var archiveCalls = 0
@@ -5181,6 +5094,7 @@ private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
     func archive(song: Song, trigger: ProjectVaultArchiveTrigger) async throws -> ProjectVaultRuntimeSnapshot {
         archiveCalls += 1
         archivedSong = song
+        archiveCalled.signal()
         if let archiveError {
             if !archiveFailureSnapshots.isEmpty {
                 snapshotValues = archiveFailureSnapshots
@@ -5208,6 +5122,7 @@ private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
 
     func restoreAndOpen(snapshot: ProjectVaultRuntimeSnapshot) async throws -> VaultRestoreRecord {
         restoreCalls += 1
+        restoreCalled.signal()
         if !restoreFailureSnapshots.isEmpty {
             snapshotValues = restoreFailureSnapshots
         }
@@ -5408,6 +5323,9 @@ private final class SequencedReportMetadataStore: SongUserMetadataStoring, SongU
     private let reports: [SongUserMetadataLoadReport]
     private var loadCount = 0
 
+    /// Signalled after each load.
+    let loads = TestEvent()
+
     init(reports: [SongUserMetadataLoadReport]) {
         self.reports = reports
     }
@@ -5417,7 +5335,8 @@ private final class SequencedReportMetadataStore: SongUserMetadataStoring, SongU
     }
 
     func loadAll() throws -> [String: SongUserMetadata] {
-        lock.withLock {
+        defer { loads.signal() }
+        return lock.withLock {
             let report = reports[min(loadCount, reports.count - 1)]
             loadCount += 1
             return report.metadata
@@ -5425,7 +5344,8 @@ private final class SequencedReportMetadataStore: SongUserMetadataStoring, SongU
     }
 
     func loadAllWithReport() throws -> SongUserMetadataLoadReport {
-        lock.withLock {
+        defer { loads.signal() }
+        return lock.withLock {
             let report = reports[min(loadCount, reports.count - 1)]
             loadCount += 1
             return report
@@ -5449,7 +5369,7 @@ private struct FailedMetadataLoadFixture {
     let storedRow: SongUserMetadata
     let metadataStore: FailFirstLoadMetadataStore
     let watcher: TestArchiveRootWatcher
-    let diagnostics: CapturingDiagnostics
+    let diagnostics: SignallingDiagnostics
     let viewModel: ArchiveBrowserViewModel
 
     static func launch() async throws -> FailedMetadataLoadFixture {
@@ -5484,7 +5404,7 @@ private struct FailedMetadataLoadFixture {
             settings.archiveOnboardingCompleted = true
         }
         let watcher = TestArchiveRootWatcher()
-        let diagnostics = CapturingDiagnostics()
+        let diagnostics = SignallingDiagnostics()
         let viewModel = ArchiveBrowserViewModel(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             songMetadataStore: metadataStore,
@@ -5493,7 +5413,7 @@ private struct FailedMetadataLoadFixture {
                 ScanResult(songs: [Song(folderPath: songA, originalFolderName: "Song A", displayTitle: "Song A")])
             }
         )
-        try await waitUntil("launch scan applied") { !viewModel.isScanning && !viewModel.songs.isEmpty }
+        try await waitUntil("launch scan applied", on: viewModel) { !viewModel.isScanning && !viewModel.songs.isEmpty }
         XCTAssertEqual(metadataStore.loadCallCount, 1)
         XCTAssertNil(viewModel.songs.first?.virtualTitle, "a failed load leaves defaults on screen")
         XCTAssertNotNil(viewModel.catalog.metadataEditBlockWarning(for: songID))
@@ -5579,6 +5499,9 @@ private final class GatedCacheIndexStore: ArchiveIndexStoring, @unchecked Sendab
     private var entered = false
     private var initialLoadFinished = false
     private let snapshot: ArchiveIndexSnapshot?
+    /// Signalled when the eager launch read returned, and when the armed read parks.
+    let initialLoad = TestEvent()
+    let blockedLoad = TestEvent()
     private var saved: [ArchiveIndexSnapshot] = []
 
     init(snapshot: ArchiveIndexSnapshot?) {
@@ -5604,9 +5527,11 @@ private final class GatedCacheIndexStore: ArchiveIndexStoring, @unchecked Sendab
             // no snapshot before the test arms this store for the deliberate
             // delayed read, so the two asynchronous calls cannot race.
             lock.withLock { initialLoadFinished = true }
+            initialLoad.signal()
             return nil
         }
         lock.withLock { entered = true }
+        blockedLoad.signal()
         semaphore.wait()
         return snapshot
     }

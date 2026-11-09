@@ -18,15 +18,15 @@ final class AudioConverterCancelTests: XCTestCase {
             try writeTestWAV(to: url, bitDepth: 16)
         }
 
-        let secondStarted = Flag()
+        let secondStarted = TestEvent()
         // Behaves like `FoundationExternalProcessRunner`: a long FFmpeg run that only ends
-        // early when its Task is canceled (the real runner then kills the process group).
+        // when its Task is canceled (the real runner then kills the process group).
         let runner = CancellableFakeRunner { request in
             let outputURL = URL(fileURLWithPath: request.arguments.last ?? "")
             if request.arguments.contains(second.path) {
                 try Data("half-written".utf8).write(to: outputURL)
-                secondStarted.set()
-                try await Task.sleep(for: .seconds(3))
+                secondStarted.signal()
+                try await runUntilCancelled()
             }
             try writeTestWAV(to: outputURL, bitDepth: 24)
             return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
@@ -49,7 +49,7 @@ final class AudioConverterCancelTests: XCTestCase {
         viewModel.addFileURLs([first, second, third])
 
         viewModel.startConversion()
-        try await waitUntil(seconds: 2) { secondStarted.isSet }
+        try await secondStarted.wait("the second file's FFmpeg run to start")
         // Esc on the real feature's pane reaches the converter's row, and only it.
         let routed = InAppJobCancelRouting.escapeJobs(
             selectedTool: AudioConverterFeature().metadata,
@@ -62,7 +62,8 @@ final class AudioConverterCancelTests: XCTestCase {
             context.jobStatusCenter.cancel(id: status.cancelActionID ?? status.id)
         }
 
-        try await waitUntil(seconds: 1) { !viewModel.isConverting }
+        // The file in flight never ends by itself, so only the cancel can end the run.
+        try await waitUntil("the canceled run to end", on: viewModel) { !viewModel.isConverting }
         XCTAssertFalse(viewModel.isConverting, "Cancel must not wait for the file in flight to finish")
         XCTAssertEqual(viewModel.rows.map(\.state), [.verified, .skipped, .skipped])
         XCTAssertEqual(viewModel.rows.map(\.statusText), [
@@ -100,15 +101,20 @@ final class AudioConverterCancelTests: XCTestCase {
         """.write(to: fakeFFmpeg, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeFFmpeg.path)
 
-        let converter = FFmpegAudioConverter(ffmpegURL: fakeFFmpeg, runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()))
+        // The stand-in `exec`s `sleep`, so it stays the group leader the runner reaps.
+        let reaped = TestEvent()
+        let processGroups = LiveProcessGroupRegistry(groupForgotten: { _ in reaped.signal() })
+        let converter = FFmpegAudioConverter(ffmpegURL: fakeFFmpeg, runner: FoundationExternalProcessRunner(processGroups: processGroups))
         let request = ConversionRequest(
             sourceURL: source,
             outputDirectory: outputFolder,
             preset: .cubaseDefault,
             sourceType: .wav
         )
+        // Made here so the test can watch it; the converter keeps an existing folder.
+        try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
         let task = Task.detached { try await converter.convert(request) }
-        try await waitUntil(seconds: 5) {
+        try await waitUntil("the stand-in FFmpeg to write its temp output", onEntryChangesIn: outputFolder) {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: outputFolder.path)) ?? []
             return names.contains { $0.hasSuffix(".tmp.wav") }
         }
@@ -127,7 +133,9 @@ final class AudioConverterCancelTests: XCTestCase {
 
         let pidText = try String(contentsOf: directory.appendingPathComponent("pid"), encoding: .utf8)
         let pid = try XCTUnwrap(pid_t(pidText.trimmingCharacters(in: .whitespacesAndNewlines)))
-        try await waitUntil(seconds: 2) { kill(pid, 0) != 0 }
+        // `kill(pid, 0)` fails only once the runner has reaped the child (the kernel's exit event
+        // comes before that, and `kill` succeeds on a zombie); the registry announces the reap.
+        try await reaped.wait("the runner to reap the canceled FFmpeg process")
         XCTAssertNotEqual(kill(pid, 0), 0, "The canceled FFmpeg process must be terminated")
     }
 
@@ -160,12 +168,12 @@ final class AudioConverterCancelTests: XCTestCase {
     }
 
     func testPipelineDoesNotFallBackToFFmpegAfterCancellation() async throws {
-        let factoryCalls = Flag()
+        let factoryCalls = TestEvent()
         let pipeline = AudioConversionPipeline(
             native: ThrowingConverter(error: CancellationError()),
             helperSettings: HelperToolSettings(),
             ffmpegConverterFactory: { _ in
-                factoryCalls.set()
+                factoryCalls.signal()
                 return ThrowingConverter(error: AudioConversionError.conversionFailed("unused"))
             },
             helperProbe: HelperToolProbe(
@@ -189,7 +197,7 @@ final class AudioConverterCancelTests: XCTestCase {
         } catch {
             XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)")
         }
-        XCTAssertFalse(factoryCalls.isSet)
+        XCTAssertFalse(factoryCalls.hasHappened)
     }
 
     private func makeContext(outputFolder: URL, inbox: RecordingInboxStore) -> ToolContext {
@@ -212,22 +220,6 @@ final class AudioConverterCancelTests: XCTestCase {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
-
-    private func waitUntil(seconds: Double, _ predicate: @MainActor () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            if predicate() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out after \(seconds)s")
-    }
-}
-
-private final class Flag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    var isSet: Bool { lock.withLock { value } }
-    func set() { lock.withLock { value = true } }
 }
 
 private final class CancellableFakeRunner: ExternalProcessRunning, @unchecked Sendable {
