@@ -437,10 +437,11 @@ where the source text can show them.
   - **Find** (⌘F, ⌥⌘F, Search Archive…): the command leaves one request pending on the router
     (`archiveSearchFocusPending`, then the event `archiveSearchFocusRequests`) and asks for the archive tool. The
     archive pane takes the request (`consumeArchiveSearchFocus()`) once it is the visible tool and shows a search
-    field, in `ArchiveBrowserView`'s one keyboard handler, after its own focus: when the pane is built, when it is
-    shown again, when its page or list column changes, and at once when it is already visible. No main-queue turn
-    and no shell timing are involved, so a pane the shell has never built takes it on its first build, and a
-    reopened window finds nothing to replay. A Find while the pane shows no search field (analytics, a song detail)
+    field. `ArchiveBrowserView` tries it last in each handler that moves the keyboard, after the pane's own focus:
+    on the first build once that focus has landed (before, the field cannot take the keyboard), when the pane is
+    shown again, when its page or list column changes, when the first songs arrive, and at once when it is already
+    visible. No main-queue turn and no shell timing are involved, so a pane the shell has never built takes it on
+    its first build, and a reopened window finds nothing to replay. A Find while the pane shows no search field (analytics, a song detail)
     or has no songs yet (the fields are disabled until the first scan or the cached index arrives) waits until a
     field can take it (`ArchiveFindFocusTests`).
   - **New Song Draft** (Song menu): the archive pane's focused scene value `archiveSongActions` carries
