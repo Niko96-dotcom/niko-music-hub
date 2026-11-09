@@ -15,6 +15,27 @@ extension XCTestCase {
         }
     }
 
+    /// Counts the `.outputInboxDidChange` posts from the store at `storageURL` that `body`
+    /// makes. A store called on the main thread posts before it returns, and one called off
+    /// it queues its post on the main queue, which the drain at the end delivers; so a zero
+    /// shows that no post came, with no time window.
+    @MainActor
+    func outputInboxChanges(storageURL: URL, during body: () throws -> Void) async rethrows -> Int {
+        let ownURL = storageURL.standardizedFileURL
+        let posts = TestEvent()
+        let observer = NotificationCenter.default.addObserver(
+            forName: .outputInboxDidChange,
+            object: nil,
+            queue: nil
+        ) { notification in
+            if notification.outputInboxStorageURL == ownURL { posts.signal() }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        try body()
+        await drainMainQueue()
+        return posts.count
+    }
+
     /// Delivers every `.outputInboxDidChange` post already queued on the main queue.
     ///
     /// Call it at the end of an async test whose stores changed off the main thread, so its posts

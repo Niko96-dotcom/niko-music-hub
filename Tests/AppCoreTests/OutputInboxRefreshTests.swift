@@ -64,7 +64,8 @@ final class OutputInboxRefreshTests: XCTestCase {
         let model = OutputInboxRefreshModel(store: store)
 
         model.requestRefresh()
-        try await waitUntil("first pass enters the store") { store.loadCalls == 1 }
+        try await store.passEntered.wait("the first pass entering the store")
+        XCTAssertEqual(store.loadCalls, 1)
 
         // State written while the first pass is in-flight must be observed,
         // and the two extra requests must collapse into a single follow-up.
@@ -204,7 +205,8 @@ final class OutputInboxRefreshTests: XCTestCase {
         XCTAssertEqual(combined, sequential, "single pass must equal refresh + list exactly")
     }
 
-    func testLoadRefreshedItemsNotifiesOnlyWhenStatusesChange() throws {
+    @MainActor
+    func testLoadRefreshedItemsNotifiesOnlyWhenStatusesChange() async throws {
         let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
         let store = JSONOutputInboxStore(storageURL: storeURL)
         try store.addItem(OutputInboxItem(
@@ -215,12 +217,12 @@ final class OutputInboxRefreshTests: XCTestCase {
 
         let changed = expectOutputInboxChange(storageURL: storeURL)
         _ = try store.loadRefreshedItems()
-        wait(for: [changed], timeout: 2.0)
+        await fulfillment(of: [changed], timeout: 2.0)
 
-        let silent = expectOutputInboxChange(storageURL: storeURL)
-        silent.isInverted = true
-        _ = try store.loadRefreshedItems()
-        wait(for: [silent], timeout: 0.2)
+        let posts = try await outputInboxChanges(storageURL: storeURL) {
+            _ = try store.loadRefreshedItems()
+        }
+        XCTAssertEqual(posts, 0, "an unchanged refresh must not notify")
     }
 
     func testCorruptInboxJSONIsQuarantinedInSameCall() throws {
@@ -506,22 +508,6 @@ final class OutputInboxRefreshTests: XCTestCase {
             .appendingPathComponent("OutsideCubaseHubTests")
             .appendingPathComponent(UUID().uuidString)
     }
-
-    @MainActor
-    private func waitUntil(
-        _ message: String,
-        timeout: TimeInterval = 5,
-        condition: @Sendable () -> Bool
-    ) async throws {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() {
-            try await Task.sleep(nanoseconds: 5_000_000)
-            if Date() > deadline {
-                XCTFail("Timed out waiting: \(message)")
-                return
-            }
-        }
-    }
 }
 
 /// In-memory `OutputInboxStore` with a gate on the first `loadRefreshedItems()`
@@ -534,6 +520,8 @@ private final class GatedInboxStore: OutputInboxStore, @unchecked Sendable {
     private var _mainThreadObserved: Bool?
     private let gate = DispatchSemaphore(value: 0)
     private let blockFirstPass: Bool
+    /// Signalled as each `loadRefreshedItems()` pass starts.
+    let passEntered = TestEvent()
 
     init(items: [OutputInboxItem], blockFirstPass: Bool = false) {
         self.snapshot = items
@@ -581,6 +569,7 @@ private final class GatedInboxStore: OutputInboxStore, @unchecked Sendable {
             }
             return _loadCalls
         }
+        passEntered.signal()
         if blockFirstPass, call == 1 {
             gate.wait()
         }

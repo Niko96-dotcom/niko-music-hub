@@ -384,7 +384,8 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(Set(indexes).count, 40)
     }
 
-    func testRefreshAvailabilityDoesNotNotifyWhenItemsAreUnchanged() throws {
+    @MainActor
+    func testRefreshAvailabilityDoesNotNotifyWhenItemsAreUnchanged() async throws {
         let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
         let store = JSONOutputInboxStore(storageURL: storeURL)
         let item = OutputInboxItem(
@@ -394,12 +395,11 @@ final class OutputInboxStoreTests: XCTestCase {
         )
         try store.addItem(item)
 
-        let notification = expectOutputInboxChange(storageURL: storeURL)
-        notification.isInverted = true
+        let posts = try await outputInboxChanges(storageURL: storeURL) {
+            try store.refreshAvailability()
+        }
 
-        try store.refreshAvailability()
-
-        wait(for: [notification], timeout: 0.1)
+        XCTAssertEqual(posts, 0, "an unchanged refresh must not notify")
     }
 
     func testOutputInboxInspectorSourceContainsRevealAndDragHandoff() throws {
@@ -468,7 +468,8 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(row.fileURL.standardizedFileURL, file.standardizedFileURL)
     }
 
-    func testPatchBPMMetadataSkipsRemovedRowWithoutResurrection() throws {
+    @MainActor
+    func testPatchBPMMetadataSkipsRemovedRowWithoutResurrection() async throws {
         let directory = temporaryDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -482,16 +483,17 @@ final class OutputInboxStoreTests: XCTestCase {
         // Simulate a trim/refresh that dropped the row while estimating.
         try JSONEncoder().encode([OutputInboxItem]()).write(to: storeURL, options: .atomic)
 
-        let silent = expectOutputInboxChange(storageURL: storeURL)
-        silent.isInverted = true
-        let applied = try store.patchBPMMetadata(
-            id: item.id,
-            expectedFileURL: file,
-            bpmMetadata: ["bpm": "120.0"]
-        )
+        var applied = true
+        let posts = try await outputInboxChanges(storageURL: storeURL) {
+            applied = try store.patchBPMMetadata(
+                id: item.id,
+                expectedFileURL: file,
+                bpmMetadata: ["bpm": "120.0"]
+            )
+        }
 
         XCTAssertFalse(applied, "stale input after trim/removal must skip")
-        wait(for: [silent], timeout: 0.1)
+        XCTAssertEqual(posts, 0, "a skipped patch must not notify")
         XCTAssertNil(
             try store.listItems().first(where: { $0.id == item.id }),
             "a removed row must never come back"

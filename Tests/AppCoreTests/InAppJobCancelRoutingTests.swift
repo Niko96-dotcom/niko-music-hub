@@ -118,9 +118,9 @@ final class InAppJobCancelRoutingTests: XCTestCase {
             activityVerb: "Separating",
             cancelTarget: .stemSeparation
         ) { _ in
-            try await Task.sleep(nanoseconds: 30_000_000_000)
+            try await runUntilCancelled()
         }
-        try await waitUntil { center.jobs.contains { $0.id == job.id.uuidString } }
+        try await waitUntil("the stem job's row", on: center) { center.jobs.contains { $0.id == job.id.uuidString } }
 
         let routed = InAppJobCancelRouting.escapeJobs(selectedTool: Panes.stems, in: center.jobs)
         XCTAssertEqual(routed.map(\.id), [job.id.uuidString])
@@ -129,7 +129,7 @@ final class InAppJobCancelRoutingTests: XCTestCase {
         }
 
         XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
-        try await waitUntil { center.jobs.isEmpty }
+        try await waitUntil("the cancelled job's row to leave", on: center) { center.jobs.isEmpty }
     }
 
     /// The real archive feature keeps Esc; the panes below stand in for the other tools
@@ -195,17 +195,5 @@ final class InAppJobCancelRoutingTests: XCTestCase {
 
     private func scanJob() -> ShellJobStatus {
         ShellJobStatusCopy.archiveScanStatus
-    }
-
-    private func waitUntil(
-        file: StaticString = #filePath,
-        line: UInt = #line,
-        _ condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        for _ in 0..<200 {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for condition", file: file, line: line)
     }
 }

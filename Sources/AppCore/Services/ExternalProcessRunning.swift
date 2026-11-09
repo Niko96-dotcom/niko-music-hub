@@ -139,8 +139,13 @@ public final class LiveProcessGroupRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var groups: Set<pid_t> = []
     private var hasReaped = false
+    private let groupForgotten: (@Sendable (pid_t) -> Void)?
 
-    public init() {}
+    /// `groupForgotten` is called after a group's leader is reaped and the registry
+    /// has forgotten the group. Nothing else announces that step; tests wait on it.
+    public init(groupForgotten: (@Sendable (pid_t) -> Void)? = nil) {
+        self.groupForgotten = groupForgotten
+    }
 
     public var liveGroupIDs: Set<pid_t> {
         lock.withLock { groups }
@@ -159,6 +164,7 @@ public final class LiveProcessGroupRegistry: @unchecked Sendable {
 
     func remove(_ groupID: pid_t) {
         lock.withLock { _ = groups.remove(groupID) }
+        groupForgotten?(groupID)
     }
 
     /// Sends SIGTERM to every live group, waits up to `graceSeconds` for the groups to

@@ -35,7 +35,7 @@ final class JobRunnerTests: XCTestCase {
         let runner = JobRunner()
         let queued = runner.enqueue(title: "Cancelable", sourceToolID: "dev-tool") { progress in
             progress.update(progress: 0.2, message: "Waiting")
-            try await Task.sleep(nanoseconds: 1_000_000_000)
+            try await runUntilCancelled()
         }
 
         _ = try await waitForJob(queued.id, in: runner, state: .running)
@@ -63,11 +63,12 @@ final class JobRunnerTests: XCTestCase {
     }
 
     func testImmediateCompletionRemovesTaskHandle() async throws {
-        let runner = JobRunner()
+        let taskFinished = TestEvent()
+        let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let id = runner.enqueue(title: "Immediate", sourceToolID: "dev-tool") { _ in }.id
 
         _ = try await waitForJob(id, in: runner, state: .completed)
-        try await waitUntil { runner.activeTaskCount == 0 }
+        try await taskFinished.wait("the runner finishes the job's task")
         XCTAssertEqual(runner.activeTaskCount, 0)
     }
 
@@ -166,14 +167,13 @@ final class JobRunnerTests: XCTestCase {
     }
 
     func testTenThousandImmediateJobsRemainBoundedAndReleaseHandles() async throws {
-        let runner = JobRunner(maximumRetainedJobs: 100)
+        let tasksFinished = TestEvent()
+        let runner = JobRunner(maximumRetainedJobs: 100, taskFinished: { _ in tasksFinished.signal() })
         for index in 0..<10_000 {
             runner.enqueue(title: "Job \(index)", sourceToolID: "stress") { _ in }
         }
 
-        try await waitUntil(timeoutIterations: 2_000) {
-            runner.activeTaskCount == 0
-        }
+        try await tasksFinished.wait("the runner finishes all 10,000 tasks", times: 10_000)
         XCTAssertLessThanOrEqual(runner.listJobs().count, 100)
         XCTAssertEqual(runner.activeTaskCount, 0)
         XCTAssertTrue(runner.listJobs().allSatisfy { $0.state.isTerminal })
@@ -228,40 +228,6 @@ final class JobRunnerTests: XCTestCase {
         XCTAssertEqual(decoded, job)
         XCTAssertEqual(decoded.failureReason, .helperUnavailable)
     }
-
-    private func waitForJob(
-        _ id: Job.ID,
-        in runner: JobRunner,
-        state: JobState,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) async throws -> Job {
-        for _ in 0..<100 {
-            if let job = runner.job(id: id), job.state == state {
-                return job
-            }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-
-        XCTFail("Timed out waiting for job state \(state)", file: file, line: line)
-        throw SampleJobError.timeout
-    }
-
-    private func waitUntil(
-        timeoutIterations: Int = 100,
-        file: StaticString = #filePath,
-        line: UInt = #line,
-        condition: @escaping @Sendable () -> Bool
-    ) async throws {
-        for _ in 0..<timeoutIterations {
-            if condition() {
-                return
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for condition", file: file, line: line)
-        throw SampleJobError.timeout
-    }
 }
 
 private actor AsyncGate {
@@ -290,14 +256,11 @@ private actor AsyncGate {
 
 private enum SampleJobError: LocalizedError {
     case expected
-    case timeout
 
     var errorDescription: String? {
         switch self {
         case .expected:
             "Expected failure"
-        case .timeout:
-            "Timed out"
         }
     }
 }

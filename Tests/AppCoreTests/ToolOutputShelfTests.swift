@@ -1,5 +1,6 @@
 import AppCore
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 
@@ -13,7 +14,7 @@ import XCTest
 /// Membership-only assertions: no timing thresholds.
 @MainActor
 final class ToolOutputShelfTests: XCTestCase {
-    func testFarOffscreenRowsBuildLazilyAndBecomeAvailableOnScroll() {
+    func testFarOffscreenRowsBuildLazilyAndBecomeAvailableOnScroll() async throws {
         let rowCount = 200
         let items = (0..<rowCount).map { index in
             OutputInboxItem(
@@ -55,7 +56,10 @@ final class ToolOutputShelfTests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
-        settle()
+        // An eager stack would build every row in the same pass as the first one.
+        try await waitUntil("the visible first row built", onEachOf: built.inserted) {
+            built.contains(items[0].id)
+        }
 
         // Harness sanity: the first (visible) row must be built after layout.
         XCTAssertTrue(
@@ -74,22 +78,25 @@ final class ToolOutputShelfTests: XCTestCase {
             return
         }
         proxy.scrollTo(shelfID, anchor: .bottom)
-        settle()
+        try await waitUntil("the far row built after scrolling", onEachOf: built.inserted) {
+            built.contains(items[rowCount - 1].id)
+        }
         XCTAssertTrue(
             built.contains(items[rowCount - 1].id),
             "Far rows must become available after scrolling to the bottom"
         )
-    }
-
-    private func settle() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
     }
 }
 
 /// Main-thread-only probe set recording which row bodies were constructed.
 private final class BuiltItemIDs: @unchecked Sendable {
     private var ids = Set<UUID>()
-    func insert(_ id: UUID) { ids.insert(id) }
+    /// Sends after each insert, so a test can re-check after each row is built.
+    let inserted = PassthroughSubject<Void, Never>()
+    func insert(_ id: UUID) {
+        ids.insert(id)
+        inserted.send()
+    }
     func contains(_ id: UUID) -> Bool { ids.contains(id) }
     var count: Int { ids.count }
 }
