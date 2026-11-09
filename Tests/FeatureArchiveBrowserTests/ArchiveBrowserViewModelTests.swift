@@ -126,10 +126,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
 
         viewModel.addRoot(root)
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.songs.isEmpty, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil("the scan of the added root", on: viewModel) { !viewModel.songs.isEmpty }
 
         XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Auto Song"])
         XCTAssertTrue(viewModel.statusMessage?.hasPrefix("1 song · ") == true, "\(viewModel.statusMessage ?? "nil")")
