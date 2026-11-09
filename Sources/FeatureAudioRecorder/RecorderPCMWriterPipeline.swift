@@ -31,6 +31,7 @@ let wavRecorderWriterFactory: RecorderPCMWriterFactory = { try WAVRecorderWriter
 
 /// One serialized conversion-and-writing boundary for the complete logical take.
 /// Backend replacement changes only the accepted generation; it never replaces the writer.
+/// `@unchecked`: every `var` is read and written only under `lock`; IO queues call `accept`.
 final class RecorderPCMWriterPipeline: @unchecked Sendable {
     private enum FinalizationState {
         case active
@@ -352,6 +353,7 @@ private final class RecorderConverterInputState {
     }
 }
 
+/// `@unchecked`: every `var` is read and written only under `lock`.
 final class RecorderSessionDiagnostics: @unchecked Sendable {
     private let lock = NSLock()
     private var selectedBackend = ""

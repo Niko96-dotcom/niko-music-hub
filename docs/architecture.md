@@ -765,8 +765,8 @@ Swift 6 checks every member of a `Sendable` type. An `@unchecked Sendable`, a `n
 - `@unchecked Sendable` stays only where the compiler cannot see the guard: a class whose mutable state is under an
   `NSLock`, state confined to one dispatch queue or thread, a C, CoreAudio or SQLite handle, and the main-thread
   `ObservableObject`s that the nonisolated `ToolContext.init` builds (`AppSettingsObserver`, `SettingsRepairModel`,
-  `HelperToolHealth`). Outside the recorder, the comment on each such type says what keeps it safe: its lock, its
-  queue or thread, or the main actor.
+  `HelperToolHealth`). The comment on each such type says what keeps it safe: its lock, its queue or thread, or the
+  main actor.
 - `UncheckedSendableSourceTests` (RepoRuleTests) lists every site that stays, per file, with its reason, and fails
   on a new one or on a listed one that is gone: each `@unchecked` conformance, however the protocol is spelled, each
   `nonisolated(unsafe)` by name, and each `@preconcurrency import` (`Sources/` has none). A `@preconcurrency`

@@ -5,6 +5,7 @@ import Foundation
 import ScreenCaptureKit
 
 /// Replaceable ScreenCaptureKit audio-only backend used after Core Audio cannot become healthy.
+/// `@unchecked`: every `var` is read and written only under `lock`, also the reads on `sampleQueue`.
 final class ScreenCaptureKitAudioSession: NSObject, @unchecked Sendable, RecorderCaptureBackend {
     let identity = RecorderCaptureBackendIdentity.screenCaptureKit
 

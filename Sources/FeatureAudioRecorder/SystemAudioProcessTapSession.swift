@@ -17,6 +17,7 @@ enum SystemAudioTapError: LocalizedError {
 
 /// One replaceable Core Audio graph. It owns no file writer; PCM is synchronously handed to
 /// RecorderPCMWriterPipeline through RecorderBackendCallbacks.
+/// `@unchecked`: the Core Audio IDs, IO proc and listeners change only under `lifecycleLock`, the capture state only under `stateLock`.
 final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBackend {
     let identity = RecorderCaptureBackendIdentity.coreAudio
 
@@ -533,6 +534,7 @@ private enum LiveOutputDevice {
 }
 
 /// The process tap's object ID, handed out for destruction exactly once.
+/// `@unchecked`: `state` is read and written only under `lock`.
 final class ProcessTapObjectCell: @unchecked Sendable {
     private enum State {
         case empty

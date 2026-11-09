@@ -18,7 +18,9 @@ extension SystemAudioRecordingSession {
     func cancelStart() async {}
 }
 
+/// `@unchecked`: `state` is read and written only under `stateLock`.
 public final class CoreAudioTapAdapter: @unchecked Sendable, AudioCapturePort {
+    /// `@unchecked`: every `var` is read and written only under `lock`.
     private final class RecordingContext: @unchecked Sendable {
         let session: any SystemAudioRecordingSession
         let outputURL: URL
