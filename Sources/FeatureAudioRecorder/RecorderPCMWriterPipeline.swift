@@ -1,5 +1,5 @@
 import AppCore
-@preconcurrency import AVFAudio
+import AVFAudio
 import Foundation
 
 enum RecorderCaptureBackendIdentity: String, Sendable {
@@ -332,8 +332,8 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
 }
 
 /// AVAudioConverter invokes its input block synchronously while the pipeline lock is held.
-/// The unchecked conformance is limited to that serialized conversion boundary.
-private final class RecorderConverterInputState: @unchecked Sendable {
+/// The block is non-escaping and not Sendable, so this state never leaves that thread.
+private final class RecorderConverterInputState {
     private let buffer: AVAudioPCMBuffer
     private var provided = false
 

@@ -1,5 +1,5 @@
 import AppCore
-@preconcurrency import AVFAudio
+import AVFAudio
 import AudioToolbox
 import CoreAudio
 import Foundation

@@ -769,11 +769,14 @@ Swift 6 checks every member of a `Sendable` type. An `@unchecked Sendable`, a `n
   queue or thread, or the main actor.
 - `UncheckedSendableSourceTests` (RepoRuleTests) lists every site that stays, per file, with its reason, and fails
   on a new one or on a listed one that is gone: each `@unchecked` conformance, however the protocol is spelled, each
-  `nonisolated(unsafe)` by name, and each `@preconcurrency import`. A `@preconcurrency` conformance fails at once.
-- The recorder (`FeatureAudioRecorder`) was read on 2026-11-09 and not changed: every access there is guarded, and
-  the test's reasons name each lock or queue. The list marks the recorder sites that could become checked in a
-  recorder change (`Session`, `StopFlight`, `RecorderBackendCallbacks`, the seven `@preconcurrency import`s in five
-  files).
+  `nonisolated(unsafe)` by name, and each `@preconcurrency import` (`Sources/` has none). A `@preconcurrency`
+  conformance fails at once.
+- The recorder (`FeatureAudioRecorder`) was read on 2026-11-09: every access there is guarded. Its `Session`,
+  `StopFlight` and `RecorderBackendCallbacks` (with a `@Sendable` `onPCM`) are checked now, with no change to timing
+  or locking. `RecorderConverterInputState` and `ProbePhase` are plain classes: only SDK blocks marked
+  `NS_SWIFT_NONSENDABLE` capture them (`AVAudioConverter`'s input block and `AVAudioSourceNode`'s render block). The
+  recorder imports AVFAudio, CoreMedia and ScreenCaptureKit without `@preconcurrency`. Its other classes stay
+  unchecked for their locks, queues and Core Audio handles.
 
 ## Safety architecture
 

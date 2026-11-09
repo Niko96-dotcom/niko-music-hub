@@ -10,8 +10,11 @@ public struct AudioRecorderFeature: ToolFeature {
     )
 
     /// Owns the recorder session so CoreAudio setup is not rebuilt on every tab visit.
-    private final class Session: @unchecked Sendable {
-        @MainActor var viewModel: AudioRecorderViewModel?
+    @MainActor
+    private final class Session {
+        var viewModel: AudioRecorderViewModel?
+
+        nonisolated init() {}
     }
 
     private let session = Session()

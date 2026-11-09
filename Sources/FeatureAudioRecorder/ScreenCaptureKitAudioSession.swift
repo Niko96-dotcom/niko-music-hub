@@ -1,8 +1,8 @@
-@preconcurrency import AVFAudio
+import AVFAudio
 import CoreGraphics
-@preconcurrency import CoreMedia
+import CoreMedia
 import Foundation
-@preconcurrency import ScreenCaptureKit
+import ScreenCaptureKit
 
 /// Replaceable ScreenCaptureKit audio-only backend used after Core Audio cannot become healthy.
 final class ScreenCaptureKitAudioSession: NSObject, @unchecked Sendable, RecorderCaptureBackend {

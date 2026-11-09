@@ -74,7 +74,7 @@ public final class CoreAudioTapAdapter: @unchecked Sendable, AudioCapturePort {
         }
     }
 
-    private final class StopFlight: @unchecked Sendable {
+    private final class StopFlight: Sendable {
         let task: Task<RecorderResult, any Error>
 
         init(task: Task<RecorderResult, any Error>) {

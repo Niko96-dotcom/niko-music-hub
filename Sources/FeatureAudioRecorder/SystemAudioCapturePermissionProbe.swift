@@ -1,4 +1,4 @@
-@preconcurrency import AVFAudio
+import AVFAudio
 import CoreAudio
 import Foundation
 
@@ -543,6 +543,6 @@ private final class ToneRenderReporter: @unchecked Sendable {
 }
 
 /// Oscillator phase, touched only by the engine's render thread.
-private final class ProbePhase: @unchecked Sendable {
+private final class ProbePhase {
     var value = 0.0
 }
