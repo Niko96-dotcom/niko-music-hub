@@ -403,19 +403,22 @@ struct ProjectVaultSettingsView: View {
         }
     }
 
+    /// The test restore runs off the main actor through `ProjectVaultRecoveryRuns`, which keeps quit
+    /// asking while it runs (ADR-019) and refuses a second one.
     private func runRestoreDrill() {
         isRunningDrill = true
         Task {
-            do {
-                let result = try ProjectVaultRestoreDrill().run()
-                await MainActor.run {
-                    // The drill uses its own temp fixture, so it never verifies the real Vault.
-                    updateVault { $0.lastRestoreDrillAt = result.completedAt }
-                    message = "Test restore passed. \(CountCopy.count(result.fileCount, "file")) verified."
-                    isRunningDrill = false
-                }
-            } catch {
-                await MainActor.run { message = "Test restore failed: \(error.localizedDescription). Your projects weren’t touched."; isRunningDrill = false }
+            let outcome = await ProjectVaultRecoveryRuns(jobStatusCenter: context.jobStatusCenter).testRestore()
+            isRunningDrill = false
+            switch outcome {
+            case nil:
+                message = "A test restore is already running. Try again when it’s done."
+            case .success(let result)?:
+                // The drill uses its own temp fixture, so it never verifies the real Vault.
+                updateVault { $0.lastRestoreDrillAt = result.completedAt }
+                message = "Test restore passed. \(CountCopy.count(result.fileCount, "file")) verified."
+            case .failure(let error)?:
+                message = "Test restore failed: \(error.localizedDescription). Your projects weren’t touched."
             }
         }
     }

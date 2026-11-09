@@ -17,17 +17,25 @@ enum TestToolContext {
         fileActions: (any FileActions)? = nil,
         diagnostics: any Diagnostics = CapturingDiagnostics()
     ) -> ToolContext {
-        ToolContext(
+        let jobRunner = JobRunner()
+        // ToolContext.init takes the shared collaborators explicitly (architecture map gap 2); each test gets fresh ones.
+        return ToolContext(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: JSONOutputInboxStore(
                 storageURL: FileManager.default.temporaryDirectory
                     .appendingPathComponent("inbox-\(UUID()).json")
             ),
-            jobRunner: JobRunner(),
+            jobRunner: jobRunner,
             fileActions: fileActions ?? NoopTestFileActions(),
             diagnostics: diagnostics,
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
+            jobStatusCenter: ShellJobStatusCenter(jobRunner: jobRunner),
+            navigationHistory: HubNavigationHistory(),
+            appSettings: AppSettingsObserver(store: settingsStore),
+            router: QuickAccessRouter(),
+            settingsRepair: SettingsRepairModel(store: settingsStore, backupDirectory: nil),
+            audioCaptureActivity: AudioCaptureActivity()
         )
     }
 

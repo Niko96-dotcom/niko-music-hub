@@ -2,32 +2,6 @@ import AppCore
 import AppKit
 import SwiftUI
 
-enum HubMainWindow {
-    static let windowID = "main"
-    static let revealNotification = Notification.Name("NikoMusicHub.revealMainWindow")
-
-    /// `openWindow` from the menu-bar commands, which exist even when no window
-    /// is open; the notification observers live only in open windows.
-    @MainActor private static var commandsOpenWindow: OpenWindowAction?
-
-    @MainActor
-    static func keepOpenWindow(_ action: OpenWindowAction) {
-        commandsOpenWindow = action
-    }
-
-    @MainActor
-    static func reveal() {
-        NotificationCenter.default.post(name: revealNotification, object: nil)
-        commandsOpenWindow?(id: windowID)
-        NSApp.activate()
-        // Front the main window itself (it may be closed but still held), never
-        // whichever other window (Help, Settings) happens to come first.
-        NSApp.windows
-            .first(where: { $0.identifier?.rawValue == HubMainWindowIdentity.identifierRawValue })?
-            .makeKeyAndOrderFront(nil)
-    }
-}
-
 /// AppKit Dock menu: Open, Archive Browser + production tools, Output Inbox. No Settings, no Quit.
 enum HubDockMenu {
     static func make(
@@ -66,19 +40,22 @@ enum HubDockMenu {
     }
 }
 
-struct HubRevealMainWindowModifier: ViewModifier {
+/// Hands a window's `openWindow` to the Dock reveal while the window is open (`HubMainWindowReveal`).
+private struct HubMainWindowRevealSource: ViewModifier {
+    let reveal: HubMainWindowReveal
+    let source: HubMainWindowReveal.Source
     @Environment(\.openWindow) private var openWindow
 
     func body(content: Content) -> some View {
-        content.onReceive(NotificationCenter.default.publisher(for: HubMainWindow.revealNotification)) { _ in
-            openWindow(id: HubMainWindow.windowID)
-            NSApp.activate()
-        }
+        content
+            .onAppear { reveal.keep(openWindow, from: source) }
+            .onDisappear { reveal.forget(source) }
     }
 }
 
 extension View {
-    func hubOpensMainWindowFromDock() -> some View {
-        modifier(HubRevealMainWindowModifier())
+    /// While this window is open, the Dock reveal can open the main window through it.
+    func hubKeepsMainWindowReveal(_ reveal: HubMainWindowReveal, as source: HubMainWindowReveal.Source) -> some View {
+        modifier(HubMainWindowRevealSource(reveal: reveal, source: source))
     }
 }

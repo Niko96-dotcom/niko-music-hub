@@ -55,7 +55,8 @@ struct NikoMusicHubApp: App {
             registry: composition.registry,
             router: composition.router,
             termination: composition.termination,
-            processGroups: composition.processGroups
+            processGroups: composition.processGroups,
+            mainWindowReveal: composition.mainWindowReveal
         )
     }
 
@@ -71,6 +72,7 @@ struct NikoMusicHubApp: App {
                 persistenceIssues: composition.persistenceIssues,
                 persistsWindowFrame: composition.persistsWindowFrame
             )
+            .hubKeepsMainWindowReveal(composition.mainWindowReveal, as: .mainWindow)
             .preferredColorScheme(appearanceController.preferredColorScheme)
             // `@AppStorage` reads must hit the same suite as every other preference.
             .defaultAppStorage(composition.userDefaults)
@@ -87,7 +89,8 @@ struct NikoMusicHubApp: App {
             HubToolsCommands(
                 registry: composition.registry,
                 router: composition.router,
-                session: shellSession
+                session: shellSession,
+                mainWindowReveal: composition.mainWindowReveal
             )
             HubCancelCommands(jobStatusCenter: composition.context.jobStatusCenter)
             HubSongCommands()
@@ -104,14 +107,15 @@ struct NikoMusicHubApp: App {
                 router: composition.router,
                 shellSession: shellSession
             )
+            .hubKeepsMainWindowReveal(composition.mainWindowReveal, as: .settingsWindow)
             .preferredColorScheme(appearanceController.preferredColorScheme)
             .defaultAppStorage(composition.userDefaults)
         }
 
         Window(HubHelpTopics.windowTitle, id: HubHelpTopics.windowID) {
             HubHelpWindow(routing: composition.helpRouting)
+                .hubKeepsMainWindowReveal(composition.mainWindowReveal, as: .helpWindow)
                 .preferredColorScheme(appearanceController.preferredColorScheme)
-                .hubOpensMainWindowFromDock()
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 560, height: 640)
@@ -148,6 +152,8 @@ struct HubAppDelegateServices {
     let termination: HubTerminationCoordinator
     /// Every helper the app started is recorded here; quit reaps it.
     let processGroups: LiveProcessGroupRegistry
+    /// The Dock menu and a Dock click bring the main window back through it.
+    let mainWindowReveal: HubMainWindowReveal
 }
 
 @MainActor
@@ -192,7 +198,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     /// main window ourselves; a minimized one comes back the same way.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard !flag else { return true }
-        HubMainWindow.reveal()
+        services?.mainWindowReveal.reveal()
         return false
     }
 
@@ -208,18 +214,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func hubDockOpenApp(_ sender: Any?) {
         services?.router.execute(.openApp)
-        HubMainWindow.reveal()
+        services?.mainWindowReveal.reveal()
     }
 
     @objc func hubDockOpenTool(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String else { return }
         services?.router.execute(.openTool(ToolFeatureID(raw)))
-        HubMainWindow.reveal()
+        services?.mainWindowReveal.reveal()
     }
 
     @objc func hubDockRevealInbox(_ sender: Any?) {
         services?.router.execute(.revealOutputInbox)
-        HubMainWindow.reveal()
+        services?.mainWindowReveal.reveal()
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {

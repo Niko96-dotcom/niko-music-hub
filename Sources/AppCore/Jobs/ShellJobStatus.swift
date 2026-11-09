@@ -25,6 +25,10 @@ public struct ShellJobStatus: Equatable, Identifiable, Sendable {
     /// or a helper install counts at quit but has its own controls, so it
     /// registers unlisted.
     public var listed: Bool
+    /// Quit can stop this work. `ShellJobStatusCenter.quitBlockingWork` sets it: false for work that
+    /// registered no cancel (the Settings recovery copy and test restore), which quit can only wait
+    /// for; the quit alert says so (ADR-019).
+    public internal(set) var stopsAtQuit = true
 
     public init(
         id: String,
@@ -85,6 +89,8 @@ public enum ShellJobExtraSourceID: String, CaseIterable, Sendable {
     case audioRecorder = "recorder-take"
     case helperInstall = "helper-install"
     case downloadStart = "download-start"
+    case recoveryCopy = "recovery-copy"
+    case restoreDrill = "restore-drill"
 }
 
 public enum ShellJobStatusCopy: Sendable {
@@ -96,6 +102,25 @@ public enum ShellJobStatusCopy: Sendable {
     public static func multipleJobsTitle(count: Int) -> String {
         "\(CountCopy.count(count, "job")) running"
     }
+
+    /// Settings ▸ Project Vault work that cannot stop part-way: exporting or opening a recovery
+    /// copy, and the test restore. It shows its progress in Settings, so it registers unlisted
+    /// and with no cancel; quit asks about it and, once confirmed, waits for it (ADR-019).
+    public static let exportingRecoveryCopy = ShellJobStatus(
+        id: ShellJobExtraSourceID.recoveryCopy.rawValue,
+        title: "Exporting a recovery copy",
+        listed: false
+    )
+    public static let openingRecoveryCopy = ShellJobStatus(
+        id: ShellJobExtraSourceID.recoveryCopy.rawValue,
+        title: "Opening a recovery copy",
+        listed: false
+    )
+    public static let testingRestore = ShellJobStatus(
+        id: ShellJobExtraSourceID.restoreDrill.rawValue,
+        title: "Testing a restore",
+        listed: false
+    )
 
     /// The archive scan row: shell work, stopped by Esc on a pane that does not
     /// handle Esc, after a Vault transfer.

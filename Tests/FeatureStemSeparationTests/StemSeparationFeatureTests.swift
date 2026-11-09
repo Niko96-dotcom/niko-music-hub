@@ -18,7 +18,7 @@ struct StemSeparationFeatureTests {
     @MainActor
     func makeView_reusesSessionViewModelAcrossCalls() {
         let feature = StemSeparationFeature()
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: FeatureTestSettingsStore(),
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: FeatureTestOutputInboxStore(),

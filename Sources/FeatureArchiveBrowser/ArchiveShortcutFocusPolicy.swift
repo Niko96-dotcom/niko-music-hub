@@ -130,6 +130,8 @@ public struct ArchiveSongFocusedActions {
     /// Preview is loaded with a known duration and Option-arrows won't steal caret movement.
     public let canSkipPreview: Bool
     public let playPausePreview: () -> Void
+    /// Song menu New Song Draft: the archive pane opens its draft sheet.
+    public let newSongDraft: () -> Void
     public let openPreview: () -> Void
     public let openProject: () -> Void
     public let revealInFinder: () -> Void
@@ -148,11 +150,6 @@ extension FocusedValues {
         get { self[ArchiveSongFocusedActionsKey.self] }
         set { self[ArchiveSongFocusedActionsKey.self] = newValue }
     }
-}
-
-extension Notification.Name {
-    /// Song menu / letter `d`: select the Versions workspace tab (NMH-034).
-    static let archiveShowSongVersions = Notification.Name("FeatureArchiveBrowser.archiveShowSongVersions")
 }
 
 

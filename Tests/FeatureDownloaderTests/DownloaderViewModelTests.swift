@@ -747,7 +747,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let store = MutableFolderSettingsStore(outputFolder: originalDir)
         let lookup = TestEvent()
         let useCase = FakeDownloaderUseCase(job: job, lookup: lookup)
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: store,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -1348,7 +1348,7 @@ final class DownloaderViewModelTests: XCTestCase {
             helperTools: HelperToolSettings(ytDlp: URL(fileURLWithPath: "/fixture/yt-dlp"))
         ))
         let appSettings = AppSettingsObserver(store: store)
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: store,
             preferences: preferences,
             outputInboxStore: outputInboxStore,

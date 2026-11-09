@@ -48,7 +48,6 @@ struct HubSettingsRoot: View {
         .modifier(HubSettingsWindowChrome())
         // Fixed width hugs the 680pt form column — no dead space on the right.
         .frame(minWidth: 744, maxWidth: 744, minHeight: 480)
-        .hubOpensMainWindowFromDock()
         .onAppear {
             session.refresh()
             consumePendingSettingsPane()

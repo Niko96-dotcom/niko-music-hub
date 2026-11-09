@@ -117,7 +117,6 @@ struct AppShellView: View {
         .ignoresSafeArea(edges: .top)
         .background(HubWindowChromeConfigurator(windowTitle: mainWindowTitle, persistsFrame: persistsWindowFrame))
         .frame(minWidth: minWindowWidth, minHeight: 720)
-        .hubOpensMainWindowFromDock()
         // Esc/⌘. cancel routing reads the selected tool as a scene value, so the
         // Edit-menu items only act while this window is the key scene.
         .focusedSceneValue(
@@ -134,13 +133,6 @@ struct AppShellView: View {
             if router.revealOutputInbox {
                 setOutputInboxVisible(true)
                 router.clearRevealOutputInbox()
-            }
-            // The focus counter only grows; the session remembers the last one
-            // applied so a reopened window does not take search focus again.
-            if shellSession.claimArchiveSearchFocusRequest(router.archiveSearchFocusRequest) {
-                DispatchQueue.main.async {
-                    router.consumeArchiveSearchFocusRequest()
-                }
             }
             if router.openSettingsPane != nil {
                 openSettings()
@@ -171,14 +163,6 @@ struct AppShellView: View {
         .onChange(of: router.prefilledConverterURLs) { _, urls in
             guard !urls.isEmpty else { return }
             selectTool(.wavConverter)
-        }
-        .onChange(of: router.archiveSearchFocusRequest) { _, request in
-            guard shellSession.claimArchiveSearchFocusRequest(request) else { return }
-            selectTool(.archiveBrowser)
-            // Defer until the cached Archive pane is visible and can accept focus.
-            DispatchQueue.main.async {
-                router.consumeArchiveSearchFocusRequest()
-            }
         }
         .onChange(of: router.openSettingsPane) { _, pane in
             guard pane != nil else { return }

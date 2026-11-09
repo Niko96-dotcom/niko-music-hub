@@ -40,9 +40,6 @@ struct ArchiveSidebarView: View {
         .padding(.top, HubToolLayout.topPadding)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onReceive(NotificationCenter.default.publisher(for: .archiveSearchFocusRequested)) { _ in
-            keyboardFocus = .search
-        }
     }
 
     /// Header band: shared `HubPageHeader` so "Archive" sits on the Board keyline.

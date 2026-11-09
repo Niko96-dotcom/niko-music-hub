@@ -27,6 +27,11 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
     private var extraQuitCancels: [String: @Sendable () -> Void] = [:]
     private var observeTask: Task<Void, Never>?
 
+    /// Sends the source whose entry was added, changed or removed, on the thread that changed it. `jobs`
+    /// publishes listed rows only, so a view that follows an unlisted entry (the Settings recovery buttons)
+    /// subscribes here and reads `hasExtraJob(_:)`.
+    public let extraJobChanges = PassthroughSubject<ShellJobExtraSourceID, Never>()
+
     public init(jobRunner: any JobRunning) {
         self.jobRunner = jobRunner
         observeTask = Task { [weak self] in
@@ -48,6 +53,7 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
         cancel: (@Sendable () -> Void)? = nil,
         quitCancel: (@Sendable () -> Void)? = nil
     ) {
+        let source = sourceID
         let sourceID = sourceID.rawValue
         lock.withLock {
             if let status {
@@ -65,6 +71,30 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
             }
         }
         republish()
+        extraJobChanges.send(source)
+    }
+
+    /// Whether `sourceID` has an entry now.
+    public func hasExtraJob(_ sourceID: ShellJobExtraSourceID) -> Bool {
+        lock.withLock { extraJobs[sourceID.rawValue] != nil }
+    }
+
+    /// Registers `status` for `sourceID` only while that source has no entry, and says whether it did.
+    /// The entry is then the one guard against a second run of the same work: a view's own state
+    /// cannot be that guard, because SwiftUI may rebuild the view while the first run goes on.
+    /// The work registers no cancel; quit waits for it (ADR-019). Remove the entry with
+    /// `setExtraJob(sourceID:status: nil)` once the work has ended.
+    public func claimExtraJob(sourceID: ShellJobExtraSourceID, status: ShellJobStatus) -> Bool {
+        let claimed = lock.withLock { () -> Bool in
+            guard extraJobs[sourceID.rawValue] == nil else { return false }
+            extraJobs[sourceID.rawValue] = status
+            return true
+        }
+        if claimed {
+            republish()
+            extraJobChanges.send(sourceID)
+        }
+        return claimed
     }
 
     public func cancel(id: String) {
@@ -92,10 +122,16 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
     /// Work quit must not cut off silently: every unfinished runner job plus the
     /// extra sources that block quit. Read under the locks, not from `jobs`,
     /// which a background update publishes one main-queue hop later.
+    /// A runner job always stops; an extra source stops only through the cancel it registered,
+    /// so one without (`claimExtraJob`) comes with `stopsAtQuit == false`.
     public var quitBlockingWork: [ShellJobStatus] {
         let runner = jobRunner.snapshot().map(ShellJobStatus.fromJob)
         let extras = lock.withLock {
-            extraJobs.keys.sorted().compactMap { extraJobs[$0] }.filter(\.blocksQuit)
+            extraJobs.keys.sorted().compactMap { key -> ShellJobStatus? in
+                guard var status = extraJobs[key], status.blocksQuit else { return nil }
+                status.stopsAtQuit = extraCancels[key] != nil || extraQuitCancels[key] != nil
+                return status
+            }
         }
         return runner + extras
     }

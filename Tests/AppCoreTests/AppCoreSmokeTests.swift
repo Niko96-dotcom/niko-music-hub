@@ -34,7 +34,7 @@ private struct SmokeFeature: ToolFeature {
 
 extension ToolContext {
     static func smokeTest() -> ToolContext {
-        ToolContext(
+        ToolContext.testing(
             settingsStore: SmokeSettingsStore(),
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: SmokeOutputInboxStore(),

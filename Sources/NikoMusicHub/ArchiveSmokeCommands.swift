@@ -46,18 +46,27 @@ enum ArchiveSmokeCommands {
         runtime: MusicHubRuntimeEnvironment
     ) throws {
         let smokeDefaults = makeSmokeUserDefaults(runtime: runtime)
+        let settingsStore = UserDefaultsSettingsStore(userDefaults: smokeDefaults)
+        let jobRunner = JobRunner()
+        // The smoke runs alone and exits, so it builds its own collaborators instead of the composition's.
         let context = ToolContext(
-            settingsStore: UserDefaultsSettingsStore(userDefaults: smokeDefaults),
+            settingsStore: settingsStore,
             preferences: UserDefaultsPreferenceStore(userDefaults: smokeDefaults),
             outputInboxStore: JSONOutputInboxStore(
                 storageURL: FileManager.default.temporaryDirectory
                     .appendingPathComponent("e2e-smoke-inbox-\(UUID().uuidString).json")
             ),
-            jobRunner: JobRunner(),
+            jobRunner: jobRunner,
             fileActions: SmokeNoopFileActions(),
             diagnostics: ConsoleDiagnostics(),
             // The smoke ends with exit(), which skips applicationWillTerminate, so nothing reaps this registry.
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
+            jobStatusCenter: ShellJobStatusCenter(jobRunner: jobRunner),
+            navigationHistory: HubNavigationHistory(),
+            appSettings: AppSettingsObserver(store: settingsStore),
+            router: QuickAccessRouter(),
+            settingsRepair: SettingsRepairModel(store: settingsStore, backupDirectory: nil),
+            audioCaptureActivity: AudioCaptureActivity()
         )
 
         let result = try ArchiveUserFlowSmoke.run(fixtureRoot: fixtureRoot, context: context)

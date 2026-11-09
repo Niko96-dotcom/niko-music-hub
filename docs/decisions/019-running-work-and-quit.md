@@ -45,17 +45,38 @@ App-owned workflow sheets use `hubAllowsApplicationQuit()` so menu Quit and ⌘Q
      check and title lookup run before `JobRunner.enqueue`. Its cancel cancels that
      start, which stops the lookup helper. A newer start keeps its entry when an
      older start finishes late.
+   - Settings ▸ Project Vault runs the recovery copy export and open
+     (`ShellJobExtraSourceID.recoveryCopy`) and the test restore
+     (`ShellJobExtraSourceID.restoreDrill`) through `ProjectVaultRecoveryRuns`
+     (ProjectVaultRuntime, since 2026-11-09). A run starts only when it claims its
+     entry (`ShellJobStatusCenter.claimExtraJob`), so the center refuses a second
+     run, also from a rebuilt Settings section. The file work runs off the main
+     actor, and the entry lives exactly as long as that work. It registers
+     unlisted and with no cancel, because the work cannot stop part-way; a
+     confirmed quit waits for it. The open holds its entry until launching the
+     copy as a separate library has answered. The section's Working… and its
+     disabled buttons follow the entry (`hasExtraJob`, `extraJobChanges`), so
+     it never offers a run the center would refuse.
 2. **Quit prompt (implemented).** `HubTerminationCoordinator` (AppCore) reads
    `ShellJobStatusCenter.quitBlockingWork`: every unfinished `JobRunner` job
    (downloads, stems) plus the extra sources whose `ShellJobStatus.blocksQuit`
    is set (the converter, the Project Vault queue, a recorder take, a helper
-   install and a pending download start; the read-only archive scan sets it to
-   `false`).
+   install, a pending download start and the Settings recovery copy and test
+   restore; the read-only archive scan sets it to `false`).
    - Nothing registered and nothing unwinding → `.terminateNow`. A job cancelled
      earlier from the jobs strip leaves the list at once while its cleanup still
      runs; quit then waits for it without asking (`.waitForCancelledWork`).
    - Otherwise one `NSAlert` names the work ("Keep Music Hub Open" first, then
      "Stop and Quit"); a Vault entry adds that existing recovery records are kept.
+   - The alert says what quit does with each piece of work (since 2026-11-09).
+     `quitBlockingWork` marks an extra source that registered no cancel
+     (`ShellJobStatus.stopsAtQuit == false`: the recovery copy, the test
+     restore). For it the alert says that it cannot stop part-way and that quit
+     waits up to the deadline for it, then ends it unfinished, and the quit
+     button reads "Wait and Quit"; mixed with work that stops, those lines read
+     "· cannot stop part-way", the alert says that quitting stops the other
+     work, and the button keeps "Stop and Quit". Before, it said "Quitting stops
+     them." for all of it (`SettingsVaultWorkQuitTests`).
    - On confirm `answerTerminateRequest` runs `cancelAllForQuit()`, which calls
      every cancel. An extra source can register a separate `quitCancel`: the
      Vault's jobs-strip cancel only opens its stop sheet, so its quit cancel
@@ -124,7 +145,9 @@ puts the process backstop at the one helper spawn point.
 - A helper spawned after `applicationWillTerminate` has reaped gets SIGKILL as soon
   as it is recorded; the app is exiting at that point.
 - Quit asks whenever a download, stem separation, conversion, Vault operation,
-  recording or helper install is running, and waits at most 5 s after confirm. The
+  recording, helper install, recovery copy or test restore is running, and waits
+  at most 5 s after confirm. A recovery copy export that the deadline cuts off
+  leaves an incomplete bundle folder, which opening refuses (its checks fail). The
   wait polls every 50 ms on the main actor; nothing blocks the main thread.
 - A recorder stop that takes longer than the deadline (ENG-14) is cut off by the
   exit; the take may then be lost. A cancelled install that has not unwound by the
@@ -147,3 +170,8 @@ puts the process backstop at the one helper spawn point.
 - `HelperToolInstallerTests.testRunningInstallRegistersBlockingWorkUntilFinishedOrCancelled`
 - `DownloaderViewModelTests.testPendingDownloadStartBlocksQuitUntilItsJobIsEnqueued`
 - `DownloaderViewModelTests.testQuitDuringPendingDownloadStartCancelsLookupAndUnregisters`
+- `ProjectVaultRecoveryRunsTests` (the test restore runs off the main actor and
+  holds its entry while it runs; the export and the open share one entry and
+  refuse a second run; a failed run ends its entry)
+- `SettingsVaultWorkQuitTests` (the recovery copy and the test restore ask, stay
+  out of the jobs strip, and a confirmed quit waits until the copy has finished)

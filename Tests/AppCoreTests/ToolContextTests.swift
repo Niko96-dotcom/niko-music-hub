@@ -82,7 +82,7 @@ final class ToolContextTests: XCTestCase {
 
 private extension ToolContext {
     static func testFixture() -> ToolContext {
-        ToolContext(
+        ToolContext.testing(
             settingsStore: FixtureSettingsStore(),
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: FixtureOutputInboxStore(),

@@ -175,6 +175,7 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 - Vault catalog: `SQLiteProjectCatalogStore` (project records, locations, identity reviews).
 - Runtime composition: `LiveProjectVaultRuntime` is built with the settings, transfer and catalog stores and a project opener; storage providers and activity/capacity probes use their production defaults. It is injected into the archive view model as `ProjectVaultOperating`.
 - App composition builds one `HubNavigationHistory`, one settings store suite, job center, diagnostics, file actions and recording signal, and one `ToolContext` over them, before the archive view model (whose feature value the registry needs). Launch warnings (a store that failed to open, a failed registry) go to `AppShellView` as `persistenceIssues`, their only reader.
+- `ToolContext.init` has no default for a shared collaborator (job center, history, settings observer, router, repair model, recording signal) since 2026-11-09, so the compiler refuses a context that would get a second one. The DEBUG archive smoke, which runs alone and exits, builds its own; each test target has one factory (`ToolContext.testing`, `TestToolContext`). `helperHealth` alone stays optional: the smoke may not build a helper probe or locator ("Injected helpers."), so a context without one derives it from its own runner and settings observer.
 
 ## Project Vault operation ownership
 
@@ -429,6 +430,30 @@ where the source text can show them.
   `openSettingsPane` consumed by `HubSettingsRoot`). Settings-pane deep links go through
   `router.requestSettingsPane` only — no `NotificationCenter` routing; feature views use
   `ToolContext.router`.
+- A command or view reaches another view through an owner handed in by initializer, never a notification
+  name (2026-11-09; four app-defined names carried the commands below). `NotificationRoutingSourceTests` fails on
+  an app-defined `Notification.Name` under `Sources/` and on a post; the one exception is the Output Inbox
+  store's own change signal ([Tool recent outputs](#tool-recent-outputs)). Observing a system notification
+  (AppKit windows, the audio engine) stays allowed.
+  - **Find** (⌘F, ⌥⌘F, Search Archive…): the command leaves one request pending on the router
+    (`archiveSearchFocusPending`, then the event `archiveSearchFocusRequests`) and asks for the archive tool. The
+    archive pane, its one consumer (`consumeArchiveSearchFocus()`), decides it once, the first moment it is the
+    visible tool and can decide (`ArchiveBrowserView.decidePendingFind()`): with an enabled search field on the page
+    (the board page, the list column) the field takes the keyboard; on a page without one (a song detail,
+    analytics, the narrow list's detail) the request is dropped, as Find did nothing there before. It waits only
+    for two things: the pane's first focus after it is built (until then its field cannot take the keyboard), and
+    a load that is still running while there are no songs (the fields are disabled until the cached index or the
+    first scan brings them; a load that ends without songs drops it). Any other event drops a waiting request:
+    another tool, a page change (`viewMode`, `listShowsDetail`, the selected song). After the decision no later
+    event can move the keyboard. No main-queue turn, timer or shell timing is involved, so a pane the shell has
+    never built decides on its first build, and a reopened window finds nothing to replay (`ArchiveFindFocusTests`).
+  - **New Song Draft** (Song menu): the archive pane's focused scene value `archiveSongActions` carries
+    `newSongDraft`, like every other Song menu item, so the item acts only while the archive is the visible tool.
+  - **Show Versions** (Song menu, the letter d): `ArchivePageModel.showVersions()` raises the one-shot
+    `versionsRequest`, and the song detail shows its Versions tab.
+  - **Dock reveal** (Dock menu, Dock click): `HubMainWindowReveal` (AppCore), built in `AppComposition`, calls every
+    `openWindow` it holds: the Tools menu commands', which exist even when no window is open, and that of each open
+    window (main, Help, Settings) as the fallback the notification observers were ([menu bar](menu-bar-quick-access.md#dock)).
 - Durable settings are observed through `ToolContext.appSettings` (`AppSettingsObserver`, fed by
   `SettingsStore.settingsChanges`) — never snapshotted in `onAppear` (cached panes never re-appear).
 - Tool panes stay mounted; `@Environment(\.hubToolIsActive)` tells a pane when it is the visible one.
@@ -693,14 +718,17 @@ and `updates(for:)`. The Downloader and Stem Separation run this way.
   | `downloadStart` | Downloader | The yt-dlp check and the title lookup name the job, so they run before `enqueue`; the job covers the download. |
   | `helperInstall` | Set Up (`HelperToolSetupModel`) | Shell work of no tool; its progress stays in Set Up, so it registers unlisted, and a runner job is always listed. |
   | `archiveScan`, `vaultTransfer` | Archive Browser | Shell work, not a tool run: the read-only scan does not block quit, and the Project Vault queue (`ProjectVaultOperationCoordinator`) owns its order, retries and stop sheet. |
+  | `recoveryCopy`, `restoreDrill` | `ProjectVaultRecoveryRuns` (ProjectVaultRuntime), for Settings ▸ Project Vault | Settings work of no tool: exporting or opening a recovery copy and the test restore show Working… or Testing… in Settings, so they register unlisted, and a runner job is always listed. The copy, its checks and the test restore cannot stop part-way, so they register no cancel: a confirmed quit waits for them, up to the 5 s deadline. A run claims its entry first (`claimExtraJob`), so the center refuses a second run; the file work runs off the main actor, and the entry lives exactly as long as it (for the open, until the separate library's launch has answered). The section's buttons follow the entry (`hasExtraJob`, `extraJobChanges`). |
 
 - `ToolWorkSourceTests` enforces it: every `Task` that a tool creates (`Sources/Feature*` except the archive browser,
-  `AppCore/HelperTools`, and the app target's Settings and Dev Tool features) is listed by file and enclosing
-  declaration with its reason, every `ShellJobExtraSourceID` case has its reason above, and only the owner's files
-  register each source. The detector does not see SwiftUI's `.task {}`, structured child tasks or `DispatchQueue.async`.
-- Known gap: the Settings recovery bundle export and import (`ProjectVaultRecoverySection`) and the test restore
-  (`ProjectVaultSettingsView.runRestoreDrill`) run in unregistered tasks, so quit does not wait for them. They are
-  listed as such in the check; making them jobs would add rows to the jobs strip, a product change.
+  `AppCore/HelperTools`, the app target's Settings and Dev Tool features, and `ProjectVaultRecoveryRuns`, which runs
+  the Settings recovery work) is listed by file and enclosing
+  declaration with its reason, every `ShellJobExtraSourceID` case has its reason above, only the owner's files
+  register each source, and every case is registered somewhere. The detector does not see SwiftUI's `.task {}`,
+  structured child tasks or `DispatchQueue.async`.
+- Closed on 2026-11-09: the Settings recovery copy export and import and the test restore ran in unregistered tasks,
+  so quit cut them off without asking. They are the extra sources `recoveryCopy` and `restoreDrill` now, not jobs:
+  a job would add rows to the jobs strip, a product change (`ProjectVaultRecoveryRunsTests`, `SettingsVaultWorkQuitTests`).
 - The inbox handoff stays in each tool ([Tool output destination](#tool-output-destination)). A new job writes it
   inside its operation, as Stem Separation does; the Downloader's write depends on its view model observing the job.
 
@@ -710,11 +738,13 @@ and `updates(for:)`. The Downloader and Stem Separation run this way.
 
 - Every tool registers work that must not be cut off with `ShellJobStatusCenter`: runner jobs register themselves,
   the named extra sources ([How a tool runs its work](#how-a-tool-runs-its-work)) by hand. Every extra source blocks
-  quit except the read-only archive scan (`blocksQuit: false`); recorder takes, helper installs and a download's title
-  lookup register unlisted. `quitBlockingWork` is the one list quit reads.
+  quit except the read-only archive scan (`blocksQuit: false`); recorder takes, helper installs, a download's title
+  lookup and the Settings recovery copy and test restore register unlisted. `quitBlockingWork` is the one list quit reads.
 - `applicationShouldTerminate` maps `HubTerminationCoordinator.answerTerminateRequest`: nothing running quits at once;
   otherwise the delegate's `confirmQuit` shows one alert naming the work, and on confirm every cancel runs and the
-  delegate returns `.terminateLater`. The coordinator replies once the work has unwound or after 5 s.
+  delegate returns `.terminateLater`. The coordinator replies once the work has unwound or after 5 s. Work that
+  registered no cancel cannot stop part-way; the alert says that quit waits up to 5 s for it and then ends it
+  unfinished (`ShellJobStatus.stopsAtQuit`, [ADR 019](decisions/019-running-work-and-quit.md)).
 - `applicationWillTerminate` reaps helper process groups that are still alive (the app's one
   `LiveProcessGroupRegistry`: SIGTERM, up to 1 s, then SIGKILL).
 

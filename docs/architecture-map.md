@@ -2,7 +2,8 @@
 
 Last verified: 2026-10-22 at `3ace650` (source read); modules, dependencies and the Vault flow re-checked on
 2026-10-25 at the commit that adds `ProjectVaultRuntime` (parent `1b2caea`); the archive state owners, flows and
-gap 6 re-checked on 2026-10-25 at `d55a7a3`; tests and gates re-checked on 2026-10-25 at `d0a317e`. Latest
+gap 6 re-checked on 2026-10-25 at `d55a7a3`; tests and gates re-checked on 2026-10-25 at `d0a317e`; command routing
+(gap 11), `ToolContext` (gap 2) and the Settings recovery work (gap 3) re-checked on 2026-11-09 at `5c5eea1`. Latest
 `./script/ci.sh` result: [Check baseline](#check-baseline-2026-10-25)
 
 Start here. This page names the entry points, modules, main flows, state owners, seams and gates, and
@@ -158,7 +159,8 @@ comes from `VaultFolders` (Core); see [architecture.md § Vault folders](archite
 ### Quit with running work
 
 1. Work registers with `ShellJobStatusCenter`: `JobRunner` jobs automatically, everything else through
-   `setExtraJob` (converter, recorder take, helper install, download start, archive scan, Vault queue).
+   `setExtraJob` (converter, recorder take, helper install, download start, archive scan, Vault queue, the Settings
+   recovery copy and test restore).
 2. `applicationShouldTerminate` asks `HubTerminationCoordinator`, which reads `quitBlockingWork`, shows one
    alert, cancels on confirm and replies when the work has unwound or after 5 s.
 3. `applicationWillTerminate` reaps leftover helper process groups in the app's one `LiveProcessGroupRegistry`,
@@ -266,6 +268,7 @@ These rules are documented and, where named, enforced. The full table is in
 | The archive song catalog is written only through `applyCatalogEdit(_:)` | [architecture.md § Archive song catalog](architecture.md#archive-song-catalog) | the compiler (`songCatalog`'s setter is private to its file), `SongCatalogTests`, `ArchiveCatalogEditTests` |
 | A tool page reads its recent outputs only through `ToolRecentOutputs`, off the main actor | [architecture.md § Tool recent outputs](architecture.md#tool-recent-outputs) | `HandoffSurfacingSourceTests`, `ToolRecentOutputsTests` |
 | The `App` observes only scene-structural state; one owner for selection | [architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership) | `SwiftUIStateOwnershipSourceTests` |
+| A command reaches another view through an owner handed in by initializer; no app-defined notification name but the Output Inbox's change signal | [architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership) | `NotificationRoutingSourceTests`, `ArchiveFindFocusTests` |
 | One UI scaffold, header and chrome material | [design-contract.md](design-contract.md) | `HubDesignContractSourceTests` |
 
 ## Where the code differs from the intent (observed)
@@ -275,17 +278,20 @@ These rules are documented and, where named, enforced. The full table is in
    settings-repair handler and first-launch onboarding. The shell imports `FeatureArchiveBrowser` for
    `ArchivePersistentPlayerView`. The Settings scene no longer holds it (2026-10-23): Settings saves the scan
    list and the archive follows the store.
-2. **`ToolContext.init` creates a new job center, settings observer, router, repair model and recording
-   signal** when a caller leaves them out. The two production callers are correct: `AppComposition` passes
-   them all, and `ArchiveSmokeCommands` runs alone. (The second context and the hand-counted tool number went
-   on 2026-10-23.)
+2. Closed on 2026-11-09: `ToolContext.init` has no default for the job center, history, settings observer,
+   router, repair model or recording signal, so the compiler refuses a caller that would get a second one.
+   `AppComposition` passes them all, `ArchiveSmokeCommands` (runs alone) builds its own, and each test target has
+   one factory. `helperHealth` stays optional with its reason ([architecture.md § Persistence, services, composition](architecture.md#persistence-services-composition)).
+   (The second context and the hand-counted tool number went on 2026-10-23.)
 3. Closed on 2026-10-25: one rule says how a tool runs its work. Work the person waits for is a `JobRunner` job
    (Downloader, Stem Separation); the converter, the recorder take, the download's title lookup, helper installs, the
    archive scan and the Vault queue are named extra sources, each with its reason, and `ToolWorkSourceTests` lists
    every `Task` a tool module creates ([architecture.md § How a tool runs its work](architecture.md#how-a-tool-runs-its-work)).
    The WAV Converter is the one tool run that could be a job and is not; the reason and what it would take are there.
-   Still open: the Settings recovery export and import and the test restore run in unregistered tasks, so quit does
-   not wait for them; the check lists them as that gap.
+   Closed on 2026-11-09: the Settings recovery copy export and import and the test restore run through
+   `ProjectVaultRecoveryRuns` as the extra sources `recoveryCopy` and `restoreDrill`: off the main actor, unlisted and
+   with no cancel, and a second run is refused by the center's entry. Quit asks and waits for them
+   (`ProjectVaultRecoveryRunsTests`, `SettingsVaultWorkQuitTests`); the check fails on a case that nothing registers.
 4. **The inbox handoff sits at a different layer per tool** (table above). Admission is one rule since
    2026-10-22: every run admits through one `ToolOutputDestination`. The handoff differences are mostly
    intended ([architecture.md § Tool output destination](architecture.md#tool-output-destination)). The
@@ -323,6 +329,15 @@ These rules are documented and, where named, enforced. The full table is in
     `HubInspectorPage` now binds the shell's Esc (`HubShellEscape`) while it has no enabled cancel key. Checked live
     on the WAV Converter (the second Esc stops the file in flight) and on Stem Separation
     ([architecture.md § Tool page keys](architecture.md#tool-page-keys)).
+11. Closed on 2026-11-09: no command travels by notification. Find's search focus, New Song Draft, Show Versions
+    and the Dock reveal used four app-defined `NotificationCenter` names between views, so no initializer said who
+    sends a command or who acts on it. They now go through owners handed in by initializer: one-shot values on
+    `QuickAccessRouter` (Find's `archiveSearchFocusPending`, which the archive pane decides once: focus the search
+    field, or drop it on a page without one; it waits only for the pane's first build and a running load) and
+    `ArchivePageModel` (`versionsRequest`), the archive pane's
+    focused Song menu actions (`newSongDraft`), and `HubMainWindowReveal` from the composition
+    ([architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership)). The Output Inbox's own
+    change signal is the one name left; `NotificationRoutingSourceTests` fails on another.
 
 Documents that disagree with the code: none known. (Closed on 2026-10-25:
 [vault-durability.md § Capabilities note](vault-durability.md#capabilities-note) now names the two places where

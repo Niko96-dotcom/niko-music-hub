@@ -32,11 +32,18 @@ public final class QuickAccessRouter: ObservableObject {
     /// Audio files to prefill in the WAV converter after `openConverter(with:)`.
     @Published public private(set) var prefilledConverterURLs: [URL] = []
 
-    /// Monotonic request counter so repeated Find (⌘F / ⌥⌘F) and Search Archive… commands are observable.
-    @Published public private(set) var archiveSearchFocusRequest: UInt64 = 0
+    /// Find (⌘F, ⌥⌘F, Search Archive…) asks for the archive search field. The request stays pending
+    /// until the archive pane is the visible tool and shows a search field; the pane then takes it
+    /// (`consumeArchiveSearchFocus()`), whether the shell built the pane just now or long ago. Like
+    /// `openSettingsPane`, a request made while the main window was closed still lands, and a
+    /// reopened window finds nothing to replay. A repeat before the pane took it is the same request.
+    /// Not `@Published`: taking the request changes no view, and a publisher would fire before the change.
+    public private(set) var archiveSearchFocusPending = false
 
-    /// One-shot "open the helper-tool Set Up sheet" request, mirroring
-    /// `archiveSearchFocusRequest`: repeating the request produces a new value.
+    /// Fires after Find made its request pending, so a pane that is already the visible tool takes it at once.
+    public let archiveSearchFocusRequests = PassthroughSubject<Void, Never>()
+
+    /// One-shot "open the helper-tool Set Up sheet" request: repeating the request produces a new value.
     @Published public private(set) var helperSetupRequest: UInt64 = 0
 
     /// Pending Settings pane. Does not request a tool. `HubSettingsRoot` consumes
@@ -46,7 +53,7 @@ public final class QuickAccessRouter: ObservableObject {
     private var toolRequestSequence: UInt64 = 0
     private let commandsLogger = HubLogging.logger(category: .commands)
 
-    /// Nonisolated so `ToolContext` (a plain `Sendable` value) can default it.
+    /// Nonisolated so a context can be built off the main actor (the composition's callers, tests).
     nonisolated public init() {}
 
     /// Tool named by the latest request, if any.
@@ -69,7 +76,8 @@ public final class QuickAccessRouter: ObservableObject {
         case .focusArchiveSearch:
             commandsLogger.info("Menu command: focus archive search")
             requestTool(.archiveBrowser)
-            archiveSearchFocusRequest &+= 1
+            archiveSearchFocusPending = true
+            archiveSearchFocusRequests.send()
         }
     }
 
@@ -78,8 +86,11 @@ public final class QuickAccessRouter: ObservableObject {
         toolRequest = QuickAccessToolRequest(sequence: toolRequestSequence, toolID: id)
     }
 
-    public func consumeArchiveSearchFocusRequest() {
-        NotificationCenter.default.post(name: .archiveSearchFocusRequested, object: nil)
+    /// The archive pane takes Find's pending request; true when there was one.
+    public func consumeArchiveSearchFocus() -> Bool {
+        guard archiveSearchFocusPending else { return false }
+        archiveSearchFocusPending = false
+        return true
     }
 
     /// Reset the Output Inbox reveal trigger.
@@ -122,10 +133,4 @@ public final class QuickAccessRouter: ObservableObject {
     public func clearOpenSettingsPane() {
         openSettingsPane = nil
     }
-}
-
-public extension Notification.Name {
-    static let archiveSearchFocusRequested = Notification.Name("NikoMusicHub.archiveSearchFocusRequested")
-    /// Opens Archive Browser New Song Draft sheet (NMH-138 Accept / Song menu).
-    static let archiveNewSongDraftRequested = Notification.Name("NikoMusicHub.archiveNewSongDraftRequested")
 }

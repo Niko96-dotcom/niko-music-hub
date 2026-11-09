@@ -165,7 +165,7 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
         helperProbe: HelperToolProbe
     ) -> DownloaderViewModel {
         let appSettings = AppSettingsObserver(store: settingsStore)
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: FixtureIntegrationPreferenceStore(),
             outputInboxStore: outputInboxStore,

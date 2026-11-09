@@ -53,7 +53,7 @@ final class AudioCaptureActivityWiringTests: XCTestCase {
     // MARK: - Fixtures
 
     private static func makeContext(outputFolder: URL) -> ToolContext {
-        ToolContext(
+        ToolContext.testing(
             settingsStore: FixedSettingsStore(settings: AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))),
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: EmptyOutputInboxStore(),

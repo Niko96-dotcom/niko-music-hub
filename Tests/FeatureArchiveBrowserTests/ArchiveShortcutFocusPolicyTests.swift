@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 @testable import FeatureArchiveBrowser
 import XCTest
@@ -20,11 +21,19 @@ final class ArchiveShortcutFocusPolicyTests: XCTestCase {
         XCTAssertFalse(ArchiveShortcutFocusPolicy.allowsSongShortcuts(archiveFocused: false))
     }
 
-    func testShowVersionsNotificationNameIsStable() {
-        XCTAssertEqual(
-            Notification.Name.archiveShowSongVersions.rawValue,
-            "FeatureArchiveBrowser.archiveShowSongVersions"
-        )
+    /// Show Versions (the Song menu, the letter d) is a one-shot request on the page model, which the song
+    /// detail answers with its Versions tab: a repeat after the person picked another tab is a new value.
+    func testShowVersionsIsAOneShotPageRequest() {
+        let page = ArchivePageModel(selectionDidChange: { _ in })
+        var requests: [UInt64] = []
+        let subscription = page.$versionsRequest.dropFirst().sink { requests.append($0) }
+        defer { subscription.cancel() }
+
+        page.showVersions()
+        page.showVersions()
+
+        XCTAssertEqual(requests, [1, 2])
+        XCTAssertTrue(page.songDetailsExpanded)
     }
 
     /// Space typed into the search field (or a metadata/notes field) is text:

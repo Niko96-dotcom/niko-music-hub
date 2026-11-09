@@ -62,7 +62,31 @@ struct ProjectVaultRecoverySection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .onAppear { followRecoveryCopyEntry() }
+        // The center sends from the thread that changed the entry; the buttons follow on the main queue.
+        .onReceive(
+            context.jobStatusCenter.extraJobChanges
+                .filter { $0 == ShellJobExtraSourceID.recoveryCopy }
+                .receive(on: DispatchQueue.main)
+        ) { _ in followRecoveryCopyEntry() }
     }
+
+    /// Working… and the disabled buttons follow the job center's `recoveryCopy` entry, the owner of
+    /// "a recovery copy runs": so the section never offers a run the center would refuse, also when the
+    /// run was started before Settings was closed and opened again.
+    private func followRecoveryCopyEntry() {
+        isWorking = context.jobStatusCenter.hasExtraJob(ShellJobExtraSourceID.recoveryCopy)
+    }
+
+    /// The export and the open run through it: it refuses a second run while one goes on (the job
+    /// center's entry, not `isWorking`, is the guard), runs the file work off the main actor and keeps
+    /// quit asking while it runs (ADR-019).
+    private var runs: ProjectVaultRecoveryRuns {
+        ProjectVaultRecoveryRuns(jobStatusCenter: context.jobStatusCenter)
+    }
+
+    private static let alreadyRunningMessage =
+        "A recovery copy is already being exported or opened. Try again when it’s done. Nothing was changed."
 
     // MARK: - Export
 
@@ -78,23 +102,19 @@ struct ProjectVaultRecoverySection: View {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        isWorking = true
+        isWorking = true // until the center's entry says otherwise
         message = nil
         Task {
-            do {
-                try await Task.detached(priority: .userInitiated) {
-                    try service.exportRecoveryBundle(to: destination)
-                }.value
-                await MainActor.run {
-                    message = "Exported the recovery copy. Back up the Vault folders separately."
-                    context.fileActions.revealInFinder(destination)
-                    isWorking = false
-                }
-            } catch {
-                await MainActor.run {
-                    message = friendlyRecoveryError(error)
-                    isWorking = false
-                }
+            let outcome = await runs.exportRecoveryCopy(with: service, to: destination)
+            followRecoveryCopyEntry()
+            switch outcome {
+            case nil:
+                message = Self.alreadyRunningMessage
+            case .success?:
+                message = "Exported the recovery copy. Back up the Vault folders separately."
+                context.fileActions.revealInFinder(destination)
+            case .failure(let error)?:
+                message = friendlyRecoveryError(error)
             }
         }
     }
@@ -109,23 +129,23 @@ struct ProjectVaultRecoverySection: View {
         panel.prompt = "Open"
         panel.message = "Choose the exported recovery folder. It opens as a separate library."
         guard panel.runModal() == .OK, let bundleURL = panel.url else { return }
-        isWorking = true
+        isWorking = true // until the center's entry says otherwise
         message = nil
         Task {
-            do {
-                let recovered = try await Task.detached(priority: .userInitiated) {
-                    try ProjectVaultRecoveryService.importRecoveredLibrary(from: bundleURL)
-                }.value
-                await MainActor.run {
-                    launchRecoveredLibrary(recovered)
-                }
-            } catch {
-                await MainActor.run {
-                    message = friendlyRecoveryError(error)
-                    // The bundle originals are preserved; reveal them for safekeeping.
-                    context.fileActions.revealInFinder(bundleURL)
-                    isWorking = false
-                }
+            // The run holds its entry until the separate library has answered the launch.
+            let outcome = await runs.openRecoveryCopy(at: bundleURL) { recovered in
+                await launchRecoveredLibrary(recovered)
+            }
+            followRecoveryCopyEntry()
+            switch outcome {
+            case nil:
+                message = Self.alreadyRunningMessage
+            case .success?:
+                break // the launch said how it went
+            case .failure(let error)?:
+                message = friendlyRecoveryError(error)
+                // The bundle originals are preserved; reveal them for safekeeping.
+                context.fileActions.revealInFinder(bundleURL)
             }
         }
     }
@@ -134,29 +154,27 @@ struct ProjectVaultRecoverySection: View {
     /// suite. The runtime already routes settings and support files into
     /// `Isolated/<suite>` for signed releases. Only runs after an explicit
     /// click and a successful import; never touches the current library.
-    private func launchRecoveredLibrary(_ recovered: ProjectVaultRecoveredLibrary) {
+    private func launchRecoveredLibrary(_ recovered: ProjectVaultRecoveredLibrary) async {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.environment[MusicHubRuntimeEnvironment.settingsSuiteKey] =
             recovered.settingsSuiteName
         configuration.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(
-            at: Bundle.main.bundleURL,
-            configuration: configuration
-        ) { _, error in
-            Task {
-                await MainActor.run {
-                    if error != nil {
-                        message =
-                            "The recovered copy is ready but could not open separately. "
-                            + "It was left untouched."
-                        context.fileActions.revealInFinder(recovered.supportDirectoryURL)
-                    } else {
-                        message =
-                            "Opened the recovered library as a separate copy with automation paused."
-                    }
-                    isWorking = false
-                }
+        let failed = await withCheckedContinuation { (answered: CheckedContinuation<Bool, Never>) in
+            NSWorkspace.shared.openApplication(
+                at: Bundle.main.bundleURL,
+                configuration: configuration
+            ) { _, error in
+                answered.resume(returning: error != nil)
             }
+        }
+        if failed {
+            message =
+                "The recovered copy is ready but could not open separately. "
+                + "It was left untouched."
+            context.fileActions.revealInFinder(recovered.supportDirectoryURL)
+        } else {
+            message =
+                "Opened the recovered library as a separate copy with automation paused."
         }
     }
 
