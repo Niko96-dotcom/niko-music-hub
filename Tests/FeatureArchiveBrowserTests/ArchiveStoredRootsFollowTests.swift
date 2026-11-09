@@ -26,7 +26,8 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
 
         try store.updateSettings { $0 = ArchiveScanList().adding(second, bookmark: nil, to: $0) }
 
-        try await waitUntil { gate.scannedRoots.count == 1 }
+        try await gate.scanned.wait("the scan of the changed list")
+        XCTAssertEqual(gate.scannedRoots.count, 1)
         XCTAssertEqual(Set(try XCTUnwrap(gate.scannedRoots.first).map(canonical)), Set([first, second].map(canonical)))
         XCTAssertEqual(viewModel.songs.map(\.id), [song.id], "an added folder keeps the catalog while it scans")
         XCTAssertEqual(viewModel.statusMessage, "Scanning archive...")
@@ -49,7 +50,8 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
 
         try store.updateSettings { $0 = ArchiveScanList().removing(first, from: $0) }
 
-        try await waitUntil { gate.scannedRoots.count == 1 }
+        try await gate.scanned.wait("the scan of the changed list")
+        XCTAssertEqual(gate.scannedRoots.count, 1)
         XCTAssertEqual(try XCTUnwrap(gate.scannedRoots.first).map(canonical), [canonical(second)])
         XCTAssertTrue(viewModel.songs.isEmpty, "a removal clears the root-bound state")
         XCTAssertEqual(viewModel.persistenceWarningMessage, "Unrelated warning.", "an unrelated warning survives")
@@ -64,7 +66,7 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
         let store = try makeStore(scanning: [scanFolder])
         let runtime = RecoveryCountingVaultRuntime()
         let viewModel = makeViewModel(store: store, gate: ScanGate(holdsScans: false), vaultRuntime: runtime)
-        try await waitUntilAsync { await runtime.recoveryCount() == 1 } // the launch recovery
+        try await runtime.recovered.wait("the launch recovery")
 
         let active = StoredMusicRoot(role: .active, url: activeFolder)
         let archive = StoredMusicRoot(role: .archive, url: archiveFolder)
@@ -75,7 +77,9 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
             settings.vault.archiveRootID = archive.id
         }
 
-        try await waitUntilAsync { await runtime.recoveryCount() == 2 }
+        try await runtime.recovered.wait("the recovery after the Vault was switched on", times: 2)
+        let recoveries = await runtime.recoveryCount()
+        XCTAssertEqual(recoveries, 2)
         XCTAssertEqual(
             Set(viewModel.roots.map(canonical)),
             Set([scanFolder, activeFolder].map(canonical)),
@@ -96,7 +100,8 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
         // Publishes arrive in save order: once the add is followed, the pin was too.
         try store.updateSettings { $0 = ArchiveScanList().adding(second, bookmark: nil, to: $0) }
 
-        try await waitUntil { gate.scannedRoots.count == 1 }
+        try await gate.scanned.wait("the scan of the changed list")
+        XCTAssertEqual(gate.scannedRoots.count, 1)
         XCTAssertEqual(rootLoads.count, 1, "only the add loaded the roots")
         XCTAssertEqual(Set(try XCTUnwrap(gate.scannedRoots.first).map(canonical)), Set([first, second].map(canonical)))
     }
@@ -116,7 +121,9 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
 
         // Another writer's save publishes after the add's own publish.
         try store.updateSettings { $0 = ArchiveScanList().adding(third, bookmark: nil, to: $0) }
-        try await waitUntil { viewModel.roots.map(canonical).contains(canonical(third)) }
+        try await waitUntil("the third root in the list", on: viewModel) {
+            viewModel.roots.map(self.canonical).contains(self.canonical(third))
+        }
         XCTAssertEqual(rootLoads.count, 2, "the add's own publish loaded nothing again")
     }
 
@@ -165,28 +172,14 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
         ArchiveScanList.canonicalPath(for: url)
     }
 
-    /// Runs the main actor until `condition` holds; fails after two seconds.
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(2)
-        while !condition() {
-            guard Date() < deadline else { return XCTFail("condition did not hold within two seconds") }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-    }
-
-    private func waitUntilAsync(_ condition: () async -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(2)
-        while !(await condition()) {
-            guard Date() < deadline else { return XCTFail("condition did not hold within two seconds") }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-    }
 }
 
-/// Records each scan's roots; a holding gate keeps the scan open until `release()`.
+/// Records each scan's roots and signals `scanned`; a holding gate keeps the scan open
+/// until `release()`.
 @MainActor
 private final class ScanGate {
     private(set) var scannedRoots: [[URL]] = []
+    let scanned = TestEvent()
     private let holdsScans: Bool
     private var held: CheckedContinuation<ScanResult, any Error>?
 
@@ -196,6 +189,7 @@ private final class ScanGate {
 
     func scan(_ roots: [URL]) async throws -> ScanResult {
         scannedRoots.append(roots)
+        scanned.signal()
         guard holdsScans else { return ScanResult() }
         return try await withCheckedThrowingContinuation { held = $0 }
     }
@@ -220,6 +214,8 @@ private final class PublishCounter {
 
 private actor RecoveryCountingVaultRuntime: ProjectVaultOperating {
     private var recoveries = 0
+    /// Signalled after each recovery is counted.
+    nonisolated let recovered = TestEvent()
 
     func recoveryCount() -> Int { recoveries }
 
@@ -235,5 +231,6 @@ private actor RecoveryCountingVaultRuntime: ProjectVaultOperating {
 
     func recoverAtLaunch() async {
         recoveries += 1
+        recovered.signal()
     }
 }

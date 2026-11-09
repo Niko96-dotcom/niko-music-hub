@@ -48,14 +48,15 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
     func testCanceledInFlightSearchCannotPublish() async throws {
         let projector = SuspendedBrowseProjector()
         let driver = ArchiveBrowseRefreshDriver(debounceNanoseconds: 0, projector: projector)
-        let stale = expectation(description: "Canceled search must not publish")
-        stale.isInverted = true
-        driver.scheduleDebouncedBrowseRecompute(snapshot: { self.state("neon") }, apply: { _ in stale.fulfill() })
+        var published = false
+        driver.scheduleDebouncedBrowseRecompute(snapshot: { self.state("neon") }, apply: { _ in published = true })
+        let search = try XCTUnwrap(driver.debounceTask)
         try await waitForCalls(1, projector: projector)
         driver.cancelPendingDebounce()
         await projector.complete(0)
-        let waitResult = await XCTWaiter.fulfillment(of: [stale], timeout: 0.05)
-        XCTAssertEqual(waitResult, .completed)
+        // The cancelled search returns through the main-actor driver and ends.
+        await search.value
+        XCTAssertFalse(published, "Canceled search must not publish")
     }
 
     func testNewSearchWinsEvenWhenOldSearchCompletesLast() async throws {
@@ -63,6 +64,7 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
         let driver = ArchiveBrowseRefreshDriver(debounceNanoseconds: 0, projector: projector)
         var applied: [ArchiveBrowseResult] = []
         driver.scheduleDebouncedBrowseRecompute(snapshot: { self.state("neon") }, apply: { applied.append($0) })
+        let oldSearch = try XCTUnwrap(driver.debounceTask)
         try await waitForCalls(1, projector: projector)
         let ready = expectation(description: "Latest search published")
         driver.scheduleDebouncedBrowseRecompute(snapshot: { self.state("ocean") }, apply: {
@@ -73,8 +75,8 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
         let waitResult = await XCTWaiter.fulfillment(of: [ready], timeout: 1)
         XCTAssertEqual(waitResult, .completed)
         await projector.complete(0)
-        // Let the canceled continuation return through the main-actor driver.
-        try await Task.sleep(for: .milliseconds(20))
+        // The canceled continuation returns through the main-actor driver and ends.
+        await oldSearch.value
         XCTAssertEqual(applied, [ArchiveBrowseProjection.project(state("ocean"))])
     }
 
@@ -110,13 +112,15 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
         model.applyCatalogEdit(.load(state("").songs))
         model.browse.setSearchQuery("neon")
         model.browse.setSearchQuery("", immediate: true)
-        try await Task.sleep(for: .milliseconds(30))
+        // The cancelled live search went to the main queue when it was scheduled, so
+        // one main-queue turn later it has run and ended at its cancelled debounce.
+        await passMainQueueTurns(1)
         XCTAssertEqual(Set(model.browse.filteredSongs.map(\.id)), Set(model.songs.map(\.id)))
         model.browse.setSearchQuery("ocean")
         model.browse.recompute()
         XCTAssertEqual(model.browse.searchResultCountText, "1 result")
         model.clearScanResults()
-        try await Task.sleep(for: .milliseconds(30))
+        await passMainQueueTurns(1)
         XCTAssertTrue(model.browse.filteredSongs.isEmpty)
         XCTAssertTrue(model.browse.searchMatchSummaries.isEmpty)
         XCTAssertEqual(model.browse.searchQuery, "")
@@ -124,11 +128,9 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
         XCTAssertNil(model.browse.searchResultCountText)
     }
 
+    /// Waits for the projector's `count`th call and checks that no other call came.
     private func waitForCalls(_ count: Int, projector: SuspendedBrowseProjector) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while await projector.states.count < count, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await projector.called.wait("projection \(count)", times: count)
         let actual = await projector.states.count
         XCTAssertEqual(actual, count)
     }
@@ -145,10 +147,13 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
 private actor SuspendedBrowseProjector: ArchiveBrowseProjecting {
     private(set) var states: [ArchiveBrowseState] = []
     private var pending: [Int: CheckedContinuation<ArchiveBrowseResult?, Never>] = [:]
+    /// Signalled after each projection is recorded.
+    nonisolated let called = TestEvent()
 
     func project(_ state: ArchiveBrowseState) async -> ArchiveBrowseResult? {
         let index = states.count
         states.append(state)
+        called.signal()
         return await withCheckedContinuation { pending[index] = $0 }
     }
 
