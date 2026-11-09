@@ -159,7 +159,8 @@ final class MissingAudioOrphanTests: XCTestCase {
 
         let song = Song(folderPath: songFolder, originalFolderName: "Song", displayTitle: "Song")
         let task = Task<MissingAudioReport, Never> {
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            // The report runs only after the cancel below.
+            try? await runUntilCancelled()
             return ArchiveIntelligence.missingAudioReport(songs: [song])
         }
         task.cancel()

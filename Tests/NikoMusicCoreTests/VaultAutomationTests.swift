@@ -350,13 +350,23 @@ final class VaultAutomationTests: XCTestCase {
     }
 
     func testBoundedActivityCommandRunnerCancelsPromptly() async throws {
-        let executable = "/bin/sleep"
-        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: executable))
+        let shell = "/bin/sh"
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: shell))
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: "/bin/sleep"))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let running = folder.appendingPathComponent("running")
         let runner = FoundationVaultActivityCommandRunner()
         let task = Task {
-            await runner.status(executable: executable, arguments: ["10"], timeout: 10)
+            // The command marks that it runs, then becomes `sleep 10` in the same process.
+            await runner.status(
+                executable: shell,
+                arguments: ["-c", ": > \"$1\"; exec /bin/sleep 10", "sh", running.path],
+                timeout: 10
+            )
         }
-        try await Task.sleep(for: .milliseconds(25))
+        try await waitUntilFileExists("the command to run", at: running)
         let cancelledAt = ContinuousClock.now
         task.cancel()
 

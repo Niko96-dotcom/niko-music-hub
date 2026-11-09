@@ -1183,16 +1183,17 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             )
         }
         await gate.waitUntilFirstEntry()
+        let secondReturned = TestEvent()
         let second = Task {
-            try? await secondEngine.restoreAndOpen(
+            defer { secondReturned.signal() }
+            return try? await secondEngine.restoreAndOpen(
                 projectID: fixture.projectID,
                 destinationRelativePath: "Restored/Synthetic Song"
             )
         }
-        for _ in 0..<100 {
-            if await gate.callCount >= 2 { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        // The second Get returns once its claim is refused; another admission would park
+        // it in the gate until the release below.
+        try await secondReturned.wait("the second Get to return")
         let callsBeforeRelease = await gate.callCount
         let recordsBeforeRelease = try store.recoverableRestoreRecords()
         await gate.release()
