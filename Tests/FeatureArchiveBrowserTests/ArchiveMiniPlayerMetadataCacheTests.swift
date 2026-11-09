@@ -103,13 +103,15 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
         await revisions.waitUntilDelayedCall()
         _ = try await waitForCurrentTime(on: player, atLeast: 0.5)
 
+        let released = player.currentTime
         await revisions.releaseDelayedResponse(revision)
-        // The hook seek holds the time-observer ticks until it completes, so a tick from before
-        // it cannot set the position back after this wait reads it.
-        _ = try await waitForCurrentTime(on: player, atLeast: cachedHook - 0.05)
-        XCTAssertGreaterThan(
-            player.currentTime,
-            cachedHook - 0.1,
+        // The first position at least a second past the release: plain playback gets there one
+        // second later, the hook seek jumps there at once. The hook seek holds the time-observer
+        // ticks until it completes, so a tick from before it cannot set the position back.
+        let reached = try await waitForCurrentTime(on: player, atLeast: released + 1)
+        XCTAssertGreaterThanOrEqual(
+            reached,
+            cachedHook - 0.05,
             "A valid hook that finishes validating after playback advances must still serve this play request"
         )
         player.forceStop()
