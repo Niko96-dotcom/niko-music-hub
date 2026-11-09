@@ -126,11 +126,9 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         viewModel.bindConverterHandoff(to: router)
 
-        // Spin the main queue/run loop ~0.3 s. Old code republishes continuously here.
-        let deadline = Date(timeIntervalSinceNow: 0.3)
-        while Date() < deadline {
+        // The old code republished once per main-queue turn: twenty turns show twenty emissions.
+        for _ in 0..<20 {
             await drainMainQueue()
-            try await Task.sleep(for: .milliseconds(10))
         }
 
         XCTAssertLessThanOrEqual(
@@ -427,11 +425,12 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         let first = try makeFile(named: "First.wav", in: directory)
         let second = try makeFile(named: "Second.wav", in: directory)
-        let gate = ConversionBlockGate()
+        let firstEntered = TestEvent()
+        let releaseFirst = TestEvent()
         let converter = RecordingViewModelConverter { request in
             if request.sourceURL == first {
-                await gate.signalEntered()
-                await gate.waitForRelease()
+                firstEntered.signal()
+                await releaseFirst.parkUntilSignaled()
             }
             return makeResult(for: request)
         }
@@ -439,7 +438,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         viewModel.addFileURLs([first, second])
 
         let conversionTask = Task { await viewModel.convertQueuedRows() }
-        await gate.waitForEntered()
+        try await firstEntered.wait("the first file to reach the converter")
         XCTAssertTrue(viewModel.canRequestStopAfterCurrent)
 
         var changeCount = 0
@@ -451,7 +450,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         XCTAssertEqual(changeCount, 1, "A repeated request changes nothing")
         subscription.cancel()
 
-        await gate.release()
+        releaseFirst.signal()
         _ = await conversionTask.value
 
         XCTAssertEqual(viewModel.rows.map(\.state), [.verified, .skipped])
@@ -529,11 +528,12 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         let first = try makeFile(named: "First.m4a", in: directory)
         let second = try makeFile(named: "Second.m4a", in: directory)
-        let gate = ConversionBlockGate()
+        let firstEntered = TestEvent()
+        let releaseFirst = TestEvent()
         let converter = RecordingViewModelConverter { request in
             if request.sourceURL == first {
-                await gate.signalEntered()
-                await gate.waitForRelease()
+                firstEntered.signal()
+                await releaseFirst.parkUntilSignaled()
             }
             return makeResult(for: request)
         }
@@ -543,7 +543,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let secondID = try XCTUnwrap(viewModel.rows.first(where: { $0.sourceURL == second })?.id)
 
         let conversionTask = Task { await viewModel.convertQueuedRows() }
-        await gate.waitForEntered()
+        try await firstEntered.wait("the first file to reach the converter")
         XCTAssertTrue(viewModel.isConverting)
 
         // Both the in-flight row and the still-queued row must stay visible.
@@ -552,7 +552,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         viewModel.removeRow(id: firstID)
         XCTAssertEqual(viewModel.rows.count, 2, "In-flight removal must be refused while a batch is active")
 
-        await gate.release()
+        releaseFirst.signal()
         let outcomes = await conversionTask.value
         await drainMainQueue()
 
@@ -572,7 +572,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let first = try makeFile(named: "First.m4a", in: directory)
         let second = try makeFile(named: "Second.m4a", in: directory)
         let converter = RecordingViewModelConverter { request in
-            try await Task.sleep(for: .seconds(5))
+            try await runUntilCancelled()
             return makeResult(for: request)
         }
         let viewModel = makeViewModel(outputFolder: directory, converter: converter)
@@ -580,7 +580,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let secondID = try XCTUnwrap(viewModel.rows.first(where: { $0.sourceURL == second })?.id)
 
         let conversionTask = Task { await viewModel.convertQueuedRows() }
-        try await waitUntil { viewModel.isConverting }
+        try await waitUntil("the batch to start", on: viewModel) { viewModel.isConverting }
         viewModel.removeRow(id: secondID)
         XCTAssertEqual(viewModel.rows.count, 2, "Queued removal must be refused while a batch is active")
 
@@ -598,8 +598,11 @@ final class AudioConverterViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let source = try makeFile(named: "Loop.m4a", in: directory)
+        let entered = TestEvent()
+        let release = TestEvent()
         let converter = RecordingViewModelConverter { request in
-            try? await Task.sleep(for: .milliseconds(80))
+            entered.signal()
+            await release.parkUntilSignaled()
             return makeResult(for: request)
         }
         let viewModel = makeViewModel(outputFolder: directory, converter: converter)
@@ -609,10 +612,11 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         XCTAssertTrue(viewModel.isConverting)
         viewModel.startConversion()
-        try await waitUntil { converter.requests.count == 1 }
-        try await Task.sleep(for: .milliseconds(20))
+        try await entered.wait("the first start's file to reach the converter")
+        release.signal()
+        // A duplicate run would start at once and reach the converter before this run ends.
+        try await waitUntil("the run to end", on: viewModel) { !viewModel.isConverting }
         XCTAssertEqual(converter.requests.count, 1)
-        try await waitUntil { !viewModel.isConverting }
     }
 
     func testInboxAddFailureLeavesRowVerifiedWithWarning() async throws {
@@ -846,11 +850,12 @@ final class AudioConverterViewModelTests: XCTestCase {
         let settingsStore = FixtureSettingsStore(
             settings: AppSettings(outputFolder: StoredFolderLocation(url: directory))
         )
-        let gate = ConversionBlockGate()
+        let firstEntered = TestEvent()
+        let releaseFirst = TestEvent()
         let converter = RecordingViewModelConverter { request in
             if request.sourceURL == first {
-                await gate.signalEntered()
-                await gate.waitForRelease()
+                firstEntered.signal()
+                await releaseFirst.parkUntilSignaled()
             }
             return makeResult(for: request)
         }
@@ -866,7 +871,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         )
 
         let conversionTask = Task { await viewModel.convertQueuedRows() }
-        await gate.waitForEntered()
+        try await firstEntered.wait("the first file to reach the converter")
         XCTAssertTrue(viewModel.isConverting)
 
         let latestPreset = AudioPreset(
@@ -928,7 +933,7 @@ final class AudioConverterViewModelTests: XCTestCase {
             "Programmatic preset edits must not overwrite durable settings while converting"
         )
 
-        await gate.release()
+        releaseFirst.signal()
         let outcomes = await conversionTask.value
         await drainMainQueue()
         await drainMainQueue()
@@ -1358,51 +1363,4 @@ private final class EmissionCounter: @unchecked Sendable {
     func increment() {
         lock.withLock { storedCount += 1 }
     }
-}
-
-/// Deterministic mid-batch gate: the converter signals entry, then suspends
-/// until the test releases it. No sleeps; both sides rendezvous on
-/// continuations.
-private actor ConversionBlockGate {
-    private var didEnter = false
-    private var enteredContinuation: CheckedContinuation<Void, Never>?
-    private var isReleased = false
-    private var releaseContinuation: CheckedContinuation<Void, Never>?
-
-    func signalEntered() {
-        didEnter = true
-        enteredContinuation?.resume(returning: ())
-        enteredContinuation = nil
-    }
-
-    func waitForEntered() async {
-        if didEnter { return }
-        await withCheckedContinuation { continuation in
-            enteredContinuation = continuation
-        }
-    }
-
-    func waitForRelease() async {
-        if isReleased { return }
-        await withCheckedContinuation { continuation in
-            releaseContinuation = continuation
-        }
-    }
-
-    func release() {
-        isReleased = true
-        releaseContinuation?.resume(returning: ())
-        releaseContinuation = nil
-    }
-}
-
-private func waitUntil(
-    timeoutAttempts: Int = 50,
-    _ predicate: @escaping @MainActor () -> Bool
-) async throws {
-    for _ in 0..<timeoutAttempts {
-        if await predicate() { return }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    XCTFail("Timed out waiting for condition")
 }
