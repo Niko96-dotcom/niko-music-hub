@@ -585,7 +585,8 @@ final class AudioConverterViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.rows.count, 2, "Queued removal must be refused while a batch is active")
 
         viewModel.cancelConversion()
-        _ = await conversionTask.value
+        // The converter ends only when cancelled: a cancel that no longer reaches the run fails here.
+        try await waitFor("the cancelled batch", conversionTask)
         await drainMainQueue()
         XCTAssertFalse(viewModel.isConverting)
 

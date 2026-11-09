@@ -199,6 +199,19 @@ func waitFor<Value: Sendable>(
     return await watcher.value
 }
 
+/// Awaits a throwing `task` to its end and returns its value or rethrows its error, or records
+/// a failure after the bound.
+@discardableResult
+func waitFor<Value: Sendable>(
+    _ what: String,
+    _ task: Task<Value, any Error>,
+    timeout: TimeInterval = eventWaitTimeout,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) async throws -> Value {
+    try await waitFor(what, Task { await task.result }, timeout: timeout, file: file, line: line).get()
+}
+
 // MARK: - The bound
 
 private func waitForExpectation(

@@ -1193,7 +1193,13 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         }
         // The second Get returns once its claim is refused; another admission would park
         // it in the gate until the release below.
-        try await secondReturned.wait("the second Get to return")
+        do {
+            try await secondReturned.wait("the second Get to return")
+        } catch {
+            // A second Get the claim let through parks in the gate: release both Gets.
+            await gate.release()
+            throw error
+        }
         let callsBeforeRelease = await gate.callCount
         let recordsBeforeRelease = try store.recoverableRestoreRecords()
         await gate.release()

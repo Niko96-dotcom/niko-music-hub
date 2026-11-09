@@ -439,7 +439,7 @@ final class ExternalProcessRunningTests: XCTestCase {
                     executableURL: perlURL,
                     arguments: [
                         "-e",
-                        "open($fh, '>', $ARGV[0]) or die $!; print $fh $$; close($fh); $|=1; print \"ready\\n\"; sleep 10;",
+                        "open($fh, '>', $ARGV[0]) or die $!; print $fh $$; close($fh); $|=1; print \"ready\\n\"; sleep 60;",
                         pidFile.path
                     ]
                 ),
@@ -453,7 +453,8 @@ final class ExternalProcessRunningTests: XCTestCase {
         task.cancel()
         _ = try? await task.value
 
-        // The KILL escalation comes only after 30 s, so the reap within the wait is TERM's.
+        // The KILL escalation comes only after 30 s and the helper would sleep 60 s, so a reap
+        // within the wait's bound is TERM's.
         try await groupForgotten.wait("the registry forgetting the helper's group once TERM ends it")
         XCTAssertEqual(kill(childPID, 0), -1, "SIGTERM did not reach the helper process")
         XCTAssertEqual(errno, ESRCH)

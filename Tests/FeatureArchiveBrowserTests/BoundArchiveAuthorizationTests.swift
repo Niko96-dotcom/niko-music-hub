@@ -169,6 +169,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await gate.enterAndWait() }
 
         viewModel.requestArchiveNow(for: song)
@@ -200,6 +201,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
         let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await gate.enterAndWait() }
 
         viewModel.requestArchiveNow(for: first)
@@ -328,6 +330,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
         let execGate = TestGate()
+        defer { execGate.open() } // A failed wait must not leave the operation parked.
         runtime.archiveAuthImpl = { song, _, _ in
             if song.id == first.id {
                 await execGate.enterAndWait()
@@ -378,6 +381,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
         let execGate = TestGate()
+        defer { execGate.open() } // A failed wait must not leave the operation parked.
         runtime.archiveAuthImpl = { song, _, _ in
             if song.id == first.id {
                 await execGate.enterAndWait()
@@ -445,6 +449,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         viewModel.bindInjectedUndoManager(undoManager)
 
         let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await gate.enterAndWait() }
         viewModel.requestWorkflowDoneArchive(for: viewModel.songs.first(where: { $0.id == song.id })!)
         try await gate.waitForEntry("the capture at its gate")
@@ -457,6 +462,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
 
         let reconfirmGate = TestGate()
+        defer { reconfirmGate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await reconfirmGate.enterAndWait() }
         let doneSong = try XCTUnwrap(viewModel.songs.first(where: { $0.id == song.id }))
         viewModel.requestWorkflowDoneReconfirmation(for: doneSong)
@@ -483,6 +489,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
         let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.vaultDialogs.captureProbe = { await gate.enterAndWait() }
 
         viewModel.requestWorkflowDoneArchive(for: second)
@@ -531,11 +538,13 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertNil(viewModel.projectVaultRetryTasks[song.id])
         XCTAssertNil(viewModel.projectVaultRetryAttemptCounts[song.id])
 
-        // The revoked retry ends without running again.
-        await retry.value
+        // The revoked retry ends without running again. A retry that ran would have queued its
+        // archive, which reaches the runtime in the Vault queue: count after the queue is empty.
+        try await waitFor("the revoked retry", retry)
+        try await viewModel.waitForVaultQueueToDrain()
         XCTAssertEqual(runtime.authCalls.count, 1)
         XCTAssertEqual(runtime.captureCalls.count, 1)
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -646,6 +655,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
         let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -722,6 +732,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
         let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -784,6 +795,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         viewModel.registerWorkflowStatusUndo(songID: second.id, previousStatus: nil, previousPosition: nil, actionName: "Mark Done")
 
         let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -838,6 +850,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
         let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -907,6 +920,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         viewModel.registerWorkflowStatusUndo(songID: second.id, previousStatus: nil, previousPosition: nil, actionName: "Mark Done")
 
         let gate = TestGate()
+        defer { gate.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gate.enterAndWait()
             return false
@@ -981,8 +995,11 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
         let gateA = TestGate()
+        defer { gateA.open() } // A failed wait must not leave the operation parked.
         let gateB = TestGate()
+        defer { gateB.open() } // A failed wait must not leave the operation parked.
         let gateA2 = TestGate()
+        defer { gateA2.open() } // A failed wait must not leave the operation parked.
         viewModel.enqueueProjectVaultOperation(for: first, label: "Archive", startMessage: "Archiving first…") { _ in
             await gateA.enterAndWait()
             return false

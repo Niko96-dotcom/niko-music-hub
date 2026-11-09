@@ -145,7 +145,8 @@ final class YtDlpDownloaderTests: XCTestCase {
         try await runner.started.wait("the silent download")
         clock.advance(by: 121)
         do {
-            _ = try await task.value
+            // The silent fake ends only when the stall rule cancels it.
+            _ = try await waitFor("the stall rule to end the download", task)
             XCTFail("Expected stall failure")
         } catch let DownloadError.failed(failure) {
             XCTAssertEqual(failure.kind, .downloadStalled)
@@ -539,7 +540,8 @@ final class YtDlpDownloaderTests: XCTestCase {
         try await runner.emittedMarker.wait("the finished playlist item")
         clock.advance(by: 121)
         do {
-            _ = try await task.value
+            // The silent fake ends only when the stall rule cancels it.
+            _ = try await waitFor("the stall rule to end the download", task)
             XCTFail("Expected stall failure")
         } catch let DownloadError.failed(failure) {
             XCTAssertEqual(failure.kind, .downloadStalled)

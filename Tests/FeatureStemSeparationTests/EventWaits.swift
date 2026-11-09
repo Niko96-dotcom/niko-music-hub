@@ -198,6 +198,18 @@ func waitFor<Value: Sendable>(
     return await watcher.value
 }
 
+/// Awaits a throwing `task` to its end and returns its value or rethrows its error, or records
+/// an issue after the bound.
+@discardableResult
+func waitFor<Value: Sendable>(
+    _ what: String,
+    _ task: Task<Value, any Error>,
+    timeout: TimeInterval = eventWaitTimeout,
+    sourceLocation: SourceLocation = #_sourceLocation
+) async throws -> Value {
+    try await waitFor(what, Task { await task.result }, timeout: timeout, sourceLocation: sourceLocation).get()
+}
+
 // MARK: - The bound
 
 /// XCTWaiter without a test case records nothing on its own, so a timeout is recorded

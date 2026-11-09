@@ -221,6 +221,7 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         let harness = try makeHarness()
         defer { harness.cleanup() }
         let runtime = QueueLivePhaseVaultRuntime()
+        defer { runtime.releaseArchive() } // A failed wait must not leave the archive parked.
         let song = makeSong(in: harness.active, named: "Gated Archive Song")
         let recordID = ProjectID()
         runtime.setServedSnapshots([])
@@ -291,6 +292,7 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         let harness = try makeHarness()
         defer { harness.cleanup() }
         let runtime = QueueLivePhaseVaultRuntime()
+        defer { runtime.releaseArchive() } // A failed wait must not leave the archive parked.
         let first = makeSong(in: harness.active, named: "First Song")
         let second = makeSong(in: harness.active, named: "Second Song")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [first, second])
@@ -350,6 +352,7 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         let harness = try makeHarness()
         defer { harness.cleanup() }
         let runtime = QueueLivePhaseVaultRuntime()
+        defer { runtime.releaseArchive() } // A failed wait must not leave the archive parked.
         let pinnedBySongID = makeSong(in: harness.active, named: "Pinned By Song", workflow: .done)
         let pinnedByRecordID = makeSong(in: harness.active, named: "Pinned By Record", workflow: .done)
         let okA = makeSong(in: harness.active, named: "Ordinary Done A", workflow: .done)
@@ -426,6 +429,7 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         let harness = try makeHarness()
         defer { harness.cleanup() }
         let runtime = QueueLivePhaseVaultRuntime()
+        defer { runtime.releaseArchive() } // A failed wait must not leave the archive parked.
         let restored = makeSong(in: harness.active, named: "Restored Linked Song")
         let recordID = ProjectID()
         // A finished restore of a linked-archive project: no transfer, so no
@@ -462,6 +466,7 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         let harness = try makeHarness()
         defer { harness.cleanup() }
         let runtime = QueueLivePhaseVaultRuntime()
+        defer { runtime.releaseArchive() } // A failed wait must not leave the archive parked.
         let runtimePinned = makeSong(in: harness.active, named: "Runtime Pinned Done", workflow: .done)
         let ordinary = makeSong(in: harness.active, named: "Ordinary Done", workflow: .done)
         runtime.setServedSnapshots([

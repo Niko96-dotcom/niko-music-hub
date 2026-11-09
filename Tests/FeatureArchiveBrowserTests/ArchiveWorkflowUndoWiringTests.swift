@@ -52,6 +52,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let first = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let second = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Second Project" })
         let execGate = TestGate()
+        defer { execGate.open() } // A failed wait must not leave the operation parked.
         runtime.archiveAuthImpl = { song, _, _ in
             if song.id == first.id {
                 await execGate.enterAndWait()

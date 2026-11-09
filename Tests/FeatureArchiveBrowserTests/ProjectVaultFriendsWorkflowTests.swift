@@ -81,6 +81,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         let catalog = try fixture.catalogStore()
         try catalog.apply(ProjectCatalogReconciliation(entries: [entry], reviews: [], metadataMigrations: [:]))
         let provider = LinkedDownloadProvider(root: fixture.archive, holdDownloads: true)
+        defer { provider.releaseDownload() } // A failed wait must not leave the download parked.
         let runtime = try fixture.runtime(provider: provider, projectOpener: LinkedFailOnceOpener())
         let model = fixture.viewModel(runtime: runtime, archiveRootWatcher: nil)
         await model.refreshProjectVaultSnapshots()
@@ -99,7 +100,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(progress?.phase, .materializingArchive)
         XCTAssertEqual(progress?.fileCount, 2)
         XCTAssertEqual(progress?.totalBytes, fixture.sourceManifest.totalBytes)
-        await provider.releaseDownload()
+        provider.releaseDownload()
         try await waitUntil("the restore to finish", on: model) { !model.projectVaultBusySongIDs.contains(archivedSong.id) }
         XCTAssertNil(model.vaultDialogs.projectVaultRestoreProgress)
         XCTAssertTrue(model.projectVaultActivityMessages.isEmpty)
@@ -1328,7 +1329,7 @@ private actor LinkedDownloadProvider: ArchiveStorageProvider {
         local = LocalFolderArchiveStorage(root: root)
         if !holdDownloads { downloadReleased.signal() }
     }
-    func releaseDownload() { downloadReleased.signal() }
+    nonisolated func releaseDownload() { downloadReleased.signal() }
     func capabilities() async throws -> StorageCapabilities {
         StorageCapabilities(waitsForDurability: false, supportsMaterialization: true, supportsEviction: false)
     }

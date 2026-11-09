@@ -67,6 +67,7 @@ final class HubTerminationCoordinatorTests: XCTestCase {
         let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let center = ShellJobStatusCenter(jobRunner: runner)
         let download = UnwindingDownload()
+        defer { download.release.signal() } // A failed wait must not leave the cleanup parked.
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
             try await download.run()
         }
@@ -137,6 +138,7 @@ final class HubTerminationCoordinatorTests: XCTestCase {
         let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let center = ShellJobStatusCenter(jobRunner: runner)
         let download = UnwindingDownload()
+        defer { download.release.signal() } // A failed wait must not leave the cleanup parked.
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
             try await download.run()
         }
@@ -318,6 +320,7 @@ final class HubTerminationCoordinatorTests: XCTestCase {
         let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let center = ShellJobStatusCenter(jobRunner: runner)
         let download = UnwindingDownload()
+        defer { download.release.signal() } // A failed wait must not leave the cleanup parked.
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
             try await download.run()
         }
@@ -369,6 +372,7 @@ final class HubTerminationCoordinatorTests: XCTestCase {
         let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
         let center = ShellJobStatusCenter(jobRunner: runner)
         let download = UnwindingDownload()
+        defer { download.release.signal() } // A failed wait must not leave the cleanup parked.
         let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader, activityVerb: "Downloading", cancelTarget: .download) { _ in
             try await download.run()
         }

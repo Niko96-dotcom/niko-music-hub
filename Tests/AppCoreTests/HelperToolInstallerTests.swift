@@ -402,18 +402,23 @@ final class HelperToolInstallerTests: XCTestCase {
             downloader: downloader,
             processRunner: runner
         )
-        let task = Task {
-            try await installer.install(.downloadAndConvert) { _ in }
+        let task = Task { () -> Result<Void, any Error> in
+            do {
+                try await installer.install(.downloadAndConvert) { _ in }
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
         }
         try await downloader.hangStarted.wait("the install reaching the hanging yt-dlp download")
         task.cancel()
-        do {
-            try await task.value
+        // The hanging download ends only when cancelled: an install that stops passing the
+        // cancel down fails this wait instead of hanging the run.
+        switch try await waitFor("the cancelled install", task) {
+        case .success:
             XCTFail("Expected CancellationError")
-        } catch is CancellationError {
-            // Expected.
-        } catch {
-            XCTFail("Wrong error: \(error)")
+        case .failure(let error):
+            XCTAssertTrue(error is CancellationError, "Wrong error: \(error)")
         }
         assertNoStagingLeft(managedRoot: managedRoot)
     }

@@ -421,6 +421,11 @@ final class DownloaderViewModelTests: XCTestCase {
         let runner = JobRunner()
         let progressGate = TestEvent()
         let finishGate = TestEvent()
+        // A failed wait must not leave the job parked.
+        defer {
+            progressGate.signal()
+            finishGate.signal()
+        }
         let job = runner.enqueue(title: "Download", sourceToolID: "downloader") { progress in
             await progressGate.parkUntilSignaled()
             progress.update(progress: 0.42, message: nil)
@@ -456,6 +461,12 @@ final class DownloaderViewModelTests: XCTestCase {
         let convertGate = TestEvent()
         let nextItemGate = TestEvent()
         let finishGate = TestEvent()
+        // A failed wait must not leave the job parked.
+        defer {
+            convertGate.signal()
+            nextItemGate.signal()
+            finishGate.signal()
+        }
         let job = runner.enqueue(title: "Download", sourceToolID: "downloader") { progress in
             progress.log("NIKO_PROGRESS:{'status': 'finished', '_percent_str': '100.0%'}")
             progress.update(progress: 1, message: nil)

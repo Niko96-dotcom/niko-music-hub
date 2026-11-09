@@ -91,7 +91,7 @@ final class DownloadPostProcessingStallTests: XCTestCase {
         line: UInt = #line
     ) async {
         do {
-            let result = try await download(script: script)
+            let result = try await Self.download(script: script)
             XCTAssertNil(result.failure, file: file, line: line)
             XCTAssertEqual(result.outputURLs, [outputURL], file: file, line: line)
         } catch {
@@ -99,7 +99,7 @@ final class DownloadPostProcessingStallTests: XCTestCase {
         }
     }
 
-    private func download(script: [ScriptStep]) async throws -> DownloadResult {
+    private static func download(script: [ScriptStep]) async throws -> DownloadResult {
         let clock = FakeDownloadStallClock(start: Date(timeIntervalSince1970: 0))
         let downloader = YtDlpDownloader(
             runner: ScriptedStreamingRunner(script: script, clock: clock),
@@ -121,7 +121,9 @@ final class DownloadPostProcessingStallTests: XCTestCase {
         line: UInt = #line
     ) async throws {
         do {
-            _ = try await download(script: script)
+            // A `.hang` step ends only when the stall rule cancels it.
+            let downloading = Task { try await Self.download(script: script) }
+            _ = try await waitFor("the stall rule to end the download", downloading, file: file, line: line)
             XCTFail("Expected a stall failure", file: file, line: line)
         } catch let DownloadError.failed(failure) {
             XCTAssertEqual(failure.message, expected, file: file, line: line)
