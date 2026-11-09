@@ -13,8 +13,11 @@ public struct AudioConverterFeature: ToolFeature {
     private let router: QuickAccessRouter?
 
     /// Owns the converter session so queued files survive tab switches.
-    private final class Session: @unchecked Sendable {
-        @MainActor var viewModel: AudioConverterViewModel?
+    @MainActor
+    private final class Session {
+        var viewModel: AudioConverterViewModel?
+
+        nonisolated init() {}
     }
 
     private let session = Session()

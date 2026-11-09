@@ -88,7 +88,7 @@ public enum LocalVaultRestoreError: LocalizedError, Equatable, Sendable {
     }
 }
 
-public struct SafeVaultProjectOpener: VaultProjectOpening, @unchecked Sendable {
+public struct SafeVaultProjectOpener: VaultProjectOpening, Sendable {
     private let opener: MusicItemOpener
     private let detector: ProjectVersionDetector
 
@@ -372,7 +372,7 @@ public actor LocalVaultRestoreEngine {
                             try requireArchiveTransferBinding(&record)
                         }
                         let archiveRoot = self.archiveRoot
-                        let fileManager = VaultRestoreSendableFileManager(self.fileManager)
+                        let fileManager = SendableFileManager(self.fileManager)
                         try await writeAdmission(materializationAdmission) {
                             try Self.validateArchiveGeneration(
                                 archiveURL,
@@ -580,7 +580,7 @@ public actor LocalVaultRestoreEngine {
         let provider = self.provider
         let recordForValidation = record
         let linkedValidation = self.linkedArchiveValidation
-        let fileManager = VaultRestoreSendableFileManager(self.fileManager)
+        let fileManager = SendableFileManager(self.fileManager)
         let volumeIdentifier = self.volumeIdentifier
         if requiresArchiveTransferBinding {
             try requireArchiveTransferBinding(&record)
@@ -883,13 +883,5 @@ public actor LocalVaultRestoreEngine {
             if path.hasPrefix(alias + "/") { return String(path.dropFirst("/private".count)) }
         }
         return path
-    }
-}
-
-private struct VaultRestoreSendableFileManager: @unchecked Sendable {
-    let value: FileManager
-
-    init(_ value: FileManager) {
-        self.value = value
     }
 }

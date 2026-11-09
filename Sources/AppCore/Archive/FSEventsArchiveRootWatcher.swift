@@ -31,6 +31,7 @@ public final class FSEventsArchiveRootWatcher: ArchiveRootWatching, @unchecked S
             | kFSEventStreamCreateFlagWatchRoot
     )
 
+    /// `@unchecked`: `isActive` is read and written only under `lock`.
     private final class DeliveryToken: @unchecked Sendable {
         private let lock = NSLock()
         private var isActive = true

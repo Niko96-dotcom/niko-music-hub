@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-final class ProjectVaultMutationFileLease: @unchecked Sendable {
+final class ProjectVaultMutationFileLease {
     private var descriptor: Int32
 
     init(url: URL) throws {

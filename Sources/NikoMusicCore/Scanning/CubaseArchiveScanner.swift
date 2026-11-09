@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-public struct MusicArchiveScanner: @unchecked Sendable {
-    private let fileManager: FileManager
+public struct MusicArchiveScanner: Sendable {
+    @SendableFileManager private var fileManager: FileManager
     private let titleResolver: SongTitleResolver
     private let projectDetector: ProjectVersionDetector
     private let previewDetector: PreviewCandidateDetector
@@ -15,7 +15,9 @@ public struct MusicArchiveScanner: @unchecked Sendable {
     /// Benchmark seam: fixes the number of folder workers, ignoring the volume and the budget.
     var workerLimitOverride: Int?
 
-    struct RaceHooks {
+    /// `@unchecked` for the two test closures that are not `@Sendable`: a scanner with either one
+    /// installed keeps the serial walk (`scanSongFolders`), so they only run on the thread that called `scan`.
+    struct RaceHooks: @unchecked Sendable {
         /// Runs after the song-folder walk lists an entry and before the scan resolves it.
         var entryListed: ((URL) -> Void)?
         /// Runs after a song folder's walk and before its preview files are opened.
@@ -30,7 +32,7 @@ public struct MusicArchiveScanner: @unchecked Sendable {
         exclusionTerms: [String] = [],
         workerBudget: ScanWorkerBudget = .interactive
     ) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.exclusionTerms = exclusionTerms.map { $0.lowercased() }
         self.workerBudget = workerBudget
         self.titleResolver = SongTitleResolver()

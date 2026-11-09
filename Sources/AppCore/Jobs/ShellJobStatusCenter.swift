@@ -3,6 +3,8 @@ import Foundation
 
 /// Merges `JobRunner` snapshots with converter / archive extra sources for the shell jobs row,
 /// and is the one registry of work quit must not cut off silently (ADR-019).
+///
+/// `@unchecked`: `jobs` changes only on the main thread (`publish`); the other `var`s are read and written only under `lock`, and `observeTask` only in `init` and `deinit`.
 public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
     @Published public private(set) var jobs: [ShellJobStatus] = []
 

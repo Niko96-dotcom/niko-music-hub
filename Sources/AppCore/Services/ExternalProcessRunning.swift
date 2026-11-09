@@ -135,6 +135,8 @@ public struct FoundationExternalProcessRunner: StreamingExternalProcessRunning {
 /// reap never signals a PID the system has handed out again. `AppComposition` builds
 /// the app's one registry and its runner (`ToolContext.processRunner`); the app
 /// delegate calls `reapLiveProcessGroups()` on it from `applicationWillTerminate`.
+///
+/// `@unchecked`: `groups` and `hasReaped` are read and written only under `lock`.
 public final class LiveProcessGroupRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var groups: Set<pid_t> = []
@@ -194,6 +196,7 @@ public final class LiveProcessGroupRegistry: @unchecked Sendable {
     }
 }
 
+/// `@unchecked`: the `var`s are read and written only under `lock`; the UTF-8 decoders only on `ioQueue`.
 private final class POSIXProcessExecution: @unchecked Sendable {
     private enum Stream {
         case standardOutput
@@ -776,6 +779,7 @@ final class StreamingUTF8Decoder {
     }
 }
 
+/// `@unchecked`: `data` and `wasTruncated` are read and written only under `lock`.
 private final class BoundedProcessData: @unchecked Sendable {
     struct Snapshot {
         let string: String

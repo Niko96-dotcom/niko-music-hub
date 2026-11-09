@@ -3,7 +3,7 @@ import Foundation
 
 public typealias FFmpegConverterFactory = @Sendable (URL) -> any AudioConverting
 
-public struct AudioConversionPipeline: AudioConverting, @unchecked Sendable {
+public struct AudioConversionPipeline: AudioConverting, Sendable {
     private let native: any AudioConverting
     private let ffmpegConverterFactory: FFmpegConverterFactory?
     private let helperProbe: HelperToolProbe
@@ -94,6 +94,7 @@ public struct AudioConversionPipeline: AudioConverting, @unchecked Sendable {
     }
 }
 
+/// `@unchecked`: `stored` is read and written only under `lock`.
 private final class LockedFFmpegURL: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: URL?

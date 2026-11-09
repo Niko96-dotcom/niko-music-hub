@@ -34,10 +34,10 @@ public struct ProjectVaultHealth: Equatable, Codable, Sendable {
     }
 }
 
-public struct ProjectVaultHealthEvaluator: @unchecked Sendable {
-    private let fileManager: FileManager
+public struct ProjectVaultHealthEvaluator: Sendable {
+    @SendableFileManager private var fileManager: FileManager
 
-    public init(fileManager: FileManager = .default) { self.fileManager = fileManager }
+    public init(fileManager: FileManager = .default) { _fileManager = SendableFileManager(fileManager) }
 
     public func evaluate(settings: AppSettings) -> ProjectVaultHealth {
         guard let id = settings.vault.archiveRootID,

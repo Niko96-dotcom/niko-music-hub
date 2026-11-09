@@ -9,6 +9,8 @@ import Foundation
 ///
 /// The entry is trusted only while nothing else wrote the rows: another save replaces or invalidates it (the
 /// generation moves), and a write from another connection changes `PRAGMA data_version` (checked by the store).
+///
+/// `@unchecked`: `entry` and `counter` are read and written only under `lock`.
 final class SnapshotRowsMemo: @unchecked Sendable {
     struct Entry: Sendable {
         let songs: [Song]

@@ -63,11 +63,11 @@ protocol FileProviderDownloading: Sendable {
     func startDownloading(at url: URL) throws
 }
 
-struct FoundationFileProviderDownloader: FileProviderDownloading, @unchecked Sendable {
-    private let fileManager: FileManager
+struct FoundationFileProviderDownloader: FileProviderDownloading, Sendable {
+    @SendableFileManager private var fileManager: FileManager
 
     init(fileManager: FileManager = .default) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
     }
 
     func startDownloading(at url: URL) throws {
@@ -75,7 +75,7 @@ struct FoundationFileProviderDownloader: FileProviderDownloading, @unchecked Sen
     }
 }
 
-struct FoundationFileProviderPromisedItemAccessor: @unchecked Sendable {
+struct FoundationFileProviderPromisedItemAccessor: Sendable {
     typealias Reachability = @Sendable (URL) throws -> Void
     typealias ResourceValue = @Sendable (URL, URLResourceKey) throws -> Any?
 
@@ -148,7 +148,7 @@ struct FoundationFileProviderPromisedItemAccessor: @unchecked Sendable {
     }
 }
 
-struct FoundationFileProviderMetadataCoordinator: FileProviderPromisedMetadataCoordinating, @unchecked Sendable {
+struct FoundationFileProviderMetadataCoordinator: FileProviderPromisedMetadataCoordinating, Sendable {
     private let promisedItemAccessor: FoundationFileProviderPromisedItemAccessor
 
     init(
@@ -398,8 +398,8 @@ enum FileProviderReadinessPoller {
     }
 }
 
-struct SystemFileProviderArchiveService: FileProviderArchiveServicing, @unchecked Sendable {
-    private let fileManager: FileManager
+struct SystemFileProviderArchiveService: FileProviderArchiveServicing, Sendable {
+    @SendableFileManager private var fileManager: FileManager
     private let pollPolicy: FileProviderPollPolicy
     private let promisedMetadataCoordinator: any FileProviderPromisedMetadataCoordinating
     private let downloader: any FileProviderDownloading
@@ -410,7 +410,7 @@ struct SystemFileProviderArchiveService: FileProviderArchiveServicing, @unchecke
         promisedMetadataCoordinator: any FileProviderPromisedMetadataCoordinating = FoundationFileProviderMetadataCoordinator(),
         downloader: (any FileProviderDownloading)? = nil
     ) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.pollPolicy = pollPolicy
         self.promisedMetadataCoordinator = promisedMetadataCoordinator
         self.downloader = downloader ?? FoundationFileProviderDownloader(fileManager: fileManager)

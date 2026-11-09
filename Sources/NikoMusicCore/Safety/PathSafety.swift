@@ -6,11 +6,11 @@ public enum PathSafetyError: Error, Equatable, Sendable {
     case pathDoesNotExist(URL)
 }
 
-public struct PathSafety: @unchecked Sendable {
-    private let fileManager: FileManager
+public struct PathSafety: Sendable {
+    @SendableFileManager private var fileManager: FileManager
 
     public init(fileManager: FileManager = .default) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
     }
 
     public func resolve(

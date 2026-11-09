@@ -1,8 +1,9 @@
 import Foundation
+import NikoMusicCore
 
-public struct JSONOutputInboxStore: OutputInboxStore, @unchecked Sendable {
+public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     private let storageURL: URL
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
     private let lock = NSLock()
     private let recovery = RecoveryBox()
 
@@ -43,7 +44,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, @unchecked Sendable {
         fileManager: FileManager = .default
     ) {
         self.storageURL = storageURL
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
     }
 
     public func listItems() throws -> [OutputInboxItem] {

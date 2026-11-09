@@ -331,14 +331,14 @@ extension VaultManifest {
     }
 }
 
-public struct VaultManifestBuilder: @unchecked Sendable {
+public struct VaultManifestBuilder: Sendable {
     typealias ContentHasher = @Sendable (URL) throws -> (byteCount: Int64, sha256: String)
 
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
     private let contentHasher: ContentHasher
 
     public init(fileManager: FileManager = .default) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.contentHasher = Self.hashRegularFile
     }
 
@@ -346,7 +346,7 @@ public struct VaultManifestBuilder: @unchecked Sendable {
         fileManager: FileManager = .default,
         contentHasher: @escaping ContentHasher
     ) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.contentHasher = contentHasher
     }
 

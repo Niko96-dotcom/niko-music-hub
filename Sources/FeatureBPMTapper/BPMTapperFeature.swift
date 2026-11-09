@@ -10,8 +10,11 @@ public struct BPMTapperFeature: ToolFeature {
     )
 
     /// Owns the tap session so leaving the tab does not wipe an in-progress tempo run.
-    private final class Session: @unchecked Sendable {
-        @MainActor var viewModel: BPMTapperViewModel?
+    @MainActor
+    private final class Session {
+        var viewModel: BPMTapperViewModel?
+
+        nonisolated init() {}
     }
 
     private let session = Session()

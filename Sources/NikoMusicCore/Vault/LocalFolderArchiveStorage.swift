@@ -10,9 +10,9 @@ import Foundation
 /// `F_FULLFSYNC` on the archive root (same device) draining prior syncs.
 /// Barrier success returns `.verifiedLocal`; any barrier failure throws
 /// fail-closed and preserves every byte instead of claiming durability.
-public struct LocalFolderArchiveStorage: ArchiveStorageProvider, @unchecked Sendable {
+public struct LocalFolderArchiveStorage: ArchiveStorageProvider, Sendable {
     private let root: URL
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
     private let flushSeam: LocalVaultFlushSeam
     private let readPlaceholder: @Sendable (URL) async throws -> Void
 
@@ -25,7 +25,7 @@ public struct LocalFolderArchiveStorage: ArchiveStorageProvider, @unchecked Send
         readPlaceholder: @escaping @Sendable (URL) async throws -> Void = VaultCoordinatedRead.materialize
     ) {
         self.root = root
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.flushSeam = flushSeam
         self.readPlaceholder = readPlaceholder
     }

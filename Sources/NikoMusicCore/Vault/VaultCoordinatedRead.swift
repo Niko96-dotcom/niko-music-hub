@@ -2,6 +2,8 @@ import Foundation
 
 /// One explicit restore read. Coordination gives the cloud client a chance to
 /// materialize an ordinary zero-byte placeholder before manifest verification.
+///
+/// `@unchecked`: `NSFileCoordinator` is not `Sendable`; the detached task calls `coordinate` and the cancellation handler calls `cancel()`, which Apple documents as safe from another thread.
 final class VaultCoordinatedRead: @unchecked Sendable {
     private let coordinator = NSFileCoordinator(filePresenter: nil)
 

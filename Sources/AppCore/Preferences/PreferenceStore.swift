@@ -10,6 +10,7 @@ public protocol PreferenceStore: Sendable {
     func removeObject(forKey key: String)
 }
 
+/// `@unchecked`: its one member is `UserDefaults`, which Apple documents as thread-safe but the SDK does not mark `Sendable`.
 public struct UserDefaultsPreferenceStore: PreferenceStore, @unchecked Sendable {
     private let userDefaults: UserDefaults
 
@@ -55,6 +56,8 @@ public struct UserDefaultsPreferenceStore: PreferenceStore, @unchecked Sendable 
 /// never read or write the person's real defaults. Real defaults come only from
 /// the composition root (`AppComposition.makeUserDefaults`), which passes its
 /// suite to `UserDefaultsPreferenceStore(userDefaults:)` explicitly.
+///
+/// `@unchecked`: the three dictionaries are read and written only under `lock`.
 public final class InMemoryPreferenceStore: PreferenceStore, @unchecked Sendable {
     private let lock = NSLock()
     private var bools: [String: Bool] = [:]

@@ -35,6 +35,7 @@ extension Array where Element: Equatable & Sendable {
     }
 }
 
+/// `@unchecked`: `value` is read and written only under `lock`.
 private final class MismatchFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false

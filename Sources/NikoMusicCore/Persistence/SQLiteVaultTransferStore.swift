@@ -3,7 +3,7 @@ import SQLite3
 
 private let vaultTransferSQLiteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenerationResolving, VaultRestoreStoring, VaultProjectionSupplementStoring, @unchecked Sendable {
+public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenerationResolving, VaultRestoreStoring, VaultProjectionSupplementStoring, Sendable {
     private let database: SQLiteArchiveDatabase
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()

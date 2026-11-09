@@ -29,6 +29,7 @@ public struct JobProgress: Sendable {
     }
 }
 
+/// `@unchecked`: every `var` is read and written only under `lock`.
 public final class JobRunner: JobRunning, @unchecked Sendable {
     private let lock = NSLock()
     private let maximumRetainedJobs: Int
@@ -412,6 +413,7 @@ public final class JobRunner: JobRunning, @unchecked Sendable {
     }
 }
 
+/// `@unchecked`: `isOpen` and `waiters` are read and written only under `lock`.
 private final class JobStartGate: @unchecked Sendable {
     private let lock = NSLock()
     private var isOpen = false

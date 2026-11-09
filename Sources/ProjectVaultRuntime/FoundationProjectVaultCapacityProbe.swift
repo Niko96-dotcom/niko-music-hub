@@ -2,17 +2,17 @@ import Darwin
 import Foundation
 import NikoMusicCore
 
-public struct FoundationProjectVaultCapacityProbe: ProjectVaultCapacityProbing, @unchecked Sendable {
+public struct FoundationProjectVaultCapacityProbe: ProjectVaultCapacityProbing, Sendable {
     typealias ByteLookup = @Sendable (URL) throws -> Int64
 
     private static let fixedCopyReserveBytes: Int64 = 64 * 1_024 * 1_024
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
     private let capacityLookup: ByteLookup
     private let blockSizeLookup: ByteLookup
     private let extendedAttributeSizeLookup: ByteLookup
 
     public init(fileManager: FileManager = .default) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.capacityLookup = Self.foundationAvailableCapacity
         self.blockSizeLookup = Self.foundationBlockSize
         self.extendedAttributeSizeLookup = Self.foundationExtendedAttributeBytes
@@ -24,7 +24,7 @@ public struct FoundationProjectVaultCapacityProbe: ProjectVaultCapacityProbing, 
         blockSizeLookup: @escaping ByteLookup,
         extendedAttributeSizeLookup: @escaping ByteLookup = { _ in 0 }
     ) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.capacityLookup = capacityLookup
         self.blockSizeLookup = blockSizeLookup
         self.extendedAttributeSizeLookup = extendedAttributeSizeLookup

@@ -2,6 +2,7 @@ import AppCore
 import Foundation
 import NikoMusicCore
 
+/// `@unchecked`: the four `var`s are read and written only under `lock`.
 public final class DemucsMLXBackend: StemSeparationBackend, @unchecked Sendable {
     private let settingsProvider: @Sendable () throws -> HelperToolSettings
     private let commandBuilder: DemucsMLXCommandBuilder
@@ -250,6 +251,8 @@ public final class DemucsMLXBackend: StemSeparationBackend, @unchecked Sendable 
 
 /// Progress never moves backwards within one phase. Model download and loading
 /// are their own phases, so a finished download does not pin separation at 100%.
+///
+/// `@unchecked`: `phase` and `maxReported` are read and written only under `lock`.
 private final class DemucsProgressTracker: @unchecked Sendable {
     private static let downloading = "Downloading model…"
     private static let loading = "Loading model…"

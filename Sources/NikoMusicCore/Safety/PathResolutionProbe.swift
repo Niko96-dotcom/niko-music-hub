@@ -5,6 +5,7 @@ import Foundation
 /// volumes, so scan-cost tests count them: bind `counter` for the duration of a scan. Production
 /// leaves it nil.
 enum PathResolutionProbe {
+    /// `@unchecked`: `value` is read and written only under `lock`.
     final class Counter: @unchecked Sendable {
         private let lock = NSLock()
         private var value = 0

@@ -5,7 +5,7 @@ private let projectCatalogSQLiteTransient = unsafeBitCast(-1, to: sqlite3_destru
 
 /// Durable stable-identity catalog. Catalog rows, locations, reviews, and legacy metadata
 /// re-keying commit together, so a failed migration cannot expose a half-moved library.
-public struct SQLiteProjectCatalogStore: ActiveProjectLocationPersisting, @unchecked Sendable {
+public struct SQLiteProjectCatalogStore: ActiveProjectLocationPersisting, Sendable {
     private let database: SQLiteArchiveDatabase
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder

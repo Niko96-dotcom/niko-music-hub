@@ -1,10 +1,10 @@
 import Foundation
 
-public struct ProjectVersionDetector: @unchecked Sendable {
-    private let fileManager: FileManager
+public struct ProjectVersionDetector: Sendable {
+    @SendableFileManager private var fileManager: FileManager
 
     public init(fileManager: FileManager = .default) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
     }
 
     func detectImmediateVersions(in folder: URL) throws -> [ProjectVersion] {

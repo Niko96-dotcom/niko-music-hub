@@ -200,6 +200,7 @@ struct FoundationVaultActivityCommandRunner: VaultActivityCommandRunning {
     }
 }
 
+/// `@unchecked`: `process`, `continuation`, `result` and `timeoutWorkItem` are read and written only under `lock`.
 private final class VaultActivityProcessExecution: @unchecked Sendable {
     private let executable: String
     private let arguments: [String]
@@ -321,8 +322,8 @@ private final class VaultActivityProcessExecution: @unchecked Sendable {
 
 /// Production probe. Exit statuses other than the documented clear/busy values
 /// are uncertainty and therefore postpone work.
-public struct SystemVaultAutomationActivityProbe: VaultAutomationActivityProbing, @unchecked Sendable {
-    private let fileManager: FileManager
+public struct SystemVaultAutomationActivityProbe: VaultAutomationActivityProbing, Sendable {
+    @SendableFileManager private var fileManager: FileManager
     private let commandRunner: any VaultActivityCommandRunning
     private let activeUseProbeTimeout: TimeInterval
 
@@ -339,7 +340,7 @@ public struct SystemVaultAutomationActivityProbe: VaultAutomationActivityProbing
         commandRunner: any VaultActivityCommandRunning,
         activeUseProbeTimeout: TimeInterval
     ) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.commandRunner = commandRunner
         self.activeUseProbeTimeout = max(0, activeUseProbeTimeout)
     }

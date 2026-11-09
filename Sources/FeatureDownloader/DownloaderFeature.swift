@@ -11,8 +11,11 @@ public struct DownloaderFeature: ToolFeature {
     )
 
     /// Owns the tool session so tab switches reuse the downloader stack.
-    private final class Session: @unchecked Sendable {
-        @MainActor var viewModel: DownloaderViewModel?
+    @MainActor
+    private final class Session {
+        var viewModel: DownloaderViewModel?
+
+        nonisolated init() {}
     }
 
     private let session = Session()

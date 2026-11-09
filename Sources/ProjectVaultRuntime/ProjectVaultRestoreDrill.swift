@@ -15,8 +15,8 @@ public struct ProjectVaultRestoreDrillResult: Equatable, Sendable {
 
 /// A deliberately self-contained restore rehearsal. It creates its own tiny Cubase-like
 /// fixture below a fresh temporary directory and never resolves or touches configured roots.
-public struct ProjectVaultRestoreDrill: @unchecked Sendable {
-    private let fileManager: FileManager
+public struct ProjectVaultRestoreDrill: Sendable {
+    @SendableFileManager private var fileManager: FileManager
     private let temporaryDirectory: URL
     private let now: @Sendable () -> Date
 
@@ -25,7 +25,7 @@ public struct ProjectVaultRestoreDrill: @unchecked Sendable {
         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.temporaryDirectory = temporaryDirectory
         self.now = now
     }

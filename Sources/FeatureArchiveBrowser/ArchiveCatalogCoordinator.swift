@@ -6,6 +6,8 @@ import NikoMusicCore
 /// from the last tolerant load plus whole-load failure, so explicit edits can
 /// be refused without a fresh full-table read. Reference type so the
 /// value-type coordinator can update it from non-mutating methods.
+///
+/// `@unchecked`: every `var` is read and written only under `lock`.
 final class SongMetadataIntegrityState: @unchecked Sendable {
     private let lock = NSLock()
     private var corruptIDs: Set<String> = []

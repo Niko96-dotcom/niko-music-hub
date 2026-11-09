@@ -8,7 +8,7 @@ import Foundation
 /// the compile cost dominated a launch on a large archive. `NSRegularExpression` is immutable and safe to
 /// share across the concurrent scans and cache loads, and a match over the whole string returns what the
 /// string APIs return.
-struct CompiledRegex: @unchecked Sendable {
+struct CompiledRegex: Sendable {
     private let expression: NSRegularExpression
 
     /// `pattern` is always a literal in this module; an invalid one fails in every test run that touches it.

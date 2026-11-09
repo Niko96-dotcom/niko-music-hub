@@ -1,6 +1,9 @@
 import Combine
 import Foundation
 
+/// `@unchecked`: `UserDefaults` (documented thread-safe) and the Combine subject are not `Sendable`; reads and writes of the stored JSON run under `serializationLock`, and `send` runs outside it.
+/// So two saves at once can send in the reverse order of what was stored; `AppSettingsObserver` reads the store
+/// again on each notice, so it ends on the last save.
 public struct UserDefaultsSettingsStore: SettingsStore, SettingsRepairing, @unchecked Sendable {
     public static let defaultOutputFolderDisplayPath = "~/Music/Niko Music Hub/Inbox"
     private static let serializationLock = NSLock()

@@ -5,7 +5,7 @@ import Foundation
 /// fractional seconds, and it may list files that no longer exist; identity must never be
 /// derived from that representation. Anything short of a complete, fully attributed view of
 /// the folder is reported as such so the caller writes nothing.
-public struct ProjectSourceInventory: @unchecked Sendable {
+public struct ProjectSourceInventory: Sendable {
     public enum Failure: Equatable, Sendable, CustomStringConvertible {
         case folderUnavailable
         /// A directory inside the project could not be enumerated; a successful listing of
@@ -55,7 +55,7 @@ public struct ProjectSourceInventory: @unchecked Sendable {
     public typealias FileAttributesReader = @Sendable (URL) throws -> FileAttributes
 
     private let detector: ProjectVersionDetector
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
     private let readAttributes: FileAttributesReader?
 
     /// `readAttributes` nil reads through `fileManager.attributesOfItem(atPath:)`. That path is
@@ -67,7 +67,7 @@ public struct ProjectSourceInventory: @unchecked Sendable {
         readAttributes: FileAttributesReader? = nil
     ) {
         self.detector = detector
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.readAttributes = readAttributes
     }
 

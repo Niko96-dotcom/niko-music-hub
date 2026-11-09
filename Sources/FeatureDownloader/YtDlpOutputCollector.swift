@@ -28,6 +28,9 @@ enum YtDlpOutputStream: Sendable {
     case standardError
 }
 
+/// `@unchecked`: every `var` is read and written only under `lock` (the `…Locked` methods run inside it).
+/// `processLocked` calls `onActivity` and `progressHandler` with `lock` held, so neither may call back into
+/// this collector: `NSLock` is not recursive, and the call would deadlock.
 final class YtDlpOutputCollector: @unchecked Sendable {
     static let defaultMaximumPendingLineBytes = 16 * 1_024
     // A playlist is currently capped at 25 downloads. Leave room for several
@@ -37,7 +40,7 @@ final class YtDlpOutputCollector: @unchecked Sendable {
     /// The selected output root. Read by the adapter for post-settle salvage:
     /// the same collector is finished after thrown process/stall errors.
     let outputDirectory: URL
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
     private let pathSafety: PathSafety
     private let progressHandler: @Sendable (String) -> Void
     private let onActivity: (@Sendable () -> Void)?
@@ -62,7 +65,7 @@ final class YtDlpOutputCollector: @unchecked Sendable {
         maximumCandidatePaths: Int = defaultMaximumCandidatePaths
     ) {
         self.outputDirectory = outputDirectory
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.pathSafety = PathSafety(fileManager: fileManager)
         self.progressHandler = progressHandler
         self.onActivity = onActivity
