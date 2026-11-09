@@ -3,6 +3,7 @@ import AppCore
 import Combine
 import Foundation
 import NikoMusicCore
+import os
 import ProjectVaultRuntime
 import XCTest
 
@@ -728,7 +729,10 @@ final class ArchiveVaultObservationTests: XCTestCase {
     }
 
     func testRecoveryBackoffWithoutLongSleepAndPastDueFiresPromptly() async throws {
-        let observation = ArchiveVaultObservation()
+        // The timer's sleep returns at once for a due deadline and holds any later one, so the
+        // test reads how long the backed-off timer would wait, with no real time.
+        let timerWaits = RecordingTimerSleep()
+        let observation = ArchiveVaultObservation(sleep: timerWaits.sleep)
         var recoveries = 0
         let recovered = TestEvent()
         // Past-due with no prior attempt fires promptly.
@@ -755,10 +759,14 @@ final class ArchiveVaultObservationTests: XCTestCase {
         )
         let deadline = try XCTUnwrap(observation.recoveryDeadline)
         XCTAssertGreaterThan(deadline.timeIntervalSinceNow, 20, "overdue record must back off locally")
-        // The backed-off timer never ran: cancelled, it ends without recovering.
+        // The backed-off timer sleeps until that deadline before it may recover.
+        try await timerWaits.held.wait("the backed-off timer's sleep")
+        let backoff = try XCTUnwrap(timerWaits.heldDurations.last)
+        XCTAssertGreaterThan(backoff, .seconds(20), "the timer must not fire before the backed-off deadline")
+        XCTAssertEqual(secondRecoveries, 0)
         let timer = try XCTUnwrap(observation.recoveryTask)
         observation.cancelRecovery()
-        await timer.value
+        try await waitFor("the cancelled backed-off timer", timer)
         XCTAssertEqual(secondRecoveries, 0)
     }
 
@@ -828,5 +836,23 @@ final class ArchiveVaultObservationTests: XCTestCase {
         await viewModel.scheduleProjectVaultRecovery()
         XCTAssertEqual(runtime.dueCalls, callsBefore, "busy view model must not fetch a due date")
         XCTAssertNil(viewModel.projectVaultRecoveryDeadline)
+    }
+}
+
+/// The recovery timer's sleep for a test: a wait of zero returns at once, a longer one is
+/// recorded and held until its task is cancelled, so no real time passes.
+private final class RecordingTimerSleep: Sendable {
+    let held = TestEvent()
+    private let durations = OSAllocatedUnfairLock(initialState: [Duration]())
+
+    var heldDurations: [Duration] { durations.withLock { $0 } }
+
+    var sleep: @Sendable (Duration) async throws -> Void {
+        { [held, durations] duration in
+            guard duration > .zero else { return }
+            durations.withLock { $0.append(duration) }
+            held.signal()
+            try await runUntilCancelled()
+        }
     }
 }

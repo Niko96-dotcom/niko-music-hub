@@ -959,7 +959,14 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             }
         }
         // The held mutation lease refuses the second archive at once.
-        try await secondFinished.wait("the second archive to return")
+        do {
+            try await secondFinished.wait("the second archive to return")
+        } catch {
+            // A second archive the lease let through parks at the barrier: release both,
+            // so this test fails alone instead of leaving them parked.
+            await provider.releaseBarriers()
+            throw error
+        }
         await provider.releaseBarriers()
 
         _ = try await first.value
@@ -1065,7 +1072,14 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         }
         // The shared lease refuses the second archive at once; a second capacity lookup
         // would park it in the probe until the release below.
-        try await secondFinished.wait("the second archive to return")
+        do {
+            try await secondFinished.wait("the second archive to return")
+        } catch {
+            // A second archive the lease let through blocks in the probe: release both
+            // threads, so this test fails alone instead of leaving them blocked.
+            capacity.release()
+            throw error
+        }
         let lookupsBeforeRelease = capacity.callCount
         capacity.release()
 
@@ -1099,7 +1113,14 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         }
         // The shared lease refuses the second archive at once; a second capacity lookup
         // would park it in the probe until the release below.
-        try await secondFinished.wait("the second archive to return")
+        do {
+            try await secondFinished.wait("the second archive to return")
+        } catch {
+            // A second archive the lease let through blocks in the probe: release both
+            // threads, so this test fails alone instead of leaving them blocked.
+            capacity.release()
+            throw error
+        }
         capacity.release()
 
         _ = try await first.value

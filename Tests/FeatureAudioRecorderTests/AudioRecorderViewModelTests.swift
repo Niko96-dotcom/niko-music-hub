@@ -466,9 +466,17 @@ final class AudioRecorderViewModelTests: XCTestCase {
 
         let first = Task { await vm.startRecording() }
         try await port.permissionChecked.wait("the first start to check permission")
-        await vm.startRecording() // The duplicate, while the first start is still in flight.
+        // The duplicate, while the first start is still in flight: the guard returns it at once.
+        let duplicate = Task { await vm.startRecording() }
+        do {
+            try await waitFor("the duplicate start to return while the first is in flight", duplicate)
+        } catch {
+            // A broken guard parks the duplicate at the permission check too: release both.
+            port.permissionAnswer.signal()
+            throw error
+        }
         port.permissionAnswer.signal()
-        await first.value
+        try await waitFor("the first start", first)
 
         try await port.started.wait("the capture to start")
         // Both starts have returned, so no other start of the capture can follow.

@@ -116,6 +116,11 @@ final class HubTerminationCoordinatorTests: XCTestCase {
         XCTAssertFalse(vaultSheetRequested.hasHappened, "quit must not open the Vault stop sheet")
         try await clock.polled.wait("the coordinator's poll while the cancelled download unwinds")
         XCTAssertFalse(replied.hasHappened, "no reply while the cancelled download unwinds")
+        // A poll that returns while the work still unwinds must lead to another check and poll,
+        // not to the reply.
+        clock.letPollReturn()
+        try await clock.polled.wait("the coordinator's next poll while the download still unwinds", times: 2)
+        XCTAssertFalse(replied.hasHappened, "no reply after a poll while the download still unwinds")
 
         download.release.signal()
         try await taskFinished.wait("the runner finishes the unwound download's task")
@@ -155,6 +160,11 @@ final class HubTerminationCoordinatorTests: XCTestCase {
         }
         try await clock.polled.wait("the coordinator's poll while the download's cleanup runs")
         XCTAssertFalse(replied.hasHappened, "no reply while the download's cleanup runs")
+        // A poll that returns while the cleanup still runs must lead to another check and poll,
+        // not to the reply.
+        clock.letPollReturn()
+        try await clock.polled.wait("the coordinator's next poll while the cleanup still runs", times: 2)
+        XCTAssertFalse(replied.hasHappened, "no reply after a poll while the cleanup still runs")
 
         download.release.signal()
         try await taskFinished.wait("the runner finishes the cleaned-up download's task")
