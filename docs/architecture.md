@@ -72,6 +72,7 @@ Archive domain and safety. No SwiftUI/AppKit.
   only for pure per-element work: the `ParallelMap` transform is `@Sendable` and its elements are `Sendable`, so the
   compiler checks that; Foundation's locale and JSON paths stop scaling past a handful of threads);
   `FastISO8601` parses the one timestamp spelling the app writes and leaves every other spelling to Foundation.
+  `SendableFileManager` is the one owner of the claim that a `FileManager` is safe to share ([Sendable checking](#sendable-checking)).
   `Scanning/CompiledRegex` holds fixed filename patterns compiled once. `PreviewAutoSelectionNormalizer.currentVersion`
   is recorded in the cached snapshot; a current snapshot skips the launch re-ranking except for songs with hidden
   previews (bump the version when detection, ranking or title resolution changes; `PreviewSemanticsVersionTests`
@@ -716,6 +717,30 @@ and `updates(for:)`. The Downloader and Stem Separation run this way.
   delegate returns `.terminateLater`. The coordinator replies once the work has unwound or after 5 s.
 - `applicationWillTerminate` reaps helper process groups that are still alive (the app's one
   `LiveProcessGroupRegistry`: SIGTERM, up to 1 s, then SIGKILL).
+
+## Sendable checking
+
+Swift 6 checks every member of a `Sendable` type. An `@unchecked Sendable`, a `nonisolated(unsafe)` or a
+`@preconcurrency import` turns that check off, so each one is a claim a person must keep true by hand.
+
+- By default a type is a checked `Sendable`: `let`s of `Sendable` types, `@Sendable` closure types, or a
+  `@MainActor` class. A tool's `Session` is a `@MainActor` class with a `nonisolated init()`, so the feature
+  struct can create it.
+- `FileManager` is the usual blocker: Apple documents its methods as thread-safe, but the SDK marks the
+  conformance unavailable because a file manager can have a delegate. A type that holds one marks that one
+  property `@SendableFileManager` ([SendableFileManager.swift](../Sources/NikoMusicCore/Support/SendableFileManager.swift)),
+  and the compiler checks the rest of the type. The Vault engines (actors) wrap their file manager the same way
+  when they hand it to a `@Sendable` closure. No type in `Sources/` is a `FileManagerDelegate`.
+- `@unchecked Sendable` stays only where the compiler cannot see the guard: a class whose mutable state is under an
+  `NSLock`, state confined to one dispatch queue or thread, a C, CoreAudio or SQLite handle, and the main-thread
+  `ObservableObject`s that the nonisolated `ToolContext.init` builds (`AppSettingsObserver`, `SettingsRepairModel`,
+  `HelperToolHealth`). Outside the recorder, the type's comment names its lock or queue.
+- `UncheckedSendableSourceTests` (RepoRuleTests) lists every site that stays, per file, with its reason, and fails
+  on a new one or on a listed one that is gone. The same holds for `nonisolated(unsafe)` and `@preconcurrency import`.
+- The recorder (`FeatureAudioRecorder`) was read on 2026-11-09 and not changed: every access there is guarded, and
+  the test's reasons name each lock or queue. The list marks the recorder sites that could become checked in a
+  recorder change (`Session`, `StopFlight`, `RecorderBackendCallbacks`, the seven `@preconcurrency import`s in five
+  files).
 
 ## Safety architecture
 
