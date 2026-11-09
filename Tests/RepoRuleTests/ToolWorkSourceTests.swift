@@ -261,6 +261,10 @@ final class ToolWorkSourceTests: XCTestCase {
             ("refreshHelperHealth", "Try Again: probes demucs-mlx"),
             ("observe", "observes the separation job"),
         ],
+        "Sources/ProjectVaultRuntime/ProjectVaultRecoveryRuns.swift": [
+            ("offTheMainActor", "the recovery copy's and the test restore's file work off the main actor; the run awaits "
+                + "it to the end, also when cancelled, and holds its recoveryCopy or restoreDrill entry meanwhile"),
+        ],
         "Sources/NikoMusicHub/DevTool/DevToolFeature.swift": [
             ("runSampleJob", "refreshes the job list after the sample job, which runs as a job"),
         ],
@@ -361,13 +365,15 @@ final class ToolWorkSourceTests: XCTestCase {
     }
 
     /// Every tool's sources: the `Feature*` targets but the archive browser (shell work, not a tool run),
-    /// the shell's helper installer, and the app target's two tool features (Settings, the Dev Tool).
+    /// the shell's helper installer, the app target's two tool features (Settings, the Dev Tool), and the
+    /// Vault runtime's file that runs the Settings recovery work (`ProjectVaultRecoveryRuns`).
     private static var toolSourceFiles: [String] {
         let files = SourceTree.swiftFiles(under: "Sources/").filter { file in
             (file.hasPrefix("Sources/Feature") && !file.hasPrefix("Sources/FeatureArchiveBrowser/"))
                 || file.hasPrefix("Sources/AppCore/HelperTools/")
                 || file.hasPrefix("Sources/NikoMusicHub/DevTool/")
                 || file.hasPrefix("Sources/NikoMusicHub/Settings/")
+                || file == "Sources/ProjectVaultRuntime/ProjectVaultRecoveryRuns.swift"
         }
         XCTAssertGreaterThan(files.count, 30, "Sources/ walk found too few tool files")
         return files

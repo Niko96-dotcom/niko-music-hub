@@ -720,7 +720,8 @@ and `updates(for:)`. The Downloader and Stem Separation run this way.
   | `recoveryCopy`, `restoreDrill` | `ProjectVaultRecoveryRuns` (ProjectVaultRuntime), for Settings ▸ Project Vault | Settings work of no tool: exporting or opening a recovery copy and the test restore show Working… or Testing… in Settings, so they register unlisted, and a runner job is always listed. The copy, its checks and the test restore cannot stop part-way, so they register no cancel: a confirmed quit waits for them, up to the 5 s deadline. A run claims its entry first (`claimExtraJob`), so the center refuses a second run; the file work runs off the main actor, and the entry lives exactly as long as it. |
 
 - `ToolWorkSourceTests` enforces it: every `Task` that a tool creates (`Sources/Feature*` except the archive browser,
-  `AppCore/HelperTools`, and the app target's Settings and Dev Tool features) is listed by file and enclosing
+  `AppCore/HelperTools`, the app target's Settings and Dev Tool features, and `ProjectVaultRecoveryRuns`, which runs
+  the Settings recovery work) is listed by file and enclosing
   declaration with its reason, every `ShellJobExtraSourceID` case has its reason above, only the owner's files
   register each source, and every case is registered somewhere. The detector does not see SwiftUI's `.task {}`,
   structured child tasks or `DispatchQueue.async`.
