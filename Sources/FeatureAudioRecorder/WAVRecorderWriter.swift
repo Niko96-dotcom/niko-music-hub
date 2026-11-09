@@ -2,6 +2,7 @@ import AppCore
 import AVFAudio
 import Foundation
 
+/// `@unchecked`: every `var` is read and written only under `lock`.
 public final class WAVRecorderWriter: @unchecked Sendable {
     private let outputURL: URL
     private let preset: AudioPreset

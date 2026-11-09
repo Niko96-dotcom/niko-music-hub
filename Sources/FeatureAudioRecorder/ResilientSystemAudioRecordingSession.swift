@@ -1,11 +1,11 @@
 import AppCore
-@preconcurrency import AVFAudio
+import AVFAudio
 import Foundation
 
-struct RecorderBackendCallbacks: @unchecked Sendable {
+struct RecorderBackendCallbacks: Sendable {
     // AVAudio buffers are borrowed only during onPCM. Backends invoke it synchronously and
     // RecorderPCMWriterPipeline finishes conversion/write before the storage is released.
-    let onPCM: (Int, AVAudioFormat, AVAudioPCMBuffer, Int64) -> Bool
+    let onPCM: @Sendable (Int, AVAudioFormat, AVAudioPCMBuffer, Int64) -> Bool
     let onStructuralNoData: @Sendable (Int) -> Void
     let onMetadata: @Sendable (RecorderBackendMetadata) -> Void
     let onRouteChange: @Sendable () -> Void
@@ -268,7 +268,7 @@ actor ResilientSystemAudioRecordingSession: SystemAudioRecordingSession {
         pipeline: RecorderPCMWriterPipeline,
         diagnostics: RecorderSessionDiagnostics
     ) -> RecorderBackendCallbacks {
-        let pcm: (Int, AVAudioFormat, AVAudioPCMBuffer, Int64) -> Bool = {
+        let pcm: @Sendable (Int, AVAudioFormat, AVAudioPCMBuffer, Int64) -> Bool = {
             callbackGeneration, format, buffer, bytes in
             let wrote = pipeline.accept(
                 generation: callbackGeneration,

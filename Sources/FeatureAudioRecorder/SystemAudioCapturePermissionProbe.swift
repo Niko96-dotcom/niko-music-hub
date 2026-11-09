@@ -1,4 +1,4 @@
-@preconcurrency import AVFAudio
+import AVFAudio
 import CoreAudio
 import Foundation
 
@@ -215,6 +215,7 @@ struct SystemAudioCapturePermissionProbe: Sendable {
 }
 
 /// Written from the tone's render thread and the tap's IO queue; read by `observe`.
+/// `@unchecked`: `evidence` is read and written only under `lock`.
 private final class ProbeEvidenceRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var evidence = SystemAudioCapturePermissionEvidence()
@@ -259,6 +260,7 @@ private final class ProbeEvidenceRecorder: @unchecked Sendable {
 }
 
 /// Decides, atomically, between "the tone runs" and "the probe gave up first".
+/// `@unchecked`: `state` is read and written only under `lock`.
 private final class ProbeToneLatch: @unchecked Sendable {
     private enum State { case idle, starting, running, abandoned }
     private let lock = NSLock()
@@ -294,6 +296,7 @@ private final class ProbeToneLatch: @unchecked Sendable {
 }
 
 /// One-shot result: the first of verdict, deadline, or cancellation wins.
+/// `@unchecked`: every `var` is read and written only under `lock`.
 private final class ProbeOutcomeGate: @unchecked Sendable {
     private let lock = NSLock()
     private var outcome: SystemAudioCapturePermissionProbe.Outcome?
@@ -327,6 +330,7 @@ private final class ProbeOutcomeGate: @unchecked Sendable {
 /// runs on a private serial queue, so a stuck call occupies that queue, never a Swift
 /// concurrency thread, and a late start is always followed by its stop. `abandon` lifts
 /// the mute from another queue without waiting for that stuck call.
+/// `@unchecked`: `session` and `abandoned` are read and written only under `lock`.
 final class MutedSelfProcessTap: SystemAudioCaptureProbeTap, @unchecked Sendable {
     private static let queueKey = DispatchSpecificKey<Bool>()
     private let queue = DispatchQueue(label: "NikoMusicHub.SystemAudioCapturePermissionProbe.tap")
@@ -452,6 +456,7 @@ final class MutedSelfProcessTap: SystemAudioCaptureProbeTap, @unchecked Sendable
 }
 
 /// Resumes `stop` once: on orderly teardown, or at the deadline after lifting the mute.
+/// `@unchecked`: `finished` is read and written only under `lock`.
 private final class TapStopRace: @unchecked Sendable {
     private let lock = NSLock()
     private var finished = false
@@ -474,6 +479,7 @@ private final class TapStopRace: @unchecked Sendable {
 
 /// Output-only `AVAudioEngine` rendering a 1 kHz sine at `referenceAmplitude`. It never
 /// touches the input node, so it cannot trigger a microphone prompt.
+/// `@unchecked`: the engine and every `var` are used only under `lock`.
 final class ReferenceToneEngine: SystemAudioCaptureProbeTone, @unchecked Sendable {
     private let lock = NSLock()
     private let engine = AVAudioEngine()
@@ -528,6 +534,7 @@ final class ReferenceToneEngine: SystemAudioCaptureProbeTone, @unchecked Sendabl
 }
 
 /// Hands rendered durations from the render thread to whoever started the tone.
+/// `@unchecked`: `callback` is read and written only under `lock`.
 private final class ToneRenderReporter: @unchecked Sendable {
     private let lock = NSLock()
     private var callback: (@Sendable (Double) -> Void)?
@@ -543,6 +550,6 @@ private final class ToneRenderReporter: @unchecked Sendable {
 }
 
 /// Oscillator phase, touched only by the engine's render thread.
-private final class ProbePhase: @unchecked Sendable {
+private final class ProbePhase {
     var value = 0.0
 }

@@ -1,5 +1,5 @@
 import AppCore
-@preconcurrency import AVFAudio
+import AVFAudio
 import Foundation
 
 enum RecorderCaptureBackendIdentity: String, Sendable {
@@ -31,6 +31,7 @@ let wavRecorderWriterFactory: RecorderPCMWriterFactory = { try WAVRecorderWriter
 
 /// One serialized conversion-and-writing boundary for the complete logical take.
 /// Backend replacement changes only the accepted generation; it never replaces the writer.
+/// `@unchecked`: every `var` is read and written only under `lock`; IO queues call `accept`.
 final class RecorderPCMWriterPipeline: @unchecked Sendable {
     private enum FinalizationState {
         case active
@@ -332,8 +333,8 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
 }
 
 /// AVAudioConverter invokes its input block synchronously while the pipeline lock is held.
-/// The unchecked conformance is limited to that serialized conversion boundary.
-private final class RecorderConverterInputState: @unchecked Sendable {
+/// The block is non-escaping and not Sendable, so this state never leaves that thread.
+private final class RecorderConverterInputState {
     private let buffer: AVAudioPCMBuffer
     private var provided = false
 
@@ -352,6 +353,7 @@ private final class RecorderConverterInputState: @unchecked Sendable {
     }
 }
 
+/// `@unchecked`: every `var` is read and written only under `lock`.
 final class RecorderSessionDiagnostics: @unchecked Sendable {
     private let lock = NSLock()
     private var selectedBackend = ""

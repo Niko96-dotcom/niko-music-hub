@@ -94,22 +94,18 @@ final class UncheckedSendableSourceTests: XCTestCase {
         "Sources/NikoMusicHub/Settings/ProjectVaultSettingsView.swift": [
             "KeepLocalReviewClearanceBox": "lane C file, revisit after merge: the store runs the save closure synchronously on the calling thread",
         ],
-        // FeatureAudioRecorder: the capture path. Read on 2026-11-09, every access guarded; listed, not changed.
-        "Sources/FeatureAudioRecorder/AudioRecorderFeature.swift": [
-            "Session": "recorder, listed only: its one var is @MainActor; it could be a @MainActor class with a nonisolated init, like the other tools' sessions",
-        ],
+        // FeatureAudioRecorder: the capture path. Read on 2026-11-09, every access guarded; on 2026-11-10 the
+        // sites the compiler can check became checked (Session, StopFlight, RecorderBackendCallbacks) or plain
+        // non-Sendable classes (RecorderConverterInputState, ProbePhase: only non-Sendable SDK blocks capture them).
         "Sources/FeatureAudioRecorder/CoreAudioTapAdapter.swift": [
             "CoreAudioTapAdapter": "recorder: state only under stateLock",
             "RecordingContext": "recorder: " + lock,
-            "StopFlight": "recorder, listed only: one let of a Sendable Task, so it could be a checked Sendable",
         ],
         "Sources/FeatureAudioRecorder/RecorderPCMWriterPipeline.swift": [
             "RecorderPCMWriterPipeline": "recorder: the AVAudioConverter, formats and take state only under its NSLock; IO queues call accept",
-            "RecorderConverterInputState": "recorder: state of AVAudioConverter's input block, called synchronously on the IO thread under the pipeline's lock",
             "RecorderSessionDiagnostics": "recorder: " + lock,
         ],
         "Sources/FeatureAudioRecorder/ResilientSystemAudioRecordingSession.swift": [
-            "RecorderBackendCallbacks": "recorder: onPCM is not @Sendable (it borrows the IO cycle's buffers synchronously); listed only, it could be @Sendable",
             "RecorderReadinessGate": "recorder: " + lock,
         ],
         "Sources/FeatureAudioRecorder/ScreenCaptureKitAudioSession.swift": [
@@ -133,7 +129,6 @@ final class UncheckedSendableSourceTests: XCTestCase {
             "TapStopRace": "recorder probe: " + lock,
             "ReferenceToneEngine": "recorder probe: the engine and its renderer only under its NSLock",
             "ToneRenderReporter": "recorder probe: " + lock,
-            "ProbePhase": "recorder probe: the render phase, set before the engine starts and then only on the render thread",
         ],
     ]
 
@@ -148,18 +143,9 @@ final class UncheckedSendableSourceTests: XCTestCase {
         ],
     ]
 
-    private static let recorderImport = "recorder module, listed only: no use that needs it was found on 2026-11-09; remove it in a recorder change and let the strict build confirm"
-
-    /// `@preconcurrency import`s that stay, per file, with the reason the compiler needs each.
-    static let preconcurrencyImports: [String: [String: String]] = [
-        "Sources/FeatureAudioRecorder/ScreenCaptureKitAudioSession.swift": [
-            "AVFAudio": recorderImport, "CoreMedia": recorderImport, "ScreenCaptureKit": recorderImport,
-        ],
-        "Sources/FeatureAudioRecorder/SystemAudioCapturePermissionProbe.swift": ["AVFAudio": recorderImport],
-        "Sources/FeatureAudioRecorder/ResilientSystemAudioRecordingSession.swift": ["AVFAudio": recorderImport],
-        "Sources/FeatureAudioRecorder/RecorderPCMWriterPipeline.swift": ["AVFAudio": recorderImport],
-        "Sources/FeatureAudioRecorder/SystemAudioProcessTapSession.swift": ["AVFAudio": recorderImport],
-    ]
+    /// `@preconcurrency import`s that stay, per file, with the reason the compiler needs each. `Sources/` has none:
+    /// the recorder's seven went on 2026-11-10, and the strict build needed none of them.
+    static let preconcurrencyImports: [String: [String: String]] = [:]
 
     /// Any `@unchecked` conformance on a type or an extension, whatever the protocol is spelled as
     /// (`Sendable`, `Swift.Sendable`, a typealias).
