@@ -353,6 +353,26 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.statusMessage, "Export failed: sample failure")
     }
 
+    /// Views observe the view model, so a footer change that no owner publishes must still
+    /// reach them: the view model declares its own `objectWillChange`, which `@Published`
+    /// never sends through, so the footer line stayed stale until another owner published.
+    func testFooterOnlyChangeSendsTheViewModelsObjectWillChange() {
+        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        var sends = 0
+        let subscription = viewModel.objectWillChange.sink { sends += 1 }
+        defer { subscription.cancel() }
+
+        viewModel.setStatusMessage("Footer only")
+        XCTAssertEqual(sends, 1, "a footer change must announce itself to the views")
+        XCTAssertEqual(viewModel.statusMessage, "Footer only")
+
+        viewModel.setStatusMessage("Footer only")
+        XCTAssertEqual(sends, 1, "an unchanged footer costs no render")
+
+        viewModel.recordPersistenceWarning("Footer warning")
+        XCTAssertEqual(sends, 2, "a footer warning must announce itself to the views")
+    }
+
     func testBrowseFilterSidebarUIMetadata() {
         XCTAssertEqual(
             ArchiveBrowseFilter.sidebarFilters,
@@ -756,9 +776,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
 
         XCTAssertEqual(viewModel.roots.map(\.path), [root.standardizedFileURL.path])
-        // A footer change does not send through the view model's `objectWillChange`, so this
-        // wait follows the footer itself.
-        try await waitUntil("the cache load warning", onEachOf: viewModel.$footer) {
+        try await waitUntil("the cache load warning", on: viewModel) {
             viewModel.statusMessage?.contains("Archive cache could not be loaded") == true
         }
         XCTAssertTrue(viewModel.statusMessage?.contains("Archive cache could not be loaded") == true)

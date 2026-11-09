@@ -51,9 +51,7 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         let refusal = try XCTUnwrap(ArchiveWriteGuardError.settingsUnreadable.errorDescription)
 
         viewModel.requestArchiveNow(for: song)
-        // A footer change does not send through the view model's `objectWillChange`, so this
-        // wait follows the footer itself.
-        try await waitUntil("the refusal in the footer", onEachOf: viewModel.$footer) { viewModel.statusBaseMessage == refusal }
+        try await waitUntil("the refusal in the footer", on: viewModel) { viewModel.statusBaseMessage == refusal }
 
         XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))

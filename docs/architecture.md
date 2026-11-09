@@ -396,7 +396,10 @@ Archive Browser footer shows: at most one message and one warning, joined by one
   a root change). The kinds that clear themselves write their sentence in a factory next to the kind; a plain
   string warning is a `songDetails` warning when `SongMetadataIntegrityCopy` wrote it.
 - `ArchiveBrowserViewModel.footer` is `private(set)`. The footer methods at the end of `ArchiveBrowserViewModel.swift`
-  are its only writers and publish only when the footer changes. `statusMessage`, `statusBaseMessage` and
+  are its only writers and publish only when the footer changes: `updateFooter` sends the view model's declared
+  `objectWillChange` by hand. The view model has no `@Published` property, because `@Published` does not send
+  through a declared publisher; a footer-only change then reached no view until another owner published.
+  `statusMessage`, `statusBaseMessage` and
   `persistenceWarningMessage` are read-only views of it. The upload-wait Vault message is withdrawn only while it
   is still on show.
 - Per-source message slots and several warnings at once were considered and not chosen: they need clearing rules
