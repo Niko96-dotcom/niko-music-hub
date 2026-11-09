@@ -441,7 +441,8 @@ where the source text can show them.
     shown again, when its page or list column changes, and at once when it is already visible. No main-queue turn
     and no shell timing are involved, so a pane the shell has never built takes it on its first build, and a
     reopened window finds nothing to replay. A Find while the pane shows no search field (analytics, a song detail)
-    waits until one shows (`ArchiveFindFocusTests`).
+    or has no songs yet (the fields are disabled until the first scan or the cached index arrives) waits until a
+    field can take it (`ArchiveFindFocusTests`).
   - **New Song Draft** (Song menu): the archive pane's focused scene value `archiveSongActions` carries
     `newSongDraft`, like every other Song menu item, so the item acts only while the archive is the visible tool.
   - **Show Versions** (Song menu, the letter d): `ArchivePageModel.showVersions()` raises the one-shot

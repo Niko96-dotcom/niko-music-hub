@@ -229,6 +229,11 @@ struct ArchiveBrowserView: View {
         .onChange(of: listColumnShown) { _, _ in
             focusSearchIfRequested()
         }
+        // The search fields take the keyboard only once there are songs: on a first launch the
+        // first scan or the cached index may still be on its way when Find comes.
+        .onChange(of: viewModel.songs.isEmpty) { _, _ in
+            focusSearchIfRequested()
+        }
         // Find while this pane is already the visible tool.
         .onReceive(router.archiveSearchFocusRequests) { _ in
             focusSearchIfRequested()
@@ -470,10 +475,12 @@ struct ArchiveBrowserView: View {
         }
     }
 
-    /// The board page has its search field; the list has it in the list column, which a narrow window
-    /// hides behind an open detail. Analytics and the song detail have none.
+    /// A search field that can take the keyboard shows: the board page has one, the list has it in the
+    /// list column, which a narrow window hides behind an open detail; analytics and the song detail have
+    /// none. Both fields are disabled while there are no songs.
     private var showsSearchField: Bool {
-        viewModel.page.showsBoardPage || (viewModel.page.isListLayout && listColumnShown)
+        guard !viewModel.songs.isEmpty else { return false }
+        return viewModel.page.showsBoardPage || (viewModel.page.isListLayout && listColumnShown)
     }
 
     /// Find (⌘F, ⌥⌘F, Search Archive…): the router keeps the request until this pane is the visible tool

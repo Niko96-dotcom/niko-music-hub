@@ -75,6 +75,17 @@ final class ArchiveFindFocusTests: XCTestCase {
         XCTAssertTrue(pane.searchHasKeyboard, "the first build must take the pending Find")
         XCTAssertFalse(pane.context.router.archiveSearchFocusPending)
     }
+
+    /// The same, before the first scan: the search field is disabled until the pane's first scan brings the
+    /// songs (in the app, the fixture archive is scanned when the pane first shows). The request waits for it.
+    func testFindBeforeTheFirstScanFocusesTheSearchFieldOnceTheSongsArrive() throws {
+        let pane = try FindPane(listLayout: false, findBeforeTheFirstBuild: true, scannedBeforeTheFirstBuild: false)
+        defer { pane.close() }
+
+        wait(for: [pane.keyboardInTheSearchField()], timeout: 30)
+        XCTAssertTrue(pane.searchHasKeyboard, "the pending Find must wait for the songs, not be spent on a disabled field")
+        XCTAssertFalse(pane.model.songs.isEmpty)
+    }
 }
 
 /// The archive pane in a window, as the shell mounts it, with the command's half of Find.
@@ -87,15 +98,18 @@ private final class FindPane {
     private var observations: [NSKeyValueObservation] = []
 
     /// With `findBeforeTheFirstBuild` the Find comes before the pane exists, as from another tool before
-    /// the archive was ever shown; otherwise the pane is built and shown at once.
-    init(listLayout: Bool, findBeforeTheFirstBuild: Bool = false) throws {
+    /// the archive was ever shown; otherwise the pane is built and shown at once. Without
+    /// `scannedBeforeTheFirstBuild` the pane's first appearance scans the archive itself.
+    init(listLayout: Bool, findBeforeTheFirstBuild: Bool = false, scannedBeforeTheFirstBuild: Bool = true) throws {
         model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         // The fixture archive's songs enable the search field; with a folder and songs the pane's
         // first appearance neither clears nor rescans the catalog.
         try CubaseFixtures.ensureGenerated()
         model.addRoots([CubaseFixtures.archiveRoot])
-        model.scanSync()
-        XCTAssertFalse(model.songs.isEmpty, "the fixture archive scan found no songs")
+        if scannedBeforeTheFirstBuild {
+            model.scanSync()
+            XCTAssertFalse(model.songs.isEmpty, "the fixture archive scan found no songs")
+        }
         if listLayout { model.setBrowseLayout(list: true) }
         window = KeyTestWindow(contentRect: CGRect(x: 0, y: 0, width: 1100, height: 700),
                                styleMask: [.titled], backing: .buffered, defer: false)
