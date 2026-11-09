@@ -12,7 +12,7 @@ struct StemSeparationViewModelTests {
         jobRunner: JobRunner = JobRunner(),
         youtubeWorkflow: YouTubeStemSeparationWorkflow? = nil
     ) -> StemSeparationViewModel {
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: outputInboxStore,
@@ -101,7 +101,7 @@ struct StemSeparationViewModelTests {
             outputInboxStore: inbox,
             jobRunner: jobRunner
         )
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -242,7 +242,7 @@ struct StemSeparationViewModelTests {
             stemService: service,
             jobRunner: runner
         )
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -367,7 +367,7 @@ struct StemSeparationViewModelTests {
         let settingsStore = FakeSettingsStore()
         let inbox = FakeOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -418,7 +418,7 @@ struct StemSeparationViewModelTests {
             stemService: service,
             jobRunner: runner
         )
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -468,7 +468,7 @@ struct StemSeparationViewModelTests {
         let settingsStore = FakeSettingsStore()
         let inbox = FakeOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -534,7 +534,7 @@ struct StemSeparationViewModelTests {
         settingsStore.stored.outputFolder = StoredFolderLocation(url: root)
         let inbox = FakeOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -576,7 +576,7 @@ struct StemSeparationViewModelTests {
             stemService: service,
             jobRunner: runner
         )
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -608,7 +608,7 @@ struct StemSeparationViewModelTests {
         settingsStore.stored.outputFolder = StoredFolderLocation(url: root)
         let inbox = FakeOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -655,7 +655,7 @@ struct StemSeparationViewModelTests {
         settingsStore.stored.outputFolder = StoredFolderLocation(url: root)
         let inbox = FakeOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,
@@ -707,7 +707,7 @@ struct StemSeparationViewModelTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let blob = Data(#"{"vault":{"spaceIntent":"bogus"}}"#.utf8)
         defaults.set(blob, forKey: "nikoMusicHub.settings")
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: UserDefaultsSettingsStore(userDefaults: defaults),
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: FakeOutputInboxStore(),
@@ -756,7 +756,7 @@ struct StemSeparationViewModelTests {
         let appSettings = AppSettingsObserver(store: settingsStore)
         let inbox = FakeOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: inbox,

@@ -1158,7 +1158,7 @@ final class AudioConverterViewModelTests: XCTestCase {
             settings: AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))
         )
         let appSettings = AppSettingsObserver(store: settingsStore)
-        let context = ToolContext(
+        let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInboxStore: outputInboxStore,

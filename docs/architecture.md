@@ -174,6 +174,7 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 - Vault catalog: `SQLiteProjectCatalogStore` (project records, locations, identity reviews).
 - Runtime composition: `LiveProjectVaultRuntime` is built with the settings, transfer and catalog stores and a project opener; storage providers and activity/capacity probes use their production defaults. It is injected into the archive view model as `ProjectVaultOperating`.
 - App composition builds one `HubNavigationHistory`, one settings store suite, job center, diagnostics, file actions and recording signal, and one `ToolContext` over them, before the archive view model (whose feature value the registry needs). Launch warnings (a store that failed to open, a failed registry) go to `AppShellView` as `persistenceIssues`, their only reader.
+- `ToolContext.init` has no default for a shared collaborator (job center, history, settings observer, router, repair model, recording signal) since 2026-11-09, so the compiler refuses a context that would get a second one. The DEBUG archive smoke, which runs alone and exits, builds its own; each test target has one factory (`ToolContext.testing`, `TestToolContext`). `helperHealth` alone stays optional: the smoke may not build a helper probe or locator ("Injected helpers."), so a context without one derives it from its own runner and settings observer.
 
 ## Project Vault operation ownership
 

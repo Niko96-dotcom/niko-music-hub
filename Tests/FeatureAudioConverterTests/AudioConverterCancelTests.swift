@@ -193,7 +193,7 @@ final class AudioConverterCancelTests: XCTestCase {
     }
 
     private func makeContext(outputFolder: URL, inbox: RecordingInboxStore) -> ToolContext {
-        ToolContext(
+        ToolContext.testing(
             settingsStore: InMemorySettingsStore(
                 settings: AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))
             ),

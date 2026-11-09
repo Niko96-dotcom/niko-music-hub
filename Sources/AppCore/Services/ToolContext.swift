@@ -36,6 +36,12 @@ public struct ToolContext: Sendable {
     /// in the app's `LiveProcessGroupRegistry`, which quit reaps (ADR-019).
     public let processRunner: any StreamingExternalProcessRunning
 
+    /// The shared collaborators have no default: a caller that left one out got a second job center,
+    /// settings observer, router, repair model, history or recording signal that the rest of the app never
+    /// sees (map gap 2, closed 2026-11-09). `AppComposition` builds each once; tests build theirs in one
+    /// factory per test target. `helperHealth` alone stays optional: the archive smoke builds no helper
+    /// probe or locator (only the composition may, "Injected helpers."), so a context without one derives
+    /// it from its own runner and settings observer.
     public init(
         settingsStore: any SettingsStore,
         preferences: any PreferenceStore,
@@ -45,13 +51,13 @@ public struct ToolContext: Sendable {
         launchAtLogin: any LaunchAtLoginControlling = NoopLaunchAtLoginController(),
         diagnostics: any Diagnostics,
         processRunner: any StreamingExternalProcessRunning,
-        jobStatusCenter: ShellJobStatusCenter? = nil,
-        navigationHistory: HubNavigationHistory = HubNavigationHistory(),
-        appSettings: AppSettingsObserver? = nil,
-        router: QuickAccessRouter? = nil,
-        settingsRepair: SettingsRepairModel? = nil,
+        jobStatusCenter: ShellJobStatusCenter,
+        navigationHistory: HubNavigationHistory,
+        appSettings: AppSettingsObserver,
+        router: QuickAccessRouter,
+        settingsRepair: SettingsRepairModel,
         helperHealth: HelperToolHealth? = nil,
-        audioCaptureActivity: AudioCaptureActivity? = nil
+        audioCaptureActivity: AudioCaptureActivity
     ) {
         self.settingsStore = settingsStore
         self.preferences = preferences
@@ -61,15 +67,15 @@ public struct ToolContext: Sendable {
         self.launchAtLogin = launchAtLogin
         self.diagnostics = diagnostics
         self.processRunner = processRunner
-        self.jobStatusCenter = jobStatusCenter ?? ShellJobStatusCenter(jobRunner: jobRunner)
+        self.jobStatusCenter = jobStatusCenter
         self.navigationHistory = navigationHistory
-        self.appSettings = appSettings ?? AppSettingsObserver(store: settingsStore)
-        self.router = router ?? QuickAccessRouter()
-        self.settingsRepair = settingsRepair ?? SettingsRepairModel(store: settingsStore, backupDirectory: nil)
+        self.appSettings = appSettings
+        self.router = router
+        self.settingsRepair = settingsRepair
         self.helperHealth = helperHealth ?? HelperToolHealth(
             probe: HelperToolProbe(runner: processRunner, locator: HelperToolLocator(runtime: .current)),
-            appSettings: self.appSettings
+            appSettings: appSettings
         )
-        self.audioCaptureActivity = audioCaptureActivity ?? AudioCaptureActivity()
+        self.audioCaptureActivity = audioCaptureActivity
     }
 }

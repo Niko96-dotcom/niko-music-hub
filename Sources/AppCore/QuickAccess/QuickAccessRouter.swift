@@ -53,7 +53,7 @@ public final class QuickAccessRouter: ObservableObject {
     private var toolRequestSequence: UInt64 = 0
     private let commandsLogger = HubLogging.logger(category: .commands)
 
-    /// Nonisolated so `ToolContext` (a plain `Sendable` value) can default it.
+    /// Nonisolated so a context can be built off the main actor (the composition's callers, tests).
     nonisolated public init() {}
 
     /// Tool named by the latest request, if any.

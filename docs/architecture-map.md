@@ -277,10 +277,11 @@ These rules are documented and, where named, enforced. The full table is in
    settings-repair handler and first-launch onboarding. The shell imports `FeatureArchiveBrowser` for
    `ArchivePersistentPlayerView`. The Settings scene no longer holds it (2026-10-23): Settings saves the scan
    list and the archive follows the store.
-2. **`ToolContext.init` creates a new job center, settings observer, router, repair model and recording
-   signal** when a caller leaves them out. The two production callers are correct: `AppComposition` passes
-   them all, and `ArchiveSmokeCommands` runs alone. (The second context and the hand-counted tool number went
-   on 2026-10-23.)
+2. Closed on 2026-11-09: `ToolContext.init` has no default for the job center, history, settings observer,
+   router, repair model or recording signal, so the compiler refuses a caller that would get a second one.
+   `AppComposition` passes them all, `ArchiveSmokeCommands` (runs alone) builds its own, and each test target has
+   one factory. `helperHealth` stays optional with its reason ([architecture.md § Persistence, services, composition](architecture.md#persistence-services-composition)).
+   (The second context and the hand-counted tool number went on 2026-10-23.)
 3. Closed on 2026-10-25: one rule says how a tool runs its work. Work the person waits for is a `JobRunner` job
    (Downloader, Stem Separation); the converter, the recorder take, the download's title lookup, helper installs, the
    archive scan and the Vault queue are named extra sources, each with its reason, and `ToolWorkSourceTests` lists
