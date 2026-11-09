@@ -60,6 +60,11 @@ final class NotificationRoutingSourceTests: XCTestCase {
             #"static let x = NSNotification.Name(rawValue: "x")"#,
             #"static let x = Notification.Name.init("x")"#,
             #"static let x: Notification.Name = .init("x")"#,
+            // A ready-made value posted elsewhere (`center.post(note)`) is caught where it is built.
+            "let note = Notification(name: .archiveThing, object: nil)",
+            #"let note = NSNotification(name: .init("x"), object: nil)"#,
+            "typealias Route = Notification.Name",
+            "public typealias Route = NSNotification.Name",
         ]
         for line in shippedNames {
             XCTAssertGreaterThan(hits(names, line), 0, "Name detector misses: \(line)")
@@ -80,15 +85,18 @@ final class NotificationRoutingSourceTests: XCTestCase {
             "func applicationWillTerminate(_ notification: Notification) {",
             "AccessibilityNotification.LayoutChanged().post()",
             #"// extension Notification.Name { static let x = Notification.Name("x") }"#,
+            "typealias Completion = (Notification) -> Void",
+            "let note: Notification = event",
         ]
         for line in allowed {
             XCTAssertEqual(hits(names, line) + hits(posts, line), 0, "Detector flags allowed code: \(line)")
         }
     }
 
-    /// `Notification.Name(…)`, `Notification.Name.init(…)`, `: Notification.Name = .init`, and an
-    /// `extension Notification.Name` (with or without `NS`).
-    private static let namePattern = #"\b(?:NS)?Notification\.Name\s*(?:\.init\s*)?\(|:\s*(?:NS)?Notification\.Name\s*=\s*\.init\b|\bextension\s+(?:NS)?Notification\.Name\b"#
+    /// `Notification.Name(…)`, `Notification.Name.init(…)`, `: Notification.Name = .init`, an
+    /// `extension Notification.Name`, a `typealias` for it, and a `Notification(name:` value (with or
+    /// without `NS`), which a `post(_:)` elsewhere could send.
+    private static let namePattern = #"\b(?:NS)?Notification\.Name\s*(?:\.init\s*)?\(|:\s*(?:NS)?Notification\.Name\s*=\s*\.init\b|\bextension\s+(?:NS)?Notification\.Name\b|\btypealias\s+\w+\s*=\s*(?:NS)?Notification\.Name\b|\b(?:NS)?Notification\s*(?:\.init\s*)?\(\s*name\s*:"#
 
     /// `post(name:`, `post(Notification(`, `postNotificationName(`.
     private static let postPattern = #"\.post\s*\(\s*(?:name\s*:|Notification\s*\()|\.postNotificationName\s*\("#
