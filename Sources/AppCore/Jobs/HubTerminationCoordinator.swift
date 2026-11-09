@@ -3,11 +3,18 @@ import NikoMusicCore
 
 /// The quit alert for running work (ADR-019). The app delegate shows it as an
 /// `NSAlert`; the keep-open button comes first so Return keeps the work.
+///
+/// It says what quit does with each piece of work: work with a cancel stops; work without one
+/// (`ShellJobStatus.stopsAtQuit == false`) cannot stop part-way, so quit waits up to `deadline`
+/// for it and then ends it unfinished.
 public struct HubQuitPrompt: Equatable, Sendable {
     public let work: [ShellJobStatus]
+    /// How long a confirmed quit waits for the work to unwind (`HubTerminationCoordinator`).
+    public let deadline: Duration
 
-    public init(work: [ShellJobStatus]) {
+    public init(work: [ShellJobStatus], deadline: Duration = HubTerminationCoordinator.defaultDeadline) {
         self.work = work
+        self.deadline = deadline
     }
 
     public var title: String {
@@ -15,16 +22,31 @@ public struct HubQuitPrompt: Equatable, Sendable {
     }
 
     public var message: String {
-        var lines = work.map(\.displayLine)
+        let unstoppable = work.filter { !$0.stopsAtQuit }
+        let mixed = !unstoppable.isEmpty && unstoppable.count < work.count
+        // Among work that stops, mark the lines quit can only wait for.
+        var lines = work.map { $0.stopsAtQuit || !mixed ? $0.displayLine : "\($0.displayLine) · cannot stop part-way" }
         lines.append("")
-        if work.contains(where: { $0.id == ShellJobExtraSourceID.vaultTransfer.rawValue }) {
-            lines.append(
-                "Quitting stops them. Project Vault cancels its waiting requests and stops the transfer at the next safe point; existing recovery records are kept."
-            )
+        let wait = "waits up to \(CountCopy.count(deadlineSeconds, "second"))"
+        var closing: String
+        if unstoppable.isEmpty {
+            closing = "Quitting stops them."
+        } else if mixed {
+            closing = "Quitting stops the other work and \(wait) for the work that cannot stop part-way to finish, then ends it unfinished."
         } else {
-            lines.append("Quitting stops them.")
+            closing = "This work cannot stop part-way. Quitting \(wait) for it to finish, then ends it unfinished."
         }
+        if work.contains(where: { $0.id == ShellJobExtraSourceID.vaultTransfer.rawValue }) {
+            closing += " Project Vault cancels its waiting requests and stops the transfer at the next safe point; existing recovery records are kept."
+        }
+        lines.append(closing)
         return lines.joined(separator: "\n")
+    }
+
+    /// Whole seconds, rounded up, so the alert never promises a shorter wait than quit gives.
+    private var deadlineSeconds: Int64 {
+        let parts = deadline.components
+        return parts.seconds + (parts.attoseconds > 0 ? 1 : 0)
     }
 
     public var keepOpenButton: String { "Keep Music Hub Open" }
@@ -49,7 +71,7 @@ public final class HubTerminationCoordinator {
 
     /// Long enough for helper teardown and partial-file cleanup; after it,
     /// `applicationWillTerminate` still reaps any live helper process group.
-    public static let defaultDeadline: Duration = .seconds(5)
+    nonisolated public static let defaultDeadline: Duration = .seconds(5)
 
     private let center: ShellJobStatusCenter
     private let deadline: Duration
@@ -100,7 +122,7 @@ public final class HubTerminationCoordinator {
 
     public func decision() -> Decision {
         let work = center.quitBlockingWork
-        if !work.isEmpty { return .ask(HubQuitPrompt(work: work)) }
+        if !work.isEmpty { return .ask(HubQuitPrompt(work: work, deadline: deadline)) }
         return center.hasUnfinishedQuitBlockingWork ? .waitForCancelledWork : .terminateNow
     }
 

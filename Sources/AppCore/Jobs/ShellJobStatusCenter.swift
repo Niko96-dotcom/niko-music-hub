@@ -105,10 +105,16 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
     /// Work quit must not cut off silently: every unfinished runner job plus the
     /// extra sources that block quit. Read under the locks, not from `jobs`,
     /// which a background update publishes one main-queue hop later.
+    /// A runner job always stops; an extra source stops only through the cancel it registered,
+    /// so one without (`claimExtraJob`) comes with `stopsAtQuit == false`.
     public var quitBlockingWork: [ShellJobStatus] {
         let runner = jobRunner.snapshot().map(ShellJobStatus.fromJob)
         let extras = lock.withLock {
-            extraJobs.keys.sorted().compactMap { extraJobs[$0] }.filter(\.blocksQuit)
+            extraJobs.keys.sorted().compactMap { key -> ShellJobStatus? in
+                guard var status = extraJobs[key], status.blocksQuit else { return nil }
+                status.stopsAtQuit = extraCancels[key] != nil || extraQuitCancels[key] != nil
+                return status
+            }
         }
         return runner + extras
     }

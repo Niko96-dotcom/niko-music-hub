@@ -732,7 +732,9 @@ and `updates(for:)`. The Downloader and Stem Separation run this way.
   lookup and the Settings recovery copy and test restore register unlisted. `quitBlockingWork` is the one list quit reads.
 - `applicationShouldTerminate` maps `HubTerminationCoordinator.answerTerminateRequest`: nothing running quits at once;
   otherwise the delegate's `confirmQuit` shows one alert naming the work, and on confirm every cancel runs and the
-  delegate returns `.terminateLater`. The coordinator replies once the work has unwound or after 5 s.
+  delegate returns `.terminateLater`. The coordinator replies once the work has unwound or after 5 s. Work that
+  registered no cancel cannot stop part-way; the alert says that quit waits up to 5 s for it and then ends it
+  unfinished (`ShellJobStatus.stopsAtQuit`, [ADR 019](decisions/019-running-work-and-quit.md)).
 - `applicationWillTerminate` reaps helper process groups that are still alive (the app's one
   `LiveProcessGroupRegistry`: SIGTERM, up to 1 s, then SIGKILL).
 

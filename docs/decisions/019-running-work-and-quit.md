@@ -66,6 +66,14 @@ App-owned workflow sheets use `hubAllowsApplicationQuit()` so menu Quit and ⌘Q
      runs; quit then waits for it without asking (`.waitForCancelledWork`).
    - Otherwise one `NSAlert` names the work ("Keep Music Hub Open" first, then
      "Stop and Quit"); a Vault entry adds that existing recovery records are kept.
+   - The alert says what quit does with each piece of work (since 2026-11-09).
+     `quitBlockingWork` marks an extra source that registered no cancel
+     (`ShellJobStatus.stopsAtQuit == false`: the recovery copy, the test
+     restore). For it the alert says that it cannot stop part-way and that quit
+     waits up to the deadline for it, then ends it unfinished; mixed with work
+     that stops, those lines read "· cannot stop part-way" and the alert says
+     that quitting stops the other work. Before, it said "Quitting stops them."
+     for all of it (`SettingsVaultWorkQuitTests`).
    - On confirm `answerTerminateRequest` runs `cancelAllForQuit()`, which calls
      every cancel. An extra source can register a separate `quitCancel`: the
      Vault's jobs-strip cancel only opens its stop sheet, so its quit cancel

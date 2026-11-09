@@ -25,6 +25,10 @@ public struct ShellJobStatus: Equatable, Identifiable, Sendable {
     /// or a helper install counts at quit but has its own controls, so it
     /// registers unlisted.
     public var listed: Bool
+    /// Quit can stop this work. `ShellJobStatusCenter.quitBlockingWork` sets it: false for work that
+    /// registered no cancel (the Settings recovery copy and test restore), which quit can only wait
+    /// for; the quit alert says so (ADR-019).
+    public internal(set) var stopsAtQuit = true
 
     public init(
         id: String,
