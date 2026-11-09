@@ -59,9 +59,7 @@ final class ArchiveSettingsRepairTests: XCTestCase {
 
         await runtime.setFailing(false)
         viewModel.applyRepairedSettings()
-        // A footer change does not send through the view model's `objectWillChange`, so this
-        // wait follows the footer itself.
-        try await waitUntil("the repaired Vault status to clear the warning", onEachOf: viewModel.$footer) {
+        try await waitUntil("the repaired Vault status to clear the warning", on: viewModel) {
             viewModel.persistenceWarningMessage == nil
         }
 

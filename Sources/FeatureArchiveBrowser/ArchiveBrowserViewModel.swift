@@ -13,8 +13,10 @@ import ProjectVaultRuntime
 public final class ArchiveBrowserViewModel: ObservableObject {
     /// Declared, not synthesized. The synthesized getter finds a publisher in the first
     /// `@Published` property's storage, walking the stored properties on every access;
-    /// without one it returns a fresh publisher each time, so forwarding would depend on
-    /// `footer` staying `@Published` here. `@Published` sends through this one.
+    /// without one it returns a fresh publisher each time. A declared publisher is not
+    /// reached by `@Published`, so this type has no `@Published` property: every change
+    /// sends here by hand (the owners through `forwardChanges(of:)`, the footer in
+    /// `updateFooter`, the catalog in `applyCatalogEdit`).
     /// `nonisolated(unsafe)`: the protocol requirement is nonisolated and the publisher is
     /// not `Sendable`; every send happens on the main actor, and the publisher guards its
     /// own subscriber list.
@@ -366,8 +368,9 @@ public final class ArchiveBrowserViewModel: ObservableObject {
     // MARK: - Footer
 
     /// What the archive footer shows. `ArchiveFooterStatus` owns the rules; the
-    /// footer methods at the end of this file are the only writers.
-    @Published private(set) var footer = ArchiveFooterStatus()
+    /// footer methods at the end of this file are the only writers, and
+    /// `updateFooter` announces each change through `objectWillChange`.
+    private(set) var footer = ArchiveFooterStatus()
     var statusMessage: String? { footer.text }
     var statusBaseMessage: String? { footer.message }
     var persistenceWarningMessage: String? { footer.warning?.text }
@@ -772,6 +775,8 @@ extension ArchiveBrowserViewModel {
         var next = footer
         change(&next)
         guard next != footer else { return }
+        // `footer` is not `@Published`: the declared `objectWillChange` would not hear it.
+        objectWillChange.send()
         footer = next
     }
 }

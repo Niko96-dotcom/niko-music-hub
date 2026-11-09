@@ -314,6 +314,15 @@ plays at a time by construction; no coordinator sits between players.
   everything else reads `currentTime`. `ArchivePreviewSeekRelativeTests.testPlaybackPublishesThePositionNotThePlayer`
   plays a preview and fails on any player publish while the position moves.
   `script/benchmark_archive_startup.sh playback` measures the main-thread cost of a playing preview.
+- The time observer runs on the main queue, and the player handles each tick in that turn
+  (`receivePlaybackTick`). A transport seek (`seek(to:)`, the hook seek) sets the position at once and holds the
+  ticks until its completion handler runs (`seekInFlight`; a newer seek or `stop()` supersedes it): a tick sampled
+  before the seek carries the older time, which jumped the playhead back and, near the end, could trip the
+  auto-pause. `ArchivePreviewSeekRelativeTests.testATickFromBeforeASeekDoesNotMoveThePlayheadBack` delivers such a
+  tick after a seek. The hold also drops the seek's own time-jump tick, and after a seek to the end no tick follows,
+  so the latest seek's completion handler clears `seekInFlight` and evaluates the player's real current time once,
+  as a tick (position and the end-of-file auto-pause); the `testASeekToTheEnd…`, `testASkipPastTheEnd…` and
+  `testAPausedSeek…` tests cover it.
 
 ## Archive scan list
 
@@ -397,7 +406,10 @@ Archive Browser footer shows: at most one message and one warning, joined by one
   a root change). The kinds that clear themselves write their sentence in a factory next to the kind; a plain
   string warning is a `songDetails` warning when `SongMetadataIntegrityCopy` wrote it.
 - `ArchiveBrowserViewModel.footer` is `private(set)`. The footer methods at the end of `ArchiveBrowserViewModel.swift`
-  are its only writers and publish only when the footer changes. `statusMessage`, `statusBaseMessage` and
+  are its only writers and publish only when the footer changes: `updateFooter` sends the view model's declared
+  `objectWillChange` by hand. The view model has no `@Published` property, because `@Published` does not send
+  through a declared publisher; a footer-only change then reached no view until another owner published.
+  `statusMessage`, `statusBaseMessage` and
   `persistenceWarningMessage` are read-only views of it. The upload-wait Vault message is withdrawn only while it
   is still on show.
 - Per-source message slots and several warnings at once were considered and not chosen: they need clearing rules
