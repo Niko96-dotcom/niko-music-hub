@@ -3,7 +3,8 @@
 Last verified: 2026-10-22 at `3ace650` (source read); modules, dependencies and the Vault flow re-checked on
 2026-10-25 at the commit that adds `ProjectVaultRuntime` (parent `1b2caea`); the archive state owners, flows and
 gap 6 re-checked on 2026-10-25 at `d55a7a3`; tests and gates re-checked on 2026-10-25 at `d0a317e`; command routing
-(gap 11), `ToolContext` (gap 2) and the Settings recovery work (gap 3) re-checked on 2026-11-09 at `5c5eea1`. Latest
+(gap 11), `ToolContext` (gap 2) and the Settings recovery work (gap 3) re-checked on 2026-11-09 at `5c5eea1`; the
+view model measurement and the three "stays as it is" decisions (questions 11–15) recorded on 2026-11-10. Latest
 `./script/ci.sh` result: [Check baseline](#check-baseline-2026-10-25)
 
 Start here. This page names the entry points, modules, main flows, state owners, seams and gates, and
@@ -375,6 +376,28 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
     happen in the app: `LiveProjectVaultRuntime.snapshots()` drops superseded transfers (checked live). The
     historical archive folder of a restored project still reads Active while the Vault holds it; unit-tested, not
     reached in a running app.
+11. Settled on 2026-11-10: `ArchiveBrowserViewModel` keeps forwarding its owners' changes, and the archive views
+    keep observing it. Measured with the real `ArchiveBrowserView` and 10,000 synthetic songs (an in-process
+    harness, not committed): preview playback, a running Vault operation, typing and board scrolling send nothing
+    through the view model. A search result or a scan start sends a few times, and the views that did not need
+    that change cost 2–5 ms per send. The limits for a change were 2 % of one core with no interaction and 8 ms in
+    one frame of an interaction; neither is reached.
+12. Open, from the same measurement: one full redraw of the archive pane costs 18–22 ms with 10,000 songs. 13–16 ms
+    of it is `ArchiveBrowserView`'s own subtree and does not depend on how many songs the board shows, and a
+    debounced search result frame takes 89–110 ms. The numbers are from a loaded Mac, and the cost is not yet
+    attributed to a function.
+13. Settled on 2026-11-10: the Vault queue keeps its polls (restore progress every 500 ms, archive phase every
+    750 ms, the lease wait every 1 s; `ArchiveBrowserViewModel+ProjectVaultQueue.swift`). They run only while an
+    operation is active and re-read snapshots the engine already saved; in the measurement of question 11 a poll
+    without a phase change sends nothing through the view model. A progress stream would add an interface to the
+    Vault runtime for no measured gain. Look again when a transfer needs progress finer than a phase.
+14. Settled on 2026-11-10: `LocalVaultTransferEngine.swift` stays one file (about 1,560 lines). `execute` reads as
+    the state table it follows, and a split by size would add jumps and keep the shared state
+    ([AGENTS.md](../AGENTS.md#engineering-baseline), "Split by responsibility"). If a change needs it, the two sets
+    of rules that can stand alone are the legacy metadata migration and the survivor retirement.
+15. Settled on 2026-11-10: `script/release-all.sh` stays a shell script (about 1,130 lines). It fails closed and
+    `ci.sh` runs its release-engineering tests; a rewrite would put the release path at risk for no change in
+    behavior.
 
 ## Check baseline (2026-10-25)
 
