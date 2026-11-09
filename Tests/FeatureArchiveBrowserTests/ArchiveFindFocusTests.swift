@@ -7,8 +7,10 @@ import XCTest
 
 /// Find (⌘F, ⌥⌘F, Search Archive…) reaches the archive through the router, not a notification and not a
 /// main-queue turn: the command leaves one request pending (`archiveSearchFocusPending`) and selects the
-/// archive; the archive pane takes the request once it is the visible tool and shows a search field, in one
-/// handler after its own focus. Each test waits for the window's first responder to change.
+/// archive. The archive pane decides it once, the first moment it is the visible tool and can decide: an
+/// enabled search field takes the keyboard; a page without one drops the request, as on `main`. It waits only
+/// for the pane's first focus after a build and for a load that is still running, and any other event drops
+/// it, so no later event can move the keyboard. Each test waits for the window's first responder to change.
 @MainActor
 final class ArchiveFindFocusTests: XCTestCase {
     /// The pane takes the request in its handlers; a model publish inside a view update would be undefined
@@ -78,6 +80,14 @@ final class ArchiveFindFocusTests: XCTestCase {
 
     /// The same, before the first scan: the search field is disabled until the pane's first scan brings the
     /// songs (in the app, the fixture archive is scanned when the pane first shows). The request waits for it.
+    func testFindBeforeTheListPaneWasEverBuiltFocusesTheListSearchField() throws {
+        let pane = try FindPane(listLayout: true, findBeforeTheFirstBuild: true)
+        defer { pane.close() }
+
+        wait(for: [pane.keyboardInTheSearchField()], timeout: 10)
+        XCTAssertTrue(pane.searchHasKeyboard, "the list's first build must take the pending Find")
+    }
+
     func testFindBeforeTheFirstScanFocusesTheSearchFieldOnceTheSongsArrive() throws {
         let pane = try FindPane(listLayout: false, findBeforeTheFirstBuild: true, scannedBeforeTheFirstBuild: false)
         defer { pane.close() }
@@ -85,6 +95,85 @@ final class ArchiveFindFocusTests: XCTestCase {
         wait(for: [pane.keyboardInTheSearchField()], timeout: 30)
         XCTAssertTrue(pane.searchHasKeyboard, "the pending Find must wait for the songs, not be spent on a disabled field")
         XCTAssertFalse(pane.model.songs.isEmpty)
+    }
+
+    // MARK: - Decided once: no later event takes it
+
+    /// A song detail has no search field: Find is dropped there, so Back (or Esc) later leaves the keyboard
+    /// in the archive and Space still plays.
+    func testFindInASongDetailIsDroppedAndBackLeavesTheKeyboardInTheArchive() throws {
+        let pane = try FindPane(listLayout: false)
+        defer { pane.close() }
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
+        pane.openDetail()
+
+        pane.find()
+        XCTAssertFalse(pane.context.router.archiveSearchFocusPending, "Find in a song detail is decided at once: dropped")
+        pane.backToTheBoard()
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
+
+        XCTAssertFalse(pane.searchHasKeyboard, "Back must not move the keyboard into the search field")
+        pane.assertAFreshFindStillFocusesTheSearchField()
+    }
+
+    func testFindInASongDetailThenAnotherToolAndBackLeavesTheKeyboardInTheArchive() throws {
+        let pane = try FindPane(listLayout: false)
+        defer { pane.close() }
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
+        pane.openDetail()
+        pane.find()
+
+        pane.show(asTheVisibleTool: false)
+        wait(for: [pane.keyboardWithTheWindow()], timeout: 10)
+        pane.show(asTheVisibleTool: true)
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
+        pane.backToTheBoard()
+
+        XCTAssertFalse(pane.context.router.archiveSearchFocusPending)
+        XCTAssertFalse(pane.searchHasKeyboard, "coming back and pressing Back must not move the keyboard into search")
+        pane.assertAFreshFindStillFocusesTheSearchField()
+    }
+
+    /// No folder, so no load is on its way: Find is dropped, and songs that arrive later do not take it.
+    func testFindWithNoSongsAndNoLoadIsDroppedAndLaterSongsLeaveTheKeyboard() throws {
+        let pane = try FindPane(listLayout: false, withArchiveFolder: false)
+        defer { pane.close() }
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
+
+        pane.find()
+        XCTAssertFalse(pane.context.router.archiveSearchFocusPending, "with no songs and no load, Find is dropped")
+        try pane.addTheArchiveFolderAndScan()
+
+        XCTAssertFalse(pane.searchHasKeyboard, "the songs arriving later must not move the keyboard into search")
+        pane.assertAFreshFindStillFocusesTheSearchField()
+    }
+
+    /// The narrow list shows the detail in place of the list column: no search field, so Find is dropped and
+    /// "Back to Songs" brings the list back without moving the keyboard.
+    func testFindInTheNarrowListDetailIsDroppedAndBackToSongsLeavesTheKeyboard() throws {
+        let pane = try FindPane(listLayout: true, width: 700, openingTheDetailFirst: true)
+        defer { pane.close() }
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
+
+        pane.find()
+        XCTAssertFalse(pane.context.router.archiveSearchFocusPending, "the narrow list's detail has no search field")
+        pane.backToSongs()
+
+        XCTAssertFalse(pane.searchHasKeyboard, "Back to Songs must not move the keyboard into search")
+        pane.assertAFreshFindStillFocusesTheSearchField()
+    }
+
+    /// A Find that waits for the first load ends when the person picks another tool first.
+    func testFindWaitingForTheFirstLoadIsDroppedWhenAnotherToolComesFirst() throws {
+        let pane = try FindPane(listLayout: false, findBeforeTheFirstBuild: true, scannedBeforeTheFirstBuild: false)
+        defer { pane.close() }
+        wait(for: [pane.keyboardInThePane()], timeout: 10)
+        XCTAssertTrue(pane.context.router.archiveSearchFocusPending, "it waits: the first scan is on its way")
+
+        pane.show(asTheVisibleTool: false)
+        wait(for: [pane.keyboardWithTheWindow()], timeout: 10)
+
+        XCTAssertFalse(pane.context.router.archiveSearchFocusPending, "another tool came first: the request is dropped")
     }
 }
 
@@ -99,19 +188,31 @@ private final class FindPane {
 
     /// With `findBeforeTheFirstBuild` the Find comes before the pane exists, as from another tool before
     /// the archive was ever shown; otherwise the pane is built and shown at once. Without
-    /// `scannedBeforeTheFirstBuild` the pane's first appearance scans the archive itself.
-    init(listLayout: Bool, findBeforeTheFirstBuild: Bool = false, scannedBeforeTheFirstBuild: Bool = true) throws {
+    /// `scannedBeforeTheFirstBuild` the pane's first appearance scans the archive itself; without
+    /// `withArchiveFolder` the library is empty and no load comes.
+    init(
+        listLayout: Bool,
+        findBeforeTheFirstBuild: Bool = false,
+        scannedBeforeTheFirstBuild: Bool = true,
+        withArchiveFolder: Bool = true,
+        width: CGFloat = 1100,
+        openingTheDetailFirst: Bool = false
+    ) throws {
         model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         // The fixture archive's songs enable the search field; with a folder and songs the pane's
         // first appearance neither clears nor rescans the catalog.
         try CubaseFixtures.ensureGenerated()
-        model.addRoots([CubaseFixtures.archiveRoot])
-        if scannedBeforeTheFirstBuild {
-            model.scanSync()
-            XCTAssertFalse(model.songs.isEmpty, "the fixture archive scan found no songs")
+        model.completeArchiveOnboarding()
+        if withArchiveFolder {
+            model.addRoots([CubaseFixtures.archiveRoot])
+            if scannedBeforeTheFirstBuild {
+                model.scanSync()
+                XCTAssertFalse(model.songs.isEmpty, "the fixture archive scan found no songs")
+            }
         }
         if listLayout { model.setBrowseLayout(list: true) }
-        window = KeyTestWindow(contentRect: CGRect(x: 0, y: 0, width: 1100, height: 700),
+        if openingTheDetailFirst, let song = model.songs.first { model.openSongDetail(song) }
+        window = KeyTestWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 700),
                                styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.makeKeyAndOrderFront(nil)
@@ -124,6 +225,37 @@ private final class FindPane {
     /// What the command does: it asks the router; the router's tool request makes the shell show the archive.
     func find() {
         context.router.execute(.focusArchiveSearch)
+    }
+
+    func openDetail() {
+        guard let song = model.songs.first else { return XCTFail("no song to open") }
+        model.openSongDetail(song)
+    }
+
+    func backToTheBoard() {
+        model.showBoard()
+    }
+
+    /// The narrow list's "Back to Songs".
+    func backToSongs() {
+        model.clearSelection(stopPlayback: false)
+    }
+
+    func addTheArchiveFolderAndScan() throws {
+        model.addRoots([CubaseFixtures.archiveRoot])
+        model.scanSync()
+        XCTAssertFalse(model.songs.isEmpty, "the fixture archive scan found no songs")
+    }
+
+    /// The control for a test that shows nothing happened: a new Find, from another tool and back, still
+    /// reaches the search field, so the page could take one.
+    func assertAFreshFindStillFocusesTheSearchField(file: StaticString = #filePath, line: UInt = #line) {
+        show(asTheVisibleTool: false)
+        XCTWaiter().wait(for: [keyboardWithTheWindow()], timeout: 10)
+        find()
+        show(asTheVisibleTool: true)
+        let reached = XCTWaiter().wait(for: [keyboardInTheSearchField()], timeout: 10)
+        XCTAssertEqual(reached, .completed, "a fresh Find did not reach the search field", file: file, line: line)
     }
 
     /// What the shell does when the selected tool changes: the pane stays mounted and is shown or hidden.

@@ -20,6 +20,8 @@ struct ArchiveBrowserView: View {
     private let router: QuickAccessRouter
     /// The list column (with its search field) is mounted: a narrow window shows the list or the detail.
     @State private var listColumnShown = false
+    /// The pane's own focus has landed once since it was built; until then a field cannot take the keyboard.
+    @State private var paneFocusLanded = false
 
     init(context: ToolContext, viewModel: ArchiveBrowserViewModel) {
         self.viewModel = viewModel
@@ -32,6 +34,33 @@ struct ArchiveBrowserView: View {
     }
 
     var body: some View {
+        decidingPendingFind(page)
+    }
+
+    /// The other page changes and the archive's load, for a pending Find (`decidePendingFind()`).
+    private func decidingPendingFind(_ content: some View) -> some View {
+        content
+            .onChange(of: viewModel.page.listShowsDetail) { _, _ in
+                dropPendingFind()
+            }
+            .onChange(of: viewModel.page.selectedSong?.id) { _, _ in
+                dropPendingFind()
+            }
+            // A Find that waits for the load is decided when the load moves on.
+            .onChange(of: archiveLoad) { old, new in
+                if old.isScanning, !new.isScanning, new.hasNoSongs {
+                    dropPendingFind() // the scan ended (done, failed or cancelled) without songs
+                } else {
+                    decidePendingFind()
+                }
+            }
+            // Find while this pane is already the visible tool.
+            .onReceive(router.archiveSearchFocusRequests) { _ in
+                decidePendingFind()
+            }
+    }
+
+    private var page: some View {
         VStack(spacing: 0) {
             if viewModel.library.scanError != nil {
                 scanFailureCard
@@ -192,24 +221,22 @@ struct ArchiveBrowserView: View {
             keyboardFocus = .archive
             updateArrowKeyMonitor(active: isActiveTool)
             viewModel.presentPendingIdentityReviewsIfNeeded()
-            // A pending Find waits for this focus to land (below): on the first build the
-            // search field cannot take the keyboard yet.
         }
-        // The pane's own focus landed, so its fields are in the window: on the first build
-        // this is the moment a pending Find can take the keyboard.
+        // On the first build a search field cannot take the keyboard until the pane's own
+        // focus has landed; that first landing is when a pending Find is decided.
         .onChange(of: keyboardFocus) { _, focus in
-            if focus == .archive { focusSearchIfRequested() }
+            guard !paneFocusLanded, focus != nil else { return }
+            paneFocusLanded = true
+            decidePendingFind()
         }
         .onDisappear {
             ArchiveShortcutFocusPolicy.removeArchiveArrowKeyMonitor()
         }
-        // Each handler that moves the keyboard ends with a pending Find, in the
-        // same closure, so the pane's own focus cannot come after it.
-        //
         // The pane stays mounted across tool switches, so the app-wide arrow
         // monitor follows the active-tool flag, not appear/disappear. So does the
         // keyboard: the pane gives it up while another tool is shown and takes it
-        // back when it is shown again.
+        // back when it is shown again. Shown, it decides a pending Find; hidden, it
+        // drops one (another tool came first).
         .onChange(of: isActiveTool) { _, active in
             updateArrowKeyMonitor(active: active)
             if active {
@@ -218,31 +245,19 @@ struct ArchiveBrowserView: View {
             } else {
                 keyboardFocus = nil
             }
-            focusSearchIfRequested()
+            if active { decidePendingFind() } else { dropPendingFind() }
         }
         // A page change that does not come from a click (VoiceOver's "Open song
         // detail", the Song menu, Back/Forward) would leave the keyboard where it
         // was: Esc and the song shortcuts would do nothing until a click. Search
-        // keeps the keyboard while the person types.
+        // keeps the keyboard while the person types. A page change also ends a
+        // Find that is still waiting: the person did something else first.
         .onChange(of: viewModel.page.viewMode) { _, _ in
             if isActiveTool, keyboardFocus != .search {
                 ArchiveShortcutFocusPolicy.claimArchiveKeyFocus()
                 keyboardFocus = .archive
             }
-            focusSearchIfRequested()
-        }
-        // The list's search field appears with the list column, after the page changed.
-        .onChange(of: listColumnShown) { _, _ in
-            focusSearchIfRequested()
-        }
-        // The search fields take the keyboard only once there are songs: on a first launch the
-        // first scan or the cached index may still be on its way when Find comes.
-        .onChange(of: viewModel.songs.isEmpty) { _, _ in
-            focusSearchIfRequested()
-        }
-        // Find while this pane is already the visible tool.
-        .onReceive(router.archiveSearchFocusRequests) { _ in
-            focusSearchIfRequested()
+            dropPendingFind()
         }
         .onMoveCommand(perform: handleArchiveMoveCommand)
         // Each key decides at once and changes the archive after the view update (design contract §4).
@@ -481,20 +496,47 @@ struct ArchiveBrowserView: View {
         }
     }
 
-    /// A search field that can take the keyboard shows: the board page has one, the list has it in the
-    /// list column, which a narrow window hides behind an open detail; analytics and the song detail have
-    /// none. Both fields are disabled while there are no songs.
-    private var showsSearchField: Bool {
-        guard !viewModel.songs.isEmpty else { return false }
-        return viewModel.page.showsBoardPage || (viewModel.page.isListLayout && listColumnShown)
+    /// The page has a search field: the board page, or the list column of the list layout, which a
+    /// narrow window hides behind an open detail. Analytics and the song detail have none.
+    private var pageShowsSearchField: Bool {
+        viewModel.page.showsBoardPage || (viewModel.page.isListLayout && listColumnShown)
     }
 
-    /// Find (⌘F, ⌥⌘F, Search Archive…): the router keeps the request until this pane is the visible tool
-    /// and shows a search field, so neither the pane's first build nor its activation can come after it
-    /// and take the keyboard back. It runs last in each handler that moves the keyboard.
-    private func focusSearchIfRequested() {
-        guard isActiveTool, showsSearchField, router.consumeArchiveSearchFocus() else { return }
+    /// The archive's load is still on its way: a scan runs, or folders are set and no scan has finished
+    /// or failed yet (the cached index or the first scan comes).
+    private var archiveIsLoading: Bool {
+        let library = viewModel.library
+        return library.isScanning || (!library.roots.isEmpty && library.scanDiagnostics == nil && library.scanError == nil)
+    }
+
+    private var archiveLoad: ArchiveLoadState {
+        ArchiveLoadState(
+            hasNoSongs: viewModel.songs.isEmpty,
+            isScanning: viewModel.library.isScanning,
+            scanEnded: viewModel.library.scanDiagnostics != nil || viewModel.library.scanError != nil
+        )
+    }
+
+    /// Find (⌘F, ⌥⌘F, Search Archive…) is decided once, the first moment this pane is the visible
+    /// tool and can decide. With an enabled search field on the page it takes the keyboard; on a page
+    /// without one (a song detail, analytics, the narrow list's detail) the request is dropped, as is one
+    /// that finds no songs and no load on its way. It waits only for the pane's first focus after a
+    /// build and for a load that is still running; any other event drops it (`dropPendingFind()`).
+    private func decidePendingFind() {
+        guard isActiveTool, paneFocusLanded, router.archiveSearchFocusPending else { return }
+        guard pageShowsSearchField else { return dropPendingFind() }
+        if viewModel.songs.isEmpty {
+            // The fields are disabled until there are songs: wait only while the load runs.
+            if !archiveIsLoading { dropPendingFind() }
+            return
+        }
+        _ = router.consumeArchiveSearchFocus()
         keyboardFocus = .search
+    }
+
+    /// The person did something else before Find could be decided, or the wait ended without a field.
+    private func dropPendingFind() {
+        _ = router.consumeArchiveSearchFocus()
     }
 
     private var allowsSongShortcuts: Bool {
@@ -731,4 +773,11 @@ struct ArchiveBrowserView: View {
         viewModel.addRoots(urls, bookmarksByURL: bookmarksByURL)
         viewModel.completeArchiveOnboarding()
     }
+}
+
+/// What a Find that waits for the archive's load watches.
+private struct ArchiveLoadState: Equatable {
+    let hasNoSongs: Bool
+    let isScanning: Bool
+    let scanEnded: Bool
 }

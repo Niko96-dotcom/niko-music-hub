@@ -332,7 +332,8 @@ These rules are documented and, where named, enforced. The full table is in
 11. Closed on 2026-11-09: no command travels by notification. Find's search focus, New Song Draft, Show Versions
     and the Dock reveal used four app-defined `NotificationCenter` names between views, so no initializer said who
     sends a command or who acts on it. They now go through owners handed in by initializer: one-shot values on
-    `QuickAccessRouter` (Find's pending `archiveSearchFocusPending`, which the archive pane takes) and
+    `QuickAccessRouter` (Find's `archiveSearchFocusPending`, which the archive pane decides once: focus the search
+    field, or drop it on a page without one; it waits only for the pane's first build and a running load) and
     `ArchivePageModel` (`versionsRequest`), the archive pane's
     focused Song menu actions (`newSongDraft`), and `HubMainWindowReveal` from the composition
     ([architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership)). The Output Inbox's own

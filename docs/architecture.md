@@ -436,14 +436,16 @@ where the source text can show them.
   (AppKit windows, the audio engine) stays allowed.
   - **Find** (⌘F, ⌥⌘F, Search Archive…): the command leaves one request pending on the router
     (`archiveSearchFocusPending`, then the event `archiveSearchFocusRequests`) and asks for the archive tool. The
-    archive pane takes the request (`consumeArchiveSearchFocus()`) once it is the visible tool and shows a search
-    field. `ArchiveBrowserView` tries it last in each handler that moves the keyboard, after the pane's own focus:
-    on the first build once that focus has landed (before, the field cannot take the keyboard), when the pane is
-    shown again, when its page or list column changes, when the first songs arrive, and at once when it is already
-    visible. No main-queue turn and no shell timing are involved, so a pane the shell has never built takes it on
-    its first build, and a reopened window finds nothing to replay. A Find while the pane shows no search field (analytics, a song detail)
-    or has no songs yet (the fields are disabled until the first scan or the cached index arrives) waits until a
-    field can take it (`ArchiveFindFocusTests`).
+    archive pane, its one consumer (`consumeArchiveSearchFocus()`), decides it once, the first moment it is the
+    visible tool and can decide (`ArchiveBrowserView.decidePendingFind()`): with an enabled search field on the page
+    (the board page, the list column) the field takes the keyboard; on a page without one (a song detail,
+    analytics, the narrow list's detail) the request is dropped, as Find did nothing there before. It waits only
+    for two things: the pane's first focus after it is built (until then its field cannot take the keyboard), and
+    a load that is still running while there are no songs (the fields are disabled until the cached index or the
+    first scan brings them; a load that ends without songs drops it). Any other event drops a waiting request:
+    another tool, a page change (`viewMode`, `listShowsDetail`, the selected song). After the decision no later
+    event can move the keyboard. No main-queue turn, timer or shell timing is involved, so a pane the shell has
+    never built decides on its first build, and a reopened window finds nothing to replay (`ArchiveFindFocusTests`).
   - **New Song Draft** (Song menu): the archive pane's focused scene value `archiveSongActions` carries
     `newSongDraft`, like every other Song menu item, so the item acts only while the archive is the visible tool.
   - **Show Versions** (Song menu, the letter d): `ArchivePageModel.showVersions()` raises the one-shot
