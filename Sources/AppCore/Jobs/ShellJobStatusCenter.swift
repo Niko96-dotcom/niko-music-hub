@@ -25,6 +25,11 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
     private var extraQuitCancels: [String: @Sendable () -> Void] = [:]
     private var observeTask: Task<Void, Never>?
 
+    /// Sends the source whose entry was added, changed or removed, on the thread that changed it. `jobs`
+    /// publishes listed rows only, so a view that follows an unlisted entry (the Settings recovery buttons)
+    /// subscribes here and reads `hasExtraJob(_:)`.
+    public let extraJobChanges = PassthroughSubject<ShellJobExtraSourceID, Never>()
+
     public init(jobRunner: any JobRunning) {
         self.jobRunner = jobRunner
         observeTask = Task { [weak self] in
@@ -46,6 +51,7 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
         cancel: (@Sendable () -> Void)? = nil,
         quitCancel: (@Sendable () -> Void)? = nil
     ) {
+        let source = sourceID
         let sourceID = sourceID.rawValue
         lock.withLock {
             if let status {
@@ -63,6 +69,12 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
             }
         }
         republish()
+        extraJobChanges.send(source)
+    }
+
+    /// Whether `sourceID` has an entry now.
+    public func hasExtraJob(_ sourceID: ShellJobExtraSourceID) -> Bool {
+        lock.withLock { extraJobs[sourceID.rawValue] != nil }
     }
 
     /// Registers `status` for `sourceID` only while that source has no entry, and says whether it did.
@@ -76,7 +88,10 @@ public final class ShellJobStatusCenter: ObservableObject, @unchecked Sendable {
             extraJobs[sourceID.rawValue] = status
             return true
         }
-        if claimed { republish() }
+        if claimed {
+            republish()
+            extraJobChanges.send(sourceID)
+        }
         return claimed
     }
 

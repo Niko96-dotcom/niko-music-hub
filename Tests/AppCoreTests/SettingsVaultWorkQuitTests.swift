@@ -71,6 +71,23 @@ final class SettingsVaultWorkQuitTests: XCTestCase {
         XCTAssertTrue(center.claimExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: ShellJobStatusCopy.openingRecoveryCopy))
     }
 
+    /// `jobs` publishes listed rows only; the Settings buttons follow an unlisted entry through these changes.
+    func testAnUnlistedEntryAnnouncesItsChangesForTheSettingsButtons() {
+        let center = ShellJobStatusCenter(jobRunner: JobRunner())
+        var changes: [ShellJobExtraSourceID] = []
+        let subscription = center.extraJobChanges.sink { changes.append($0) }
+        defer { subscription.cancel() }
+
+        XCTAssertTrue(center.claimExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: ShellJobStatusCopy.exportingRecoveryCopy))
+        XCTAssertTrue(center.hasExtraJob(ShellJobExtraSourceID.recoveryCopy))
+        XCTAssertFalse(center.claimExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: ShellJobStatusCopy.openingRecoveryCopy))
+        center.setExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: nil)
+
+        XCTAssertFalse(center.hasExtraJob(ShellJobExtraSourceID.recoveryCopy))
+        XCTAssertEqual(changes, [.recoveryCopy, .recoveryCopy], "the claim and the removal; a refused claim changes nothing")
+        XCTAssertEqual(center.jobs, [], "the jobs strip still lists nothing")
+    }
+
     func testConfirmedQuitWaitsUntilTheRecoveryCopyHasFinished() async {
         let center = ShellJobStatusCenter(jobRunner: JobRunner())
         XCTAssertTrue(center.claimExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: ShellJobStatusCopy.openingRecoveryCopy))

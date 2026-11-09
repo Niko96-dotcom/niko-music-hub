@@ -33,10 +33,14 @@ public struct ProjectVaultRecoveryRuns: Sendable {
         }
     }
 
-    /// Validates the copy at `bundleURL` and stages it as a separate library; `nil` when a recovery copy is
-    /// already being exported or opened. Launching that library is not part of the run: it changes no file.
-    public func openRecoveryCopy(at bundleURL: URL) async -> Result<ProjectVaultRecoveredLibrary, any Error>? {
-        await runRecoveryCopy(ShellJobStatusCopy.openingRecoveryCopy) {
+    /// Validates the copy at `bundleURL`, stages it as a separate library and runs `launch` with it; `nil`
+    /// when a recovery copy is already being exported or opened. The entry lasts until `launch` returns, so
+    /// Settings offers no second run while the separate library is still starting.
+    public func openRecoveryCopy(
+        at bundleURL: URL,
+        launching launch: @escaping @Sendable (ProjectVaultRecoveredLibrary) async -> Void
+    ) async -> Result<ProjectVaultRecoveredLibrary, any Error>? {
+        await runRecoveryCopy(ShellJobStatusCopy.openingRecoveryCopy, then: launch) {
             try ProjectVaultRecoveryService.importRecoveredLibrary(from: bundleURL)
         }
     }
@@ -53,16 +57,22 @@ public struct ProjectVaultRecoveryRuns: Sendable {
         return await Self.offTheMainActor { try drill.run() }
     }
 
-    /// The export and the open, under the one `recoveryCopy` entry.
+    /// The export and the open, under the one `recoveryCopy` entry; `finish` runs with the work's value
+    /// while the entry still holds.
     func runRecoveryCopy<Value: Sendable>(
         _ status: ShellJobStatus,
+        then finish: (@Sendable (Value) async -> Void)? = nil,
         _ work: @escaping @Sendable () throws -> Value
     ) async -> Result<Value, any Error>? {
         guard jobStatusCenter.claimExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: status) else {
             return nil
         }
         defer { jobStatusCenter.setExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: nil) }
-        return await Self.offTheMainActor(work)
+        let result = await Self.offTheMainActor(work)
+        if case .success(let value) = result, let finish {
+            await finish(value)
+        }
+        return result
     }
 
     /// Runs blocking file work on a background thread; the caller awaits it to the end, also when its own

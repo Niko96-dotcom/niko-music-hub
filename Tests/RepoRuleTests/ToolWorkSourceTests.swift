@@ -271,7 +271,6 @@ final class ToolWorkSourceTests: XCTestCase {
         "Sources/NikoMusicHub/Settings/ProjectVaultRecoverySection.swift": [
             ("exportRecovery", "awaits ProjectVaultRecoveryRuns.exportRecoveryCopy, which holds the recoveryCopy entry"),
             ("importRecovery", "awaits ProjectVaultRecoveryRuns.openRecoveryCopy, which holds the recoveryCopy entry"),
-            ("launchRecoveredLibrary", "main-actor hop from the open-application callback"),
         ],
         "Sources/NikoMusicHub/Settings/SettingsView.swift": [
             ("refreshLaunchAtLogin", "the login item read off the main actor, awaited by the window's .task"),

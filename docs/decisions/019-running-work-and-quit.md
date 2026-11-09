@@ -53,8 +53,10 @@ App-owned workflow sheets use `hubAllowsApplicationQuit()` so menu Quit and ⌘Q
      run, also from a rebuilt Settings section. The file work runs off the main
      actor, and the entry lives exactly as long as that work. It registers
      unlisted and with no cancel, because the work cannot stop part-way; a
-     confirmed quit waits for it. Launching an opened copy as a separate library
-     comes after the run and changes no file.
+     confirmed quit waits for it. The open holds its entry until launching the
+     copy as a separate library has answered. The section's Working… and its
+     disabled buttons follow the entry (`hasExtraJob`, `extraJobChanges`), so
+     it never offers a run the center would refuse.
 2. **Quit prompt (implemented).** `HubTerminationCoordinator` (AppCore) reads
    `ShellJobStatusCenter.quitBlockingWork`: every unfinished `JobRunner` job
    (downloads, stems) plus the extra sources whose `ShellJobStatus.blocksQuit`

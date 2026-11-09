@@ -65,7 +65,9 @@ final class ProjectVaultRecoveryRunsTests: XCTestCase {
         await fulfillment(of: [started], timeout: 10)
 
         let rebuiltSection = ProjectVaultRecoveryRuns(jobStatusCenter: center)
-        let open = await rebuiltSection.openRecoveryCopy(at: URL(fileURLWithPath: "/nonexistent/recovery-copy"))
+        let open = await rebuiltSection.openRecoveryCopy(at: URL(fileURLWithPath: "/nonexistent/recovery-copy")) { _ in
+            XCTFail("a refused open must not launch anything")
+        }
         XCTAssertNil(open, "opening must be refused while the export runs, before it reads any file")
         XCTAssertEqual(center.quitBlockingWork.map(\.title), ["Exporting a recovery copy"], "the refusal leaves the export's entry")
 
@@ -76,6 +78,31 @@ final class ProjectVaultRecoveryRunsTests: XCTestCase {
 
         let next = await rebuiltSection.runRecoveryCopy(ShellJobStatusCopy.openingRecoveryCopy) { 2 }
         XCTAssertEqual(try next?.get(), 2, "once the export has ended, the next run claims the entry")
+    }
+
+    /// Opening a copy ends with launching it as a separate library; the entry holds until that launch has
+    /// answered, so Settings offers no second run while the library starts.
+    func testTheOpenHoldsItsEntryUntilTheLaunchHasAnswered() async throws {
+        let center = ShellJobStatusCenter(jobRunner: JobRunner())
+        let runs = ProjectVaultRecoveryRuns(jobStatusCenter: center)
+        let launching = expectation(description: "the launch step runs")
+        let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+        let open = Task {
+            await runs.runRecoveryCopy(ShellJobStatusCopy.openingRecoveryCopy, then: { _ in
+                launching.fulfill()
+                for await _ in answers { break }
+            }) { 7 }
+        }
+        await fulfillment(of: [launching], timeout: 10)
+
+        XCTAssertTrue(center.hasExtraJob(ShellJobExtraSourceID.recoveryCopy), "the entry holds while the library starts")
+        let second = await runs.runRecoveryCopy(ShellJobStatusCopy.exportingRecoveryCopy) { 1 }
+        XCTAssertNil(second, "no second run while the launch has not answered")
+
+        answer.yield()
+        let opened = await open.value
+        XCTAssertEqual(try opened?.get(), 7)
+        XCTAssertFalse(center.hasExtraJob(ShellJobExtraSourceID.recoveryCopy), "the entry ends once the launch answered")
     }
 
     func testAFailedRunEndsItsEntry() async {
