@@ -92,6 +92,52 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         _ = try await waitForPosition(on: player, atLeast: duration - 1.8)
     }
 
+    /// A seek to the end: AVPlayer sends the time-jump tick before the seek completes and
+    /// then stops, so no tick follows. The completion must still evaluate the end, or the
+    /// play intent stays on: the transport keeps showing Pause and the first Play only pauses.
+    func testASeekToTheEndWhilePlayingAutoPauses() async throws {
+        let (player, url) = try await loadedSilentPlayer(name: "seek-end")
+        defer { player.forceStop() }
+        player.toggle(at: url)
+        XCTAssertTrue(player.playbackIntentActive)
+
+        player.seek(to: player.duration, url: url)
+
+        try await waitUntil("the auto-pause at the end", on: player) { !player.playbackIntentActive }
+        XCTAssertFalse(player.isPlaying(url))
+    }
+
+    /// Skip forward with less time left than the skip: `seekRelative` clamps to the end.
+    func testASkipPastTheEndWhilePlayingAutoPauses() async throws {
+        let (player, url) = try await loadedSilentPlayer(name: "skip-end")
+        defer { player.forceStop() }
+        player.toggle(at: url)
+        player.seek(to: player.duration - 2, url: url)
+
+        player.seekRelative(5, url: url)
+
+        try await waitUntil("the auto-pause at the end", on: player) { !player.playbackIntentActive }
+        XCTAssertFalse(player.isPlaying(url))
+    }
+
+    /// A paused seek shows its target at once; when the seek completes, the playhead is
+    /// set from where the player landed, without resuming playback.
+    func testAPausedSeekShowsWhereThePlayerLandedAfterItCompletes() async throws {
+        let (player, url) = try await loadedSilentPlayer(name: "paused-seek")
+        defer { player.forceStop() }
+        var positionWrites = 0
+        let sink = player.position.objectWillChange.sink { positionWrites += 1 }
+        defer { sink.cancel() }
+
+        player.seek(to: 5, url: url)
+        XCTAssertEqual(positionWrites, 1, "the seek sets its target at once")
+
+        try await waitUntil("the position from the completed seek", on: player.position) { positionWrites >= 2 }
+        XCTAssertEqual(player.currentTime, 5, accuracy: 0.05)
+        XCTAssertFalse(player.playbackIntentActive, "a paused seek must not resume")
+        XCTAssertFalse(player.isPlaying(url))
+    }
+
     func testSeekWhileLoadingRetargetsStartAndFinishesLoading() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-120-seek-\(UUID().uuidString).wav")
@@ -162,6 +208,19 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         XCTAssertFalse(contextMenu.contains("Skip Back 5 Seconds"))
         XCTAssertFalse(contextMenu.contains("Skip Forward 5 Seconds"))
         XCTAssertFalse(contextMenu.contains("seekRelative("))
+    }
+
+    /// A silent 12 s preview, loaded and paused at 0, volume 0, with no metadata warm-up.
+    private func loadedSilentPlayer(name: String) async throws -> (ArchivePreviewPlayer, URL) {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nmh-\(name)-\(UUID().uuidString).wav")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        try makeSilentWAV(seconds: 12, at: url)
+        let player = ArchivePreviewPlayer(metadataRevisionLoader: { _ in nil })
+        player.setVolume(0)
+        player.load(url: url, position: 0, autoplay: false)
+        _ = try await waitForDuration(on: player)
+        return (player, url)
     }
 
     /// The loaded duration; the player publishes it, its loading flag and its error.

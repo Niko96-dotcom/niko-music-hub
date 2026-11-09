@@ -260,17 +260,25 @@ final class ArchivePreviewPlayer: ObservableObject {
     /// Starts a transport seek and holds the time-observer ticks until it completes, so
     /// a tick sampled before the seek cannot set the position back (or, near the end,
     /// trip the auto-pause). A newer seek or `stop()` supersedes the hold of an older one.
+    ///
+    /// The hold drops the seek's own time-jump tick too (AVPlayer sends it before the
+    /// completion), and after a seek to the end no tick follows. So the completion of the
+    /// latest seek clears the hold and evaluates the player's real time once, as a tick:
+    /// the position shows where the seek landed, and a seek to the end auto-pauses.
     private func seekPlayer(_ player: AVPlayer, to seconds: Double, exact: Bool) {
         seekCount &+= 1
         let seek = seekCount
         seekInFlight = seek
+        let generation = requestGeneration
         let time = CMTime(seconds: seconds, preferredTimescale: 600)
         // AVPlayer calls the handler once, `finished == false` when a newer seek or the
         // player's release interrupts it; the thread is not specified.
         let completion: @Sendable (Bool) -> Void = { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.seekInFlight == seek else { return }
+                guard let self, self.seekInFlight == seek, self.requestGeneration == generation else { return }
                 self.seekInFlight = nil
+                guard let landed = self.player?.currentTime() else { return }
+                self.receivePlaybackTick(at: CMTimeGetSeconds(landed), requestGeneration: generation)
             }
         }
         if exact {

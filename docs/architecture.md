@@ -318,7 +318,10 @@ plays at a time by construction; no coordinator sits between players.
   ticks until its completion handler runs (`seekInFlight`; a newer seek or `stop()` supersedes it): a tick sampled
   before the seek carries the older time, which jumped the playhead back and, near the end, could trip the
   auto-pause. `ArchivePreviewSeekRelativeTests.testATickFromBeforeASeekDoesNotMoveThePlayheadBack` delivers such a
-  tick after a seek.
+  tick after a seek. The hold also drops the seek's own time-jump tick, and after a seek to the end no tick follows,
+  so the latest seek's completion handler clears `seekInFlight` and evaluates the player's real current time once,
+  as a tick (position and the end-of-file auto-pause); the `testASeekToTheEnd…`, `testASkipPastTheEnd…` and
+  `testAPausedSeek…` tests cover it.
 
 ## Archive scan list
 
