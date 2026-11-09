@@ -41,7 +41,7 @@ import SQLite3
 /// `@unchecked`: the SQLite handle `connection` and `recoveryBinding` are read and written only on `accessQueue`.
 public final class SQLiteArchiveDatabase: @unchecked Sendable {
     private let databaseURL: URL
-    private let fileManager: FileManager
+    @SendableFileManager private var fileManager: FileManager
     private let recoverySeam: SQLiteRecoverySyncSeam
     private let accessQueue = DispatchQueue(label: "com.niko.music-hub.sqlite-archive-database")
     /// The songs the archive index rows hold, so a save can skip the songs that did not change.
@@ -61,7 +61,7 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
         recoverySeam: SQLiteRecoverySyncSeam = .live
     ) throws {
         self.databaseURL = databaseURL
-        self.fileManager = fileManager
+        _fileManager = SendableFileManager(fileManager)
         self.recoverySeam = recoverySeam
         let directory = databaseURL.deletingLastPathComponent()
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)

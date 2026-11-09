@@ -29,7 +29,7 @@ public struct JobProgress: Sendable {
     }
 }
 
-/// `@unchecked`: every `var` is read and written only under `lock`; continuations are resumed after it is released.
+/// `@unchecked`: every `var` is read and written only under `lock`.
 public final class JobRunner: JobRunning, @unchecked Sendable {
     private let lock = NSLock()
     private let maximumRetainedJobs: Int
