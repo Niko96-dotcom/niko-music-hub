@@ -26,9 +26,6 @@ final class AsyncTestWaitSourceTests: XCTestCase {
             "time is the subject: changes arrive faster than the coalescing window, and the watcher takes no clock",
             "time is the subject: a delivery must come before a trailing debounce would deliver, and the watcher takes no clock",
         ],
-        "Tests/AppCoreTests/HelperToolSetupModelTests.swift": [
-            "proves a negative with no barrier: the replaced cancelled run ends with no effect a test can await",
-        ],
         "Tests/FeatureArchiveBrowserTests/ArchiveKeyboardFocusTests.swift": [
             "SwiftUI's first render of the hosted archive and its focus settling have no event to wait on",
         ],
@@ -43,9 +40,6 @@ final class AsyncTestWaitSourceTests: XCTestCase {
         ],
         "Tests/FeatureArchiveBrowserTests/ProjectVaultQueueLivePhaseTests.swift": [
             "time is the subject: no snapshot poll across twice the production 750 ms phase cadence, which takes no clock",
-        ],
-        "Tests/FeatureAudioConverterTests/AudioConverterCancelTests.swift": [
-            "kill(pid, 0) fails only after the runner reaps the child on its private wait queue, and nothing announces the reap",
         ],
         "Tests/FeatureAudioRecorderTests/MutedSelfProcessTapTests.swift": [
             "a fake device's 10 ms clock: the probe measures real-time windows and takes no clock",
@@ -69,9 +63,6 @@ final class AsyncTestWaitSourceTests: XCTestCase {
             "time is the subject: outlasts the 40 ms debounce under test; the view model takes a duration, not a clock",
             "proves a negative with no barrier: the canceled URL check drops the late answer without a trace",
             "ShellJobStatusCenter does not publish the removal of an unlisted entry, and the start task that removes it is private",
-        ],
-        "Tests/FeatureStemSeparationTests/StemSeparationServiceTests.swift": [
-            "JobRunner announces nothing when a canceled job's operation returns, so hasUnfinishedWork has no event here",
         ],
         "Tests/NikoMusicCoreTests/ParallelMapTests.swift": [
             "a transform that models slow work so worker threads overlap; a thread beyond the budget has no event to wait for",

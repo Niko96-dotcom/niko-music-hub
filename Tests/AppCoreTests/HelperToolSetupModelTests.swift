@@ -1,4 +1,4 @@
-import AppCore
+@testable import AppCore
 import CryptoKit
 import Foundation
 import XCTest
@@ -137,14 +137,15 @@ final class HelperToolSetupModelTests: XCTestCase {
         model.refresh()
 
         model.install(.downloadAndConvert)
+        let cancelledRun = try XCTUnwrap(model.installTask)
         model.cancelInstalls()
         // Second run starts before the cancelled run has observed its cancellation.
         model.install(.downloadAndConvert)
         XCTAssertTrue(model.isInstalling)
 
-        // Let the cancelled run finish; it must not reset the row the new run owns.
-        // It finishes with no effect to wait for, which is what this checks: no barrier exists.
-        try await Task.sleep(for: .milliseconds(300))
+        // The cancelled run's task returns after its last step; it must not reset the row
+        // the new run owns.
+        try await waitFor("the cancelled install run", cancelledRun)
         guard case .installing = model.states[.downloadAndConvert] else {
             return XCTFail("Cancelled run reset the newer install: \(String(describing: model.states[.downloadAndConvert]))")
         }

@@ -494,7 +494,8 @@ struct StemSeparationServiceTests {
             commandBuilder: DemucsMLXCommandBuilder(locator: locator),
             runner: processRunner
         )
-        let runner = JobRunner()
+        let operationReturned = TestEvent()
+        let runner = JobRunner(taskFinished: { _ in operationReturned.signal() })
         let service = StemSeparationService(
             backend: backend,
             outputInboxStore: FakeOutputInboxStore(),
@@ -525,11 +526,8 @@ struct StemSeparationServiceTests {
         #expect(processRunner.cancellationRequested)
         #expect(runner.job(id: job.id)?.state == .canceled)
         // Esc and the page's Cancel both reach `cancelJob`, which marks the job canceled at once;
-        // the run folder goes once the job's operation has returned. The runner announces
-        // nothing when a canceled job's operation returns, so this wait still polls.
-        for _ in 0..<500 where runner.hasUnfinishedWork {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        // the run folder goes once the job's operation has returned, which the runner announces.
+        try await operationReturned.wait("the canceled job's operation to return")
         #expect(!runner.hasUnfinishedWork)
         if let outputDirectory = processRunner.outputDirectory {
             #expect(!fileManager.fileExists(atPath: outputDirectory.path))

@@ -177,6 +177,27 @@ func runUntilCancelled() async throws {
     throw CancellationError()
 }
 
+// MARK: - A task under test
+
+/// Awaits `task` to its end, or records an issue after the bound: a task under test that
+/// parks forever fails with a name instead of hanging the run.
+@discardableResult
+func waitFor<Value: Sendable>(
+    _ what: String,
+    _ task: Task<Value, Never>,
+    timeout: TimeInterval = eventWaitTimeout,
+    sourceLocation: SourceLocation = #_sourceLocation
+) async throws -> Value {
+    let finished = TestEvent()
+    let watcher = Task {
+        let value = await task.value
+        finished.signal()
+        return value
+    }
+    try await finished.wait(what, timeout: timeout, sourceLocation: sourceLocation)
+    return await watcher.value
+}
+
 // MARK: - The bound
 
 /// XCTWaiter without a test case records nothing on its own, so a timeout is recorded

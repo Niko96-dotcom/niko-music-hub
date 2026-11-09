@@ -101,7 +101,10 @@ final class AudioConverterCancelTests: XCTestCase {
         """.write(to: fakeFFmpeg, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeFFmpeg.path)
 
-        let converter = FFmpegAudioConverter(ffmpegURL: fakeFFmpeg, runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()))
+        // The stand-in `exec`s `sleep`, so it stays the group leader the runner reaps.
+        let reaped = TestEvent()
+        let processGroups = LiveProcessGroupRegistry(groupForgotten: { _ in reaped.signal() })
+        let converter = FFmpegAudioConverter(ffmpegURL: fakeFFmpeg, runner: FoundationExternalProcessRunner(processGroups: processGroups))
         let request = ConversionRequest(
             sourceURL: source,
             outputDirectory: outputFolder,
@@ -130,13 +133,9 @@ final class AudioConverterCancelTests: XCTestCase {
 
         let pidText = try String(contentsOf: directory.appendingPathComponent("pid"), encoding: .utf8)
         let pid = try XCTUnwrap(pid_t(pidText.trimmingCharacters(in: .whitespacesAndNewlines)))
-        // `kill(pid, 0)` fails only once the runner has reaped the child on its private wait
-        // queue, and nothing announces that reap: the kernel's exit event comes before it,
-        // and `kill` succeeds on a zombie. So this one check polls, bounded like the waits.
-        let reapDeadline = Date().addingTimeInterval(eventWaitTimeout)
-        while kill(pid, 0) == 0, Date() < reapDeadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        // `kill(pid, 0)` fails only once the runner has reaped the child (the kernel's exit event
+        // comes before that, and `kill` succeeds on a zombie); the registry announces the reap.
+        try await reaped.wait("the runner to reap the canceled FFmpeg process")
         XCTAssertNotEqual(kill(pid, 0), 0, "The canceled FFmpeg process must be terminated")
     }
 

@@ -178,6 +178,28 @@ func runUntilCancelled() async throws {
     throw CancellationError()
 }
 
+// MARK: - A task under test
+
+/// Awaits `task` to its end, or records a failure after the bound: a task under test that
+/// parks forever fails with a name instead of hanging the run.
+@discardableResult
+func waitFor<Value: Sendable>(
+    _ what: String,
+    _ task: Task<Value, Never>,
+    timeout: TimeInterval = eventWaitTimeout,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) async throws -> Value {
+    let finished = TestEvent()
+    let watcher = Task {
+        let value = await task.value
+        finished.signal()
+        return value
+    }
+    try await finished.wait(what, timeout: timeout, file: file, line: line)
+    return await watcher.value
+}
+
 // MARK: - The bound
 
 private func waitForExpectation(
@@ -195,25 +217,6 @@ private func waitForExpectation(
 }
 
 // MARK: - This target
-
-/// Awaits `task` to its end, or records a failure after the bound: a task under test that
-/// parks forever fails with a name instead of hanging the run.
-func waitFor<Value: Sendable>(
-    _ what: String,
-    _ task: Task<Value, Never>,
-    timeout: TimeInterval = eventWaitTimeout,
-    file: StaticString = #filePath,
-    line: UInt = #line
-) async throws -> Value {
-    let finished = TestEvent()
-    let watcher = Task {
-        let value = await task.value
-        finished.signal()
-        return value
-    }
-    try await finished.wait(what, timeout: timeout, file: file, line: line)
-    return await watcher.value
-}
 
 extension ArchiveBrowserViewModel {
     /// Awaits the Project Vault queue until it holds no operation: every operation queued so far,

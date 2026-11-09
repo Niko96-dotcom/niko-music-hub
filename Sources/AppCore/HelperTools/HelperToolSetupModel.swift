@@ -28,7 +28,8 @@ public final class HelperToolSetupModel: ObservableObject {
     private let jobStatusCenter: ShellJobStatusCenter?
     /// Told after every finished install, so every surface sees the new helpers.
     private let helperHealth: HelperToolHealth?
-    private var installTask: Task<Void, Never>?
+    /// Readable so a test can await a run it cancelled; only this model writes it.
+    private(set) var installTask: Task<Void, Never>?
     /// Runs whose Task has not returned yet. A cancelled run still unwinds
     /// (staging removal, helper teardown), so quit waits for it (ADR-019).
     private var liveRunIDs: Set<UInt64> = []
