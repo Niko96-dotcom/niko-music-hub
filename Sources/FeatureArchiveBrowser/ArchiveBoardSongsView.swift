@@ -57,6 +57,7 @@ struct ArchiveBoardSongsView: View, Equatable {
 struct ArchiveBoardSongCard: View, Equatable {
     let song: Song
     let isSelected: Bool
+    var playback = ArchivePreviewRowState()
     let vaultPresentation: ProjectVaultCardPresentation?
     var vaultActivityMessage: String? = nil
     let viewModel: ArchiveBrowserViewModel
@@ -64,6 +65,7 @@ struct ArchiveBoardSongCard: View, Equatable {
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.isSelected == rhs.isSelected
+            && lhs.playback == rhs.playback
             && lhs.vaultPresentation == rhs.vaultPresentation
             && lhs.vaultActivityMessage == rhs.vaultActivityMessage
             && lhs.viewModel === rhs.viewModel
@@ -75,7 +77,7 @@ struct ArchiveBoardSongCard: View, Equatable {
         ArchiveBoardCardView(
             song: song,
             isSelected: isSelected,
-            session: viewModel.previewSession,
+            playback: playback,
             vaultPresentation: vaultPresentation,
             vaultActivityMessage: vaultActivityMessage,
             onSelect: { viewModel.selectSongOnBoard(song) },

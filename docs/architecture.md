@@ -294,8 +294,15 @@ plays at a time by construction; no coordinator sits between players.
   (`synchronizePreviewSelection()`, also for restored routes and catalog reconciliation), and the lifecycle resets (a
   root change; the loaded song hidden or gone from the catalog) call `clear()`.
 - Views get it by initializer, never by a global: the archive page (`ArchiveBrowserPage`) and `SongDetailView` from the view model,
-  `SongCardView`, `ArchiveBoardCardView` and `ArchivePreviewRowView` as a parameter, and the shell builds
+  `SongCardView` and `ArchivePreviewRowView` as a parameter, and the shell builds
   `ArchivePersistentPlayerView(viewModel:onOpenSong:)` from the view model it already holds.
+- Board rows do not observe the session (2026-11-19). A paused transport follows every selection, so each
+  selection changed the session, and every realized row on the board ran and laid out again. A row
+  (`ArchiveBoardCardView`) takes an `ArchivePreviewRowState` value; each lane's `ArchiveBoardNativeSongListView`
+  subscribes to the session's `transportChanges` (an `ArchivePreviewTransport`: the loaded song, playing, recording)
+  and refreshes only the rows whose state changed: the song the transport left and the one it holds, or every row
+  when a recording starts or ends. `ArchivePaneRedrawTests.testASelectionUpdatesOnlyItsLaneAndTheRowsItChanges`
+  fails when a selection updates another row.
 - `ArchivePreviewSessionTests` checks the wiring through the view model: a selection write and a restored route arm
   its session, the bar's Open action returns to that view model, and two view models never share a session. The
   transport rules themselves are in
@@ -482,6 +489,13 @@ where the source text can show them.
   redraw of the pane went from 24–26 ms to about 2 ms (`script/performance/redraw-10k.sh`, which prints PASS or
   FAIL against the 8 ms frame budget); `ArchivePaneRedrawTests` fails when a publish that changes no lane makes a
   lane update.
+- A board lane's render key (`ArchiveBoardColumnRenderKey`) holds the lane's own selection
+  (`ArchiveBoardLaneState.selectedSongID(in:)`, which the lane's content uses too), not the board's: a selection gives
+  a new root view only to the lane that shows it. The lane's song list sizes itself to the height the lane gives it
+  (`ArchiveBoardNativeSongList.sizeThatFits`), as the board's scroller does, so SwiftUI does not measure the list
+  through a temporary Auto Layout engine on each lane update. With both and the row change in
+  [§ Archive preview playback](#archive-preview-playback), a selection with 10,000 songs went from 32–36 ms to
+  about 9 ms on a loaded Studio (`redraw-10k.sh --interactions --background`).
 - Feature views `@ObservedObject` their session-owned view models; `@StateObject` is only for state a
   view creates itself. `@AppStorage` reads the composition's defaults suite (`defaultAppStorage`).
 - Window shortcuts: ⌘W/⌘M are the system items (key-window aware); ⌃⌘F is the one custom item

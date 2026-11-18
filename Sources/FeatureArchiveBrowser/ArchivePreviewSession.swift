@@ -52,6 +52,15 @@ final class ArchivePreviewSession: ObservableObject {
 
     @Published private(set) var isPlaying = false
 
+    /// The transport as song rows show it, sent once on subscription and then on each change.
+    /// `@Published` sends before it stores, so a subscriber uses the sent value, not the session's properties.
+    var transportChanges: AnyPublisher<ArchivePreviewTransport, Never> {
+        Publishers.CombineLatest3($songID, $isPlaying, $captureActive)
+            .map { ArchivePreviewTransport(songID: $0, isPlaying: $1, captureActive: $2) }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
     func followSelection(_ song: Song?, openSong: @escaping () -> Void) {
         selectedSong = song
         selectedSongAction = song == nil ? nil : openSong
@@ -130,6 +139,28 @@ final class ArchivePreviewSession: ObservableObject {
         preview = nil
         openSongAction = nil
     }
+}
+
+/// The part of the session a song row shows: the song the transport holds, whether it plays, and whether
+/// a recording blocks playback. The board's lanes read it as a value, so a session change updates only the
+/// rows whose state it changes (a paused transport follows every selection).
+struct ArchivePreviewTransport: Equatable {
+    var songID: String?
+    var isPlaying = false
+    var captureActive = false
+
+    /// What the row of the song with `songID` shows.
+    func row(for songID: String) -> ArchivePreviewRowState {
+        let isLoaded = self.songID == songID
+        return ArchivePreviewRowState(isLoaded: isLoaded, isPlaying: isLoaded && isPlaying, captureActive: captureActive)
+    }
+}
+
+/// One song row's view of the transport.
+struct ArchivePreviewRowState: Equatable {
+    var isLoaded = false
+    var isPlaying = false
+    var captureActive = false
 }
 
 extension ArchiveBrowserViewModel {

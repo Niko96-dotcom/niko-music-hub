@@ -200,7 +200,8 @@ struct ArchiveBoardCardView: View {
 
     let song: Song
     let isSelected: Bool
-    @ObservedObject var session: ArchivePreviewSession
+    /// A value, not the session: every row observing the session ran again for each selection.
+    let playback: ArchivePreviewRowState
     let vaultPresentation: ProjectVaultCardPresentation?
     var vaultActivityMessage: String? = nil
     let onSelect: () -> Void
@@ -227,7 +228,7 @@ struct ArchiveBoardCardView: View {
     /// The play glyph shows on the row under the pointer, the selected row and
     /// the song the preview holds. Elsewhere the button keeps its place and its
     /// accessibility element; only the glyph is hidden.
-    private var showsPlayGlyph: Bool { isHovered || isSelected || session.songID == song.id }
+    private var showsPlayGlyph: Bool { isHovered || isSelected || playback.isLoaded }
 
     /// Leading text inset of a row; the lane's hairlines start here too.
     static let rowInset: CGFloat = 10
@@ -253,9 +254,9 @@ struct ArchiveBoardCardView: View {
                 if song.mainPreviewURL != nil, onPlay != nil {
                     ArchiveCardPlayButton(
                         title: song.effectiveDisplayTitle,
-                        isPlaying: session.songID == song.id && session.isPlaying,
-                        isLoaded: session.songID == song.id,
-                        isEnabled: !session.captureActive,
+                        isPlaying: playback.isPlaying,
+                        isLoaded: playback.isLoaded,
+                        isEnabled: !playback.captureActive,
                         size: Self.playTarget,
                         showsGlyph: showsPlayGlyph,
                         hoverTarget: .play(songID: song.id, laneID: song.workflowStatus?.rawValue),
@@ -300,8 +301,8 @@ struct ArchiveBoardCardView: View {
         .contextMenu {
             SongItemCommands(
                 song: song,
-                isPreviewPlaying: session.songID == song.id && session.isPlaying,
-                captureActive: session.captureActive,
+                isPreviewPlaying: playback.isPlaying,
+                captureActive: playback.captureActive,
                 canRevealInFinder: canRevealInFinder,
                 allowsWorkflowMutation: allowsWorkflowMutation,
                 onOpenProject: { onOpenProject?() },
