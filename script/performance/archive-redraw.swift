@@ -16,12 +16,14 @@ import SwiftUI
 //
 //   script/benchmark_archive_startup.sh redraw --archive <CubaseArchive> [--database <archive-index.sqlite>]
 //       [--target-ms 8] [--samples 40] [--root pane|browser|board] [--layout board|list] [--filter <query>]
-//       [--interactions] [--loop-seconds S]
+//       [--interactions] [--loop-seconds S] [--loop-kind redraw|selection|search] [--background]
 // script/performance/redraw-10k.sh prepares the 10,000-song archive and its seeded database once and runs this.
 // --database copies a prepared database (for example one written by script/bakeoff/seed-history.swift,
 // which spreads the songs over the workflow stages) into the temporary folder before the scan; the
 // original is not opened. --interactions also measures a selection change on the board and the
-// main-thread run-loop pass that applies a debounced search result.
+// main-thread run-loop pass that applies a debounced search result. --background leaves the app
+// inactive and its window not key, so the run does not take the front from the app in use (a DAW,
+// a remote session); compare only runs made the same way.
 
 private struct SilentDiagnostics: Diagnostics {
     func log(_ level: DiagnosticLevel, _ message: String) {}
@@ -156,6 +158,8 @@ struct ArchiveRedrawBenchmark {
         var layout = "board"
         var filter: String?
         var loopSeconds = 0.0
+        var background = false
+        var loopKind = "redraw"
         while !arguments.isEmpty {
             let argument = arguments.removeFirst()
             func value() -> String { arguments.isEmpty ? "" : arguments.removeFirst() }
@@ -170,13 +174,16 @@ struct ArchiveRedrawBenchmark {
             case "--layout": layout = value()
             case "--filter": filter = value()
             case "--loop-seconds": loopSeconds = Double(value()) ?? loopSeconds
+            case "--background": background = true
+            case "--loop-kind": loopKind = value()
             default:
                 report("unknown argument \(argument)")
                 return 64
             }
         }
-        guard let archivePath, ["pane", "browser", "board"].contains(rootKind), ["board", "list"].contains(layout) else {
-            report("usage: archive-redraw --archive <dir> [--database <sqlite>] [--target-ms 8] [--samples 40] [--min-songs 10000] [--root pane|browser|board] [--layout board|list] [--filter <query>] [--interactions] [--loop-seconds S]")
+        guard let archivePath, ["pane", "browser", "board"].contains(rootKind), ["board", "list"].contains(layout),
+              ["redraw", "selection", "search"].contains(loopKind) else {
+            report("usage: archive-redraw --archive <dir> [--database <sqlite>] [--target-ms 8] [--samples 40] [--min-songs 10000] [--root pane|browser|board] [--layout board|list] [--filter <query>] [--interactions] [--loop-seconds S] [--loop-kind redraw|selection|search] [--background]")
             return 64
         }
 
@@ -217,7 +224,7 @@ struct ArchiveRedrawBenchmark {
         )
         let runtime = MusicHubRuntimeEnvironment(environment: [MusicHubRuntimeEnvironment.dryRunOpenKey: "1"])
 
-        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.setActivationPolicy(background ? .accessory : .regular)
         NSApplication.shared.finishLaunching()
 
         let databaseURL = work.appendingPathComponent("archive-index.sqlite")
@@ -259,8 +266,12 @@ struct ArchiveRedrawBenchmark {
         default: host = NSHostingView(rootView: PaneRoot(context: context, model: model))
         }
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        NSApplication.shared.activate()
+        if background {
+            window.orderFrontRegardless()
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            NSApplication.shared.activate()
+        }
 
         func run(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
         func render() {
@@ -366,13 +377,29 @@ struct ArchiveRedrawBenchmark {
         }
 
         if loopSeconds > 0 {
-            // For `sample <pid>`: back-to-back redraws, with markers before and after.
-            report("LOOP_START pid=\(getpid())")
+            // For a profiler attached to the pid: back-to-back redraws, selections in two lanes, or
+            // debounced search results, with markers before and after.
+            let columns = ArchiveBoardProjection.columns(from: model.browse.filteredSongs, preservingOrder: false)
+                .filter { !$0.songs.isEmpty }
+            let queries = ["amber", "moth", "neon tide", "velvet"]
+            report("LOOP_START pid=\(getpid()) kind=\(loopKind)")
             let end = CACurrentMediaTime() + loopSeconds
+            var index = 0
             while CACurrentMediaTime() < end {
-                model.objectWillChange.send()
-                render()
-                run(0.001)
+                switch loopKind {
+                case "selection" where columns.count >= 2:
+                    model.selectSongOnBoard(columns[index % 2].songs[0])
+                    render()
+                    run(0.001)
+                case "search":
+                    model.browse.setSearchQuery(queries[index % queries.count])
+                    run(0.8)
+                default:
+                    model.objectWillChange.send()
+                    render()
+                    run(0.001)
+                }
+                index += 1
             }
             report("LOOP_END")
         }
@@ -382,6 +409,7 @@ struct ArchiveRedrawBenchmark {
             "songs": songCount,
             "shown": shownCount,
             "root": rootKind,
+            "background": background,
             "samples": redraw.count,
             "redraw_median_ms": median,
             "redraw_p90_ms": percentile(redraw, 0.9),

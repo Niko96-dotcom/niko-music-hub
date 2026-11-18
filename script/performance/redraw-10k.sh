@@ -2,7 +2,9 @@
 # The main-thread cost of one full redraw of the archive pane with 10,000 synthetic songs, PASS or FAIL
 # against the frame budget (default 8 ms, which keeps 120 Hz; 16 ms keeps 60 Hz).
 #
-#   script/performance/redraw-10k.sh [--target-ms 8] [--interactions] [other archive-redraw.swift arguments]
+#   script/performance/redraw-10k.sh [--target-ms 8] [--interactions] [--background] [other archive-redraw.swift arguments]
+#
+# --background keeps the benchmark window inactive, so the run does not take the front from the app in use.
 #
 # Prepares its data once, under bakeoff-data/10k/ (gitignored), and never reads a real archive: the
 # synthetic archive (script/bakeoff/generate_synthetic_archive.py) and a database seeded with workflow
