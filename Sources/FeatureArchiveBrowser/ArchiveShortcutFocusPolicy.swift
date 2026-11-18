@@ -121,7 +121,15 @@ enum ArchiveShortcutFocusPolicy {
 }
 
 /// Actions the Song menu runs while the archive group is focused (NMH-034).
-public struct ArchiveSongFocusedActions {
+///
+/// Equatable without its actions: SwiftUI hands a focused value to the menu and to every hosting view below
+/// the pane, the board's lanes and rows included, and a value that compares unequal on each redraw of the
+/// page made all of them update (`ArchivePaneRedrawTests`). Two values are equal when they act on the same
+/// archive and the menu shows the same state; the actions read that archive when they run, so the actions
+/// of an earlier equal value do what the new ones would.
+public struct ArchiveSongFocusedActions: Equatable {
+    /// The archive the actions act on (its view model's identity).
+    let archive: ObjectIdentifier
     public let hasSelectedSong: Bool
     public let allowsUnmodifiedShortcuts: Bool
     public let allowsWorkflowMutation: Bool
@@ -139,6 +147,15 @@ public struct ArchiveSongFocusedActions {
     public let applyWorkflowStatus: (ProjectWorkflowStatus?) -> Void
     public let skipPreviewBack: () -> Void
     public let skipPreviewForward: () -> Void
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.archive == rhs.archive
+            && lhs.hasSelectedSong == rhs.hasSelectedSong
+            && lhs.allowsUnmodifiedShortcuts == rhs.allowsUnmodifiedShortcuts
+            && lhs.allowsWorkflowMutation == rhs.allowsWorkflowMutation
+            && lhs.isPreviewPlaying == rhs.isPreviewPlaying
+            && lhs.canSkipPreview == rhs.canSkipPreview
+    }
 }
 
 private struct ArchiveSongFocusedActionsKey: FocusedValueKey {

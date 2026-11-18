@@ -508,6 +508,9 @@ final class DownloaderUseCaseTests: XCTestCase {
             downloader: downloader,
             helperProbe: HelperToolProbe(
                 runner: AvailableVersionRunner(),
+                // Close to the fake's 2026.08.19 so the freshness policy passes on any day (with today it
+                // failed from 2026-11-18, 90 days after the fake's version).
+                referenceDate: Date(timeIntervalSince1970: 1_790_000_000),
                 locator: fixtureLocator
             ),
             jobRunner: jobRunner,

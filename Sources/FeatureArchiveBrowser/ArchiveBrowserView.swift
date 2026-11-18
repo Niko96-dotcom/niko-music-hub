@@ -3,14 +3,164 @@ import AppKit
 import NikoMusicCore
 import SwiftUI
 
+/// The archive pane: its keys over its page.
+///
+/// The keys live here, above the page, because this view observes nothing. SwiftUI hands `onKeyPress` actions
+/// to every hosting view below them, the board's lanes and their rows included, and an action made anew counts
+/// as a change. On the page, which redraws on each publish of the view model, every redraw made all lanes and
+/// rows update and lay out again. With 10,000 songs a redraw took 24–26 ms; with the keys here, and the page's
+/// Song menu value equal while it shows the same state (`ArchiveSongFocusedActions`), about 2 ms
+/// (`script/performance/redraw-10k.sh`, `ArchivePaneRedrawTests`). The actions are made again only when the
+/// keyboard focus or the active-tool flag changes, and they read the archive when a key comes.
 struct ArchiveBrowserView: View {
+    private let context: ToolContext
+    /// Not observed: see above. The actions read it when they run.
+    private let viewModel: ArchiveBrowserViewModel
+    /// False while another tool is shown; the shell keeps this pane mounted.
+    @Environment(\.hubToolIsActive) private var isActiveTool
+    @FocusState private var keyboardFocus: ArchiveKeyboardFocus?
+
+    init(context: ToolContext, viewModel: ArchiveBrowserViewModel) {
+        self.context = context
+        self.viewModel = viewModel
+    }
+
+    var body: some View {
+        ArchiveBrowserPage(context: context, viewModel: viewModel, keyboardFocus: $keyboardFocus)
+            // Each key decides at once and changes the archive after the view update (design contract §4).
+            .onKeyPress(.upArrow) {
+                guard isActiveTool, allowsSongShortcuts else { return .ignored }
+                return .handledAfterViewUpdate { viewModel.moveSongSelection(.up) }
+            }
+            .onKeyPress(.downArrow) {
+                guard isActiveTool, allowsSongShortcuts else { return .ignored }
+                return .handledAfterViewUpdate { viewModel.moveSongSelection(.down) }
+            }
+            .onKeyPress(.return) {
+                guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
+                return .handledAfterViewUpdate { viewModel.openSelectedSongDetail() }
+            }
+            .onKeyPress("p") {
+                guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
+                return .handledAfterViewUpdate { songActions.openPreview() }
+            }
+            .onKeyPress("o") {
+                guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
+                return .handledAfterViewUpdate { songActions.openProject() }
+            }
+            .onKeyPress("f") {
+                guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
+                return .handledAfterViewUpdate { songActions.revealInFinder() }
+            }
+            .onKeyPress("d") {
+                guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
+                return .handledAfterViewUpdate { songActions.showVersions() }
+            }
+            .onKeyPress(.escape) {
+                guard isActiveTool else { return .ignored }
+                if keyboardFocus == .search {
+                    if viewModel.browse.searchQuery.isEmpty {
+                        return .handledAfterViewUpdate { keyboardFocus = .archive }
+                    }
+                    return .handledAfterViewUpdate {
+                        viewModel.browse.clearSearch()
+                        keyboardFocus = .search
+                    }
+                }
+                if viewModel.vaultDialogs.pendingStopTransferConfirmation {
+                    return .ignored
+                }
+                if viewModel.projectVaultActiveOperation != nil {
+                    return .handledAfterViewUpdate { viewModel.requestStopActiveProjectVaultTransfer() }
+                }
+                if viewModel.library.isScanning {
+                    return .handledAfterViewUpdate { viewModel.cancelScan() }
+                }
+                switch viewModel.page.viewMode {
+                case .boardDetail, .analytics:
+                    return .handledAfterViewUpdate { viewModel.showBoard() }
+                case .board, .list:
+                    return .ignored
+                }
+            }
+            .onKeyPress(.space) {
+                guard isActiveTool else { return .ignored }
+                return ArchiveShortcutFocusPolicy.handleSpaceKey(
+                    archiveFocused: keyboardFocus == .archive,
+                    in: NSApp?.keyWindow,
+                    playPause: songActions.playPauseChange()
+                )
+            }
+    }
+
+    private var allowsSongShortcuts: Bool {
+        ArchiveShortcutFocusPolicy.allowsSongShortcuts(archiveFocused: keyboardFocus == .archive)
+    }
+
+    private var songActions: ArchiveSelectedSongActions {
+        ArchiveSelectedSongActions(viewModel: viewModel)
+    }
+}
+
+/// What the song shortcuts do to the selected song. The pane's keys (`ArchiveBrowserView`) and the Song menu
+/// (`ArchiveBrowserPage`) run the same actions; each reads the selection when it runs.
+@MainActor
+private struct ArchiveSelectedSongActions {
+    let viewModel: ArchiveBrowserViewModel
+
+    func openPreview() {
+        guard let song = viewModel.page.selectedSong else { return }
+        try? viewModel.fileAccess.openMainPreview(for: song)
+    }
+
+    func openProject() {
+        guard let song = viewModel.page.selectedSong else { return }
+        do {
+            try viewModel.fileAccess.openLatestCPR(for: song)
+        } catch {
+            // openError already set inside openLatestCPR
+        }
+    }
+
+    func revealInFinder() {
+        guard let song = viewModel.page.selectedSong else { return }
+        viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: song))
+    }
+
+    func showVersions() {
+        guard viewModel.page.selectedSong != nil else { return }
+        viewModel.page.showVersions()
+    }
+
+    /// What Space or the Song menu's Play/Pause does to the preview, or nil when there is nothing to play.
+    func playPauseChange() -> (@MainActor () -> Void)? {
+        let session = viewModel.previewSession
+        switch ArchiveSpacePreviewAction.resolve(
+            selectedSongID: viewModel.page.selectedSong?.id,
+            loadedSongID: session.songID,
+            hasLoadedPreview: session.preview != nil
+        ) {
+        case .auditionSelected:
+            guard let song = viewModel.page.selectedSong else { return nil }
+            return { viewModel.audition(song) }
+        case .toggleLoaded:
+            return { session.toggle() }
+        case .none:
+            return nil
+        }
+    }
+}
+
+/// The archive pane's page: everything but the keys. It observes the view model and redraws on its publishes.
+private struct ArchiveBrowserPage: View {
     @ObservedObject var viewModel: ArchiveBrowserViewModel
     @ObservedObject private var previewSession: ArchivePreviewSession
     @ObservedObject private var previewPlayer: ArchivePreviewPlayer
     /// False while another tool is shown; the shell keeps this pane mounted.
     @Environment(\.hubToolIsActive) private var isActiveTool
     @State private var showNewSongSheet = false
-    @FocusState private var keyboardFocus: ArchiveKeyboardFocus?
+    /// Owned by `ArchiveBrowserView`, whose keys read and move it.
+    @FocusState.Binding private var keyboardFocus: ArchiveKeyboardFocus?
     /// Page-level state survives layout changes. The board's bounded card pool
     /// also stays mounted during a detail visit, while list/analytics rebuild
     /// their subtrees: disclosure flags and the column projection live here.
@@ -23,8 +173,9 @@ struct ArchiveBrowserView: View {
     /// The pane's own focus has landed once since it was built; until then a field cannot take the keyboard.
     @State private var paneFocusLanded = false
 
-    init(context: ToolContext, viewModel: ArchiveBrowserViewModel) {
+    init(context: ToolContext, viewModel: ArchiveBrowserViewModel, keyboardFocus: FocusState<ArchiveKeyboardFocus?>.Binding) {
         self.viewModel = viewModel
+        self._keyboardFocus = keyboardFocus
         self.router = context.router
         self._previewSession = ObservedObject(wrappedValue: viewModel.previewSession)
         self._previewPlayer = ObservedObject(wrappedValue: viewModel.previewSession.player)
@@ -260,70 +411,7 @@ struct ArchiveBrowserView: View {
             dropPendingFind()
         }
         .onMoveCommand(perform: handleArchiveMoveCommand)
-        // Each key decides at once and changes the archive after the view update (design contract §4).
-        .onKeyPress(.upArrow) {
-            guard isActiveTool, allowsSongShortcuts else { return .ignored }
-            return .handledAfterViewUpdate { handleArchiveMoveCommand(.up) }
-        }
-        .onKeyPress(.downArrow) {
-            guard isActiveTool, allowsSongShortcuts else { return .ignored }
-            return .handledAfterViewUpdate { handleArchiveMoveCommand(.down) }
-        }
-        .onKeyPress(.return) {
-            guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
-            return .handledAfterViewUpdate { viewModel.openSelectedSongDetail() }
-        }
-        .onKeyPress("p") {
-            guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
-            return .handledAfterViewUpdate { performOpenPreview() }
-        }
-        .onKeyPress("o") {
-            guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
-            return .handledAfterViewUpdate { performOpenProject() }
-        }
-        .onKeyPress("f") {
-            guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
-            return .handledAfterViewUpdate { performRevealInFinder() }
-        }
-        .onKeyPress("d") {
-            guard isActiveTool, allowsSongShortcuts, viewModel.page.selectedSong != nil else { return .ignored }
-            return .handledAfterViewUpdate { performShowVersions() }
-        }
-        .onKeyPress(.escape) {
-            guard isActiveTool else { return .ignored }
-            if keyboardFocus == .search {
-                if viewModel.browse.searchQuery.isEmpty {
-                    return .handledAfterViewUpdate { keyboardFocus = .archive }
-                }
-                return .handledAfterViewUpdate {
-                    viewModel.browse.clearSearch()
-                    keyboardFocus = .search
-                }
-            }
-            if viewModel.vaultDialogs.pendingStopTransferConfirmation {
-                return .ignored
-            }
-            if viewModel.projectVaultActiveOperation != nil {
-                return .handledAfterViewUpdate { viewModel.requestStopActiveProjectVaultTransfer() }
-            }
-            if viewModel.library.isScanning {
-                return .handledAfterViewUpdate { viewModel.cancelScan() }
-            }
-            switch viewModel.page.viewMode {
-            case .boardDetail, .analytics:
-                return .handledAfterViewUpdate { viewModel.showBoard() }
-            case .board, .list:
-                return .ignored
-            }
-        }
-        .onKeyPress(.space) {
-            guard isActiveTool else { return .ignored }
-            return ArchiveShortcutFocusPolicy.handleSpaceKey(
-                archiveFocused: keyboardFocus == .archive,
-                in: NSApp?.keyWindow,
-                playPause: playPausePreviewChange()
-            )
-        }
+        // The pane's keys are on `ArchiveBrowserView`, above this page (see there).
         .sheet(item: restoreRequestBinding) { request in
             ProjectVaultRestoreSheet(request: request, viewModel: viewModel)
                 .hubAllowsApplicationQuit()
@@ -560,17 +648,18 @@ struct ArchiveBrowserView: View {
 
     private var archiveSongFocusedActions: ArchiveSongFocusedActions {
         ArchiveSongFocusedActions(
+            archive: ObjectIdentifier(viewModel),
             hasSelectedSong: viewModel.page.selectedSong != nil,
             allowsUnmodifiedShortcuts: allowsSongShortcuts,
             allowsWorkflowMutation: selectedSongAllowsWorkflowMutation,
             isPreviewPlaying: previewSession.isPlaying && previewSession.songID == viewModel.page.selectedSong?.id,
             canSkipPreview: previewSession.preview != nil && previewPlayer.duration > 0 && ArchiveShortcutFocusPolicy.allowsSongShortcuts(archiveFocused: true),
-            playPausePreview: { playPausePreviewChange()?() },
+            playPausePreview: { songActions.playPauseChange()?() },
             newSongDraft: { showNewSongSheet = true },
-            openPreview: performOpenPreview,
-            openProject: performOpenProject,
-            revealInFinder: performRevealInFinder,
-            showVersions: performShowVersions,
+            openPreview: songActions.openPreview,
+            openProject: songActions.openProject,
+            revealInFinder: songActions.revealInFinder,
+            showVersions: songActions.showVersions,
             applyWorkflowStatus: performApplyWorkflowStatus,
             skipPreviewBack: {
                 guard let url = previewSession.preview?.filePath else { return }
@@ -680,52 +769,13 @@ struct ArchiveBrowserView: View {
         viewModel.moveSongSelection(ArchiveSongMoveDirection(direction))
     }
 
-    private func performOpenPreview() {
-        guard let song = viewModel.page.selectedSong else { return }
-        try? viewModel.fileAccess.openMainPreview(for: song)
-    }
-
-    private func performOpenProject() {
-        guard let song = viewModel.page.selectedSong else { return }
-        do {
-            try viewModel.fileAccess.openLatestCPR(for: song)
-        } catch {
-            // openError already set inside openLatestCPR
-        }
-    }
-
-    private func performRevealInFinder() {
-        guard let song = viewModel.page.selectedSong else { return }
-        viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: song))
-    }
-
-    private func performShowVersions() {
-        guard viewModel.page.selectedSong != nil else { return }
-        viewModel.page.showVersions()
+    private var songActions: ArchiveSelectedSongActions {
+        ArchiveSelectedSongActions(viewModel: viewModel)
     }
 
     private func performApplyWorkflowStatus(_ status: ProjectWorkflowStatus?) {
         guard let song = viewModel.page.selectedSong else { return }
         viewModel.applyWorkflowStatus(status, for: song)
-    }
-
-    @discardableResult
-    /// What Space or the Song menu's Play/Pause does to the preview, or nil when there is nothing to play.
-    private func playPausePreviewChange() -> (@MainActor () -> Void)? {
-        let session = previewSession
-        switch ArchiveSpacePreviewAction.resolve(
-            selectedSongID: viewModel.page.selectedSong?.id,
-            loadedSongID: session.songID,
-            hasLoadedPreview: session.preview != nil
-        ) {
-        case .auditionSelected:
-            guard let song = viewModel.page.selectedSong else { return nil }
-            return { viewModel.audition(song) }
-        case .toggleLoaded:
-            return { session.toggle() }
-        case .none:
-            return nil
-        }
     }
 
     private func chooseRoot() {
