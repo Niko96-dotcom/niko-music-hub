@@ -11,6 +11,9 @@
 #   script/benchmark_archive_startup.sh playback --archive <CubaseArchive> [--song TITLE] [--seconds S]
 #       main-thread cost of a playing preview under the board and the player bar
 #       (script/performance/archive-playback.swift)
+#   script/benchmark_archive_startup.sh redraw --archive <CubaseArchive> [--target-ms 8] [--root pane|browser|board]
+#       main-thread cost of one full redraw of the archive pane with 10,000 songs; prints PASS or FAIL
+#       against the target and exits 1 on FAIL (script/performance/archive-redraw.swift)
 # Set NMH_BENCH_BINARY_SUFFIX=-name to keep the built binary as <tool>-name (for before/after pairs).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,7 +25,7 @@ swift build -c release --target FeatureArchiveBrowser -Xswiftc -enable-testing >
 BIN_DIR="$(swift build -c release --show-bin-path)"
 mkdir -p .build/performance-startup
 TOOL=startup
-if [[ "${1:-}" == "launch" || "${1:-}" == "startup" || "${1:-}" == "tools" || "${1:-}" == "playback" ]]; then TOOL="$1"; shift; fi
+if [[ "${1:-}" == "launch" || "${1:-}" == "startup" || "${1:-}" == "tools" || "${1:-}" == "playback" || "${1:-}" == "redraw" ]]; then TOOL="$1"; shift; fi
 MODULES=(FeatureArchiveBrowser ProjectVaultRuntime AppCore NikoMusicCore)
 if [[ "$TOOL" == "tools" ]]; then
   MODULES+=(FeatureBPMTapper FeatureAudioConverter FeatureAudioRecorder FeatureDownloader FeatureStemSeparation)
