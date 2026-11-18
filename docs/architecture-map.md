@@ -7,7 +7,7 @@ gap 6 re-checked on 2026-10-25 at `d55a7a3`; tests and gates re-checked on 2026-
 view model measurement and the three "stays as it is" decisions (questions 11–15) recorded on 2026-11-10; the archive
 pane redraw (questions 12 and 16) measured on 2026-11-18 on `perf/archive-redraw`, and the board selection (question
 16) on 2026-11-19 on `perf/archive-selection`. Latest
-`./script/ci.sh` result: [Check baseline](#check-baseline-2026-11-10)
+`./script/ci.sh` result: [Check baseline](#check-baseline-2026-11-19)
 
 Start here. This page names the entry points, modules, main flows, state owners, seams and gates, and
 links to the documents that hold the detail. It does not repeat them.
@@ -426,19 +426,22 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
       on demand), or rows that fill in over several frames. Both change what a person sees, so either needs Niko's
       look; measure a plain AppKit row in the same harness first.
 
-## Check baseline (2026-11-10)
+## Check baseline (2026-11-19)
 
-`./script/ci.sh` at `6b3a75d` (the debt program of 2026-11-09: event waits in the tests, checked `Sendable`,
-explicit command routing, the Settings recovery work registered for quit, the footer and preview-seek fixes), run
-from Terminal.app: **exit 0, no failures.**
+`./script/ci.sh` at `5ce37b2` (the tree of `main` at `897ae1b`: the archive redraw and the board selection of
+questions 12 and 16, the settled changelog), run from Terminal.app: **exit 0, no failures.**
 
-- XCTest: 3,124 tests run, 8 skipped (opt-in live and hardware tests), 0 failures; `RepoRuleTests` ran 199 of
+- XCTest: 3,126 tests run, 8 skipped (opt-in live and hardware tests), 0 failures; `RepoRuleTests` ran 199 of
   them. Swift Testing: 95 tests in 9 suites passed. The link check, recorder gate, UI-probe self-test, core
   self-test, CLI export and refusal smokes, and the release and source-distribution script tests passed.
-- `NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh` passed at the same commit with production preferences
-  unchanged.
-- The previous baseline, `d0a317e` (2026-10-25, the process wave): exit 0, 3,023 XCTest tests, 8 skipped, 89 Swift
-  Testing tests.
+- `./script/e2e_user_smoke.sh` was not run at this commit: Cubase was open on the Studio, and the smoke takes the
+  front. It last passed (strict) on `perf/archive-redraw` at `ec08176`, before the board selection change. Run it
+  before the release.
+- The previous baseline, `6b3a75d` (2026-11-10, the debt program): exit 0, 3,124 XCTest tests, 8 skipped, 95 Swift
+  Testing tests, and the strict E2E passed. Before it, `d0a317e` (2026-10-25): 3,023 XCTest tests, 89 Swift Testing.
+- `ArchiveVaultObservationTests.testRefreshWithdrawsTheUploadWaitMessageOnlyWhenNoUploadIsPending` failed once in an
+  agent shell at load 20–30 on 2026-11-19 (a 5 s wait ran out), on the changed tree and on its unchanged parent
+  alike; it passed in both `ci.sh` runs from Terminal.app.
 - `VaultAutomationTests.testRealOpenFileIsBusyAndBecomesClearAfterClosing` calls the real `lsof` with the product's
   5 s limit. On 2026-11-10 it failed in several gate runs with `uncertain("probe-timed-out")` while `smbd` used a
   full core and the same call took between 0.4 s and 9 s; it passed once the call was steady. When only this test

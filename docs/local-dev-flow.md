@@ -105,7 +105,7 @@ directory is needed for a fresh worktree: the synthetic archive fixtures are tra
 ```
 
 The latest `./script/ci.sh` result is the check baseline in the
-[architecture map](architecture-map.md#check-baseline-2026-11-10). Error messages emitted by
+[architecture map](architecture-map.md#check-baseline-2026-11-19). Error messages emitted by
 deliberate failure-injection tests are not test failures; inspect test exit status and assertions.
 
 Verification limits and what resolves them:
