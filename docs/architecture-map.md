@@ -5,7 +5,8 @@ Last verified: 2026-10-22 at `3ace650` (source read); modules, dependencies and 
 gap 6 re-checked on 2026-10-25 at `d55a7a3`; tests and gates re-checked on 2026-10-25 at `d0a317e`; command routing
 (gap 11), `ToolContext` (gap 2) and the Settings recovery work (gap 3) re-checked on 2026-11-09 at `5c5eea1`; the
 view model measurement and the three "stays as it is" decisions (questions 11–15) recorded on 2026-11-10; the archive
-pane redraw (questions 12 and 16) measured on 2026-11-18 on `perf/archive-redraw`. Latest
+pane redraw (questions 12 and 16) measured on 2026-11-18 on `perf/archive-redraw`, and the board selection (question
+16) on 2026-11-19 on `perf/archive-selection`. Latest
 `./script/ci.sh` result: [Check baseline](#check-baseline-2026-11-10)
 
 Start here. This page names the entry points, modules, main flows, state owners, seams and gates, and
@@ -404,16 +405,26 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
 15. Settled on 2026-11-10: `script/release-all.sh` stays a shell script (about 1,130 lines). It fails closed and
     `ci.sh` runs its release-engineering tests; a rewrite would put the release path at risk for no change in
     behavior.
-16. Open, from the measurement of question 12 (10,000 seeded songs, 2026-11-18): selecting a song in another lane costs
-    29–32 ms (44–51 ms before question 12's fix), and the run-loop pass that applies a debounced search result
-    265–332 ms, unchanged by it (`redraw-10k.sh --interactions`). Each lane's render key
-    (`ArchiveBoardColumnRenderKey`) holds the selected song's ID and the Vault presentations of all songs, so a
-    selection or a Vault change gives all eight lanes a new root view, not only the lanes it touches. Part of a
-    selection is `ArchiveBoardNativeSongList`, which has no `sizeThatFits`, measuring the list through a temporary
-    Auto Layout engine (a `sizeThatFits` that returns the proposed size, as `ArchiveBoardHorizontalScroll` has, took
-    about 5 ms off a selection in an experiment). In the search phase about a quarter of the main thread's busy time
-    is the lanes' tables making rows for the new result: `ArchiveBoardCardCell.measure(at:)` runs a SwiftUI
-    `sizeThatFits` for each new row (Time Profiler, 2026-11-18). The rest is not attributed yet.
+16. Selection settled on 2026-11-19; the search result is open. Measured with `redraw-10k.sh --interactions
+    --background` (10,000 seeded songs; the window stays inactive, so a DAW keeps the front):
+    - Selecting a song in another lane cost 32–36 ms and costs 8.8–9.1 ms, p90 under 10 ms (three alternating rounds
+      at load 36–45 on the Studio; 7.1 ms in a single run at load 9). Time Profiler put
+      63 % of a selection in the rows' own hosting views: every board row observed `ArchivePreviewSession`, and a
+      paused transport follows each selection, so every realized row in every lane ran again. Rows now take an
+      `ArchivePreviewRowState` value and each lane's list refreshes only the rows whose transport state changed
+      ([architecture.md § Archive preview playback](architecture.md#archive-preview-playback)). Each lane's render key
+      holds only its own selection, and the lane's song list has a `sizeThatFits` (12 % and 10 % of a selection
+      before). `ArchivePaneRedrawTests.testASelectionUpdatesOnlyItsLaneAndTheRowsItChanges` fails on either half alone.
+    - Open: the run-loop pass that applies a debounced search result is unchanged, 347–411 ms before and 369–392 ms
+      after in the same rounds. About six visible lanes realize about 14 new rows each, and each new row
+      builds its SwiftUI card graph: `NSTableView` layout is 43 % of the busy main thread, `ArchiveBoardCardCell
+      .measure(at:)` 30 % of it, and app code a few percent. Experiments that did not help (single runs at load 10–20,
+      against 334 ms for the fix in the same hour):
+      no `.id(card.song.id)` on the row (401 ms, worse), no context menu (378 ms), no accessibility actions (345 ms),
+      no play button (411 ms); skipping the measuring would only move the graph build into layout. 16 ms per frame
+      needs far fewer SwiftUI rows per pass: rows drawn by AppKit (title, play button, menu and accessibility built
+      on demand), or rows that fill in over several frames. Both change what a person sees, so either needs Niko's
+      look; measure a plain AppKit row in the same harness first.
 
 ## Check baseline (2026-11-10)
 

@@ -48,7 +48,7 @@ final class ArchiveBoardNativeColumn {
         ArchiveBoardDropHost(
             content: content,
             renderKey: ArchiveBoardColumnRenderKey(
-                column: input.column, selectedSongID: input.state.selectedSong?.id,
+                column: input.column, selectedSongID: input.state.selectedSongID(in: input.column),
                 vaultPresentations: input.state.vaultPresentations, vaultActivity: input.state.vaultActivity,
                 isTargeted: isTargeted, reduceMotion: input.reduceMotion, colorScheme: input.colorScheme,
                 isCompact: input.compactWhenEmpty, isBoardVisible: input.state.isBoardVisible
@@ -150,7 +150,7 @@ final class ArchiveBoardNativeColumn {
         let scrolling = input.boardScroll
         return ArchiveBoardColumnContent(
             column: column, viewModel: input.viewModel,
-            selectedSongID: state.selectedSong.flatMap { $0.workflowStatus == column.status ? $0.id : nil },
+            selectedSongID: state.selectedSongID(in: column),
             vaultPresentations: state.vaultPresentations, vaultActivity: state.vaultActivity,
             isCompact: input.compactWhenEmpty, isDropTargeted: targeted,
             colorScheme: input.colorScheme, dropLayout: layout, isBoardVisible: state.isBoardVisible,
@@ -164,6 +164,12 @@ struct ArchiveBoardLaneState: Equatable {
     let vaultPresentations: [String: ProjectVaultCardPresentation]
     let vaultActivity: [String: String]
     let isBoardVisible: Bool
+
+    /// The selected song's ID when it sits in `column`, else nil. A lane shows only its own
+    /// selection, so a selection leaves the render keys of the lanes it does not touch equal.
+    func selectedSongID(in column: ArchiveBoardColumn) -> String? {
+        selectedSong.flatMap { $0.workflowStatus == column.status ? $0.id : nil }
+    }
 }
 
 extension ArchiveBoardLaneState {

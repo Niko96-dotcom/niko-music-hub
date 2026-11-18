@@ -53,8 +53,7 @@ final class SongCardInteractionTests: XCTestCase {
                                          folderRole: .mixdown, modifiedAt: .distantPast, detectedRole: .mainMix)
         let song = Song(folderPath: URL(fileURLWithPath: "/fixture/board"), originalFolderName: "Board song",
                         displayTitle: "Board song", previewCandidates: [candidate], mainPreviewCandidateID: candidate.id)
-        let card = ArchiveBoardCardView(song: song, isSelected: false,
-                                       session: ArchivePreviewSession(capture: AudioCaptureActivity()),
+        let card = ArchiveBoardCardView(song: song, isSelected: false, playback: ArchivePreviewRowState(),
                                        vaultPresentation: nil,
                                        onSelect: { selections += 1 }, onOpenDetail: { opens += 1 },
                                        onProjectVaultPrimaryAction: nil, onPlay: { plays += 1 })

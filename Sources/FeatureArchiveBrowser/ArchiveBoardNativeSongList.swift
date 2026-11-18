@@ -1,5 +1,6 @@
 import AppCore
 import AppKit
+import Combine
 import NikoMusicCore
 import ProjectVaultRuntime
 import SwiftUI
@@ -28,12 +29,26 @@ struct ArchiveBoardNativeSongList: NSViewRepresentable {
     func updateNSView(_ view: ArchiveBoardNativeSongListView, context: Context) {
         view.apply(self, animated: context.transaction.animation != nil && !reduceMotion)
     }
+
+    /// The lane's scroller fills the height the lane gives it. Without this, SwiftUI measured the
+    /// scroller and its table through a temporary Auto Layout engine on every update of the lane.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ArchiveBoardNativeSongListView, context: Context) -> CGSize? {
+        let width = proposal.width ?? nsView.bounds.width
+        let height = proposal.height ?? nsView.bounds.height
+        return CGSize(width: width.isFinite ? width : nsView.bounds.width,
+                      height: height.isFinite ? height : nsView.bounds.height)
+    }
 }
 
 final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     private let table = ArchiveBoardCardTable()
     private var input: ArchiveBoardNativeSongList?
     private var scrollObservation: ArchiveBoardScrollObservation?
+    /// The preview transport the rows show. The list reads it from the session itself and refreshes
+    /// only the rows whose state changed: when every row observed the session, a selection (which a
+    /// paused transport follows) ran every realized row on the board again.
+    private var transport = ArchivePreviewTransport()
+    private var transportObservation: AnyCancellable?
     private var rowByID: [String: Int] = [:]
     private var wasBoardVisible = true
     private var documentHeight: CGFloat = 0
@@ -126,6 +141,11 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         let oldRows = rowByID
         input = next
         if old?.boardScroll !== next.boardScroll { observeScrollActivity() }
+        if old?.viewModel !== next.viewModel {
+            // Sends the current transport at once; a new owner refreshes every realized row below anyway.
+            transportObservation = next.viewModel.previewSession.transportChanges
+                .sink { [weak self] in self?.showTransport($0) }
+        }
         next.dropLayout.nativeList = self
         interaction.perform = next.onInteract
         if wasBoardVisible && !next.isBoardVisible {
@@ -224,6 +244,23 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
             if contentChanged { changedHeights.insert(row) }
         }
         if !changedHeights.isEmpty { table.noteHeightOfRows(withIndexesChanged: changedHeights) }
+    }
+
+    /// Refreshes the realized rows whose transport state changed: the song loaded before and after,
+    /// or every row when a recording starts or ends.
+    private func showTransport(_ next: ArchivePreviewTransport) {
+        let old = transport
+        transport = next
+        guard old != next, let input else { return }
+        table.enumerateAvailableRowViews { _, row in
+            guard input.songs.indices.contains(row) else { return }
+            let id = input.songs[row].id
+            guard old.row(for: id) != next.row(for: id),
+                  let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ArchiveBoardCardCell else { return }
+            cell.setCard(card(at: row), colorScheme: input.colorScheme, interaction: interaction,
+                         width: table.tableColumns[0].width, scrollActivity: input.boardScroll?.activity,
+                         reduceMotion: input.reduceMotion)
+        }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { input?.songs.count ?? 0 }
@@ -380,6 +417,7 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         return ArchiveBoardSongCard(
             song: song,
             isSelected: input.selectedSongID == song.id,
+            playback: transport.row(for: song.id),
             vaultPresentation: input.vaultPresentations[song.id],
             vaultActivityMessage: input.vaultActivity[song.id],
             viewModel: input.viewModel,
