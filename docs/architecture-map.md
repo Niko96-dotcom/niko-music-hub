@@ -4,7 +4,8 @@ Last verified: 2026-10-22 at `3ace650` (source read); modules, dependencies and 
 2026-10-25 at the commit that adds `ProjectVaultRuntime` (parent `1b2caea`); the archive state owners, flows and
 gap 6 re-checked on 2026-10-25 at `d55a7a3`; tests and gates re-checked on 2026-10-25 at `d0a317e`; command routing
 (gap 11), `ToolContext` (gap 2) and the Settings recovery work (gap 3) re-checked on 2026-11-09 at `5c5eea1`; the
-view model measurement and the three "stays as it is" decisions (questions 11–15) recorded on 2026-11-10. Latest
+view model measurement and the three "stays as it is" decisions (questions 11–15) recorded on 2026-11-10; the archive
+pane redraw (questions 12 and 16) measured on 2026-11-18 on `perf/archive-redraw`. Latest
 `./script/ci.sh` result: [Check baseline](#check-baseline-2026-11-10)
 
 Start here. This page names the entry points, modules, main flows, state owners, seams and gates, and
@@ -382,10 +383,15 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
     through the view model. A search result or a scan start sends a few times, and the views that did not need
     that change cost 2–5 ms per send. The limits for a change were 2 % of one core with no interaction and 8 ms in
     one frame of an interaction; neither is reached.
-12. Open, from the same measurement: one full redraw of the archive pane costs 18–22 ms with 10,000 songs. 13–16 ms
-    of it is `ArchiveBrowserView`'s own subtree and does not depend on how many songs the board shows, and a
-    debounced search result frame takes 89–110 ms. The numbers are from a loaded Mac, and the cost is not yet
-    attributed to a function.
+12. Settled on 2026-11-18: a full redraw of the archive pane with 10,000 songs cost 24–26 ms when the songs are
+    spread over the board's lanes as in a real archive (6.8–7.9 ms with all of them in one lane, the setup of
+    question 11; its 18–22 ms did not reproduce on the same Mac). The page made its ten `onKeyPress` actions anew
+    on each redraw, and its Song menu value never compared equal; SwiftUI hands both to every hosting view below,
+    so each of the eight lanes and their rows updated and laid out again, and each lane measured its song list
+    through a temporary Auto Layout engine. The keys now sit on `ArchiveBrowserView`, which observes nothing, over
+    `ArchiveBrowserPage`, and `ArchiveSongFocusedActions` compares equal when it shows the same state: a redraw costs
+    about 2 ms (list layout 6.2–6.5 → 5.7 ms). `script/performance/redraw-10k.sh` prints the redraw and PASS or FAIL
+    against 8 ms; [architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership).
 13. Settled on 2026-11-10: the Vault queue keeps its polls (restore progress every 500 ms, archive phase every
     750 ms, the lease wait every 1 s; `ArchiveBrowserViewModel+ProjectVaultQueue.swift`). They run only while an
     operation is active and re-read snapshots the engine already saved; in the measurement of question 11 a poll
@@ -398,6 +404,16 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
 15. Settled on 2026-11-10: `script/release-all.sh` stays a shell script (about 1,130 lines). It fails closed and
     `ci.sh` runs its release-engineering tests; a rewrite would put the release path at risk for no change in
     behavior.
+16. Open, from the measurement of question 12 (10,000 seeded songs, 2026-11-18): selecting a song in another lane costs
+    29–32 ms (44–51 ms before question 12's fix), and the run-loop pass that applies a debounced search result
+    265–332 ms, unchanged by it (`redraw-10k.sh --interactions`). Each lane's render key
+    (`ArchiveBoardColumnRenderKey`) holds the selected song's ID and the Vault presentations of all songs, so a
+    selection or a Vault change gives all eight lanes a new root view, not only the lanes it touches. Part of a
+    selection is `ArchiveBoardNativeSongList`, which has no `sizeThatFits`, measuring the list through a temporary
+    Auto Layout engine (a `sizeThatFits` that returns the proposed size, as `ArchiveBoardHorizontalScroll` has, took
+    about 5 ms off a selection in an experiment). In the search phase about a quarter of the main thread's busy time
+    is the lanes' tables making rows for the new result: `ArchiveBoardCardCell.measure(at:)` runs a SwiftUI
+    `sizeThatFits` for each new row (Time Profiler, 2026-11-18). The rest is not attributed yet.
 
 ## Check baseline (2026-11-10)
 

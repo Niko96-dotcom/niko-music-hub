@@ -244,7 +244,7 @@ detail) and the selected song belong to [`ArchivePageModel`](../Sources/FeatureA
 held as `ArchiveBrowserViewModel.page`. Views read the page through it and state intent on the view model, never
 writing it: `openSongDetail(_:)`, `showBoard()` (back from the detail or analytics, keeping the selection),
 `setBrowseLayout(list:)`, `showAnalytics()`, `clearSelection(stopPlayback:)` and `restoreNavigationRoute(_:)`. The
-setters are `private(set)`, so the compiler refuses a write outside `ArchivePageModel.swift`; `ArchiveViewIntentSourceTests` keeps them private. When the page changes, `ArchiveBrowserView` gives the archive the keyboard
+setters are `private(set)`, so the compiler refuses a write outside `ArchivePageModel.swift`; `ArchiveViewIntentSourceTests` keeps them private. When the page changes, the archive page (`ArchiveBrowserPage`) gives the archive the keyboard
 (unless the search field has it), so Esc and the song shortcuts work after a page change that did not come from a
 click: VoiceOver's "Open song detail", the Song menu, Back/Forward (`ArchiveKeyboardFocusTests`).
 A root change (`clearForRootChange()`) keeps the page the person chose (board, list or analytics) and forgets the
@@ -293,7 +293,7 @@ plays at a time by construction; no coordinator sits between players.
   builds one view model, so the app has one session for its lifetime. Every write of `ArchivePageModel.selectedSong` reaches it
   (`synchronizePreviewSelection()`, also for restored routes and catalog reconciliation), and the lifecycle resets (a
   root change; the loaded song hidden or gone from the catalog) call `clear()`.
-- Views get it by initializer, never by a global: `ArchiveBrowserView` and `SongDetailView` from the view model,
+- Views get it by initializer, never by a global: the archive page (`ArchiveBrowserPage`) and `SongDetailView` from the view model,
   `SongCardView`, `ArchiveBoardCardView` and `ArchivePreviewRowView` as a parameter, and the shell builds
   `ArchivePersistentPlayerView(viewModel:onOpenSong:)` from the view model it already holds.
 - `ArchivePreviewSessionTests` checks the wiring through the view model: a selection write and a restored route arm
@@ -308,7 +308,7 @@ plays at a time by construction; no coordinator sits between players.
   runs both sides' own wiring on one context with a fake capture port: a take pauses the playing preview and blocks
   Play; after it, the preview stays paused and Play works again.
 - The play position changes ten times a second while a preview plays, so it is published on its own object,
-  `ArchivePreviewPlayer.position` (`ArchivePreviewPosition`), not on the player. `ArchiveBrowserView` and the bar observe
+  `ArchivePreviewPlayer.position` (`ArchivePreviewPosition`), not on the player. The archive page and the bar observe
   the player; a publish there for each tick re-rendered the whole archive browser and made board scrolling stutter
   during playback. Only the bar's `ArchivePreviewProgressView` (elapsed time and position slider) observes `position`;
   everything else reads `currentTime`. `ArchivePreviewSeekRelativeTests.testPlaybackPublishesThePositionNotThePlayer`
@@ -450,7 +450,7 @@ where the source text can show them.
   - **Find** (⌘F, ⌥⌘F, Search Archive…): the command leaves one request pending on the router
     (`archiveSearchFocusPending`, then the event `archiveSearchFocusRequests`) and asks for the archive tool. The
     archive pane, its one consumer (`consumeArchiveSearchFocus()`), decides it once, the first moment it is the
-    visible tool and can decide (`ArchiveBrowserView.decidePendingFind()`): with an enabled search field on the page
+    visible tool and can decide (`ArchiveBrowserPage.decidePendingFind()`): with an enabled search field on the page
     (the board page, the list column) the field takes the keyboard; on a page without one (a song detail,
     analytics, the narrow list's detail) the request is dropped, as Find did nothing there before. It waits only
     for two things: the pane's first focus after it is built (until then its field cannot take the keyboard), and
@@ -472,6 +472,16 @@ where the source text can show them.
   App-wide effects (Song menu `focusedSceneValue`, the archive arrow-key monitor) follow that flag, never
   `onAppear`/`onDisappear`. Esc/⌘. cancel routing reads `HubShellCancelContext` as a focused scene value
   and `ShellJobStatusCenter` for jobs.
+- What a view hands down must not change on every redraw (2026-11-18). SwiftUI passes `onKeyPress` actions and
+  focused values to every hosting view below the view that sets them, and an action made anew, or a value that
+  compares unequal, makes each of those hosting views update. In the archive pane those are the board's lanes and
+  their rows, each a hosting view in the board's AppKit scroller. `ArchiveBrowserView.swift` therefore holds two
+  views: `ArchiveBrowserView`, which observes nothing, owns the pane's keyboard focus and its `onKeyPress` keys, and
+  `ArchiveBrowserPage`, which observes the view model, holds the rest. The Song menu's `ArchiveSongFocusedActions`
+  compares equal when it shows the same state for the same archive. With 10,000 songs spread over the lanes a
+  redraw of the pane went from 24–26 ms to about 2 ms (`script/performance/redraw-10k.sh`, which prints PASS or
+  FAIL against the 8 ms frame budget); `ArchivePaneRedrawTests` fails when a publish that changes no lane makes a
+  lane update.
 - Feature views `@ObservedObject` their session-owned view models; `@StateObject` is only for state a
   view creates itself. `@AppStorage` reads the composition's defaults suite (`defaultAppStorage`).
 - Window shortcuts: ⌘W/⌘M are the system items (key-window aware); ⌃⌘F is the one custom item
