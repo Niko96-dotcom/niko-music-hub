@@ -228,12 +228,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.mainWindowReveal.reveal()
     }
 
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        #if DEBUG
-        _ = ArchiveSmokeCommands.runIfRequested()
-        #endif
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()

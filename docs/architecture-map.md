@@ -241,8 +241,7 @@ caller.
   `warning: '<dependency>': …`), `swift test` minus host-only CoreAudio tests,
   recorder gate, UI-probe self-test,
   release-engineering tests.
-- `./script/e2e_user_smoke.sh`: builds the app and drives it with a fixture root, dry-run open and an
-  isolated settings suite. Needs Accessibility and Screen Recording. See [user-e2e.md](user-e2e.md).
+- `./script/e2e_user_smoke.sh`: builds the app and drives an isolated copy of it through the first-run UI. Needs Accessibility and Screen Recording. See [user-e2e.md](user-e2e.md).
 - Release adds the exact-commit UAT record: [release-validation.md](release-validation.md),
   [ai-acceptance-testing.md](ai-acceptance-testing.md).
 
@@ -280,8 +279,7 @@ These rules are documented and, where named, enforced. The full table is in
    list and the archive follows the store.
 2. Closed on 2026-11-09: `ToolContext.init` has no default for the job center, history, settings observer,
    router, repair model or recording signal, so the compiler refuses a caller that would get a second one.
-   `AppComposition` passes them all, `ArchiveSmokeCommands` (runs alone) builds its own, and each test target has
-   one factory. `helperHealth` stays optional with its reason ([architecture.md § Persistence, services, composition](architecture.md#persistence-services-composition)).
+   `AppComposition` passes them all, and each test target has one factory. `helperHealth` stays optional with its reason ([architecture.md § Persistence, services, composition](architecture.md#persistence-services-composition)).
    (The second context and the hand-counted tool number went on 2026-10-23.)
 3. Closed on 2026-10-25: one rule says how a tool runs its work. Work the person waits for is a `JobRunner` job
    (Downloader, Stem Separation); the converter, the recorder take, the download's title lookup, helper installs, the
@@ -312,8 +310,9 @@ These rules are documented and, where named, enforced. The full table is in
    `ArchiveMetadataEditingCoordinator`, `ProjectVaultOperationCoordinator` and `ArchiveVaultObservation`. The view
    model keeps the song catalog writer, the footer, the root reset (one call per owner, in a documented order) and
    the intents that cross owners, in 10 files (it was 22).
-7. Closed on 2026-10-27: no test harness or developer code ships in release builds. `ArchiveUserFlowSmoke*.swift`
-   (FeatureArchiveBrowser) and the smoke commands in `Sources/NikoMusicHub/` are `#if DEBUG`. The developer tool
+7. Closed on 2026-10-27: no test harness or developer code ships in release builds. The in-app headless smoke
+   (the archive flow validators and the app's smoke commands) was removed in the 2026-11-21 simplification cut; its assertions
+   live in XCTest (see [user-e2e.md](user-e2e.md)). The developer tool
    pages (`DevToolFeature`, `DesignSystemPreviewFeature`) and `NIKO_MUSIC_HUB_SHOW_DEV_TOOL` were removed in the
    2026-11-21 simplification cut.
 8. Closed on 2026-10-24: the "Archive automatically" switch, its steppers, the Vault login-item row and

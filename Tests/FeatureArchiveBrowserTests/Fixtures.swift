@@ -66,3 +66,32 @@ enum CubaseFixtures {
         XCTAssertEqual(process.terminationStatus, 0, "fixture generation failed")
     }
 }
+
+/// What an archive tree looks like to the read-only checks: every file with its size and mtime.
+/// Two equal snapshots mean a flow wrote, renamed, touched and deleted nothing.
+enum ArchiveTreeSnapshot {
+    static func take(at root: URL) throws -> [String] {
+        let rootPrefix = root.standardizedFileURL.path + "/"
+        guard let enumerator = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey], options: [.skipsHiddenFiles]
+        ) else { return [] }
+        var lines: [String] = []
+        while let url = enumerator.nextObject() as? URL {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            lines.append("\(String(url.path.dropFirst(rootPrefix.count)))|\(values.fileSize ?? 0)|\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)")
+        }
+        return lines.sorted()
+    }
+
+    /// A disposable copy of the generated fixture archive; the checked-in fixtures are never the test's archive.
+    static func copyOfFixtureArchive() throws -> (base: URL, root: URL) {
+        try CubaseFixtures.ensureGenerated()
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nmh-flow-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("CubaseArchive", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: CubaseFixtures.archiveRoot, to: root)
+        return (base, root)
+    }
+}

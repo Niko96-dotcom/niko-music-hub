@@ -207,9 +207,6 @@ final class ArchiveFileAccessModel: ObservableObject {
                 lastDryRunLog = result.path
                 if dryRunOpen {
                     let displayPath = Song.displayDryRunPath(result.path)
-                    // Stdout line is the E2E contract (script/e2e_user_smoke.sh greps it);
-                    // the diagnostics line is the unified-log telemetry.
-                    print("[niko-music-hub-smoke] dry-run open: \(displayPath)")
                     diagnostics.scoped(to: .archive).log(.info, "Dry-run open project (redacted path: \(displayPath))")
                 } else {
                     diagnostics.scoped(to: .archive).log(.info, "Opened project")
@@ -251,8 +248,6 @@ final class ArchiveFileAccessModel: ObservableObject {
         if dryRunOpen {
             let path = resolved.path
             lastDryRunLog = path
-            // Stdout line is the E2E contract; diagnostics line is unified-log telemetry.
-            print("[niko-music-hub-smoke] dry-run open preview: \(Song.displayDryRunPath(path))")
             diagnostics.scoped(to: .archive).log(.info, "Dry-run open preview")
             return
         }

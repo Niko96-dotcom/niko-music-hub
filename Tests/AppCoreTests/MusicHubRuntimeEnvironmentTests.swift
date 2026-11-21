@@ -8,7 +8,6 @@ final class MusicHubRuntimeEnvironmentTests: XCTestCase {
             MusicHubRuntimeEnvironment.fixtureRootKey: "/tmp/nmh-fixture",
             MusicHubRuntimeEnvironment.settingsSuiteKey: "nmh-test",
             MusicHubRuntimeEnvironment.disableArchiveWatcherKey: "1",
-            MusicHubRuntimeEnvironment.e2eSmokeKey: "1",
         ])
 
         XCTAssertTrue(runtime.dryRunOpen)
@@ -17,7 +16,6 @@ final class MusicHubRuntimeEnvironmentTests: XCTestCase {
         XCTAssertEqual(runtime.settingsSuiteName, "nmh-test")
         XCTAssertTrue(runtime.usesIsolatedSettingsSuite)
         XCTAssertTrue(runtime.disableArchiveWatcher)
-        XCTAssertTrue(runtime.e2eSmoke)
     }
 
     func testEmptyFixtureRootIsIgnored() {

@@ -63,7 +63,7 @@ struct AppComposition {
         // E2E run is pointed at a signed build.
         let updateController = AppUpdateController(
             configuration: AppUpdateConfiguration.resolve(),
-            suppressedReason: runtime.e2eSmoke || runtime.usesIsolatedSettingsSuite
+            suppressedReason: runtime.usesIsolatedSettingsSuite
                 ? "Updates are disabled in isolated test runs."
                 : nil
         )
@@ -216,8 +216,7 @@ struct AppComposition {
         // effects in views' init): brand-new installs see the helper-tool Set
         // Up sheet once. Existing users who already completed archive
         // onboarding never see it automatically.
-        let runtimeAllowsAutoSetup = !runtime.e2eSmoke
-            && !runtime.usesFixtureRoot
+        let runtimeAllowsAutoSetup = !runtime.usesFixtureRoot
             && runtime.devArchiveRootURL == nil
         if HubFirstLaunchSetupPolicy.shouldPresentSetup(
             store: settingsStore,

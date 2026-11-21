@@ -41,7 +41,7 @@ Nothing about this path degrades quietly into an unverified update:
 
 - No `SPARKLE_PUBLIC_ED_KEY` means the bundle ships with **no** `SUFeedURL` and no `SUPublicEDKey` at all. The app reports that updates are unavailable instead of silently reading as up to date.
 - A debug bundle never ships a live feed unless `NMH_UPDATE_FEED_URL` names one explicitly, so `./script/dev.sh run` and `./script/e2e_user_smoke.sh` builds never contact the feed.
-- `NIKO_MUSIC_HUB_E2E_SMOKE=1` disables the updater before Sparkle is constructed, so an end-to-end run can never stage an install over the bundle it is testing.
+- A launch with `NIKO_MUSIC_HUB_SETTINGS_SUITE` set (every isolated E2E launch) disables the updater before Sparkle is constructed, so an end-to-end run can never stage an install over the bundle it is testing.
 - A public release without a usable key fails rather than publishing an app that can no longer be updated.
 - `script/validate-update-feed.py` re-verifies both signatures against the public key read out of the **candidate bundle itself**, so a feed signed by the wrong key fails the release instead of silently breaking every user's update check.
 - A non-HTTPS feed URL is refused by both the build script and the app.

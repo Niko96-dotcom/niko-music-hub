@@ -3,84 +3,73 @@ import AppCore
 import NikoMusicCore
 import XCTest
 
-#if DEBUG
+/// The user flow the headless E2E smoke used to run inside the app binary, now in the test target:
+/// scan a disposable copy of the fixture archive, search, open the latest CPR through the dry-run
+/// opener, export diagnostics, and prove the archive copy is byte-for-byte as it was.
 @MainActor
 final class ArchiveUserFlowTests: XCTestCase {
-    func testAbletonFlowFiltersOnlyAbletonSongsAndRejectsNonMatch() throws {
-        let run = try ArchiveUserFlowSmoke.runAbletonFlow(context: TestToolContext.make())
-        guard case .abletonFlow(let evidence) = run.evidence else {
-            XCTFail("expected ableton flow evidence, got \(run.evidence)")
-            return
-        }
-        XCTAssertTrue(evidence.groupsCorrect, "expected 3 songs with mixed .cpr+.als plus Cubase-only song: \(evidence)")
-        XCTAssertTrue(evidence.openedAbleton, "\(evidence)")
-        XCTAssertTrue(evidence.openedCubase, "\(evidence)")
-        XCTAssertTrue(evidence.manualMainPersists, "\(evidence)")
-        XCTAssertTrue(evidence.searchFindsAbleton, "ableton query must match exactly the 2 .als songs: \(evidence)")
-        XCTAssertTrue(evidence.searchExcludesCubaseOnly, "ableton query must exclude the Cubase-only song: \(evidence)")
-        XCTAssertTrue(evidence.nonMatchingQueryEmpty, "non-matching query must return no songs: \(evidence)")
-        XCTAssertTrue(evidence.archiveUnchanged, "\(evidence)")
-        XCTAssertTrue(run.isValid, "\(evidence)")
-    }
-
-    func testHarnessRuntimeForcesDryRunOpenWhenEnvironmentDoesNotSetIt() throws {
-        let previous = ProcessInfo.processInfo.environment["NIKO_MUSIC_HUB_DRY_RUN_OPEN"]
-        unsetenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN")
-        defer {
-            if let previous {
-                setenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN", previous, 1)
-            } else {
-                unsetenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN")
-            }
-        }
-        XCTAssertFalse(MusicHubRuntimeEnvironment.current.dryRunOpen)
-
-        let fixtureRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-harness-runtime-\(UUID().uuidString)", isDirectory: true)
-        let runtime = ArchiveUserFlowSmoke.harnessRuntime(fixtureRoot: fixtureRoot)
-
-        XCTAssertTrue(runtime.dryRunOpen, "smoke harness must never open the fixture CPR with the real workspace opener")
-        XCTAssertEqual(runtime.fixtureRootURL?.path, fixtureRoot.path)
-    }
-
-    func testFixtureUserFlowScanSearchOpenDryRunLeavesArchiveUnchanged() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        setenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN", "1", 1)
-        defer {
-            unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-            unsetenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN")
-        }
-
-        let result = try ArchiveUserFlowSmoke.run(
-            fixtureRoot: CubaseFixtures.archiveRoot,
-            context: TestToolContext.make()
+    func testFixtureUserFlowScanSearchOpenDryRunExportLeavesArchiveUnchanged() throws {
+        let (base, root) = try ArchiveTreeSnapshot.copyOfFixtureArchive()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let diagnostics = CapturingDiagnostics()
+        let context = TestToolContext.make(
+            settingsStore: UserDefaultsSettingsStore(
+                userDefaults: UserDefaults(suiteName: "ArchiveUserFlowTests.\(UUID())")!, key: "settings"
+            ),
+            diagnostics: diagnostics
         )
+        let viewModel = ArchiveBrowserViewModel(context: context, runtime: MusicHubRuntimeEnvironment(environment: [
+            MusicHubRuntimeEnvironment.fixtureRootKey: root.path,
+            MusicHubRuntimeEnvironment.dryRunOpenKey: "1",
+            MusicHubRuntimeEnvironment.disableArchiveWatcherKey: "1",
+        ]))
 
-        let smokeLog = result.smokeLog
-            .sorted { $0.key < $1.key }
-            .map { "\($0.key)=\($0.value)" }
-            .joined(separator: "\n")
-        XCTAssertNoThrow(try result.validateForE2ESmoke(dryRunOpen: true), smokeLog)
+        // Write-probe denial: a write into the archive root is refused.
+        XCTAssertTrue(ReadOnlyArchivePolicy().writeProbeDenied(under: root))
+        let before = try ArchiveTreeSnapshot.take(at: root)
+        XCTAssertFalse(before.isEmpty)
 
-        XCTAssertGreaterThanOrEqual(result.core.songCount, 4)
-        XCTAssertGreaterThanOrEqual(result.fixtureDiagnostics.songCount, 4)
-        XCTAssertEqual(
-            result.fixtureDiagnostics.healthBadge,
-            "1 song warning · 2 skipped at roots"
-        )
-        XCTAssertEqual(result.core.dryRunCPRDisplayPath, Song.displayDryRunPath(result.core.dryRunCPRPath))
-        XCTAssertTrue(result.core.dryRunLogLine?.contains("[dry-run] open CPR:") == true)
-        if let dryRunLogLine = result.core.dryRunLogLine {
-            XCTAssertEqual(
-                result.core.dryRunLogDisplayLine,
-                DiagnosticsPathRedactor.redactPathsInText(dryRunLogLine)
-            )
+        viewModel.scanSync()
+        XCTAssertGreaterThanOrEqual(viewModel.songs.count, 4)
+
+        viewModel.browse.setSearchQuery("neon hk", immediate: true)
+        XCTAssertEqual(viewModel.browse.filteredSongs.count, 1)
+        let neon = try XCTUnwrap(viewModel.browse.filteredSongs.first)
+        XCTAssertEqual(neon.displayTitle, "Neon Hook")
+        let summary = viewModel.browse.searchMatchSummaries[neon.id, default: ""]
+        XCTAssertTrue(summary.localizedCaseInsensitiveContains("neon"), summary)
+        XCTAssertTrue(summary.localizedCaseInsensitiveContains("hk"), summary)
+
+        // Dry-run open: the opener reports the CPR it would open and launches nothing.
+        viewModel.selectSong(neon)
+        try viewModel.fileAccess.openLatestCPR(for: neon)
+        let opened = try XCTUnwrap(viewModel.fileAccess.lastDryRunLog)
+        XCTAssertTrue(opened.contains("Neon Hook"), opened)
+        XCTAssertTrue(opened.hasSuffix(".cpr"), opened)
+        let line = try XCTUnwrap(diagnostics.lines.last { $0.contains("[dry-run] open CPR:") })
+        XCTAssertTrue(line.contains("Neon Hook") && line.contains(".cpr"), line)
+
+        // Diagnostics export of the scanned fixture and of the active search.
+        let diagnosticsReport = try XCTUnwrap(viewModel.library.scanDiagnostics)
+        XCTAssertEqual(diagnosticsReport.songCount, 9)
+        XCTAssertEqual(diagnosticsReport.songsWithWarningsCount, 1)
+        XCTAssertEqual(diagnosticsReport.totalSongWarningCount, 1)
+        XCTAssertEqual(ArchiveDiagnosticsPanelContext.rootHealthBadge(for: diagnosticsReport), "1 song warning · 2 skipped at roots")
+        try viewModel.fileAccess.exportDiagnostics()
+        let exportPath = try XCTUnwrap(viewModel.fileAccess.lastDiagnosticsExportPath)
+        let export = try String(contentsOf: URL(fileURLWithPath: exportPath), encoding: .utf8)
+        XCTAssertTrue(export.contains("root_health_badge=1 song warning · 2 skipped at roots"), export)
+        XCTAssertTrue(export.contains("search_match title=Neon Hook"), export)
+        let summaryLine = try XCTUnwrap(export.split(separator: "\n").first { $0.hasPrefix("summary_line=") }.map(String.init))
+        for part in ["summary_line=roots:", "Scanned 9 songs", "1 song with 1 warning", "Broken Folder Example", "2 skipped at roots"] {
+            XCTAssertTrue(summaryLine.contains(part), "\(part) missing from \(summaryLine)")
         }
         XCTAssertEqual(
-            ArchiveDiagnosticsPanelAccessibility.rootHealthBadge,
-            "archive_diagnostics_root_health_badge"
+            export.components(separatedBy: .newlines).filter { $0.hasPrefix("song=") || $0.hasPrefix("  warning=") },
+            ["song=Broken Folder Example", "  warning=No project files (.cpr or .als) found"]
         )
+
+        // Immutability: the archive copy is identical after the whole flow.
+        XCTAssertEqual(try ArchiveTreeSnapshot.take(at: root), before)
     }
 }
-#endif

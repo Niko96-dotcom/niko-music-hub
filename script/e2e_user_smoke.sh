@@ -10,8 +10,6 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 
-FIXTURE_ROOT="$ROOT/Fixtures/CubaseArchive"
-LOG_FILE="$ROOT/.build/e2e-smoke.log"
 
 # Compare the whole preferences domain, including AppKit/Sparkle keys, without
 # printing personal paths or settings into the test log.
@@ -80,37 +78,6 @@ NIKO_MUSIC_HUB_SETTINGS_SUITE="$ARCHIVE_SUITE" "$APP_BINARY" >"$ROOT/.build/e2e-
 nmh_prepare_isolated_app "$ARCHIVE_SUITE"
 APP_BINARY="$NMH_ISOLATED_APP_BINARY"
 
-echo "== archive smoke (Swift validator owns archive assertions) =="
-rm -f "$LOG_FILE"
-(
-  export NIKO_MUSIC_HUB_E2E_SMOKE=1
-  export NIKO_MUSIC_HUB_FIXTURE_ROOT="$FIXTURE_ROOT"
-  export NIKO_MUSIC_HUB_DRY_RUN_OPEN=1
-  export NIKO_MUSIC_HUB_SETTINGS_SUITE="$ARCHIVE_SUITE"
-  cd "$ROOT"
-  "$APP_BINARY"
-) 2>&1 | tee "$LOG_FILE"
-
-for required_marker in \
-  "[niko-music-hub-smoke] ok" \
-  "write_probe_denied=true" \
-  "archive_unchanged=true" \
-  "ableton_mixed_song_flow=true" \
-  "ableton_archive_unchanged=true" \
-  "[dry-run] open CPR:" \
-  "recorder_user_flow=record_stop_inbox" \
-  "recorder_output_inbox_items=1" \
-  "recorder_output_drag_ready=true" \
-  "recorder_output_source=audio-recorder" \
-  "quick_access_selected_tool=wav-converter" \
-  "quick_access_reveal_inbox=true" \
-  "quick_access_routing=select_tool_reveal_inbox"; do
-  if ! grep -Fq "$required_marker" "$LOG_FILE"; then
-    echo "E2E failed: archive smoke missing marker: $required_marker" >&2
-    exit 1
-  fi
-done
-
 echo "== public first-run UI smoke =="
 PUBLIC_UI_TEXT="$ROOT/.build/e2e-public-ui.txt"
 PUBLIC_UI_SCREENSHOT="$ROOT/.build/e2e-public-ui.png"
@@ -124,6 +91,8 @@ rm -f "$PUBLIC_UI_TEXT" "$PUBLIC_UI_TEXT_TMP" "$PUBLIC_UI_SCREENSHOT" "$PUBLIC_U
 nmh_stop_app true
 nmh_prepare_isolated_app "$UI_SUITE"
 APP_BINARY="$NMH_ISOLATED_APP_BINARY"
+# The first-run UI must see no external archive root or smoke switch from the caller's environment.
+unset NIKO_MUSIC_HUB_FIXTURE_ROOT NIKO_MUSIC_HUB_E2E_SMOKE
 NIKO_MUSIC_HUB_SETTINGS_SUITE="$UI_SUITE" \
   "$APP_BINARY" >"$PUBLIC_UI_LOG" 2>&1 &
 PUBLIC_UI_PID=$!

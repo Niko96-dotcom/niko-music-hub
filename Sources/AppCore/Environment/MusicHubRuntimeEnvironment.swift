@@ -1,6 +1,6 @@
 import Foundation
 
-/// Process-environment flags for tests, smoke, and local dev harnesses.
+/// Process-environment flags for tests, E2E and local dev harnesses.
 ///
 /// Read once at composition or view-model init; do not scatter `ProcessInfo` lookups.
 public struct MusicHubRuntimeEnvironment: Sendable, Equatable {
@@ -9,7 +9,6 @@ public struct MusicHubRuntimeEnvironment: Sendable, Equatable {
     public static let devArchiveRootKey = "NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT"
     public static let settingsSuiteKey = "NIKO_MUSIC_HUB_SETTINGS_SUITE"
     public static let disableArchiveWatcherKey = "NIKO_MUSIC_HUB_DISABLE_ARCHIVE_WATCHER"
-    public static let e2eSmokeKey = "NIKO_MUSIC_HUB_E2E_SMOKE"
     /// A Tools folder for this run instead of Application Support (E2E, `verify-niko-music-hub`).
     public static let helperToolsDirectoryKey = "NIKO_MUSIC_HUB_TOOLS_DIR"
     /// "1": find helpers only in the saved paths and the Tools folder, never in system folders.
@@ -21,7 +20,6 @@ public struct MusicHubRuntimeEnvironment: Sendable, Equatable {
     public let settingsSuiteName: String?
     public let usesIsolatedSettingsSuite: Bool
     public let disableArchiveWatcher: Bool
-    public let e2eSmoke: Bool
     public let helperToolsDirectoryURL: URL?
     public let ignoresSystemHelpers: Bool
 
@@ -35,7 +33,6 @@ public struct MusicHubRuntimeEnvironment: Sendable, Equatable {
         settingsSuiteName = suiteName.flatMap { $0.isEmpty ? nil : $0 }
         usesIsolatedSettingsSuite = settingsSuiteName != nil
         disableArchiveWatcher = environment[Self.disableArchiveWatcherKey] == "1"
-        e2eSmoke = environment[Self.e2eSmokeKey] == "1"
         helperToolsDirectoryURL = Self.directoryURL(for: environment[Self.helperToolsDirectoryKey])
         ignoresSystemHelpers = environment[Self.ignoreSystemHelpersKey] == "1"
     }

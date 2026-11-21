@@ -32,17 +32,6 @@ final class ToolContextTests: XCTestCase {
 
         XCTAssertFalse(source.contains("removePersistentDomain(forName: suiteName)"))
     }
-
-    func testArchiveSmokeUsesIsolatedPreferences() throws {
-        let source = try String(
-            contentsOfFile: "Sources/NikoMusicHub/ArchiveSmokeCommands.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(source.contains("makeSmokeUserDefaults"))
-        XCTAssertTrue(source.contains("UserDefaultsSettingsStore(userDefaults: smokeDefaults)"))
-        XCTAssertTrue(source.contains("UserDefaultsPreferenceStore(userDefaults: smokeDefaults)"))
-    }
 }
 
 private extension ToolContext {
