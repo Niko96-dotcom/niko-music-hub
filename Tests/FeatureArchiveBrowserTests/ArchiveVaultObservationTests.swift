@@ -164,23 +164,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
         return ProjectVaultRuntimeSnapshot(record: record, transfer: transfer)
     }
 
-    /// A project restored to Active whose historical archive folder is `song`.
-    private func makeLinkedArchiveSnapshot(song: Song, harness: Harness) -> ProjectVaultRuntimeSnapshot {
-        let archiveLocation = ProjectLocation(rootID: harness.archiveID, relativePath: song.originalFolderName, kind: .archive, availability: .local)
-        let record = ProjectRecord(
-            canonicalTitle: song.effectiveDisplayTitle,
-            locations: [
-                ProjectLocation(rootID: harness.activeID, relativePath: song.originalFolderName, kind: .active, availability: .local),
-                archiveLocation,
-            ]
-        )
-        return ProjectVaultRuntimeSnapshot(
-            record: record,
-            transfer: nil,
-            linkedArchive: ProjectVaultLinkedArchive(location: archiveLocation, url: song.folderPath)
-        )
-    }
-
     private func makeViewModel(harness: Harness, runtime: ObservationTestRuntime, songs: [Song]) -> ArchiveBrowserViewModel {
         let viewModel = ArchiveBrowserViewModel(
             context: TestToolContext.make(settingsStore: harness.store),
@@ -399,29 +382,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
         XCTAssertFalse(viewModel.canMutateWorkflowStatus(for: song))
     }
 
-    /// A restored project keeps its linked archive (the live runtime links it
-    /// whenever the project has no transfer), so the archive folder's card reads
-    /// Active while the Vault still holds that folder. The card's menu, drag and
-    /// VoiceOver actions must not offer the change the gate refuses.
-    func testLinkedArchiveFolderCardReadsActiveButOffersNoStatusChange() async throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        let runtime = ObservationTestRuntime()
-        let song = makeSong(in: harness.archive, named: "Linked Archive Song")
-        runtime.setServed([makeLinkedArchiveSnapshot(song: song, harness: harness)])
-        let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
-        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
-            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
-        }
-        _ = await viewModel.refreshProjectVaultSnapshots()
-
-        let card = try XCTUnwrap(viewModel.projectVaultPresentation(for: song))
-        XCTAssertEqual(card.state, .active)
-        XCTAssertTrue(card.blocksFileActions)
-        XCTAssertFalse(card.allowsWorkflowMutation)
-        XCTAssertFalse(viewModel.canMutateWorkflowStatus(for: song))
-    }
-
     /// Each card offers a status change exactly when the gate accepts one.
     func testEveryCardOffersAStatusChangeExactlyWhenTheGateAcceptsIt() async throws {
         let harness = try makeHarness()
@@ -431,7 +391,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let activeLocal = makeSong(in: harness.active, named: "Active Local")
         let keepLocal = makeSong(in: harness.active, named: "Keep Local")
         let copying = makeSong(in: harness.active, named: "Copying")
-        let linkedArchive = makeSong(in: harness.archive, named: "Linked Archive")
         // The live runtime drops superseded transfers from its snapshots; the
         // observation still locks them if one arrives.
         let superseded = makeSong(in: harness.active, named: "Superseded")
@@ -442,7 +401,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
             makeActiveTransferSnapshot(song: activeLocal, harness: harness, state: .activeLocal),
             makeActiveTransferSnapshot(song: keepLocal, harness: harness, state: .activeLocal, pinned: true),
             makeActiveTransferSnapshot(song: copying, harness: harness, state: .copyingToArchiveStaging),
-            makeLinkedArchiveSnapshot(song: linkedArchive, harness: harness),
             makeActiveTransferSnapshot(song: superseded, harness: harness, state: .superseded),
             makeActiveTransferSnapshot(song: supersededBy, harness: harness, state: .activeLocal) {
                 $0.supersededBy = UUID()
@@ -454,7 +412,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
                 $0.error = VaultTransferError(origin: .removingActiveCopy, reason: .unknown, message: "interrupted")
             },
         ])
-        let songs = [noRecord, activeLocal, keepLocal, copying, linkedArchive, superseded, supersededBy, paused, removalReview]
+        let songs = [noRecord, activeLocal, keepLocal, copying, superseded, supersededBy, paused, removalReview]
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: songs)
         try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
             runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1

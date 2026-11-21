@@ -123,10 +123,6 @@ without ubiquitous metadata. For a known Vault manifest, the local-folder
 adapter detects those missing bytes without opening them. After download
 admission, coordinated reads request only the expected placeholder files;
 manifest verification still rejects truncated, changed, or incomplete content.
-For an ordinary linked folder, admitted restore preparation resolves empty
-placeholders before taking the unverified download inventory. When the client
-hides the real size, this first admission can check only the current free-space
-reserve; the full hydrated manifest is admitted again before the Active copy.
 Browsing and locality checks never request these reads. Cancellation keeps the
 restore stopped across relaunch for explicit Retry.
 

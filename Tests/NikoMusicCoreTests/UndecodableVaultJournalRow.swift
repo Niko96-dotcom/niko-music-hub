@@ -27,6 +27,15 @@ enum UndecodableVaultJournalRow {
         )
     }
 
+    /// A restore row whose blob is `record`, as an older app version wrote it.
+    static func insertRestore(id: UUID, projectID: ProjectID, phase: String, record: Data, updatedAt: Double = 300, databaseURL: URL) throws {
+        let blob = record.map { String(format: "%02X", $0) }.joined()
+        try exec(
+            "INSERT INTO vault_restores(id,project_id,phase,updated_at,record) VALUES('\(id.uuidString)','\(projectID.description)','\(phase)',\(updatedAt),X'\(blob)');",
+            databaseURL: databaseURL
+        )
+    }
+
     private static func exec(_ sql: String, databaseURL: URL) throws {
         let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
         try database.withConnection { db in

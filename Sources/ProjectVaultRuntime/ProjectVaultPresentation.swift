@@ -14,7 +14,6 @@ public enum ProjectVaultLocationState: String, Codable, CaseIterable, Sendable {
 public enum ProjectVaultPrimaryAction: Equatable, Sendable {
     case openInCubase
     case restoreAndOpen
-    case revealArchive
     case retry
     case review
     /// A verified archive generation exists and the local Active copy is still
@@ -28,7 +27,6 @@ public enum ProjectVaultPrimaryAction: Equatable, Sendable {
         switch self {
         case .openInCubase: "Open project"
         case .restoreAndOpen: "Restore & Open"
-        case .revealArchive: "Show in Finder"
         case .retry: "Retry"
         case .review: "Review"
         case .freeUpSpace: "Free Up Space"
@@ -163,7 +161,7 @@ public struct ProjectVaultCardPresentation: Equatable, Sendable {
     /// is removed automatically.
     public let isVerifiedCopy: Bool
     /// The Vault holds the song's folder itself (the source or destination of
-    /// a transfer it may not change, a linked archive, a restore in flight),
+    /// a transfer it may not change, a restore in flight),
     /// even when the card still reads Active or Keep Local.
     public let blocksFileActions: Bool
 
@@ -254,7 +252,6 @@ public struct ProjectVaultCardPresentation: Equatable, Sendable {
         transferErrorOrigin: VaultTransferState? = nil,
         restorePhase: VaultRestorePhase? = nil,
         restore: VaultRestoreRecord? = nil,
-        linkedArchiveAvailability: Availability? = nil,
         isReadyToFreeSpace: Bool = false,
         isVerifiedCopy: Bool = false,
         blocksFileActions: Bool = false
@@ -267,7 +264,7 @@ public struct ProjectVaultCardPresentation: Equatable, Sendable {
         self.restorePhase = restore?.phase ?? restorePhase
         availability = record.locations.contains { $0.kind == .active && $0.availability == .local }
             ? .local
-            : linkedArchiveAvailability ?? record.locations.first { $0.kind == .archive && $0.availability != .missing }?.availability
+            : record.locations.first { $0.kind == .archive && $0.availability != .missing }?.availability
                 ?? record.locations.first { $0.kind == .archive }?.availability
         if restore?.failureReason == .activeDestinationIntegrityMismatch {
             reviewAction = nil
@@ -399,10 +396,6 @@ public struct ProjectVaultCardPresentation: Equatable, Sendable {
             state = .active
             primaryAction = .openInCubase
             explanation = "Ready in Active Projects."
-        } else if let availability = linkedArchiveAvailability, availability != .missing {
-            state = .archived
-            primaryAction = .restoreAndOpen
-            explanation = "Restore & Open downloads anything stored only in the cloud, copies it back to Active Projects, verifies it, and opens it. The Vault copy stays as it is."
         } else if record.locations.contains(where: { $0.kind == .archive && $0.availability != .missing }) {
             state = .archived
             primaryAction = .restoreAndOpen

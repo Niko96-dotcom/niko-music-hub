@@ -51,7 +51,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
     public let destinationURL: URL
     public let selectedProjectRelativePath: String?
     public let manifest: VaultManifest
-    public let linkedArchiveLocation: ProjectLocation?
     public let archiveTransferID: UUID?
     public let archiveTransferState: VaultTransferState?
     public let requiresArchiveMaterialization: Bool
@@ -89,7 +88,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         destinationURL: URL,
         manifest: VaultManifest,
         selectedProjectRelativePath: String? = nil,
-        linkedArchiveLocation: ProjectLocation? = nil,
         archiveTransferID: UUID? = nil,
         archiveTransferState: VaultTransferState? = nil,
         requiresArchiveMaterialization: Bool = true,
@@ -103,7 +101,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         self.destinationURL = destinationURL
         self.selectedProjectRelativePath = selectedProjectRelativePath
         self.manifest = manifest
-        self.linkedArchiveLocation = linkedArchiveLocation
         self.archiveTransferID = archiveTransferID
         self.archiveTransferState = archiveTransferState
         self.requiresArchiveMaterialization = requiresArchiveMaterialization
@@ -121,7 +118,9 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, archiveGenerationURL, stagingURL, destinationURL
-        case linkedArchiveLocation, selectedProjectRelativePath
+        case selectedProjectRelativePath
+        /// Read only: rows of the removed linked-archive restore carry it.
+        case linkedArchiveLocation
         case manifest, archiveTransferID, archiveTransferState, requiresArchiveMaterialization
         case projectionSupplement, phase, catalogLocationPersisted
         case completedAt, createdAt, updatedAt, error, failureReason, supersededBy, stoppedAt
@@ -136,7 +135,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         destinationURL = try values.decode(URL.self, forKey: .destinationURL)
         selectedProjectRelativePath = try values.decodeIfPresent(String.self, forKey: .selectedProjectRelativePath)
         manifest = try values.decode(VaultManifest.self, forKey: .manifest)
-        linkedArchiveLocation = try values.decodeIfPresent(ProjectLocation.self, forKey: .linkedArchiveLocation)
         archiveTransferID = try values.decodeIfPresent(UUID.self, forKey: .archiveTransferID)
         archiveTransferState = try values.decodeIfPresent(
             VaultTransferState.self,
@@ -162,6 +160,12 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         )
         supersededBy = try values.decodeIfPresent(UUID.self, forKey: .supersededBy)
         stoppedAt = try values.decodeIfPresent(Date.self, forKey: .stoppedAt)
+        // A row of the removed linked-archive restore is held for review: launch
+        // recovery skips a restore with a failure reason, the card offers no
+        // retry, and its archive and staging folders stay as they are.
+        if values.contains(.linkedArchiveLocation), try !values.decodeNil(forKey: .linkedArchiveLocation) {
+            failureReason = .archiveTransferBindingUnavailable
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -173,7 +177,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         try values.encode(destinationURL, forKey: .destinationURL)
         try values.encodeIfPresent(selectedProjectRelativePath, forKey: .selectedProjectRelativePath)
         try values.encode(manifest, forKey: .manifest)
-        try values.encodeIfPresent(linkedArchiveLocation, forKey: .linkedArchiveLocation)
         try values.encodeIfPresent(archiveTransferID, forKey: .archiveTransferID)
         try values.encodeIfPresent(archiveTransferState, forKey: .archiveTransferState)
         try values.encode(requiresArchiveMaterialization, forKey: .requiresArchiveMaterialization)

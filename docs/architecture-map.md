@@ -370,9 +370,7 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
 10. Settled on 2026-10-25: the card presentation carries the file-action block, and its `allowsWorkflowMutation`
     is the one status-change rule for the cards (menu, drag, VoiceOver) and `canMutateWorkflowStatus(for:)`
     ([architecture.md § Archive page state](architecture.md#archive-page-state)). The superseded example cannot
-    happen in the app: `LiveProjectVaultRuntime.snapshots()` drops superseded transfers (checked live). The
-    historical archive folder of a restored project still reads Active while the Vault holds it; unit-tested, not
-    reached in a running app.
+    happen in the app: `LiveProjectVaultRuntime.snapshots()` drops superseded transfers (checked live).
 11. Settled on 2026-11-10: `ArchiveBrowserViewModel` keeps forwarding its owners' changes, and the archive views
     keep observing it. Measured with the real `ArchiveBrowserView` and 10,000 synthetic songs (an in-process
     harness, not committed): preview playback, a running Vault operation, typing and board scrolling send nothing

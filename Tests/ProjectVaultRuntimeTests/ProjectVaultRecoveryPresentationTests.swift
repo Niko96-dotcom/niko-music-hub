@@ -11,7 +11,7 @@ final class ProjectVaultRecoveryPresentationTests: XCTestCase {
             let record = ProjectRecord(canonicalTitle: "Fixture", locations: [
                 ProjectLocation(rootID: UUID(), relativePath: "Fixture", kind: .archive, availability: availability)
             ])
-            let presentation = ProjectVaultCardPresentation(record: record, linkedArchiveAvailability: availability)
+            let presentation = ProjectVaultCardPresentation(record: record)
             XCTAssertEqual(presentation.statusLabel, label)
             XCTAssertEqual(presentation.primaryAction, .restoreAndOpen)
         }

@@ -29,7 +29,6 @@ public actor LiveProjectVaultRuntime: ProjectVaultOperating {
 
     // MARK: - Stored state
 
-    var preparingLinkedRestores: [ProjectID: ProjectVaultRestoreProgress] = [:]
     private var mutationLeaseToken: UUID?
     private var mutationFileLease: ProjectVaultMutationFileLease?
     var recoveryTask: (id: UUID, task: Task<Void, Never>)?
@@ -97,8 +96,7 @@ public actor LiveProjectVaultRuntime: ProjectVaultOperating {
     func makeRestoreEngine(
         _ configuration: Configuration,
         provider: any ArchiveStorageProvider,
-        writeAdmission: @escaping LocalVaultTransferEngine.WriteAdmission,
-        linkedArchiveValidation: @escaping LocalVaultRestoreEngine.LinkedArchiveValidation
+        writeAdmission: @escaping LocalVaultTransferEngine.WriteAdmission
     ) -> LocalVaultRestoreEngine {
         LocalVaultRestoreEngine(
             activeRoot: configuration.active.url,
@@ -111,8 +109,7 @@ public actor LiveProjectVaultRuntime: ProjectVaultOperating {
             catalog: catalogStore,
             projectOpener: projectOpener,
             now: now,
-            writeAdmission: writeAdmission,
-            linkedArchiveValidation: linkedArchiveValidation
+            writeAdmission: writeAdmission
         )
     }
 

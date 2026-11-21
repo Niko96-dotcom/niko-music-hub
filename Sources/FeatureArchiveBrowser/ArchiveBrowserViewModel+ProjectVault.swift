@@ -5,8 +5,8 @@ import ProjectVaultRuntime
 
 extension ArchiveBrowserViewModel {
     /// Project Vault is deliberately exposed as a separate browse layer. The generic
-    /// archive scanner never walks the Dropbox root. Verified generations and explicitly
-    /// linked archive folders are projected from the catalog when the user asks to see them.
+    /// archive scanner never walks the Dropbox root. Verified generations are projected
+    /// from the catalog when the user asks to see them.
     var canBrowseArchivedProjects: Bool {
         projectVaultRuntime != nil && vaultObservation.context != nil
     }
@@ -72,8 +72,6 @@ extension ArchiveBrowserViewModel {
         switch presentation.primaryAction {
         case .restoreAndOpen:
             return "Use Restore & Open to choose a version and restore this project."
-        case .revealArchive:
-            return "Use Show in Finder to access this archive. Project versions cannot be opened directly here."
         case .openInCubase, .retry, .review, .freeUpSpace:
             return presentation.explanation
         }
@@ -309,12 +307,6 @@ extension ArchiveBrowserViewModel {
     /// callers rebuild cards explicitly to stay coalesced.
     func cacheProjectVaultSnapshot(_ snapshot: ProjectVaultRuntimeSnapshot) {
         vaultObservation.cache(snapshot)
-    }
-
-    /// Linked-archive validation. Owned by the observation; thin delegate here
-    /// preserves existing callers with no duplicate logic.
-    func linkedArchive(for snapshot: ProjectVaultRuntimeSnapshot) -> ProjectVaultLinkedArchive? {
-        vaultObservation.linkedArchive(for: snapshot)
     }
 
     /// Canonical path for Vault lookups. Owned by the observation; thin

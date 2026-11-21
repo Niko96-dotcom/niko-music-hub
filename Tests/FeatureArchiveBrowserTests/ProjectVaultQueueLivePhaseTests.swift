@@ -432,10 +432,10 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         defer { harness.cleanup() }
         let runtime = QueueLivePhaseVaultRuntime()
         defer { runtime.releaseArchive() } // A failed wait must not leave the archive parked.
-        let restored = makeSong(in: harness.active, named: "Restored Linked Song")
+        let restored = makeSong(in: harness.active, named: "Restored Song")
         let recordID = ProjectID()
-        // A finished restore of a linked-archive project: no transfer, so no
-        // path-indexed snapshot, but the restore pinned the project ID.
+        // A catalog-only project with no transfer, so no path-indexed
+        // snapshot, but a restore pinned the project ID.
         runtime.setServedSnapshots([
             ProjectVaultRuntimeSnapshot(
                 record: ProjectRecord(

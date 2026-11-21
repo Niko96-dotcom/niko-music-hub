@@ -33,12 +33,6 @@ extension LiveProjectVaultRuntime {
                 if candidate.failureReason == .activeDestinationIntegrityMismatch {
                     return candidate
                 }
-                if let location = candidate.linkedArchiveLocation,
-                   let url = ProjectArchiveLocationResolver(rootID: configuration.archive.id,
-                       rootURL: configuration.archive.url).resolve(location),
-                   url.resolvingSymlinksInPath() == candidate.archiveGenerationURL.resolvingSymlinksInPath() {
-                    return candidate
-                }
                 return generationResolver?.resolveGeneration(candidate.archiveGenerationURL) == nil
                     ? nil
                     : candidate
@@ -100,22 +94,7 @@ extension LiveProjectVaultRuntime {
                 record.locations.append(ProjectLocation(rootID: configuration.archive.id, relativePath: transfer.destinationURL.path, kind: .archive, availability: transfer.state == .archivedOnlineOnly ? .onlineOnly : .local))
             }
         }
-        var linkedArchive: ProjectVaultLinkedArchive?
-        if transfer == nil {
-            let archiveIndices = record.locations.indices.filter {
-                record.locations[$0].kind == .archive && record.locations[$0].rootID == configuration.archive.id
-            }
-            let resolver = ProjectArchiveLocationResolver(rootID: configuration.archive.id, rootURL: configuration.archive.url)
-            if archiveIndices.count == 1, let index = archiveIndices.first,
-               let url = resolver.resolve(record.locations[index]),
-               let availability = try? ProjectArchiveAvailabilityProbe().availability(at: url) {
-                record.locations[index].availability = availability
-                if availability != .missing {
-                    linkedArchive = ProjectVaultLinkedArchive(location: record.locations[index], url: url)
-                }
-            }
-        }
-        return ProjectVaultRuntimeSnapshot(record: record, transfer: transfer, restore: restore, linkedArchive: linkedArchive)
+        return ProjectVaultRuntimeSnapshot(record: record, transfer: transfer, restore: restore)
     }
 
     /// The project as the runtime knows it: its catalog ID, the transfer's

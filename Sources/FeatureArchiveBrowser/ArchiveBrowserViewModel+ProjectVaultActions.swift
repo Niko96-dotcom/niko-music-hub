@@ -14,8 +14,6 @@ extension ArchiveBrowserViewModel {
             try? fileAccess.openLatestCPR(for: song)
         case .restoreAndOpen:
             restoreAndOpenFromProjectVault(song)
-        case .revealArchive:
-            revealLinkedArchiveInFinder(for: song)
         case .retry:
             retryProjectVaultTransfer(song)
         case .freeUpSpace:
@@ -72,27 +70,6 @@ extension ArchiveBrowserViewModel {
                 model.diagnostics.log(.error, "Project Vault manual retry failed: \(error)")
                 return false
             }
-        }
-    }
-
-    private func revealLinkedArchiveInFinder(for song: Song) {
-        do {
-            let settings = try settingsStore.loadSettings()
-            guard settings.vault.isEnabled,
-                  let root = settings.musicRoots.first(where: { $0.id == settings.vault.archiveRootID }),
-                  let snapshot = projectVaultSnapshot(for: song), snapshot.transfer == nil,
-                  let linked = snapshot.linkedArchive,
-                  let url = ProjectArchiveLocationResolver(
-                    rootID: root.id,
-                    rootURL: try root.resolvedURL(using: FoundationSecurityScopedBookmarks())
-                  ).resolve(linked.location),
-                  Self.vaultCanonicalPath(url) == Self.vaultCanonicalPath(song.folderPath),
-                  FileManager.default.fileExists(atPath: url.path) else {
-                throw MusicItemOpenerError.pathOutsideAllowedRoots(song.folderPath)
-            }
-            fileActions.revealInFinder(url)
-        } catch {
-            setProjectVaultStatusMessage("The linked archive folder could not be revealed: \(error.localizedDescription)")
         }
     }
 
@@ -238,10 +215,12 @@ extension ArchiveBrowserViewModel {
         // workflow-status change. Returning to active work is an explicit
         // "Resume work" action (`resumeRestoredWork`). Keep Local pinning for
         // the restored copy happens in the runtime, not here.
-        let message = snapshot.linkedArchive == nil
-            ? "Restoring the verified project into Active Projects…"
-            : "Checking and downloading archive files before restoring into Active Projects…"
-        enqueueProjectVaultOperation(for: song, label: "Restore", startMessage: message, tracksRestoreProgress: true) { model in
+        enqueueProjectVaultOperation(
+            for: song,
+            label: "Restore",
+            startMessage: "Restoring the verified project into Active Projects…",
+            tracksRestoreProgress: true
+        ) { model in
             do {
                 let restored = try await model.waitForProjectVaultSlot {
                     try await runtime.restoreAndOpen(snapshot: model.projectVaultSnapshot(for: song) ?? snapshot, selectedProjectRelativePath: selectedPath, destinationRelativePath: destinationRelativePath)

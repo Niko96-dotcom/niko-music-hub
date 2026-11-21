@@ -4,7 +4,6 @@ import NikoMusicCore
 
 extension LiveProjectVaultRuntime {
     public func restoreProgress(for projectID: ProjectID) async -> ProjectVaultRestoreProgress? {
-        if let preparation = preparingLinkedRestores[projectID] { return preparation }
         guard let record = try? transferStore.recoverableRestoreRecords()
             .filter({ $0.projectID == projectID && $0.error == nil && $0.failureReason == nil })
             .max(by: { $0.updatedAt < $1.updatedAt }) else { return nil }
@@ -14,16 +13,12 @@ extension LiveProjectVaultRuntime {
 
     public func restoreOptions(snapshot: ProjectVaultRuntimeSnapshot) async throws -> ProjectVaultRestoreOptions? {
         let configuration = try configuration()
-        if let archive = try transferStore.verifiedArchiveGeneration(projectID: snapshot.record.id), let manifest = archive.manifest {
-            return ProjectVaultRestoreOptions(manifest: manifest, activeRoot: configuration.active.url,
-                destinationRelativePath: archive.sourceURL.lastPathComponent)
+        guard let archive = try transferStore.verifiedArchiveGeneration(projectID: snapshot.record.id),
+              let manifest = archive.manifest else {
+            throw ProjectVaultRuntimeError.noVerifiedArchive
         }
-        guard let linked = snapshot.linkedArchive else { throw ProjectVaultRuntimeError.noVerifiedArchive }
-        try linkedArchiveValidation(configuration: configuration)(snapshot.record.id, linked.location, linked.url)
-        let manifest = try LinkedArchiveInventory().materializationManifest(at: linked.url)
-        let path = snapshot.record.locations.first { $0.kind == .active && $0.rootID == configuration.active.id }?.relativePath
-            ?? linked.url.lastPathComponent
-        return ProjectVaultRestoreOptions(manifest: manifest, activeRoot: configuration.active.url, destinationRelativePath: path)
+        return ProjectVaultRestoreOptions(manifest: manifest, activeRoot: configuration.active.url,
+            destinationRelativePath: archive.sourceURL.lastPathComponent)
     }
 
     public func restoreAndOpen(snapshot: ProjectVaultRuntimeSnapshot) async throws -> VaultRestoreRecord {
@@ -36,14 +31,13 @@ extension LiveProjectVaultRuntime {
         let configuration = try configuration()
         let settings = try settingsStore.loadSettings()
         guard !settings.vault.automationEmergencyStop else { throw ProjectVaultRuntimeError.emergencyStop }
-        if try transferStore.verifiedArchiveGeneration(projectID: snapshot.record.id) == nil {
-            return try await restoreLinkedArchive(snapshot: snapshot, configuration: configuration, settings: settings, selectedProjectRelativePath: selectedProjectRelativePath, destinationRelativePath: destinationRelativePath)
+        guard try transferStore.verifiedArchiveGeneration(projectID: snapshot.record.id) != nil else {
+            throw ProjectVaultRuntimeError.noVerifiedArchive
         }
         let engine = makeRestoreEngine(
             configuration,
             provider: archiveProvider(root: configuration.archive.url),
-            writeAdmission: makeWriteAdmission(settings: settings),
-            linkedArchiveValidation: linkedArchiveValidation(configuration: configuration)
+            writeAdmission: makeWriteAdmission(settings: settings)
         )
         let relativePath = destinationRelativePath ?? snapshot.transfer?.sourceURL.lastPathComponent
             ?? snapshot.record.canonicalTitle
@@ -77,8 +71,7 @@ extension LiveProjectVaultRuntime {
         let engine = makeRestoreEngine(
             configuration,
             provider: archiveProvider(root: configuration.archive.url),
-            writeAdmission: makeWriteAdmission(settings: settings),
-            linkedArchiveValidation: linkedArchiveValidation(configuration: configuration)
+            writeAdmission: makeWriteAdmission(settings: settings)
         )
         // Fail closed before any materialization or DAW open: pin the known
         // intended Active destination first. A settings-write failure aborts
@@ -113,7 +106,7 @@ extension LiveProjectVaultRuntime {
     }
 
     /// Throwing pre-materialization pin. Must run before any copy/promote/DAW
-    /// open on ordinary, linked, and retry paths; callers propagate the error
+    /// open on ordinary and retry paths; callers propagate the error
     /// fail-closed so a settings-write failure never reports a successful
     /// unpinned restore.
     private func persistRestoredKeepLocalThrowing(projectID: ProjectID, destinationURL: URL) throws {
@@ -253,116 +246,5 @@ extension LiveProjectVaultRuntime {
             return min(total, totalBytes)
         }
         return total
-    }
-
-    func linkedArchiveValidation(configuration: Configuration) -> LocalVaultRestoreEngine.LinkedArchiveValidation {
-        let catalog = catalogStore
-        let settingsStore = settingsStore
-        return { projectID, location, url in
-            let settings = try settingsStore.loadSettings()
-            guard settings.vault.isEnabled, !settings.vault.automationEmergencyStop,
-                  settings.vault.activeRootID == configuration.active.id,
-                  settings.vault.archiveRootID == configuration.archive.id,
-                  location.rootID == configuration.archive.id,
-                  let root = settings.musicRoots.first(where: { $0.id == location.rootID && $0.isEnabled && $0.role == .archive }),
-                  let active = settings.musicRoots.first(where: { $0.id == configuration.active.id && $0.isEnabled && $0.role == .active }),
-                  try active.resolvedURL(using: FoundationSecurityScopedBookmarks()).resolvingSymlinksInPath() == configuration.active.url.resolvingSymlinksInPath(),
-                  let resolved = ProjectArchiveLocationResolver(rootID: root.id,
-                    rootURL: try root.resolvedURL(using: FoundationSecurityScopedBookmarks())).resolve(location),
-                  resolved.resolvingSymlinksInPath() == url.resolvingSymlinksInPath() else {
-                throw ProjectVaultRuntimeError.unavailable
-            }
-            let claims = try catalog.loadEntries().filter { entry in
-                entry.record.locations.contains { $0.kind == .archive && $0.rootID == location.rootID
-                    && $0.relativePath == location.relativePath }
-            }
-            guard claims.count == 1, claims[0].record.id == projectID else {
-                throw LocalVaultRestoreError.archiveTransferBindingUnavailable
-            }
-        }
-    }
-
-    private func restoreLinkedArchive(
-        snapshot: ProjectVaultRuntimeSnapshot, configuration: Configuration, settings: AppSettings,
-        selectedProjectRelativePath: String?, destinationRelativePath: String?
-    ) async throws -> VaultRestoreRecord {
-        guard let requested = snapshot.linkedArchive,
-              let entry = try catalogStore.loadEntries().first(where: { $0.record.id == snapshot.record.id }),
-              let location = entry.record.locations.first(where: {
-                  $0.kind == .archive && $0.rootID == requested.location.rootID
-                    && $0.relativePath == requested.location.relativePath
-              }),
-              let archiveURL = ProjectArchiveLocationResolver(rootID: configuration.archive.id,
-                  rootURL: configuration.archive.url).resolve(location) else {
-            throw ProjectVaultRuntimeError.noVerifiedArchive
-        }
-        let validate = linkedArchiveValidation(configuration: configuration)
-        try validate(entry.record.id, location, archiveURL)
-        // Fail closed before any provider materialization or DAW open. The
-        // intended Active path is pinned first; a settings-write failure
-        // aborts before any bytes move. Only a safely resolved Active path is
-        // pinned by path — never an unvalidated escape — plus the conservative
-        // project identity. Existing occupied/source/hash checks in the engine
-        // still run unchanged.
-        let earlyRelativePath = destinationRelativePath ?? entry.record.locations.first { $0.kind == .active && $0.rootID == configuration.active.id }?.relativePath
-            ?? archiveURL.lastPathComponent
-        try prePersistRestoreProtection(projectID: entry.record.id, relativePath: earlyRelativePath, activeRoot: configuration.active.url)
-        let provider = archiveProvider(root: configuration.archive.url)
-        preparingLinkedRestores[entry.record.id] = ProjectVaultRestoreProgress(phase: .materializingArchive)
-        defer { preparingLinkedRestores.removeValue(forKey: entry.record.id) }
-        let inventory = LinkedArchiveInventory()
-        let preliminary = try inventory.materializationManifest(at: archiveURL)
-        preparingLinkedRestores[entry.record.id] = ProjectVaultRestoreProgress(phase: .materializingArchive, manifest: preliminary)
-        let admission = makeWriteAdmission(settings: settings)
-        // Resolve ordinary placeholders before taking the unverified download
-        // inventory. Their zero-byte stat size is not a content-size promise.
-        // Admission still checks the live free-space reserve before this read;
-        // the complete hydrated manifest is admitted again before copying.
-        try await admission(VaultWriteAdmissionRequest(target: .archive, sourceURL: nil,
-            targetRootURL: archiveURL, minimumProjectedBytes: try preliminary.validatedTotalBytes(), manifest: nil)) {
-            try validate(entry.record.id, location, archiveURL)
-            try await provider.prepareForRestoreInventory(archiveURL)
-        }
-        let download = try inventory.materializationManifest(at: archiveURL)
-        preparingLinkedRestores[entry.record.id] = ProjectVaultRestoreProgress(phase: .materializingArchive, manifest: download)
-        if try await provider.currentLocality(at: archiveURL, manifest: download) != .fullyLocalCurrent {
-            try await admission(VaultWriteAdmissionRequest(target: .archive, sourceURL: nil,
-                targetRootURL: archiveURL, minimumProjectedBytes: try download.validatedTotalBytes(), manifest: nil)) {
-                try validate(entry.record.id, location, archiveURL)
-                try await provider.prepareForRead(archiveURL)
-                try validate(entry.record.id, location, archiveURL)
-                try await provider.materialize(archiveURL, manifest: download)
-            }
-        }
-        try validate(entry.record.id, location, archiveURL)
-        guard try await provider.currentLocality(at: archiveURL, manifest: download) == .fullyLocalCurrent else {
-            throw LocalVaultRestoreError.archiveLocalityUnavailable
-        }
-        let observed = Song(folderPath: archiveURL, originalFolderName: archiveURL.lastPathComponent,
-            displayTitle: entry.record.canonicalTitle)
-        guard case .complete(let evidence, _) = try ProjectSourceInventory().collect(in: archiveURL, for: observed),
-              entry.evidence.isHighConfidenceMatch(with: evidence) else {
-            throw LocalVaultRestoreError.legacyProjectionIdentityMismatch
-        }
-        let manifest = try VaultManifestBuilder().build(at: archiveURL)
-        try inventory.verifyMetadata(download, against: inventory.materializationManifest(at: archiveURL))
-        try validate(entry.record.id, location, archiveURL)
-        let engine = makeRestoreEngine(
-            configuration,
-            provider: provider,
-            writeAdmission: admission,
-            linkedArchiveValidation: validate
-        )
-        let relativePath = earlyRelativePath
-        preparingLinkedRestores.removeValue(forKey: entry.record.id)
-        do {
-            let record = try await engine.restoreLinkedArchive(projectID: entry.record.id, location: location,
-                archiveURL: archiveURL, manifest: manifest, destinationRelativePath: relativePath, selectedProjectRelativePath: selectedProjectRelativePath)
-            persistRestoredKeepLocal(projectID: record.projectID, destinationURL: record.destinationURL)
-            return record
-        } catch {
-            persistKeepLocalForVerifiedDestination(projectID: entry.record.id)
-            throw error
-        }
     }
 }

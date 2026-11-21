@@ -37,7 +37,6 @@ New to the code? Read [CONTRIBUTING.md](../CONTRIBUTING.md) first: it gives the 
 - [vault-durability.md](vault-durability.md): read it before you change how a Vault copy is proved durable or when the Active copy may go.
 - [vault-recovery.md](vault-recovery.md): read it when you change the recovery copy export or import.
 - [ableton-and-project-restore.md](ableton-and-project-restore.md): read it when you change song folders, Ableton support, archive or restore as a user sees them.
-- [linked-archive-restore.md](linked-archive-restore.md): read it when you change Restore & Open for a linked historical archive.
 
 ## Release and acceptance
 

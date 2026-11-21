@@ -18,7 +18,7 @@ extension LiveProjectVaultRuntime {
         }
         // Fail closed Keep Local pin before any materialization or before
         // recovery sets the partial Active folder aside. Reuses the shared
-        // restore helper so ordinary, linked, retry, and recovery paths pin
+        // restore helper so ordinary, retry, and recovery paths pin
         // the same validated destination; a settings-write failure aborts
         // before any bytes move and never reports an unpinned restore.
         try prePersistRestoreProtection(projectID: transfer.projectID, relativePath: transfer.sourceURL.lastPathComponent, activeRoot: configuration.active.url)
@@ -45,8 +45,7 @@ extension LiveProjectVaultRuntime {
         let restore = makeRestoreEngine(
             configuration,
             provider: provider,
-            writeAdmission: makeWriteAdmission(settings: settings),
-            linkedArchiveValidation: linkedArchiveValidation(configuration: configuration)
+            writeAdmission: makeWriteAdmission(settings: settings)
         )
         do {
             let record = try await restore.restoreAndOpen(
@@ -149,8 +148,7 @@ extension LiveProjectVaultRuntime {
         let restoreEngine = makeRestoreEngine(
             configuration,
             provider: provider,
-            writeAdmission: makeWriteAdmission(settings: settings),
-            linkedArchiveValidation: linkedArchiveValidation(configuration: configuration)
+            writeAdmission: makeWriteAdmission(settings: settings)
         )
         _ = await restoreEngine.recoverAtLaunch()
     }

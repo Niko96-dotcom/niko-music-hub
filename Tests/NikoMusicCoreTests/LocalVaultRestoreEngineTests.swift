@@ -208,6 +208,145 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         XCTAssertTrue(workspace.opened.isEmpty)
     }
 
+    // MARK: - Rows of the removed linked-archive restore
+
+    /// A journal row the removed linked-archive restore wrote, mid-copy.
+    private static func legacyLinkedRestoreJSON(linkedArchiveLocation: String?) -> Data {
+        let linked = linkedArchiveLocation.map { #""linkedArchiveLocation":\#($0),"# } ?? ""
+        return Data(#"""
+        {"id":"6F1D6B8E-2C1A-4E43-9D0A-5B6F0E1C2A31",\#
+        "projectID":{"rawValue":"0B4C2D7E-8F90-4A1B-B2C3-D4E5F6A7B8C9"},\#
+        "archiveGenerationURL":"file:///Vault/Archive/Historical/",\#
+        "stagingURL":"file:///Vault/Active/.niko-staging/0b4c2d7e-8f90-4a1b-b2c3-d4e5f6a7b8c9/6f1d6b8e-2c1a-4e43-9d0a-5b6f0e1c2a31/",\#
+        "destinationURL":"file:///Vault/Active/Historical/",\#
+        "manifest":{"id":"A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF","createdAt":100,"entries":[]},\#
+        \#(linked)\#
+        "requiresArchiveMaterialization":true,"phase":"copyingToActiveStaging",\#
+        "catalogLocationPersisted":false,"createdAt":100,"updatedAt":200}
+        """#.utf8)
+    }
+
+    func testLegacyLinkedArchiveRestoreRowDecodesHeldForReviewWithPathsIntact() throws {
+        let json = Self.legacyLinkedRestoreJSON(linkedArchiveLocation: #"""
+            {"rootID":"11111111-2222-4333-8444-555555555555","relativePath":"Historical",\#
+            "kind":"archive","availability":"local","lastSeenAt":100}
+            """#)
+
+        let record = try JSONDecoder().decode(VaultRestoreRecord.self, from: json)
+
+        XCTAssertEqual(record.failureReason, .archiveTransferBindingUnavailable)
+        XCTAssertEqual(record.phase, .copyingToActiveStaging)
+        XCTAssertEqual(record.archiveGenerationURL, URL(string: "file:///Vault/Archive/Historical/"))
+        XCTAssertEqual(record.stagingURL, URL(string: "file:///Vault/Active/.niko-staging/0b4c2d7e-8f90-4a1b-b2c3-d4e5f6a7b8c9/6f1d6b8e-2c1a-4e43-9d0a-5b6f0e1c2a31/"))
+        XCTAssertEqual(record.destinationURL, URL(string: "file:///Vault/Active/Historical/"))
+        XCTAssertNil(record.archiveTransferID)
+        XCTAssertNil(record.completedAt)
+        XCTAssertNil(record.stoppedAt)
+        // A rewrite keeps the hold: the reason is saved, the removed key is not.
+        let rewritten = try JSONEncoder().encode(record)
+        XCTAssertFalse(String(decoding: rewritten, as: UTF8.self).contains("linkedArchiveLocation"))
+        XCTAssertEqual(try JSONDecoder().decode(VaultRestoreRecord.self, from: rewritten), record)
+    }
+
+    func testRestoreRowWithoutALinkedArchiveDecodesAsBefore() throws {
+        let absent = try JSONDecoder().decode(
+            VaultRestoreRecord.self, from: Self.legacyLinkedRestoreJSON(linkedArchiveLocation: nil)
+        )
+        let null = try JSONDecoder().decode(
+            VaultRestoreRecord.self, from: Self.legacyLinkedRestoreJSON(linkedArchiveLocation: "null")
+        )
+
+        XCTAssertEqual(null, absent)
+        XCTAssertNil(absent.failureReason)
+        XCTAssertNil(absent.error)
+        XCTAssertEqual(absent.phase, .copyingToActiveStaging)
+        XCTAssertEqual(absent.id, UUID(uuidString: "6F1D6B8E-2C1A-4E43-9D0A-5B6F0E1C2A31"))
+        XCTAssertEqual(absent.archiveGenerationURL, URL(string: "file:///Vault/Archive/Historical/"))
+        XCTAssertEqual(absent.createdAt, Date(timeIntervalSinceReferenceDate: 100))
+        XCTAssertEqual(absent.updatedAt, Date(timeIntervalSinceReferenceDate: 200))
+        XCTAssertTrue(absent.requiresArchiveMaterialization)
+        XCTAssertFalse(absent.catalogLocationPersisted)
+        XCTAssertEqual(try JSONDecoder().decode(VaultRestoreRecord.self, from: JSONEncoder().encode(absent)), absent)
+    }
+
+    /// Launch recovery and a retry of a held linked-archive row touch no file:
+    /// the archive folder, the partial staging copy and Active stay byte for
+    /// byte, no provider call runs and nothing opens.
+    func testLaunchRecoveryAndRetryLeaveALegacyLinkedArchiveRestoreUntouched() async throws {
+        let fixture = try VaultRestoreFixture()
+        defer { fixture.remove() }
+        let linked = fixture.archive.appendingPathComponent("Historical")
+        try FileManager.default.moveItem(at: fixture.generation, to: linked)
+        let id = UUID()
+        let staging = VaultFolders.staging(in: fixture.active, projectID: fixture.projectID, operationID: id)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        try Data("partial".utf8).write(to: staging.appendingPathComponent("Synthetic Song.cpr"))
+        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+        let legacy = VaultRestoreRecord(
+            id: id, projectID: fixture.projectID, archiveGenerationURL: linked, stagingURL: staging,
+            destinationURL: fixture.active.appendingPathComponent("Restored", isDirectory: true),
+            manifest: fixture.manifest, phase: .copyingToActiveStaging
+        )
+        var row = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
+        row["linkedArchiveLocation"] = [
+            "rootID": UUID().uuidString, "relativePath": "Historical",
+            "kind": "archive", "availability": "local", "lastSeenAt": 0,
+        ]
+        try UndecodableVaultJournalRow.insertRestore(
+            id: id, projectID: fixture.projectID, phase: legacy.phase.rawValue,
+            record: JSONSerialization.data(withJSONObject: row), databaseURL: fixture.databaseURL
+        )
+        let held = try XCTUnwrap(store.restoreRecord(id: id))
+        XCTAssertEqual(held.failureReason, .archiveTransferBindingUnavailable)
+        let filesBefore = try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent())
+        let events = VaultRestoreEventLog()
+        let provider = VaultRestoreProviderSpy(events: events)
+        let catalog = VaultRestoreCatalogSpy(events: events)
+        let workspace = VaultRestoreWorkspaceSpy(events: events)
+        let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
+            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
+            store: store, projectionStore: store, provider: provider,
+            catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
+            writeAdmission: { _, _ in XCTFail("No write may be admitted for a held restore") })
+
+        let reportResult = await engine.recoverAtLaunchReport()
+        let report = try XCTUnwrap(reportResult)
+
+        XCTAssertTrue(report.records.isEmpty, "a held restore is not resumed")
+        XCTAssertTrue(report.unreadableRows.isEmpty)
+        XCTAssertEqual(try store.restoreRecord(id: id), held, "recovery leaves the held row as saved")
+        XCTAssertEqual(try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent()), filesBefore)
+
+        do {
+            _ = try await engine.retryRestore(id: id)
+            XCTFail("A held linked-archive restore must not run")
+        } catch {
+            XCTAssertEqual(error as? LocalVaultRestoreError, .unsafeArchiveGenerationPath)
+        }
+        XCTAssertEqual(try store.restoreRecord(id: id)?.failureReason, .archiveTransferBindingUnavailable)
+        XCTAssertEqual(try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent()), filesBefore)
+        XCTAssertEqual(provider.localityCheckCount, 0)
+        XCTAssertEqual(provider.prepareReadCount, 0)
+        XCTAssertEqual(provider.materializeCount, 0)
+        XCTAssertTrue(catalog.locations.isEmpty)
+        XCTAssertTrue(workspace.opened.isEmpty)
+    }
+
+    /// Every item under `root` but `skipped`: a folder maps to nil, a file to its bytes.
+    private static func fileTree(at root: URL, skipping skipped: URL) throws -> [String: Data?] {
+        let base = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let skippedPath = skipped.standardizedFileURL.resolvingSymlinksInPath().path
+        var tree: [String: Data?] = [:]
+        let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey])
+        while let url = walker?.nextObject() as? URL {
+            let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+            guard path != skippedPath, !path.hasPrefix(skippedPath + "/") else { continue }
+            let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+            tree[String(path.dropFirst(base.count))] = isDirectory ? Data?.none : try Data(contentsOf: url)
+        }
+        return tree
+    }
+
     func testSelectedManagedVersionSurvivesRetryOpenAndRejectsInvalidSelection() async throws {
         let fixture = try VaultRestoreFixture(projectFiles: ["Versions/Chosen.als", "Newest.cpr"])
         defer { fixture.remove() }
@@ -247,132 +386,6 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         XCTAssertEqual(workspace.opened.map(\.lastPathComponent), ["Chosen.als"])
         try VaultManifestBuilder().verify(fixture.manifest, at: completed.destinationURL)
         try VaultManifestBuilder().verify(fixture.manifest, at: fixture.generation)
-    }
-
-    func testLinkedArchiveRecoversInterruptedCopyWithoutInventingTransfer() async throws {
-        let fixture = try VaultRestoreFixture()
-        defer { fixture.remove() }
-        let linked = fixture.archive.appendingPathComponent("Historical")
-        try FileManager.default.moveItem(at: fixture.generation, to: linked)
-        let location = ProjectLocation(rootID: UUID(), relativePath: "Historical", kind: .archive, availability: .local)
-        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
-        let events = VaultRestoreEventLog()
-        let workspace = VaultRestoreWorkspaceSpy(events: events)
-        let validate: LocalVaultRestoreEngine.LinkedArchiveValidation = { projectID, claim, url in
-            guard projectID == fixture.projectID, claim == location, url == linked else {
-                throw LocalVaultRestoreError.archiveTransferBindingUnavailable
-            }
-        }
-        let interrupted = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
-            catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
-            faultInjector: { point, _ in
-                if point == .verifyingActiveStaging { throw VaultTransferInterruption() }
-            }, writeAdmission: allowRestoreWrites, linkedArchiveValidation: validate)
-        do {
-            _ = try await interrupted.restoreLinkedArchive(projectID: fixture.projectID, location: location,
-                archiveURL: linked, manifest: fixture.manifest, destinationRelativePath: "Restored")
-            XCTFail("Expected interruption")
-        } catch is VaultTransferInterruption {}
-        let pending = try XCTUnwrap(store.recoverableRestoreRecords().first)
-        XCTAssertNil(pending.archiveTransferID)
-        XCTAssertEqual(pending.linkedArchiveLocation, location)
-        XCTAssertTrue(workspace.opened.isEmpty)
-        let recovered = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
-            catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
-            writeAdmission: allowRestoreWrites, linkedArchiveValidation: validate)
-        let results = await recovered.recoverAtLaunch()
-        XCTAssertEqual(results.count, 1)
-        XCTAssertNotNil(results.first?.completedAt)
-        XCTAssertEqual(workspace.opened.count, 1)
-        XCTAssertTrue(try store.allTransferRecords().isEmpty)
-        try VaultManifestBuilder().verify(fixture.manifest, at: pending.destinationURL)
-        try VaultManifestBuilder().verify(fixture.manifest, at: linked)
-    }
-
-    func testSelectedLinkedVersionSurvivesInterruptedCopyAndRecovery() async throws {
-        let fixture = try VaultRestoreFixture(projectFiles: ["Versions/Chosen.als", "Newest.cpr"])
-        defer { fixture.remove() }
-        let linked = fixture.archive.appendingPathComponent("Historical")
-        try FileManager.default.moveItem(at: fixture.generation, to: linked)
-        let location = ProjectLocation(rootID: UUID(), relativePath: "Historical", kind: .archive, availability: .local)
-        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
-        let events = VaultRestoreEventLog()
-        let workspace = VaultRestoreWorkspaceSpy(events: events)
-        let validate: LocalVaultRestoreEngine.LinkedArchiveValidation = { projectID, claim, url in
-            guard projectID == fixture.projectID, claim == location, url == linked else {
-                throw LocalVaultRestoreError.archiveTransferBindingUnavailable
-            }
-        }
-        let interrupted = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
-            catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
-            faultInjector: { point, _ in
-                if point == .verifyingActiveStaging { throw VaultTransferInterruption() }
-            }, writeAdmission: allowRestoreWrites, linkedArchiveValidation: validate)
-        do {
-            _ = try await interrupted.restoreLinkedArchive(projectID: fixture.projectID, location: location,
-                archiveURL: linked, manifest: fixture.manifest, destinationRelativePath: "Restored", selectedProjectRelativePath: "Versions/Chosen.als")
-            XCTFail("Expected interruption")
-        } catch is VaultTransferInterruption {}
-        let pending = try XCTUnwrap(store.recoverableRestoreRecords().first)
-        XCTAssertEqual(pending.selectedProjectRelativePath, "Versions/Chosen.als")
-        XCTAssertNil(pending.archiveTransferID)
-        XCTAssertEqual(pending.linkedArchiveLocation, location)
-        XCTAssertTrue(workspace.opened.isEmpty)
-        let recovered = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
-            catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
-            writeAdmission: allowRestoreWrites, linkedArchiveValidation: validate)
-        let results = await recovered.recoverAtLaunch()
-        XCTAssertEqual(results.count, 1)
-        XCTAssertNotNil(results.first?.completedAt)
-        XCTAssertEqual(workspace.opened.map(\.lastPathComponent), ["Chosen.als"])
-        XCTAssertTrue(try store.allTransferRecords().isEmpty)
-        try VaultManifestBuilder().verify(fixture.manifest, at: pending.destinationURL)
-        try VaultManifestBuilder().verify(fixture.manifest, at: linked)
-    }
-
-    func testLinkedArchiveRetryRejectsRevokedBindingAndChangedContent() async throws {
-        for revoke in [false, true] {
-            let fixture = try VaultRestoreFixture()
-            defer { fixture.remove() }
-            let linked = fixture.archive.appendingPathComponent("Historical")
-            try FileManager.default.moveItem(at: fixture.generation, to: linked)
-            let location = ProjectLocation(rootID: UUID(), relativePath: "Historical", kind: .archive, availability: .local)
-            let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
-            let events = VaultRestoreEventLog()
-            let workspace = VaultRestoreWorkspaceSpy(events: events)
-            let initial = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-                activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-                store: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
-                catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
-                faultInjector: { _, _ in throw VaultTransferInterruption() },
-                writeAdmission: allowRestoreWrites, linkedArchiveValidation: { _, _, _ in })
-            do {
-                _ = try await initial.restoreLinkedArchive(projectID: fixture.projectID, location: location,
-                    archiveURL: linked, manifest: fixture.manifest, destinationRelativePath: "Restored")
-                XCTFail("Expected interruption")
-            } catch is VaultTransferInterruption {}
-            let pending = try XCTUnwrap(store.recoverableRestoreRecords().first)
-            if !revoke { try Data("changed".utf8).write(to: linked.appendingPathComponent("Synthetic Song.cpr")) }
-            let retry = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-                activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-                store: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
-                catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
-                writeAdmission: allowRestoreWrites, linkedArchiveValidation: { _, _, _ in
-                    if revoke { throw LocalVaultRestoreError.archiveTransferBindingUnavailable }
-                })
-            do { _ = try await retry.retryRestore(id: pending.id); XCTFail("Unsafe restore must stop") } catch {}
-            XCTAssertFalse(FileManager.default.fileExists(atPath: pending.destinationURL.path))
-            XCTAssertFalse(FileManager.default.fileExists(atPath: pending.stagingURL.path))
-            XCTAssertTrue(workspace.opened.isEmpty)
-        }
     }
 
     func testChangedArchiveFilePersistsActionableIntegrityFailureBeforeCopying() async throws {

@@ -204,13 +204,10 @@ final class ArchiveVaultObservation: ObservableObject {
         }
     }
 
-    /// Caches one live snapshot into the path index (linked, restore
-    /// destination, source, and bound destination keys). Index-only; callers
-    /// rebuild cards explicitly so single-live updates stay coalesced.
+    /// Caches one live snapshot into the path index (restore destination,
+    /// source, and bound destination keys). Index-only; callers rebuild cards
+    /// explicitly so single-live updates stay coalesced.
     func cache(_ snapshot: ProjectVaultRuntimeSnapshot) {
-        if let linked = linkedArchive(for: snapshot) {
-            snapshotsByPath[Self.vaultCanonicalPath(linked.url)] = snapshot
-        }
         if let restore = snapshot.restore,
            restore.projectID == snapshot.record.id,
            restore.completedAt == nil,
@@ -244,7 +241,7 @@ final class ArchiveVaultObservation: ObservableObject {
     }
 
     /// Rebuilds the full path index from `snapshots`. Uses the current
-    /// context for linked/restore/bound gating.
+    /// context for restore/bound gating.
     private func rebuildPathIndex() {
         snapshotsByPath.removeAll()
         for snapshot in snapshots {
@@ -265,25 +262,12 @@ final class ArchiveVaultObservation: ObservableObject {
         return snapshotsByPath[Self.vaultCanonicalPath(song.folderPath)]
     }
 
-    func linkedArchive(for snapshot: ProjectVaultRuntimeSnapshot) -> ProjectVaultLinkedArchive? {
-        guard snapshot.transfer == nil,
-              let linked = snapshot.linkedArchive, linked.location.availability != .missing,
-              snapshot.record.locations.contains(linked.location),
-              let root = context?.archiveRoot,
-              let resolved = ProjectArchiveLocationResolver(rootID: root.id, rootURL: root.fallbackURL).resolve(linked.location),
-              Self.vaultCanonicalPath(resolved) == Self.vaultCanonicalPath(linked.url) else { return nil }
-        return linked
-    }
-
     func archivedOnlySnapshots(from snapshots: [ProjectVaultRuntimeSnapshot]) -> [ProjectVaultRuntimeSnapshot] {
         guard let generationResolver = context?.generationReviewResolver else {
             return []
         }
         return snapshots.filter { snapshot in
-            guard let transfer = snapshot.transfer else {
-                return linkedArchive(for: snapshot) != nil
-                    && !snapshot.record.locations.contains { $0.kind == .active && $0.availability == .local }
-            }
+            guard let transfer = snapshot.transfer else { return false }
             let isVerifiedTerminal = [
                 VaultTransferState.archiveVerified,
                 .archivedLocal,
@@ -368,16 +352,11 @@ final class ArchiveVaultObservation: ObservableObject {
     }
 
     private func archiveDestination(for snapshot: ProjectVaultRuntimeSnapshot) -> URL? {
-        snapshot.transfer?.destinationURL ?? linkedArchive(for: snapshot)?.url
+        snapshot.transfer?.destinationURL
     }
 
     private func archiveSourcePath(for snapshot: ProjectVaultRuntimeSnapshot) -> String? {
-        if let transfer = snapshot.transfer { return transfer.sourceURL.standardizedFileURL.path }
-        guard let activeRoot = context?.activeRoot,
-              let location = snapshot.record.locations.first(where: { $0.kind == .active && $0.rootID == activeRoot.id }) else {
-            return nil
-        }
-        return activeRoot.fallbackURL.appendingPathComponent(location.relativePath).standardizedFileURL.path
+        snapshot.transfer?.sourceURL.standardizedFileURL.path
     }
 
     private func makeArchivedSong(
@@ -448,8 +427,8 @@ final class ArchiveVaultObservation: ObservableObject {
         if currentContext.keepLocalPins.contains(keepLocalProject(for: song)) { return true }
         if snapshot(for: song)?.record.pinned == true { return true }
         if presentation(for: song)?.isKeepLocal == true { return true }
-        // Catalog snapshots that are not path-cached (no transfer, no linked
-        // archive) still carry the runtime pin.
+        // Catalog snapshots that are not path-cached (no transfer) still carry
+        // the runtime pin.
         return catalogSnapshots(locatedAt: song).contains { $0.record.pinned }
     }
 
@@ -475,9 +454,6 @@ final class ArchiveVaultObservation: ObservableObject {
             return false
         }
         let songPath = Self.vaultCanonicalPath(song.folderPath)
-        if let linked = linkedArchive(for: snapshot), songPath == Self.vaultCanonicalPath(linked.url) {
-            return true
-        }
         if let restore = snapshot.restore,
            restore.projectID == snapshot.record.id,
            restore.completedAt == nil,
@@ -589,18 +565,6 @@ final class ArchiveVaultObservation: ObservableObject {
                     || restore.supersededBy != nil {
                     return restore
                 }
-                if let location = restore.linkedArchiveLocation,
-                   restore.archiveTransferID == nil, restore.archiveTransferState == nil,
-                   let root = context.archiveRoot, root.isEnabled, root.role == .archive,
-                   let resolvedRoot = try? root.resolvedURL(using: FoundationSecurityScopedBookmarks()),
-                   let linkedURL = ProjectArchiveLocationResolver(rootID: root.id, rootURL: resolvedRoot).resolve(location),
-                   Self.vaultCanonicalPath(linkedURL) == Self.vaultCanonicalPath(restore.archiveGenerationURL),
-                   restore.projectID == snapshot.record.id,
-                   snapshot.record.locations.contains(where: {
-                       $0.kind == .archive && $0.rootID == location.rootID && $0.relativePath == location.relativePath
-                   }) {
-                    return restore
-                }
                 guard let transferID = restore.archiveTransferID,
                       context.generationReviewResolver?.isBoundGenerationPath(
                         restore.archiveGenerationURL,
@@ -656,7 +620,6 @@ final class ArchiveVaultObservation: ObservableObject {
                 transferErrorOrigin: snapshot.transfer?.error?.origin,
                 restorePhase: safeRestore?.phase,
                 restore: safeRestore,
-                linkedArchiveAvailability: linkedArchive(for: snapshot)?.location.availability,
                 isReadyToFreeSpace: isReadyToFreeSpace(
                     snapshot: snapshot,
                     song: song,
