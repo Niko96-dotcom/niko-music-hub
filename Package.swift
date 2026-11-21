@@ -63,14 +63,6 @@ let package = Package(
         .executable(
             name: "NikoMusicHub",
             targets: ["NikoMusicHub"]
-        ),
-        .executable(
-            name: "NikoMusicCoreSelfTest",
-            targets: ["NikoMusicCoreSelfTest"]
-        ),
-        .executable(
-            name: "NikoMusicHubCLI",
-            targets: ["NikoMusicHubCLI"]
         )
     ],
     dependencies: [
@@ -103,16 +95,6 @@ let package = Package(
             linkerSettings: [
                 .linkedLibrary("sqlite3")
             ]
-        ),
-        .executableTarget(
-            name: "NikoMusicCoreSelfTest",
-            dependencies: ["NikoMusicCore"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .executableTarget(
-            name: "NikoMusicHubCLI",
-            dependencies: ["NikoMusicCore"],
-            swiftSettings: strictSwiftSettings
         ),
         .target(
             name: "FeatureBPMTapper",

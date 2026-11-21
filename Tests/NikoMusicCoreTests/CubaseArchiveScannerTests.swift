@@ -33,6 +33,29 @@ final class CubaseArchiveScannerTests: XCTestCase {
         XCTAssertEqual(result.songs.count, 9)
     }
 
+    /// Facts about `Fixtures/CubaseArchive` written down by hand from
+    /// `script/fixtures/generate_cubase_archive_fixtures.sh`, deliberately not computed by the scanner.
+    func testFixtureArchiveExpectations() throws {
+        try CubaseFixtures.ensureGenerated()
+        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        // 8 CPR song folders + "Broken Folder Example" (notes only).
+        XCTAssertEqual(result.songs.count, 9)
+        XCTAssertEqual(Set(result.skippedEntries.map(\.label)), ["LOOSE_FILE.txt", "README.md"])
+
+        let neonMatches = MusicSearchIndex(songs: result.songs).search("Neon Hook")
+        XCTAssertEqual(neonMatches.map(\.displayTitle), ["Neon Hook"])
+        let neon = try XCTUnwrap(neonMatches.first)
+        XCTAssertEqual(neon.latestCPR?.fileName, "Neon Hook.cpr")
+        XCTAssertEqual(neon.mainPreviewCandidateID?.hasSuffix("/Neon Hook/Mixdown/Neon Hook v3.wav"), true)
+
+        let amber = try XCTUnwrap(result.songs.first { $0.displayTitle == "Amber Moth" })
+        XCTAssertEqual(amber.mainPreviewCandidateID?.hasSuffix("/Amber Moth/Mixdown/Amber Moth master mix.wav"), true)
+
+        let broken = try XCTUnwrap(result.songs.first { $0.displayTitle == "Broken Folder Example" })
+        XCTAssertNil(broken.latestCPR)
+        XCTAssertNil(broken.mainPreviewCandidateID)
+    }
+
     func testBrokenFolderHasWarningAndNoCPR() throws {
         try CubaseFixtures.ensureGenerated()
         let scanner = CubaseArchiveScanner()

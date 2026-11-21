@@ -27,16 +27,6 @@ Environment variables:
 | `NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT` | Explicit dev archive root for one launch when settings have no roots; it is not persisted and does not complete onboarding |
 | `NIKO_MUSIC_HUB_DRY_RUN_OPEN=1` | Log CPR path without launching Cubase |
 
-## Real archive read-only smoke (manual)
-
-Replace `<YOUR_ARCHIVE_ROOT>` with your Cubase projects folder:
-
-```bash
-swift run NikoMusicCoreSelfTest --real-root "<YOUR_ARCHIVE_ROOT>" --read-only
-```
-
-Expect song/CPR/preview counts only. The process must not write under the scanned root (`ReadOnlyArchivePolicy` write-probe).
-
 ## Diagnostics support summary
 
 Pasteable scan diagnostics (`summary_line=` in exports and the in-app **Support summary**) list at most **five** song titles when multiple songs have warnings. Additional titles appear as `and N more` in the line. Full per-song warning rows remain in the exported diagnostics file under `song=` entries.

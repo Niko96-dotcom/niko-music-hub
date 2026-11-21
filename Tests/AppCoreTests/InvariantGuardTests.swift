@@ -21,7 +21,7 @@ final class InvariantGuardTests: XCTestCase {
         XCTAssertEqual(policy.count, 1, "Invariant #1: expected exactly one file under Sources/ that declares `struct OutputWriteGuard`, found \(policy.map(\.path))")
         XCTAssertEqual(entry.count, 1, "Invariant #1: expected exactly one ToolOutputGuard.swift under Sources/, found \(entry.map(\.path))")
         let exempt = Set((policy.count == 1 ? policy : []).map(\.path) + (entry.count == 1 ? entry : []).map(\.path))
-        let files = all.filter { !exempt.contains($0.path) && !Self.isCLICarveOut($0) }
+        let files = all.filter { !exempt.contains($0.path) }
         report(files.flatMap { Repo.hits(Self.outputWriteGuardUse, in: $0.text, path: $0.path) }, "#1",
                "uses OutputWriteGuard directly, so its protected roots can miss the Vault roots",
                fix: "admit tool output with ToolOutputGuard(settings:) or ToolOutputDestination.load(from:)")
@@ -53,7 +53,7 @@ final class InvariantGuardTests: XCTestCase {
     }
 
     func testNoWriterPassesTheBrowseListOrNothingAsProtection() {
-        let files = Repo.files("Sources", "swift", atLeast: 100).filter { !Self.isCLICarveOut($0) }
+        let files = Repo.files("Sources", "swift", atLeast: 100)
         report(files.flatMap { Repo.hits(Self.browseListAsProtection, in: $0.text, path: $0.path) }, "#1",
                "passes the browse list (or nothing) as write protection, which leaves Vault roots writable while Vault is off",
                fix: "pass writeProtectedRoots() or go through ToolOutputGuard(settings:)")
@@ -75,7 +75,7 @@ final class InvariantGuardTests: XCTestCase {
         for name in Self.notExactlyOne(Self.tryOptionalSettingsLoadAllowed.keys.sorted(), in: all) {
             XCTFail("Invariant #1: the `try?` allowance for \(name) needs exactly one file with that name under Sources/, found \(all.filter { $0.name == name }.map(\.path)). Fix: rename the new file; an allowance never covers two files")
         }
-        let files = all.filter { !Self.isCLICarveOut($0) }
+        let files = all
         let sites = Dictionary(grouping: files.flatMap { Repo.hits(Self.tryOptionalSettingsLoad, in: $0.text, path: $0.path) }) {
             ($0.path as NSString).lastPathComponent
         }
@@ -232,10 +232,6 @@ final class InvariantGuardTests: XCTestCase {
     /// modifiers may stand before `import`; a statement starts a line or follows a `;`.
     static let sparkleImport = #"(?:^|;)\s*(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private|open)\s+)?(?:@\w+(?:\([^)\n]*\))?\s+)*import\s+(?:(?:struct|class|enum|protocol|typealias|func|var|let)\s+)?Sparkle\b"#
     static let targetFactory = #"\.(?:target|executableTarget|testTarget|macro|plugin|systemLibrary|binaryTarget)\s*\("#
-
-    static func isCLICarveOut(_ file: SourceFile) -> Bool {
-        file.path.split(separator: "/").contains("NikoMusicHubCLI") // CLI carve-out (removed with T1-5)
-    }
 
     static func isAppUpdates(_ file: SourceFile) -> Bool { file.path.split(separator: "/").contains("AppUpdates") }
 

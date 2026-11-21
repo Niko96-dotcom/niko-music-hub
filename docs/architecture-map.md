@@ -33,8 +33,6 @@ listed in the [documentation index](README.md).
 | Scenes | `NikoMusicHubApp.body` | Main window (`AppShellView`), Settings (`HubSettingsScene`), Help window, `MenuBarExtra`, menu command groups (`Sources/NikoMusicHub/Commands/`) |
 | AppKit delegate | `AppDelegate` in the same file | Quit contract ([ADR 019](decisions/019-running-work-and-quit.md)), Dock menu, Dock-icon reopen, DEBUG smoke commands |
 | Launch switches | [MusicHubRuntimeEnvironment.swift](../Sources/AppCore/Environment/MusicHubRuntimeEnvironment.swift) | The `NIKO_MUSIC_HUB_*` variables (fixture root, dry-run open, settings suite, E2E smoke, dev tool), read once at composition |
-| CLI | [NikoMusicHubCLI/main.swift](../Sources/NikoMusicHubCLI/main.swift) | `export-index`, `export-diagnostics` over `NikoMusicCore` |
-| Core self-test | [NikoMusicCoreSelfTest/main.swift](../Sources/NikoMusicCoreSelfTest/main.swift) | Fixture scan check; read-only counts on a real root |
 | Gates and dev loop | `script/ci.sh`, `script/e2e_user_smoke.sh`, `script/dev.sh` | See [Tests and gates](#tests-and-gates-observed) and [local-dev-flow.md](local-dev-flow.md) |
 | Release | `script/release-all.sh` | See [release.md](release.md) |
 
@@ -65,7 +63,6 @@ Feature*     ──► AppCore ──► NikoMusicCore
 FeatureArchiveBrowser ──► ProjectVaultRuntime ──► AppCore, NikoMusicCore   (ADR 022)
 FeatureStemSeparation ──► FeatureDownloader      (the one feature → feature edge)
 AppUpdates   ──► AppCore, Sparkle 2.9.6 (pinned exactly)
-NikoMusicHubCLI, NikoMusicCoreSelfTest ──► NikoMusicCore
 ```
 
 A feature is a `ToolFeature` value (metadata plus `makeView(context:)`). Each feature keeps a private
@@ -242,7 +239,7 @@ caller.
 - `./script/ci.sh`: fixtures, the Markdown link check (`script/check-doc-links.py`), clean strict build (`--explicit-target-dependency-import-check error`,
   warnings as errors, fails on any printed warning except SwiftPM's notices about a pinned dependency,
   `warning: '<dependency>': …`), `swift test` minus host-only CoreAudio tests,
-  recorder gate, UI-probe self-test, `NikoMusicCoreSelfTest`, CLI export smoke and refusal,
+  recorder gate, UI-probe self-test,
   release-engineering tests.
 - `./script/e2e_user_smoke.sh`: builds the app and drives it with a fixture root, dry-run open and an
   isolated settings suite. Needs Accessibility and Screen Recording. See [user-e2e.md](user-e2e.md).

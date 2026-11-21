@@ -72,7 +72,7 @@ When one fails:
 | Flow | Start here |
 | --- | --- |
 | Launch | `NikoMusicHubMain` and `AppComposition.make()` ([map § Launch](docs/architecture-map.md#launch)); startup logs from `./script/dev.sh startup` |
-| Archive scan | `ArchiveScanOrchestrator`, `MusicArchiveScanner` ([map § Find a song](docs/architecture-map.md#find-a-song-and-open-its-project)); the in-app diagnostics panel and `swift run NikoMusicHubCLI export-diagnostics` |
+| Archive scan | `ArchiveScanOrchestrator`, `MusicArchiveScanner` ([map § Find a song](docs/architecture-map.md#find-a-song-and-open-its-project)); the in-app diagnostics panel |
 | Tool run | the tool's view model and `ToolOutputDestination` ([map § Run a tool](docs/architecture-map.md#run-a-tool-and-deliver-its-output), [architecture § tool work](docs/architecture.md#how-a-tool-runs-its-work)) |
 | Project Vault | `ProjectVaultOperationCoordinator`, `LiveProjectVaultRuntime`, the transfer journal ([map § Project Vault](docs/architecture-map.md#project-vault-archive-restore-recover), [vault-durability.md](docs/vault-durability.md)) |
 | Quit | `HubTerminationCoordinator` ([ADR 019](docs/decisions/019-running-work-and-quit.md)) |
