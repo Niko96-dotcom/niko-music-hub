@@ -51,6 +51,15 @@ for commercial_file in LICENSE THIRD_PARTY_NOTICES.md; do
     exit 1
   fi
 done
+# The shipped Sparkle notice names the exact pinned and resolved version.
+SPARKLE_RESOLVED="$(/usr/bin/python3 -I -c 'import json,sys; print(next(p["state"]["version"] for p in json.load(open(sys.argv[1]))["pins"] if p["identity"] == "sparkle"))' "$ROOT/Package.resolved")"
+SPARKLE_PINNED="$(sed -nE 's#.*sparkle-project/Sparkle", exact: "([^"]+)".*#\1#p' "$ROOT/Package.swift")"
+if [[ -z "$SPARKLE_RESOLVED" || "$SPARKLE_PINNED" != "$SPARKLE_RESOLVED" ]] \
+    || ! grep -Fq "bundles [Sparkle](https://github.com/sparkle-project/Sparkle) for signed in-app updates. \`Package.swift\` pins version $SPARKLE_RESOLVED," "$ROOT/THIRD_PARTY_NOTICES.md" \
+    || ! grep -Fq "Sparkle/blob/$SPARKLE_RESOLVED/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md"; then
+  echo "release notice violation: THIRD_PARTY_NOTICES.md must name Sparkle $SPARKLE_RESOLVED (Package.resolved; Package.swift exact: ${SPARKLE_PINNED:-none})" >&2
+  exit 1
+fi
 # Escape ERE metacharacters so the dots in x.y.z match only literal dots.
 VERSION_ERE="$(printf '%s' "$VERSION" | sed 's/[][\.*^$+?(){}|/]/\\&/g')"
 CHANGELOG_HEADING="$(grep -E "^## ${VERSION_ERE} - [0-9]{4}-[0-9]{2}-[0-9]{2}$" "$ROOT/CHANGELOG.md" || true)"

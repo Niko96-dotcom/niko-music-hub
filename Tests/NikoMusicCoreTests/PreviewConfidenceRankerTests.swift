@@ -6,6 +6,29 @@ final class PreviewConfidenceRankerTests: XCTestCase {
     private let ranker = PreviewConfidenceRanker()
     private let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
 
+    // MARK: - Equal-score tie-break
+
+    /// With equal scores the file whose name matches the project title wins, not the format.
+    func testEqualScoresPreferTheFileThatMatchesTheProjectTitle() {
+        func candidate(_ name: String, _ ext: String) -> PreviewCandidate {
+            PreviewCandidate(
+                filePath: URL(fileURLWithPath: "/tmp/fixture/Mixdown/\(name)"),
+                fileName: name,
+                folderRole: .mixdown,
+                modifiedAt: baseDate,
+                detectedRole: .mainMix,
+                fileExtension: ext,
+                detectedVersionNumber: nil,
+                durationSeconds: 180
+            )
+        }
+        let context = PreviewRankingProjectContext(anchorCPRVersion: 0, titleTokens: ["neon", "hook"])
+        let ranked = ranker.rank([candidate("Blue Sky.wav", "wav"), candidate("Neon Hook.mp3", "mp3")], projectContext: context)
+        XCTAssertEqual(ranked.map(\.fileName), ["Neon Hook.mp3", "Blue Sky.wav"])
+        XCTAssertEqual(ranked[0].confidenceScore, ranked[1].confidenceScore)
+        XCTAssertEqual(ranker.decidingFactor(winner: ranked[0], runnerUp: ranked[1], projectContext: context), .titleMatch)
+    }
+
     // MARK: - Fixture integration
 
     func testNeonHookPrefersFullMixOverInstrumental() throws {

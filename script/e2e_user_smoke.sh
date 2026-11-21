@@ -46,12 +46,17 @@ ISOLATED_ROOT="$HOME/Library/Application Support/Niko Music Hub/Isolated"
 ARCHIVE_SUITE="NikoMusicHubE2E.archive.$(uuidgen)"
 UI_SUITE="NikoMusicHubE2E.$(uuidgen)"
 cleanup_smoke_suites() {
-  if [[ -n "${PUBLIC_UI_PID:-}" ]]; then
-    kill "$PUBLIC_UI_PID" >/dev/null 2>&1 || true
-    wait "$PUBLIC_UI_PID" 2>/dev/null || true
-  fi
+  local pid
+  for pid in "${ARCHIVE_UI_PID:-}" "${PUBLIC_UI_PID:-}"; do
+    [[ -n "$pid" ]] || continue
+    kill "$pid" >/dev/null 2>&1 || true
+    wait "$pid" 2>/dev/null || true
+  done
   nmh_stop_app true
   rm -rf "$ISOLATED_ROOT/$ARCHIVE_SUITE" "$ISOLATED_ROOT/$UI_SUITE"
+  if [[ -n "${ARCHIVE_COPY_DIR:-}" ]]; then
+    rm -rf "$ARCHIVE_COPY_DIR"
+  fi
   nmh_forget_settings_suite "$ARCHIVE_SUITE"
   nmh_forget_settings_suite "$UI_SUITE"
 }
@@ -75,8 +80,103 @@ APP_BINARY="$APP_BUNDLE/Contents/MacOS/NikoMusicHub"
 UNSAFE_STATUS=0
 NIKO_MUSIC_HUB_SETTINGS_SUITE="$ARCHIVE_SUITE" "$APP_BINARY" >"$ROOT/.build/e2e-unsafe-launch.log" 2>&1 || UNSAFE_STATUS=$?
 [[ "$UNSAFE_STATUS" == 78 ]] || { echo "E2E failed: canonical bundle did not refuse an isolated-suite launch" >&2; exit 1; }
+# No UI launch below may see an external archive root or smoke switch from the caller's environment.
+unset NIKO_MUSIC_HUB_FIXTURE_ROOT NIKO_MUSIC_HUB_E2E_SMOKE
+
+echo "== populated archive UI smoke =="
+# The app shows a disposable copy of the fixture archive, never a real music folder.
+# The copy is seeded into the isolated suite's scan list the way Settings stores it.
+ARCHIVE_COPY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nmh-e2e-archive.XXXXXX")"
+ARCHIVE_FIXTURE_COPY="$(cd "$ARCHIVE_COPY_DIR" && pwd -P)/CubaseArchive"
+/usr/bin/ditto "$ROOT/Fixtures/CubaseArchive" "$ARCHIVE_FIXTURE_COPY"
+ARCHIVE_UI_TEXT="$ROOT/.build/e2e-archive-ui.txt"
+ARCHIVE_UI_TEXT_TMP="$ARCHIVE_UI_TEXT.tmp"
+ARCHIVE_UI_SCREENSHOT="$ROOT/.build/e2e-archive-ui.png"
+ARCHIVE_UI_LOG="$ROOT/.build/e2e-archive-ui.log"
+rm -f "$ARCHIVE_UI_TEXT" "$ARCHIVE_UI_TEXT_TMP" "$ARCHIVE_UI_SCREENSHOT" "$ARCHIVE_UI_LOG"
+
+# Names, symlink targets and file contents of the whole tree, hidden entries included.
+fixture_tree_digest() {
+  (
+    cd "$1" || exit 1
+    /usr/bin/find . -print | LC_ALL=C sort
+    /usr/bin/find . -type l -print -exec /usr/bin/readlink {} \;
+    /usr/bin/find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
+  ) | shasum -a 256 | cut -d' ' -f1
+}
+ARCHIVE_COPY_DIGEST_BEFORE="$(fixture_tree_digest "$ARCHIVE_FIXTURE_COPY")"
+
+SEED_SETTINGS_HEX="$(/usr/bin/python3 - "$ARCHIVE_FIXTURE_COPY" <<'PY'
+import json, sys, uuid
+root = sys.argv[1]
+settings = {
+    "musicRoots": [{"id": str(uuid.uuid4()).upper(), "role": "scanOnly", "displayName": root.rsplit("/", 1)[-1],
+                    "pathFallback": root, "isEnabled": True}],
+    "archiveOnboardingCompleted": True,
+    "setupAssistantShown": True,
+}
+print(json.dumps(settings).encode().hex())
+PY
+)"
+defaults write "$ARCHIVE_SUITE" nikoMusicHub.settings -data "$SEED_SETTINGS_HEX"
+
+nmh_stop_app true
 nmh_prepare_isolated_app "$ARCHIVE_SUITE"
 APP_BINARY="$NMH_ISOLATED_APP_BINARY"
+NIKO_MUSIC_HUB_SETTINGS_SUITE="$ARCHIVE_SUITE" NIKO_MUSIC_HUB_DRY_RUN_OPEN=1 \
+  "$APP_BINARY" >"$ARCHIVE_UI_LOG" 2>&1 &
+ARCHIVE_UI_PID=$!
+
+ARCHIVE_UI_READY=false
+ARCHIVE_UI_DEADLINE=$((SECONDS + 30))
+while (( SECONDS < ARCHIVE_UI_DEADLINE )); do
+  if ! kill -0 "$ARCHIVE_UI_PID" >/dev/null 2>&1; then
+    echo "E2E failed: isolated archive UI process $ARCHIVE_UI_PID exited" >&2
+    sed -n '1,120p' "$ARCHIVE_UI_LOG" >&2 || true
+    exit 1
+  fi
+  if swift "$ROOT/script/ui_probe.swift" \
+      --pid "$ARCHIVE_UI_PID" \
+      --binary-path "$APP_BINARY" \
+      --ax-dump >"$ARCHIVE_UI_TEXT_TMP" 2>/dev/null; then
+    mv "$ARCHIVE_UI_TEXT_TMP" "$ARCHIVE_UI_TEXT"
+    if grep -Fq "Neon Hook" "$ARCHIVE_UI_TEXT"; then
+      ARCHIVE_UI_READY=true
+      break
+    fi
+  fi
+  sleep 1
+done
+
+swift "$ROOT/script/ui_probe.swift" \
+  --pid "$ARCHIVE_UI_PID" \
+  --binary-path "$APP_BINARY" \
+  --capture "$ARCHIVE_UI_SCREENSHOT" \
+  --require-nonempty-capture >/dev/null 2>&1 || true
+
+if [[ "$ARCHIVE_UI_READY" == "true" ]]; then
+  echo "populated_archive_ui_shows_fixture=true"
+elif [[ "${NMH_STRICT_UI_E2E:-0}" == "1" ]]; then
+  echo "E2E failed: strict UI mode requires the fixture song \"Neon Hook\" in the populated archive window" >&2
+  exit 1
+elif swift "$ROOT/script/ui_probe.swift" \
+    --pid "$ARCHIVE_UI_PID" \
+    --binary-path "$APP_BINARY" \
+    --check-visible >/dev/null; then
+  echo "populated archive UI text check skipped: AX dump did not expose window content"
+else
+  echo "E2E failed: the populated archive window never became visible" >&2
+  exit 1
+fi
+
+nmh_stop_app true
+wait "$ARCHIVE_UI_PID" 2>/dev/null || true
+ARCHIVE_UI_PID=""
+if [[ "$(fixture_tree_digest "$ARCHIVE_FIXTURE_COPY")" != "$ARCHIVE_COPY_DIGEST_BEFORE" ]]; then
+  echo "E2E failed: the app changed the fixture archive copy it was showing" >&2
+  exit 1
+fi
+echo "fixture_archive_copy_unchanged=true"
 
 echo "== public first-run UI smoke =="
 PUBLIC_UI_TEXT="$ROOT/.build/e2e-public-ui.txt"

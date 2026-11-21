@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 
@@ -67,20 +68,29 @@ package enum CubaseFixtures {
     }
 }
 
-/// What an archive tree looks like to the read-only checks: every file with its size and mtime.
-/// Two equal snapshots mean a flow wrote, renamed, touched and deleted nothing.
+/// What an archive tree looks like to the read-only checks: every entry, hidden ones included, with its kind;
+/// a file also with its size, mtime and SHA-256 of its contents, a symlink with its destination.
+/// Two equal snapshots mean a flow wrote, renamed, touched, added and deleted nothing.
 package enum ArchiveTreeSnapshot {
     package static func take(at root: URL) throws -> [String] {
         let rootPrefix = root.standardizedFileURL.path + "/"
-        guard let enumerator = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey], options: [.skipsHiddenFiles]
-        ) else { return [] }
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: []) else {
+            return []
+        }
         var lines: [String] = []
         while let url = enumerator.nextObject() as? URL {
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
-            let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            lines.append("\(String(url.path.dropFirst(rootPrefix.count)))|\(values.fileSize ?? 0)|\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)")
+            let path = String(url.path.dropFirst(rootPrefix.count))
+            let values = try url.resourceValues(forKeys: Set(keys))
+            if values.isSymbolicLink == true {
+                lines.append("l|\(path)|\(try FileManager.default.destinationOfSymbolicLink(atPath: url.path))")
+            } else if values.isDirectory == true {
+                lines.append("d|\(path)")
+            } else {
+                let digest = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+                let mtime = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+                lines.append("f|\(path)|\(values.fileSize ?? 0)|\(mtime)|\(digest)")
+            }
         }
         return lines.sorted()
     }

@@ -209,7 +209,9 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = WritingCapturePort(writesAudioFrames: true)
-        let inbox = InMemoryOutputInboxStore()
+        // The real store at a temp path, so the row is read back from disk below.
+        let inboxURL = tempDir.appendingPathComponent("output-inbox.json")
+        let inbox = JSONOutputInboxStore(storageURL: inboxURL)
         let vm = AudioRecorderViewModel(
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
@@ -233,6 +235,15 @@ final class AudioRecorderViewModelTests: XCTestCase {
         // The saved take tops the page's list without waiting for a change notification.
         await vm.recentOutputs.waitForIdle()
         XCTAssertEqual(vm.recentOutputs.items.first?.fileURL, vm.lastRecordedURL)
+
+        // A second store on the same file (the next launch) reads the same one row back.
+        let reread = try JSONOutputInboxStore(storageURL: inboxURL).listItems()
+        XCTAssertEqual(reread.count, 1)
+        let stored = try XCTUnwrap(reread.first)
+        XCTAssertEqual(stored.sourceToolID.rawValue, "audio-recorder")
+        XCTAssertTrue(OutputHandoff.isDragReady(stored), "the stored take must be a real file the inbox can hand off")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stored.fileURL.path))
+        XCTAssertEqual(stored.fileURL.standardizedFileURL, try XCTUnwrap(vm.lastRecordedURL).standardizedFileURL)
     }
 
     func testRecentOutputsShowTheFiveNewestTakesOnAppear() async throws {
