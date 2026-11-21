@@ -96,7 +96,6 @@ so a failing suite fails the canonical gate. To run them alone:
 /usr/bin/python3 -m unittest discover -s Tests -p 'test_release_pipeline_provenance.py'
 /usr/bin/python3 Tests/test_release_provenance.py
 bash Tests/test_release_scripts.sh
-bash Tests/test_source_distribution_scripts.sh
 ```
 
 ## Hosted Artifact Truth

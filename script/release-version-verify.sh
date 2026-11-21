@@ -46,22 +46,12 @@ BUNDLE_ID="$(nmh_bundle_id)"
 MIN_MACOS_VERSION="$(nmh_release_min_macos_version)"
 RELEASE_ARCHITECTURES="$(nmh_release_architectures)"
 
-for commercial_file in LICENSE THIRD_PARTY_NOTICES.md SOURCE_PROVENANCE.md SBOM.spdx.json; do
+for commercial_file in LICENSE THIRD_PARTY_NOTICES.md; do
   if [[ ! -f "$ROOT/$commercial_file" ]]; then
     echo "release commercial record missing: $commercial_file" >&2
     exit 1
   fi
 done
-# Structural dependency metadata: SBOM, notices, and provenance must describe
-# exactly the Package.resolved pins at this VERSION. Read-only; never
-# regenerates tracked files here.
-"/usr/bin/python3" "$ROOT/script/validate-release-metadata.py" --root "$ROOT"
-SBOM_VERSION="$(nmh_json_value "$ROOT/SBOM.spdx.json" packages.0.versionInfo 2>/dev/null || true)"
-if [[ "$SBOM_VERSION" != "$VERSION" ]]; then
-  echo "release version violation: SBOM package version '$SBOM_VERSION' does not match VERSION=$VERSION" >&2
-  exit 1
-fi
-
 # Escape ERE metacharacters so the dots in x.y.z match only literal dots.
 VERSION_ERE="$(printf '%s' "$VERSION" | sed 's/[][\.*^$+?(){}|/]/\\&/g')"
 CHANGELOG_HEADING="$(grep -E "^## ${VERSION_ERE} - [0-9]{4}-[0-9]{2}-[0-9]{2}$" "$ROOT/CHANGELOG.md" || true)"

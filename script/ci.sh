@@ -12,12 +12,8 @@ echo "== generate deterministic fixtures =="
 ./script/fixtures/generate_cubase_archive_fixtures.sh
 
 echo "== documentation links =="
-# Every relative link and #anchor in the Markdown files resolves. The buyer source export
-# (script/export-source-sale.sh) ships neither this script nor most of the docs the exported
-# ones link to, so the check runs only where the script is.
-if [[ -f script/check-doc-links.py ]]; then
-  /usr/bin/python3 -I script/check-doc-links.py
-fi
+# Every relative link and #anchor in the Markdown files resolves.
+/usr/bin/python3 -I script/check-doc-links.py
 
 echo "== swift build (clean, fails on any warning) =="
 # -warnings-as-errors (strictSwiftSettings) cannot promote every warning: Swift keeps
@@ -132,6 +128,5 @@ echo "== release engineering regression gate =="
 ./script/release-version-verify.sh
 ./script/public-tree-hygiene.sh
 ./Tests/test_release_scripts.sh
-./Tests/test_source_distribution_scripts.sh
 /usr/bin/python3 Tests/test_release_provenance.py
 /usr/bin/python3 -m unittest discover -s Tests -p 'test_release_pipeline_provenance.py'

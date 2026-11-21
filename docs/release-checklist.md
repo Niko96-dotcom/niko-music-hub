@@ -5,7 +5,6 @@
 - [ ] `BUNDLE_ID` is the permanent `com.niko96.NikoMusicHub` identity.
 - [ ] `RELEASE_ARCHITECTURES` and the package minimum macOS contract match the intended release machine and artifact.
 - [ ] `NMH_PREVIOUS_VERSION=<old-version> ./script/release-version-verify.sh` passed.
-- [ ] Release metadata validation proved `SBOM.spdx.json`, `THIRD_PARTY_NOTICES.md`, and `SOURCE_PROVENANCE.md` match every exact `Package.resolved` pin.
 - [ ] `CHANGELOG.md` matches `VERSION`.
 - [ ] `SPARKLE_PUBLIC_ED_KEY` holds the public key whose private half is in the release keychain.
 - [ ] Public release uses the Keychain Sparkle key; `NMH_SPARKLE_PRIVATE_KEY_FILE` is unset.

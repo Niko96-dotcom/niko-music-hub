@@ -5,7 +5,7 @@ Checks [text](target), ![alt](target) and HTML href/src attributes outside code.
 must exist relative to the file; a #fragment into a Markdown file must match one of its
 headings (GitHub's slugs). External links are not fetched. In a Git checkout
 the files are Git's (tracked, plus untracked ones .gitignore does not exclude), so other
-worktrees and ignored folders are never read; without Git (the buyer export) it walks the folder.
+worktrees and ignored folders are never read; without Git it walks the folder.
 Usage: script/check-doc-links.py [repo-root]   (default: the current directory)
 """
 

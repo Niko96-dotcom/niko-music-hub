@@ -730,10 +730,8 @@ class PipelineOrchestrationTests(unittest.TestCase):
             "Package.swift",
             "SPARKLE_PUBLIC_ED_KEY",
             "CHANGELOG.md",
-            "SBOM.spdx.json",
             "Package.resolved",
             "THIRD_PARTY_NOTICES.md",
-            "SOURCE_PROVENANCE.md",
             "LICENSE",
             "script/release-version-allowlist.txt",
             "script/release-all.sh",
@@ -746,7 +744,6 @@ class PipelineOrchestrationTests(unittest.TestCase):
             "script/public-tree-hygiene.sh",
             "script/generate-release-record.py",
             "script/extract-release-notes.sh",
-            "script/validate-release-metadata.py",
             "script/lib/release_snapshot.sh",
             "script/lib/release_gates.sh",
             "script/lib/app_lifecycle.sh",
@@ -770,7 +767,6 @@ class PipelineOrchestrationTests(unittest.TestCase):
             "script/public-tree-hygiene.sh",
             "script/generate-release-record.py",
             "script/extract-release-notes.sh",
-            "script/validate-release-metadata.py",
         ]:
             (fixture / rel).chmod(0o755)
         # Fixture-only gate stubs (committed only inside fixture, never production).

@@ -14,9 +14,6 @@ access read-only by default. This page is the way in; it links to the detail ins
 4. **The UI contract.** [docs/design-contract.md](docs/design-contract.md), before you touch a SwiftUI view.
 5. **The gates** below, before you call a change done. Everything else: [docs/README.md](docs/README.md).
 
-In the source-sale export (`script/export-source-sale.sh`) some linked files are absent, among them `AGENTS.md`,
-`docs/README.md`, the map and the design contract.
-
 ## Gates
 
 ```bash

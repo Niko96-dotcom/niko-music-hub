@@ -46,8 +46,7 @@ New to the code? Read [CONTRIBUTING.md](../CONTRIBUTING.md) first: it gives the 
 - [release-checklist.md](release-checklist.md): tick it during a release.
 - [ai-acceptance-testing.md](ai-acceptance-testing.md): read it when you produce or review the exact-commit acceptance record.
 - [update-feed.md](update-feed.md): read it when you change Sparkle, the update feed or its signing.
-- [source-sale.md](source-sale.md): read it when you produce a buyer source export.
-- [../CHANGELOG.md](../CHANGELOG.md), [../SOURCE_PROVENANCE.md](../SOURCE_PROVENANCE.md), [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md): release records the release scripts validate.
+- [../CHANGELOG.md](../CHANGELOG.md), [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md): release records the release scripts validate.
 
 ## Decisions
 
