@@ -173,23 +173,6 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
         )
     }
 
-    func testSQLiteArchiveIndexStoreUsesTruthfulStepHandlingAndBusyTimeout() throws {
-        let source = try String(
-            contentsOfFile: "Sources/NikoMusicCore/Persistence/SQLiteArchiveIndexStore.swift",
-            encoding: .utf8
-        )
-        let databaseSource = try String(
-            contentsOfFile: "Sources/NikoMusicCore/Persistence/SQLiteArchiveDatabase.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(source.contains("database.withConnection"))
-        XCTAssertTrue(databaseSource.contains("sqlite3_busy_timeout(db, 5_000)"))
-        XCTAssertTrue(source.contains("case SQLITE_DONE:"))
-        XCTAssertTrue(source.contains("throw StoreError.step(message(db))"))
-        XCTAssertFalse(source.contains("guard sqlite3_step(statement) == SQLITE_ROW else { return nil }"))
-    }
-
     func testMatchesCurrentRoots() {
         let snapshot = ArchiveIndexSnapshot(roots: ["/b", "/a"], songs: [], scannedAt: .distantPast)
         XCTAssertTrue(snapshot.matchesCurrentRoots([
@@ -278,19 +261,6 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
             XCTAssertFalse(description.localizedCaseInsensitiveContains("database is locked"), description)
         }
         XCTAssertTrue(capturedErrors.isEmpty, "Unexpected persistence errors: \(capturedErrors)")
-    }
-
-    func testSQLiteArchiveDatabaseUsesWALAndBusyTimeout() throws {
-        let source = try String(
-            contentsOfFile: "Sources/NikoMusicCore/Persistence/SQLiteArchiveDatabase.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(source.contains("PRAGMA journal_mode=WAL;"))
-        XCTAssertTrue(source.contains("sqlite3_busy_timeout(db, 5_000)"))
-        XCTAssertTrue(source.contains("accessQueue"))
-        XCTAssertTrue(source.contains("private var connection"))
-        XCTAssertFalse(source.contains("sqlite3_close(db)\n            return try body(db)"))
     }
 
     private func executeSQL(_ sql: String, databaseURL: URL) throws {

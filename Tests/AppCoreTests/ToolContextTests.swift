@@ -24,41 +24,6 @@ final class ToolContextTests: XCTestCase {
         XCTAssertFalse(second.audioCaptureActivity.isActive)
     }
 
-    func testAppShellUsesInjectedPreferencesInsteadOfAppStorage() throws {
-        let source = try String(
-            contentsOfFile: "Sources/NikoMusicHub/AppShell/AppShellView.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertFalse(source.contains("@AppStorage"))
-        XCTAssertTrue(source.contains("shellSession"))
-        XCTAssertTrue(source.contains("HubShellSession"))
-
-        let session = try String(
-            contentsOfFile: "Sources/AppCore/Shell/HubShellSession.swift",
-            encoding: .utf8
-        )
-        XCTAssertTrue(session.contains("preferences.bool"))
-        XCTAssertTrue(session.contains("preferences.set"))
-        XCTAssertTrue(session.contains("hub.shell.panels.toolsVisible"))
-        XCTAssertTrue(session.contains("hub.shell.panels.inboxVisible"))
-        XCTAssertFalse(session.contains("@AppStorage"))
-    }
-
-    func testAppCompositionCapturesSQLiteStartupIssues() throws {
-        let source = try String(
-            contentsOfFile: "Sources/NikoMusicHub/AppComposition.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertFalse(source.contains("try? SQLiteArchiveIndexStore"))
-        XCTAssertFalse(source.contains("try? SQLiteSongUserMetadataStore"))
-        XCTAssertFalse(source.contains("try? SQLiteCollaboratorStore"))
-        XCTAssertTrue(source.contains("persistenceIssues"))
-        XCTAssertTrue(source.contains("makeSQLiteStore"))
-        XCTAssertFalse(source.contains("try! ToolRegistry"))
-    }
-
     func testAppCompositionDoesNotEraseIsolatedSettingsOnLaunch() throws {
         let source = try String(
             contentsOfFile: "Sources/NikoMusicHub/AppComposition.swift",

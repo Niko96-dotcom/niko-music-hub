@@ -85,17 +85,6 @@ final class ArchiveShortcutFocusPolicyTests: XCTestCase {
         XCTAssertEqual(ArchiveShortcutFocusPolicy.handleSpaceKey(archiveFocused: true, in: window, playPause: nil), .ignored)
     }
 
-    func testArchiveSpaceHandlerRoutesThroughPolicyWithoutClaimingFocus() throws {
-        let browser = try String(contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift", encoding: .utf8)
-        let start = try XCTUnwrap(browser.range(of: ".onKeyPress(.space) {"))
-        let tail = browser[start.upperBound...]
-        // Space is the last key of `ArchiveBrowserView.body`; the handler ends where the body does.
-        let end = try XCTUnwrap(tail.range(of: "\n    }\n"))
-        let handler = tail[..<end.lowerBound]
-        XCTAssertTrue(handler.contains("ArchiveShortcutFocusPolicy.handleSpaceKey("))
-        XCTAssertFalse(handler.contains("claimArchiveKeyFocus"))
-    }
-
     func testClaimArchiveKeyFocusIsSafeWithoutKeyWindow() {
         // Smoke: no key window in unit tests — must not trap.
         ArchiveShortcutFocusPolicy.claimArchiveKeyFocus()

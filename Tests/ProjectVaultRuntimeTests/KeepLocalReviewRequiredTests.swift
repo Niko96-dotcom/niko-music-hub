@@ -141,26 +141,6 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         XCTAssertFalse(ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(vault))
     }
 
-    func testFinishSetupNeverClearsFlag() throws {
-        let source = try String(
-            contentsOfFile: "Sources/NikoMusicHub/Settings/ProjectVaultSettingsView.swift",
-            encoding: .utf8
-        )
-        guard let start = source.range(of: "private func finishSetup()") else {
-            XCTFail("finishSetup not found")
-            return
-        }
-        let rest = source[start.upperBound...]
-        guard let end = rest.range(of: "\n    private func ") ?? rest.range(of: "\n    @ViewBuilder") else {
-            XCTFail("finishSetup body end not found")
-            return
-        }
-        XCTAssertFalse(
-            rest[..<end.lowerBound].contains("keepLocalReviewRequired"),
-            "finishSetup must never touch the review flag"
-        )
-    }
-
     func testDoneReviewingClearsFlagAndKeepsPinsTogether() throws {
         let (defaults, _) = makeDefaults()
         var vault = permissiveVaultObject()

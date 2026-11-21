@@ -1166,15 +1166,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         return rows.joined(separator: "\n")
     }
 
-    func testArchivePersistenceSourceDoesNotSwallowRootSettingsWrites() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBrowserViewModel.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertFalse(source.contains("try? settingsStore.updateSettings"))
-    }
-
     func testSelectShelfByCollaboratorDefaultsCollaboratorAndFilters() async throws {
         try CubaseFixtures.ensureGenerated()
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)

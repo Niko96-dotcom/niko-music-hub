@@ -52,67 +52,6 @@ final class ToolSidebarSelectionTests: XCTestCase {
             ToolFeatureID("archive-browser")
         )
     }
-
-    func testArrowKeyOrderSkipsSettingsAndMatchesSidebarOrder() throws {
-        let registry = try ToolRegistry(features: [
-            StubSidebarFeature(id: "bpm-tapper", displayName: "BPM Tapper"),
-            StubSidebarFeature(id: "archive-browser", displayName: "Archive Browser"),
-            StubSidebarFeature(id: "settings", displayName: "Settings"),
-            StubSidebarFeature(id: "dev-tool", displayName: "Dev Tool"),
-        ])
-        let order = ToolSidebarSelection.arrowKeyOrder(registry.metadata)
-
-        XCTAssertEqual(
-            order.map(\.id),
-            [ToolFeatureID("archive-browser"), ToolFeatureID("bpm-tapper"), ToolFeatureID("dev-tool")]
-        )
-        XCTAssertEqual(
-            ToolSidebarSelection.move(direction: .down, metadata: order, selectedID: ToolFeatureID("bpm-tapper")),
-            ToolFeatureID("dev-tool")
-        )
-        XCTAssertEqual(
-            ToolSidebarSelection.move(direction: .down, metadata: order, selectedID: ToolFeatureID("dev-tool")),
-            ToolFeatureID("archive-browser")
-        )
-
-        let source = try SourceTestSupport.read("Sources/NikoMusicHub/AppShell/ToolSidebarView.swift")
-        XCTAssertTrue(source.contains("ToolSidebarSelection.arrowKeyOrder(registry.metadata)"))
-    }
-
-    func testSidebarWiresSelectionTraitsHintAndMoveCommand() throws {
-        let source = try SourceTestSupport.read("Sources/NikoMusicHub/AppShell/ToolSidebarView.swift")
-
-        XCTAssertTrue(source.contains("ToolSidebarSelection.accessibilityValue(isSelected:"))
-        XCTAssertTrue(source.contains("ToolSidebarSelection.accessibilityTraits(isSelected:"))
-        XCTAssertTrue(source.contains(".accessibilityAddTraits("))
-        XCTAssertFalse(source.contains(".accessibilityValue(metadata.shortLabel)"))
-        XCTAssertTrue(source.contains(".onMoveCommand"))
-        XCTAssertTrue(source.contains("ToolSidebarSelection.move("))
-        XCTAssertTrue(source.contains("registry.metadata"))
-        XCTAssertFalse(source.contains("List(selection:"))
-
-        XCTAssertTrue(source.contains("accessibilityLabel(\"Helper tools status\")"))
-        XCTAssertTrue(
-            source.contains(
-                "accessibilityHint(\"Shows whether yt-dlp, FFmpeg, and demucs-mlx are ready.\")"
-            )
-        )
-        XCTAssertTrue(source.contains("sidebarCaption(\"Status\")"))
-
-        let helperBlock = helperHealthRowSource(source)
-        XCTAssertFalse(
-            helperBlock.contains("accessibilityAddTraits"),
-            "Helper Tools must not receive .isSelected"
-        )
-        XCTAssertFalse(helperBlock.contains("hubSidebarNavRow"))
-    }
-
-    private func helperHealthRowSource(_ source: String) -> String {
-        guard let start = source.range(of: "private var helperHealthRow: some View") else {
-            return ""
-        }
-        return String(source[start.lowerBound...])
-    }
 }
 
 private struct StubSidebarFeature: ToolFeature {

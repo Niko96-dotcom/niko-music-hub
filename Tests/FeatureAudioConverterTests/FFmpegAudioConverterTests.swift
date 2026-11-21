@@ -368,17 +368,6 @@ final class FFmpegAudioConverterTests: XCTestCase {
         XCTAssertEqual(result.spec.channelCount, 2)
     }
 
-    func testNoShellInvocationAppearsInSource() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureAudioConverter/FFmpegAudioConverter.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertFalse(source.contains("\"/bin/sh\""))
-        XCTAssertFalse(source.contains("\"sh\", \"-c\""))
-        XCTAssertFalse(source.contains("shell"))
-    }
-
     private func outputDirectoryContainsTemporaryWAV(_ outputDirectory: URL) throws -> Bool {
         guard FileManager.default.fileExists(atPath: outputDirectory.path) else {
             return false

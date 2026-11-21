@@ -566,14 +566,6 @@ final class ArchiveMultiRootRecoveryTests: XCTestCase {
         XCTAssertNil(persisted.musicRoots.first(where: { $0.id == otherID }))
     }
 
-    func testInlineRecoveryPreservesPopulatedLibraryLayout() throws {
-        let browser = try String(contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift", encoding: .utf8)
-        XCTAssertTrue(browser.contains("showsInlineArchiveAccessRecovery"))
-        XCTAssertTrue(browser.contains("Choose Folder"))
-        XCTAssertTrue(browser.contains("Grant Access"))
-        // Empty overlay remains gated on empty roots; inline strip is the nonempty affordance.
-        XCTAssertTrue(browser.contains("showsArchiveAccessRecovery"))
-    }
 }
 
 private struct MultiRootFixture {

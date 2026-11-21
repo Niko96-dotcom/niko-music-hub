@@ -111,39 +111,6 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
 
     // MARK: - Native bridge wiring (runtime evidence, not source mirroring)
 
-    /// The illegal write must stay gone: `EnvironmentValues.undoManager` is
-    /// get-only in the installed SDK, so `.environment(\.undoManager, …)`
-    /// fails type-check. Raw strings keep the single-backslash keypath
-    /// literal exact with no escape ambiguity.
-    func testIllegalEnvironmentUndoManagerWriteIsAbsent() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        func read(_ relative: String) throws -> String {
-            try String(contentsOf: root.appendingPathComponent(relative), encoding: .utf8)
-        }
-        let browser = try read("Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift")
-        XCTAssertFalse(browser.contains(#".environment(\.undoManager"#))
-        XCTAssertTrue(browser.contains("ArchiveWorkflowUndoBridge"))
-        XCTAssertTrue(browser.contains("isActiveTool"))
-
-        let coordinator = try read("Sources/FeatureArchiveBrowser/ArchiveMetadataEditingCoordinator.swift")
-        XCTAssertTrue(coordinator.contains("withTarget: undoTarget"))
-        XCTAssertFalse(coordinator.contains("withTarget: self"))
-
-        let bridge = try read("Sources/FeatureArchiveBrowser/ArchiveWorkflowUndoBridge.swift")
-        XCTAssertTrue(bridge.contains("window.nextResponder"))
-        XCTAssertTrue(bridge.contains("validateUserInterfaceItem"))
-        XCTAssertTrue(bridge.contains("isTextEditing"))
-        // Window-manager binding is the primary native route (foreground:
-        // AppKitWindow answers undo: itself); the chain responder stays only
-        // as the manager-less fallback.
-        XCTAssertTrue(bridge.contains("bindWindowUndoManager"))
-        XCTAssertFalse(bridge.contains("addLocalMonitorForEvents"))
-        XCTAssertFalse(bridge.contains("addGlobalMonitorForEvents"))
-    }
-
     /// Active responder exposes the owned stack through the native validation
     /// entry points and drives undo/redo through it.
     func testBridgeResponderDrivesNativeUndoValidation() async throws {

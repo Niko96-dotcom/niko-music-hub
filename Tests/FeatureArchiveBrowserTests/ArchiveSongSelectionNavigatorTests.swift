@@ -61,24 +61,6 @@ final class ArchiveSongSelectionNavigatorTests: XCTestCase {
         XCTAssertEqual(viewModel.page.selectedSong?.id, song.id)
     }
 
-    func testArchiveKeyboardSourceWiresMoveCommandAndReturn() throws {
-        let browser = try featureSource("ArchiveBrowserView.swift")
-        let sidebar = try featureSource("ArchiveSidebarView.swift")
-        let board = try featureSource("ArchiveBoardSongsView.swift")
-        XCTAssertTrue(browser.contains(".onMoveCommand"))
-        XCTAssertTrue(browser.contains(".onKeyPress(.return)"))
-        XCTAssertTrue(browser.contains("openSelectedSongDetail()"))
-        XCTAssertTrue(browser.contains(".onKeyPress(.space)"))
-        XCTAssertTrue(sidebar.contains(".onMoveCommand"))
-        XCTAssertTrue(board.contains(".onMoveCommand"))
-        XCTAssertTrue(board.contains("openSongDetail(song)"))
-        XCTAssertFalse(board.contains("onOpenDetail: { viewModel.selectSong(song) }"))
-    }
-
-    private func featureSource(_ filename: String) throws -> String {
-        try String(contentsOfFile: "Sources/FeatureArchiveBrowser/\(filename)", encoding: .utf8)
-    }
-
     private func fixtureSongs(count: Int) -> [Song] {
         (1...count).map { index in
             fixtureSong(

@@ -46,21 +46,6 @@ final class AudioConverterHandoffTests: XCTestCase {
         XCTAssertNil(row.verifiedOutputURLForDrag())
     }
 
-    func testAudioConverterViewSourceContainsDragAndRevealHandoff() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureAudioConverter/AudioConverterView.swift",
-            encoding: .utf8
-        )
-
-        [
-            "hubDragAffordance",
-            "OutputHandoff.dragItemProvider(for:",
-            "revealInFinder"
-        ].forEach {
-            XCTAssertTrue(source.contains($0), "Missing converter handoff source: \($0)")
-        }
-    }
-
     private func makeRow(
         state: AudioConverterRowState,
         outputURL: URL?

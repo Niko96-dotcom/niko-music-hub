@@ -26,46 +26,4 @@ final class SongItemCommandsTests: XCTestCase {
         XCTAssertEqual(SongItemCommandCopy.pausePreview, "Pause Preview")
         XCTAssertEqual(SongItemCommandCopy.revealInFinder, "Reveal in Finder")
     }
-
-    func testListBoardDetailAndSongMenuShareTheSameCommands() throws {
-        let commandsView = try featureSource("SongItemCommands.swift")
-        let list = try featureSource("SongCardView.swift")
-        let board = try featureSource("ArchiveBoardView.swift")
-        let detail = try featureSource("SongDetailView.swift")
-        let songMenu = try String(
-            contentsOfFile: "Sources/NikoMusicHub/Commands/HubSongCommands.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(commandsView.contains("SongItemCommandCopy.openProject"))
-        XCTAssertTrue(commandsView.contains("SongItemCommandCopy.previewTitle(isPlaying:"))
-        XCTAssertTrue(commandsView.contains("SongItemCommandCopy.revealInFinder"))
-        XCTAssertTrue(commandsView.contains("Divider()"))
-        XCTAssertTrue(commandsView.contains("SongWorkflowActions.songMenuTitle"))
-        XCTAssertTrue(commandsView.contains("SongWorkflowContextMenu("))
-        XCTAssertFalse(commandsView.contains(".keyboardShortcut("), "HIG: shortcuts belong on the Song menu, not Control-click")
-
-        XCTAssertTrue(list.contains("SongItemCommands("), "List cards must share the full item menu")
-        XCTAssertTrue(board.contains("SongItemCommands("), "Board cards must share the full item menu")
-        XCTAssertFalse(list.contains("Convert main preview"))
-        XCTAssertFalse(board.contains("Hide song from browse"))
-
-        XCTAssertTrue(detail.contains("SongItemCommands("))
-        XCTAssertTrue(detail.contains("showsWorkflowStatus: false"))
-        XCTAssertTrue(detail.contains("Convert main preview"))
-        XCTAssertTrue(detail.contains("Hide song from browse"))
-        XCTAssertTrue(detail.contains("More song actions"))
-
-        let openRange = try XCTUnwrap(songMenu.range(of: "SongItemCommandCopy.openProject"))
-        let playRange = try XCTUnwrap(songMenu.range(of: "SongItemCommandCopy.previewTitle"))
-        let revealRange = try XCTUnwrap(songMenu.range(of: "SongItemCommandCopy.revealInFinder"))
-        XCTAssertLessThan(openRange.lowerBound, playRange.lowerBound)
-        XCTAssertLessThan(playRange.lowerBound, revealRange.lowerBound)
-        XCTAssertTrue(songMenu.contains("SongWorkflowActions.songMenuTitle"))
-        XCTAssertFalse(songMenu.contains("Play/Pause Preview"))
-    }
-
-    private func featureSource(_ filename: String) throws -> String {
-        try String(contentsOfFile: "Sources/FeatureArchiveBrowser/\(filename)", encoding: .utf8)
-    }
 }

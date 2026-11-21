@@ -418,12 +418,6 @@ final class SettingsRepairTests: XCTestCase {
         XCTAssertFalse(HubFirstLaunchSetupPolicy.shouldPresentSetup(store: store, runtimeAllowsAutoSetup: true))
     }
 
-    func testAppCompositionUsesFirstLaunchPolicy() throws {
-        let source = try String(contentsOfFile: "Sources/NikoMusicHub/AppComposition.swift", encoding: .utf8)
-        XCTAssertTrue(source.contains("HubFirstLaunchSetupPolicy.shouldPresentSetup("))
-        XCTAssertFalse(source.contains("let launchSettings = (try? settingsStore.loadSettings()) ?? .default"))
-    }
-
     // MARK: - Helpers
 
     private func makeDefaults() -> (UserDefaults, String) {

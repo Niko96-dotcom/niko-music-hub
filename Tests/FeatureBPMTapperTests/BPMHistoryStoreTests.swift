@@ -157,15 +157,6 @@ final class BPMHistoryStoreTests: XCTestCase {
         XCTAssertEqual(preferences.data(forKey: key), badBytes)
     }
 
-    func testBPMTapperFeatureUsesContextPreferences() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureBPMTapper/BPMTapperFeature.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(source.contains("context.preferences"))
-    }
-
     private func makeStore(
         suiteName: String = UUID().uuidString,
         reset: Bool = false

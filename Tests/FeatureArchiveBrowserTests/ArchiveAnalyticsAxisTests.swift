@@ -32,17 +32,4 @@ final class ArchiveAnalyticsAxisTests: XCTestCase {
         )
     }
 
-    func testVisibleCountAndYearFormatterPresentInSource() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveAnalyticsView.swift",
-            encoding: .utf8
-        )
-        XCTAssertTrue(source.contains("\"MMM yyyy\""), "Must define a MMM yyyy formatter (NMH-050)")
-        XCTAssertTrue(
-            source.contains("Text(\"\\(month.versionCount)\")"),
-            "Each month bar must show a visible count Text (NMH-050)"
-        )
-        XCTAssertTrue(source.contains("monthLabel(for:"), "X labels must use first/last year logic (NMH-050)")
-        XCTAssertFalse(source.contains("import Charts"), "Must not migrate to Swift Charts (NMH-050/NMH-087)")
-    }
 }

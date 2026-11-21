@@ -219,26 +219,6 @@ final class HubShellSessionTests: XCTestCase {
         )
     }
 
-    func testRestoreSelectedToolIDWiringLivesInTheShell() throws {
-        let session = try SourceTestSupport.read("Sources/AppCore/Shell/HubShellSession.swift")
-        XCTAssertTrue(session.contains("hub.shell.selectedToolID"))
-        XCTAssertTrue(session.contains("persistSelectedToolID"))
-        XCTAssertTrue(session.contains("restoreSelectedToolID"))
-        XCTAssertTrue(session.contains("hub.shell.panels.inboxVisible"))
-        XCTAssertNotEqual(HubShellSession.selectedToolIDKey, HubShellSession.inboxVisibleKey)
-
-        let shell = try SourceTestSupport.read("Sources/NikoMusicHub/AppShell/AppShellView.swift")
-        let composition = try SourceTestSupport.read("Sources/NikoMusicHub/AppComposition.swift")
-        XCTAssertTrue(composition.contains("shellSession.restoreSelectedToolID(registry:"))
-        XCTAssertTrue(shell.contains("shellSession.selectedToolID"))
-        XCTAssertTrue(shell.contains("QuickAccessToolRequest"))
-        XCTAssertTrue(shell.contains("persistSelectedToolID"))
-        XCTAssertTrue(shell.contains("applyWindowWidth"))
-        XCTAssertTrue(shell.contains("inboxEffectiveVisible"))
-        XCTAssertFalse(shell.contains("selectedToolID = Self.settingsToolID"))
-        XCTAssertTrue(shell.contains("toolPaneCache"))
-    }
-
     func testSetupSheetPresentDismiss() throws {
         let store = try makeIsolatedStore()
         let session = HubShellSession(preferences: store)

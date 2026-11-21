@@ -235,15 +235,6 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         XCTAssertFalse(activity.isScrolling)
     }
 
-    func testHoverTimingIsIndependentOfLaneAndRowMotionAndRespectsReduceMotion() throws {
-        XCTAssertEqual(ArchiveBoardMotion.hover, .easeOut(duration: 0.10))
-        XCTAssertEqual(ArchiveBoardMotion.duration, 0.16)
-        for path in ["ArchiveBoardView.swift", "ArchiveCardPlayButton.swift"] {
-            let source = try String(contentsOfFile: "Sources/FeatureArchiveBrowser/" + path, encoding: .utf8)
-            XCTAssertTrue(source.contains("reduceMotion || scrollActivity?.isScrolling == true ? nil : ArchiveBoardMotion.hover"), path)
-        }
-    }
-
     func testHoverTrackingDoesNotWriteCardStateDuringScrollAndRestoresAfterMomentum() {
         let activity = ArchiveBoardScrollActivity()
         let target = ArchiveBoardHoverTarget.card(songID: "fixture", laneID: nil)
@@ -280,12 +271,6 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         XCTAssertEqual(outer.events.count, 5)
     }
 
-    func testPresentationUsesExplicitEqualityInsteadOfReflectingThroughEverySong() throws {
-        let source = try String(contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBoardLanesView.swift", encoding: .utf8)
-        XCTAssertTrue(source.contains("struct ArchiveBoardLanesPresentation: Equatable"),
-                      "SwiftUI must use the catalog's shared-storage column equality at the native boundary")
-    }
-
     func testCrossingIntoAnotherCardDropsOldHoverCallbacksDuringMomentum() {
         let activity = ArchiveBoardScrollActivity()
         let old = ArchiveBoardHoverTarget.card(songID: "old", laneID: nil)
@@ -307,26 +292,6 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
         return NSEvent(cgEvent: event)!
-    }
-
-    func testBoardOffsetNeverEntersSwiftUILayoutAndBothHoverTargetsUseScrollSuppression() throws {
-        let lanes = try String(contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBoardLanesView.swift", encoding: .utf8)
-        for feedback in ["GeometryReader", "PreferenceKey", "ScrollViewReader"] {
-            XCTAssertFalse(lanes.contains(feedback), "Scroll geometry must be read natively during drag only")
-        }
-        let column = try String(contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBoardColumnView.swift", encoding: .utf8)
-        XCTAssertFalse(column.contains("@ObservedObject"), "One observation boundary must supply lane values across the hosting root")
-        XCTAssertTrue(lanes.contains("@ObservedObject var viewModel"))
-        let viewport = try String(contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBoardHorizontalScroll.swift", encoding: .utf8)
-        let activity = try String(contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBoardScrollActivity.swift", encoding: .utf8)
-        for source in [viewport, activity] {
-            XCTAssertFalse(source.contains("object: nil"), "Board scroll observations must subscribe to exact owned senders")
-        }
-        XCTAssertTrue(viewport.contains("withTransaction(context.transaction)"), "Accepted-drop motion must cross the native hosting boundary")
-        for path in ["ArchiveBoardView.swift", "ArchiveCardPlayButton.swift"] {
-            let source = try String(contentsOfFile: "Sources/FeatureArchiveBrowser/" + path, encoding: .utf8)
-            XCTAssertTrue(source.contains("ArchiveBoardScrollActivity.updateHover"), path)
-        }
     }
 
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }

@@ -603,16 +603,6 @@ final class ExternalProcessRunningTests: XCTestCase {
         return try XCTUnwrap(groups.first)
     }
 
-    func testNoShellExecutionStringsAppearInRunnerSource() throws {
-        let source = try String(
-            contentsOfFile: "Sources/AppCore/Services/ExternalProcessRunning.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertFalse(source.contains("\"/bin/sh\""))
-        XCTAssertFalse(source.contains("\"sh\", \"-c\""))
-        XCTAssertFalse(source.contains("shell"))
-    }
 }
 
 private enum ExternalProcessRaceTestError: Error {

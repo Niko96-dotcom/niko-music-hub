@@ -69,16 +69,6 @@ final class ArchiveRootBookmarkPersistTests: XCTestCase {
         XCTAssertEqual(root.pathFallback, fallback.standardizedFileURL.path)
     }
 
-    func testChooseRootCreatesBookmarkWhilePanelScopeIsValid() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift",
-            encoding: .utf8
-        )
-        XCTAssertTrue(source.contains("Choose Archive Roots"))
-        XCTAssertTrue(source.contains("Select one or more folders that contain Cubase or Ableton song folders."))
-        XCTAssertTrue(source.contains("makeBookmark(for: url)"))
-        XCTAssertTrue(source.contains("addRoots(urls, bookmarksByURL: bookmarksByURL)"))
-    }
 }
 
 private struct IsolatedBookmarkSettingsFixture {

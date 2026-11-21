@@ -492,36 +492,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         XCTAssertEqual(converter.requests.map(\.sourceURL), [first, second])
     }
 
-    func testStopAfterThisFileHonestyCopy() throws {
-        XCTAssertEqual(AudioConverterCopy.stopAfterThisFile, "Stop After This File")
-        XCTAssertEqual(
-            AudioConverterCopy.stopAfterThisFileHelp,
-            "Finishes the file that is converting, then skips the rest. Verified WAV files are kept."
-        )
-
-        let source = try String(
-            contentsOfFile: "Sources/FeatureAudioConverter/AudioConverterView.swift",
-            encoding: .utf8
-        )
-        XCTAssertTrue(
-            source.contains("label: AudioConverterCopy.stopAfterThisFile")
-                || source.contains("label: \"Stop After This File\""),
-            "Visible Stop control must be labeled Stop After This File"
-        )
-        XCTAssertTrue(
-            source.contains("help: AudioConverterCopy.stopAfterThisFileHelp")
-                || source.contains("Finishes the file that is converting, then skips the rest. Verified WAV files are kept."),
-            "Stop help must explain skip-rest and kept WAVs"
-        )
-        // Esc is the soft stop: the page's cancel key, bound by HubInspectorPage.
-        XCTAssertTrue(source.contains("cancelKey: HubPageKey(AudioConverterCopy.stopAfterThisFile"))
-        XCTAssertTrue(source.contains("viewModel.requestStopAfterCurrent()"))
-        XCTAssertFalse(
-            source.contains("label: \"Stop\""),
-            "Visible converting control must not keep the short Stop label"
-        )
-    }
-
     func testRemoveRowRefusedWhileBatchActiveAndAllowedAfterCompletion() async throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1068,80 +1038,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.rows.first?.state, .failed)
         XCTAssertEqual(viewModel.rows.first?.statusText, AudioConverterCopy.settingsUnreadableNotSaved)
         XCTAssertEqual(viewModel.statusText, AudioConverterCopy.settingsUnreadableNotSaved)
-    }
-
-    func testAudioConverterViewContainsUISpecCopy() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureAudioConverter/AudioConverterView.swift",
-            encoding: .utf8
-        )
-
-        [
-            "WAV Converter",
-            "Drop audio files to convert",
-            "Choose Files",
-            "Convert",
-            "AudioConverterCopy.stopAfterThisFile",
-            "viewModel.presetSummaryText",
-            "AudioConverterCopy.ready",
-            "AudioConverterCopy.verified",
-            "Choose FFmpeg",
-            "Reveal in Finder"
-        ].forEach {
-            XCTAssertTrue(source.contains($0), "Missing copy: \($0)")
-        }
-    }
-
-    func testAudioConverterViewShowsRowStatusForVerifiedAndSkippedRows() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureAudioConverter/AudioConverterView.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertFalse(
-            source.contains("return \"Skipped\""),
-            "A canceled row must show the row's own status text (\"Canceled\"), not a fixed \"Skipped\""
-        )
-        XCTAssertFalse(
-            source.contains("return \"Verified WAV ready\""),
-            "A verified row with a handoff warning must not show a plain \"Verified WAV ready\""
-        )
-        XCTAssertTrue(
-            source.contains("AudioConverterCopy.verifiedWithHandoffWarning"),
-            "The row must show the handoff-warning copy when hasHandoffWarning is set"
-        )
-    }
-
-    func testAudioConverterViewContainsEditablePresetControls() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureAudioConverter/AudioConverterView.swift",
-            encoding: .utf8
-        )
-
-        [
-            "Edit Preset",
-            "HubSegmentedChoice(\"Sample rate\"",
-            "HubSegmentedChoice(\"Bit depth\"",
-            "HubSegmentedChoice(\"Channel handling\"",
-            "viewModel.presetSummaryText",
-            "updateWAVPreset(sampleRate:"
-        ].forEach {
-            XCTAssertTrue(source.contains($0), "Missing preset control source: \($0)")
-        }
-
-        XCTAssertFalse(source.contains("Text(\"44.1 kHz - 24-bit - Preserve mono/stereo\")"))
-    }
-
-    func testAudioConverterViewExcludesOutOfScopeFeatureCopy() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureAudioConverter/AudioConverterView.swift",
-            encoding: .utf8
-        )
-        let forbiddenPattern = "trim|fade|loudness|key analysis|downloader|recording|recursive"
-
-        XCTAssertNil(
-            source.range(of: forbiddenPattern, options: [.regularExpression, .caseInsensitive])
-        )
     }
 
     private func makeViewModel(

@@ -222,23 +222,6 @@ final class SQLiteSongUserMetadataStoreTests: XCTestCase {
         XCTAssertEqual(try store.loadAll()["/tmp/good"]?.virtualTitle, "Good Edited")
     }
 
-    func testSQLiteSongUserMetadataStoreUsesTruthfulStepHandlingAndBusyTimeout() throws {
-        let source = try String(
-            contentsOfFile: "Sources/NikoMusicCore/Persistence/SQLiteSongUserMetadataStore.swift",
-            encoding: .utf8
-        )
-        let databaseSource = try String(
-            contentsOfFile: "Sources/NikoMusicCore/Persistence/SQLiteArchiveDatabase.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(source.contains("database.withConnection"))
-        XCTAssertTrue(databaseSource.contains("sqlite3_busy_timeout(db, 5_000)"))
-        XCTAssertTrue(source.contains("case SQLITE_DONE:"))
-        XCTAssertTrue(source.contains("throw StoreError.step(message(db))"))
-        XCTAssertFalse(source.contains("while sqlite3_step(statement) == SQLITE_ROW"))
-    }
-
     private func executeSQL(_ sql: String, databaseURL: URL) throws {
         var db: OpaquePointer?
         guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {

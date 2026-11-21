@@ -12,9 +12,4 @@ echo "== release configuration build =="
 swift build -c release --product NikoMusicHub --explicit-target-dependency-import-check error
 
 echo "== release configuration tests =="
-swift test -c release \
-  --skip CoreAudioTapAdapterTests \
-  --skip 'RecorderIntegrationTests/testMaxDurationAutoStop' \
-  --skip 'RecorderIntegrationTests/testOutputFileHasCorrectFormat' \
-  --skip 'RecorderIntegrationTests/testRecordingCapturesRealSystemAudio' \
-  --skip 'RecorderIntegrationTests/testRecordingProducesOutputInboxItem'
+swift test -c release

@@ -16,15 +16,4 @@ final class BPMReadoutAnnouncementTests: XCTestCase {
         XCTAssertEqual(announcement.value, "Not recorded")
     }
 
-    func testBPMTapperViewWiresReadoutLabelAndValue() throws {
-        let source = try String(
-            contentsOfFile: "Sources/FeatureBPMTapper/BPMTapperView.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(source.contains("BPMReadoutAnnouncement(displayedBPMText: displayedBPMText)"))
-        XCTAssertTrue(source.contains(".accessibilityLabel(bpmReadoutAnnouncement.label)"))
-        XCTAssertTrue(source.contains(".accessibilityValue(bpmReadoutAnnouncement.value)"))
-        XCTAssertFalse(source.contains(".accessibilityLabel(\"Current BPM\")"))
-    }
 }

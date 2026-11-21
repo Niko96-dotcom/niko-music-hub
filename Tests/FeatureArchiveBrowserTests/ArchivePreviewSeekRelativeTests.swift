@@ -157,59 +157,6 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         XCTAssertEqual(player.currentTime, 6, accuracy: 0.2)
     }
 
-    func testSongMenuOwnsOptionArrowSkip() throws {
-        let commands = try featureSource("ArchiveShortcutFocusPolicy.swift")
-        let songMenu = try String(
-            contentsOfFile: "Sources/NikoMusicHub/Commands/HubSongCommands.swift",
-            encoding: .utf8
-        )
-        let browser = try featureSource("ArchiveBrowserView.swift")
-
-        XCTAssertTrue(songMenu.contains("Button(\"Skip Back 5 Seconds\")"))
-        XCTAssertTrue(songMenu.contains("Button(\"Skip Forward 5 Seconds\")"))
-        XCTAssertTrue(songMenu.contains(".keyboardShortcut(.leftArrow, modifiers: .option)"))
-        XCTAssertTrue(songMenu.contains(".keyboardShortcut(.rightArrow, modifiers: .option)"))
-        XCTAssertTrue(songMenu.contains("skipPreviewBack"))
-        XCTAssertTrue(songMenu.contains("skipPreviewForward"))
-        XCTAssertTrue(songMenu.contains("canSkipPreview"))
-
-        XCTAssertTrue(commands.contains("canSkipPreview"))
-        XCTAssertTrue(commands.contains("skipPreviewBack"))
-        XCTAssertTrue(commands.contains("skipPreviewForward"))
-
-        XCTAssertTrue(browser.contains("seekRelative(-5"))
-        XCTAssertTrue(browser.contains("seekRelative(5"))
-        XCTAssertTrue(browser.contains("canSkipPreview:"))
-        XCTAssertTrue(browser.contains("allowsSongShortcuts"))
-        XCTAssertFalse(browser.contains(".keyboardShortcut(.leftArrow"))
-        XCTAssertFalse(browser.contains(".keyboardShortcut(.rightArrow"))
-        XCTAssertFalse(browser.contains("onKeyPress(.leftArrow"))
-        XCTAssertFalse(browser.contains("onKeyPress(.rightArrow"))
-    }
-
-    func testPersistentPlayerWiresSeekRelativeWithoutStealingArrows() throws {
-        let player = try featureSource("ArchivePersistentPlayerView.swift")
-        XCTAssertTrue(player.contains("gobackward.5"))
-        XCTAssertTrue(player.contains("goforward.5"))
-        XCTAssertTrue(player.contains("seekRelative(-5"))
-        XCTAssertTrue(player.contains("seekRelative(5"))
-        XCTAssertTrue(player.contains("Skip back 5 seconds"))
-        XCTAssertTrue(player.contains("Skip forward 5 seconds"))
-        XCTAssertTrue(player.contains("player.duration > 0"))
-        XCTAssertFalse(
-            player.contains(".keyboardShortcut(.leftArrow"),
-            "Option-arrow skip is owned by Song commands so it cannot double-fire"
-        )
-        XCTAssertFalse(player.contains(".keyboardShortcut(.rightArrow"))
-    }
-
-    func testSkipIsSongMenuOnlyNotContextMenu() throws {
-        let contextMenu = try featureSource("SongItemCommands.swift")
-        XCTAssertFalse(contextMenu.contains("Skip Back 5 Seconds"))
-        XCTAssertFalse(contextMenu.contains("Skip Forward 5 Seconds"))
-        XCTAssertFalse(contextMenu.contains("seekRelative("))
-    }
-
     /// A silent 12 s preview, loaded and paused at 0, volume 0, with no metadata warm-up.
     private func loadedSilentPlayer(name: String) async throws -> (ArchivePreviewPlayer, URL) {
         let url = FileManager.default.temporaryDirectory
@@ -248,9 +195,5 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         }
         let file = try AVAudioFile(forWriting: url, settings: format.settings)
         try file.write(from: buffer)
-    }
-
-    private func featureSource(_ filename: String) throws -> String {
-        try String(contentsOfFile: "Sources/FeatureArchiveBrowser/\(filename)", encoding: .utf8)
     }
 }

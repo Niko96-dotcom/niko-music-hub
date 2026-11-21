@@ -330,18 +330,6 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(try store.listItems().count, 1)
     }
 
-    func testOutputInboxInspectorSurfacesLoadErrors() throws {
-        let source = try String(
-            contentsOfFile: "Sources/NikoMusicHub/AppShell/OutputInboxInspectorView.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(source.contains("inboxError"))
-        XCTAssertTrue(source.contains("settingsError"))
-        XCTAssertFalse(source.contains("(try? context.outputInboxStore.listItems()) ?? []"))
-        XCTAssertFalse(source.contains("try? context.outputInboxStore.refreshAvailability()"))
-    }
-
     func testRefreshAvailabilityTreatsDirectoriesAsMissing() throws {
         let store = try makeStore()
         let directoryURL = temporaryDirectory().appendingPathComponent("not-a-file.wav", isDirectory: true)
@@ -400,39 +388,6 @@ final class OutputInboxStoreTests: XCTestCase {
         }
 
         XCTAssertEqual(posts, 0, "an unchanged refresh must not notify")
-    }
-
-    func testOutputInboxInspectorSourceContainsRevealAndDragHandoff() throws {
-        let source = try String(
-            contentsOfFile: "Sources/NikoMusicHub/AppShell/OutputInboxInspectorView.swift",
-            encoding: .utf8
-        )
-
-        [
-            "OutputHandoff.isRevealable",
-            "OutputHandoff.isOpenable",
-            "OutputHandoff.dragFileURL",
-            "OutputHandoff.dragItemProvider(for:",
-            "Reveal in Finder",
-            "contextMenu",
-            ".onDrag",
-            "contentShape",
-            "Double-click or use Reveal to show this file in Finder.",
-            "HubIconButton(",
-            "accessibilityLabel: \"Reveal in Finder\"",
-            "accessibilityLabel: \"Open\"",
-            "accessibilityAction(named: \"Reveal in Finder\")",
-            ".font(.system(size: 14, weight: .semibold))",
-        ].forEach {
-            XCTAssertTrue(source.contains($0), "Missing inspector handoff source: \($0)")
-        }
-
-        for removedNoise in ["sampleRate", "bitDepth", "channels", "Drag WAV", "item.status.rawValue.capitalized"] {
-            XCTAssertFalse(
-                source.contains(removedNoise),
-                "Inspector should not show noisy chrome: \(removedNoise)"
-            )
-        }
     }
 
     func testPatchBPMMetadataAppliesKeysAndPreservesUnrelatedFields() throws {

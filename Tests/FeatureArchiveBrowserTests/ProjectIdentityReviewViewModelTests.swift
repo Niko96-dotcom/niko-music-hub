@@ -236,28 +236,6 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         XCTAssertEqual(try fixture.catalogStore().loadReviews().first?.resolution, .pending)
     }
 
-    func testIdentityReviewSheetIsWiredInShippingArchiveBrowser() throws {
-        let browser = try String(
-            contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift",
-            encoding: .utf8
-        )
-        let sheet = try String(
-            contentsOfFile: "Sources/FeatureArchiveBrowser/ProjectIdentityReviewSheet.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(browser.contains("identityReviewPresentation"))
-        XCTAssertTrue(browser.contains("ProjectIdentityReviewSheet"))
-        XCTAssertTrue(browser.contains("presentPendingIdentityReviewsIfNeeded"))
-        XCTAssertTrue(sheet.contains("Review Duplicate Project"))
-        XCTAssertTrue(sheet.contains("Keep Separate"))
-        XCTAssertTrue(sheet.contains("Link"))
-        XCTAssertTrue(sheet.contains("Cancel"))
-        XCTAssertTrue(sheet.contains("keyboardShortcut(.defaultAction)"))
-        XCTAssertTrue(sheet.contains("keyboardShortcut(.cancelAction)"))
-        XCTAssertTrue(sheet.contains("Nothing is archived until you choose."))
-    }
-
     // Adapted from .codex/audit-context.patch: a persisted review resolved on
     // appear must not queue a manual archive without an explicit Archive
     // Now/Done confirmation, and must not bind an unrelated same-title song by

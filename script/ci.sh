@@ -38,15 +38,7 @@ if [[ -n "$BUILD_WARNINGS" ]]; then
 fi
 
 echo "== swift test (local deterministic gate) =="
-# The always-on Mac reports system-audio permission as authorized but cannot reliably
-# start a CoreAudio aggregate capture device. Keep these real-device tests out of the
-# default automation gate; run them manually on a supported release Mac when checking recorder hardware.
-swift test \
-  --skip CoreAudioTapAdapterTests \
-  --skip 'RecorderIntegrationTests/testMaxDurationAutoStop' \
-  --skip 'RecorderIntegrationTests/testOutputFileHasCorrectFormat' \
-  --skip 'RecorderIntegrationTests/testRecordingCapturesRealSystemAudio' \
-  --skip 'RecorderIntegrationTests/testRecordingProducesOutputInboxItem'
+swift test
 
 echo "== recorder deterministic gate =="
 swift test --filter 'AudioRecorderViewModelTests/testMaxDurationAutoFinishFinalizesWAVAndInboxItem'

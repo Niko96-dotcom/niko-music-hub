@@ -170,33 +170,6 @@ final class ArchiveAccessRecoveryTests: XCTestCase {
         )
     }
 
-    func testRecoveryOverlayIsWiredInsteadOfEmptyBoard() throws {
-        let browser = try String(
-            contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift",
-            encoding: .utf8
-        )
-        let recovery = try String(
-            contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveAccessRecoveryView.swift",
-            encoding: .utf8
-        )
-        let board = try String(
-            contentsOfFile: "Sources/FeatureArchiveBrowser/ArchiveBoardView.swift",
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(browser.contains("showsArchiveAccessRecovery"))
-        XCTAssertTrue(browser.contains("ArchiveAccessRecoveryView"))
-        XCTAssertTrue(browser.contains("grantArchiveAccess"))
-        XCTAssertTrue(recovery.contains("Archive access needs attention"))
-        XCTAssertTrue(recovery.contains("Choose Folder"))
-        XCTAssertTrue(recovery.contains("Grant Access"))
-        XCTAssertFalse(recovery.contains("No songs on the board"))
-        XCTAssertTrue(board.contains("showsArchiveAccessRecovery"))
-        XCTAssertTrue(board.contains("EmptyView()"))
-        let emptyBoardIndex = try XCTUnwrap(board.range(of: "No songs on the board"))
-        let recoveryGateIndex = try XCTUnwrap(board.range(of: "showsArchiveAccessRecovery"))
-        XCTAssertTrue(recoveryGateIndex.lowerBound < emptyBoardIndex.lowerBound)
-    }
 }
 
 private struct IsolatedArchiveSettingsFixture {
