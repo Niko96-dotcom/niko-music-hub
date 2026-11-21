@@ -45,3 +45,8 @@ goal-agents/
 .ultracode/
 .audit/
 
+
+# Generated test fixtures (script/fixtures/generate_cubase_archive_fixtures.sh)
+Fixtures/CubaseArchive/*
+!Fixtures/CubaseArchive/README.md
+Fixtures/CubaseArchiveSummaryTruncation/
