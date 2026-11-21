@@ -44,9 +44,8 @@ behavior into Swift modules instead.
 
 Start with `docs/architecture-map.md`: entry points, main flows, state owners, seams, gates, where the code
 differs from these rules, and open questions. Detail: `docs/architecture.md`. UI: `docs/design-contract.md`
-(binding; read it before touching any SwiftUI view). Decisions: `docs/decisions/`. Reference material:
-`docs/reference/`. Records in `docs/history/` (the superseded UI plan, the v0.1 scope, audits, benchmarks)
-are not maintained: do **not** implement from them.
+(binding; read it before touching any SwiftUI view). Decisions: `docs/decisions/`. Records of the superseded UI plan,
+the v0.1 scope, audits and benchmarks were removed from the tree; do **not** implement from them.
 
 ## Engineering baseline
 
@@ -153,7 +152,7 @@ unverified. See `docs/update-feed.md`.
 ## Ultimate De-Slop
 
 Only when the user explicitly asks for **Ultimate De Slop**, **de-slop**, `/ultimate-de-slop` or that bounded
-iterative workflow: follow [docs/de-slop.md](docs/de-slop.md) (harness in `.cursor/`, state in `.deslop/`).
+iterative workflow: follow `docs/de-slop.md` (removed in the cut; harness in `.cursor/`, state in `.deslop/`).
 Ordinary reviews, audits and scoped cleanup do not activate it; follow explicit review-only or direct-work requests.
 
 ## Git rules

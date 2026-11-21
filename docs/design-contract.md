@@ -1,7 +1,7 @@
 # Niko Music Hub — UI design contract (binding, 2026-09-18)
 
-This is the current design direction. It supersedes `docs/history/design/UI-REDESIGN-PLAN.md`
-(historical) and is enforced by `Tests/RepoRuleTests/HubDesignContractSourceTests.swift`
+This is the current design direction. It supersedes the earlier UI redesign plan
+(removed) and is enforced by `Tests/RepoRuleTests/HubDesignContractSourceTests.swift`
 plus the older design guards. If a change needs to break a rule here, change the
 rule and the test in the same commit — never "just this once".
 

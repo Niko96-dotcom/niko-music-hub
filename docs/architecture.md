@@ -8,7 +8,7 @@ seams, gates, and where the code differs from the principles below. This page ho
 ## Principles
 
 1. **Maintain the shipped product** — extend and harden existing modules; no re-bootstrapping.
-2. **Native Swift port** — Cubase archive behavior from `reference/cubase-file-orga/`, never Electron/npm.
+2. **Native Swift port** — Cubase archive behavior ported from the original archive browser, never Electron/npm.
 3. **Feature symmetry** — Archive browser registers via the same `ToolFeature` protocol as BPM/converter/recorder/downloader.
 4. **Pure core** — `NikoMusicCore` has no SwiftUI/AppKit imports.
 5. **Local-first, read-only archives** — domain path safety before any open/reveal; no music-file mutation outside an explicit Vault transfer.
@@ -79,8 +79,7 @@ Archive domain and safety. No SwiftUI/AppKit.
   enforces it). `Scanning/ScanWorkerBudget` decides how many
   song folders a full scan walks at once: the smaller of the root volume's limit (network 2, other external 4,
   internal 8) and the caller's budget (a scan someone waits for, including a first scan: 8; a rescan behind cached
-  songs already on screen: 4). Measurements:
-  `docs/history/performance/archive-startup-2026-10-20.md` (the benchmark scripts were removed on 2026-11-21).
+  songs already on screen: 4). Measurements were removed from the tree on 2026-11-21 (Git history keeps them).
   Memory: `SQLiteArchiveIndexStore` saves by diffing against the songs its rows hold (`SnapshotRowsMemo`, `SongRowDiff`),
   so an unchanged catalog costs no JSON and no row writes, and the launch load of a current snapshot records what the
   rows hold; `ConfidenceReasonPool` keeps one array per distinct list of preview confidence reasons; `ArchiveFileURL`
@@ -132,7 +131,6 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 - Views: `ArchiveBrowserView`, `SongDetailView`, board/list/analytics subviews (see `docs/design-contract.md`; do not regress).
 - A board lane is an `NSTableView` (`ArchiveBoardNativeSongList`) with reusable rows; each row hosts the unchanged
   SwiftUI `ArchiveBoardSongCard`. AppKit owns the document height, so a fling to the end always realizes the last card.
-  Measurements and known costs: `docs/history/performance/archive-board-2026-10-21.md`.
 - Horizontal board movement uses `ArchiveBoardHorizontalScroll`: one native viewport whose document directly
   contains the retained column drop hosts. It adds no SwiftUI hosting graph. Lane rectangles are read only during
   drag edge scrolling; offsets are never published as SwiftUI state. Presentation equality reuses the catalog's
@@ -142,7 +140,6 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
   Motion); lane jumps take 0.16 seconds; a song changing lanes moves its rows at `ArchiveBoardMotion.move` (0.45 s,
   a gentle start and a long, soft stop). Live scroll end restores hover synchronously; one board-local
   pointer tracking area clears unphased-wheel suppression on the first move, without waiting for the idle timer.
-  See `docs/history/performance/archive-horizontal-scroll-2026-10-21.md` for the measured comparison and limitations.
 - A board drop is one calm motion: AppKit's own slide (`animatesToDestination`) stays off, so the drag image goes
   at release; both lanes' rows make room and close up, and the moved row fades in at its new place, all at
   `ArchiveBoardMotion.move`. The lane scrolls the moved row into sight at the same pace

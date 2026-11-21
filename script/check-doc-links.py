@@ -3,8 +3,7 @@
 
 Checks [text](target), ![alt](target) and HTML href/src attributes outside code. A target
 must exist relative to the file; a #fragment into a Markdown file must match one of its
-headings (GitHub's slugs). External links are not fetched. docs/history/ is skipped except
-its README: those records keep the links they had before they moved there. In a Git checkout
+headings (GitHub's slugs). External links are not fetched. In a Git checkout
 the files are Git's (tracked, plus untracked ones .gitignore does not exclude), so other
 worktrees and ignored folders are never read; without Git (the buyer export) it walks the folder.
 Usage: script/check-doc-links.py [repo-root]   (default: the current directory)
@@ -43,7 +42,7 @@ FILES, FOLDERS = repository_files()
 
 def markdown_files():
     for path in sorted(FILES):
-        if path.endswith(".md") and (not path.startswith("docs/history/") or path == "docs/history/README.md"):
+        if path.endswith(".md"):
             yield path
 
 

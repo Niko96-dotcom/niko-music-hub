@@ -49,7 +49,6 @@ Use **`demucs-mlx`** as the first supported stem-separation backend.
 
 ## References
 
-- `docs/reference/cubase-file-orga/` (archive/output conventions)
 - `Sources/FeatureDownloader/YtDlpHealthChecker.swift` (health-check pattern)
 - `Sources/FeatureAudioConverter/FFmpegHealthChecker.swift` (health-check pattern)
 - `Sources/AppCore/Services/ExternalProcessRunning.swift` (process-running contract)
