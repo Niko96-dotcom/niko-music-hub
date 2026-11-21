@@ -34,6 +34,39 @@ final class StemSeparationViewModelTests: XCTestCase {
         return StemSeparationViewModel(context: context, service: service, youtubeWorkflow: youtubeWorkflow)
     }
 
+    /// The shell builds the pane through the app's `HubToolSessions` with `make(context:)`, as
+    /// `HubToolViews` does. A rebuilt pane (a reopened main window) gets the same view model, so
+    /// queued files and a running separation survive (ported from the feature's session test).
+    func testARebuiltPaneKeepsTheViewModelOfItsFirstVisit() {
+        let context = ToolContext.testing(
+            settingsStore: FakeSettingsStore(),
+            preferences: InMemoryPreferenceStore(),
+            outputInboxStore: FakeOutputInboxStore(),
+            jobRunner: JobRunner(),
+            fileActions: FixtureFileActions(),
+            diagnostics: FakeDiagnostics(),
+            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+        )
+        let sessions = HubToolSessions()
+        var builds = 0
+        func paneModel() -> StemSeparationViewModel {
+            let model = sessions.model(for: .stemSeparation) {
+                builds += 1
+                return StemSeparationViewModel.make(context: context)
+            }
+            _ = StemSeparationView(viewModel: model)
+            return model
+        }
+
+        let first = paneModel()
+        first.selectedPreset = .fast4
+        let rebuilt = paneModel()
+
+        XCTAssertIdentical(first, rebuilt)
+        XCTAssertEqual(rebuilt.selectedPreset, .fast4)
+        XCTAssertEqual(builds, 1)
+    }
+
     func testInit_defaultsToQualityPreset() {
         let vm = makeViewModel()
 

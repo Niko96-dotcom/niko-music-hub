@@ -227,7 +227,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let items = try inbox.listItems()
         XCTAssertEqual(items.count, 1)
         let item = try XCTUnwrap(items.first)
-        XCTAssertEqual(item.sourceToolID, .audioRecorder)
+        XCTAssertEqual(item.tool, .audioRecorder)
         XCTAssertTrue(OutputHandoff.isDragReady(item), "the saved take must be a real file the inbox can hand off")
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(vm.lastRecordedURL).path))
         XCTAssertTrue(vm.showSaveConfirmation)

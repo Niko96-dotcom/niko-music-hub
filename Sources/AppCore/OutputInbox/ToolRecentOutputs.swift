@@ -77,7 +77,7 @@ public final class ToolRecentOutputs: ObservableObject {
         return await Task.detached(priority: .utility) { () -> [OutputInboxItem]? in
             guard let all = try? store.listItems() else { return nil }
             let rows = all
-                .filter { $0.sourceToolID == toolID }
+                .filter { $0.tool == toolID }
                 .sorted { $0.createdAt > $1.createdAt }
             return limit.map { Array(rows.prefix($0)) } ?? rows
         }.value

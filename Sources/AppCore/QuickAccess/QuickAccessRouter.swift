@@ -15,8 +15,13 @@ public final class QuickAccessRouter: ObservableObject {
     /// pending until the window takes it (`takePendingTool()`): a request made while the
     /// main window was closed (menu bar, Dock, Tools menu) lands once when the window
     /// appears, and a window that reappears later replays nothing. A repeat before the
-    /// window took it is the same request.
-    @Published public private(set) var pendingTool: HubTool?
+    /// window took it is the same request. Not `@Published`: the open window observes
+    /// `toolRequest`, because the same tool asked for again right after the window took it
+    /// can look unchanged to SwiftUI when it never saw the `nil` in between.
+    public private(set) var pendingTool: HubTool?
+
+    /// Goes up by one with every tool request, so each request is a new value for the open window.
+    @Published public private(set) var toolRequest: UInt64 = 0
 
     /// When `true`, `AppShellView` should make the Output Inbox panel visible
     /// and then call `clearRevealOutputInbox()` to reset this flag.
@@ -72,6 +77,7 @@ public final class QuickAccessRouter: ObservableObject {
 
     private func requestTool(_ tool: HubTool) {
         pendingTool = tool
+        toolRequest &+= 1
     }
 
     /// The main window takes the pending tool once; nil when there is none.

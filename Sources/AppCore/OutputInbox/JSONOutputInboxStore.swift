@@ -110,15 +110,9 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
             existing.fileURL.standardizedFileURL == item.fileURL.standardizedFileURL
                 && existing.sourceToolID == item.sourceToolID
         }) {
-            let existing = items[index]
-            items[index] = OutputInboxItem(
-                id: existing.id,
-                fileURL: item.fileURL.standardizedFileURL,
-                sourceToolID: item.sourceToolID,
-                createdAt: existing.createdAt,
-                status: item.status,
-                metadata: item.metadata
-            )
+            items[index].fileURL = item.fileURL.standardizedFileURL
+            items[index].status = item.status
+            items[index].metadata = item.metadata
         } else {
             var item = item
             item.fileURL = item.fileURL.standardizedFileURL
@@ -262,7 +256,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
         if fileManager.fileExists(atPath: archiveURL.path) {
             let data = try Data(contentsOf: archiveURL)
             do {
-                archived = try Self.decodeRows(data)
+                archived = try JSONDecoder().decode([OutputInboxItem].self, from: data)
             } catch {
                 guard error is DecodingError else { throw error }
                 try fileManager.moveItem(at: archiveURL, to: uniqueQuarantineURL(for: archiveURL))
@@ -303,7 +297,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
 
         let data = try Data(contentsOf: storageURL)
         do {
-            return (try Self.decodeRows(data), false)
+            return (try JSONDecoder().decode([OutputInboxItem].self, from: data), false)
         } catch {
             guard error is DecodingError else { throw error }
             let decodeError = error
@@ -319,14 +313,6 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
             noteRecovery(quarantineURL: quarantineURL)
             return ([], true)
         }
-    }
-
-    /// Decodes a stored inbox or trimmed archive. A row whose source tool this build does
-    /// not know is left out (the inbox has no row to show for it); any other row that does not
-    /// decode fails the whole file, which the caller quarantines. Up to 1.9.1 a tool ID was an
-    /// open string, so such a row decoded; release builds only ever stored built-in tools.
-    private static func decodeRows(_ data: Data) throws -> [OutputInboxItem] {
-        try JSONDecoder().decode([StoredInboxRow].self, from: data).compactMap(\.item)
     }
 
     private func noteRecovery(quarantineURL: URL) {
@@ -418,19 +404,3 @@ private final class RecoveryBox: @unchecked Sendable {
     var lastQuarantineURL: URL?
 }
 
-/// One stored inbox row: `nil` when its source tool is not a `HubTool` this build knows.
-private struct StoredInboxRow: Decodable {
-    private enum Keys: String, CodingKey { case sourceToolID }
-
-    private struct StoredToolID: Decodable {
-        let raw: String
-        init(from decoder: any Decoder) throws { raw = try HubTool.storedRawValue(from: decoder) }
-    }
-
-    let item: OutputInboxItem?
-
-    init(from decoder: any Decoder) throws {
-        let tool = try decoder.container(keyedBy: Keys.self).decode(StoredToolID.self, forKey: .sourceToolID)
-        item = HubTool(rawValue: tool.raw) == nil ? nil : try OutputInboxItem(from: decoder)
-    }
-}

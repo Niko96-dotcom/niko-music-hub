@@ -38,15 +38,50 @@ final class QuickAccessRouterTests: XCTestCase {
         XCTAssertNil(router.takePendingTool())
     }
 
-    func testTakingThePendingToolPublishesForTheOpenWindow() {
+    /// The open window sees each request as a new `toolRequest`, also the same tool asked for
+    /// again right after the window took it, before SwiftUI observed the `nil` in between.
+    func testTwoRequestsForTheSameToolBothApply() {
         let router = QuickAccessRouter()
-        var published: [HubTool?] = []
-        let cancellable = router.$pendingTool.dropFirst().sink { published.append($0) }
+        let window = MainWindowStandIn(router: router)
         router.execute(.openTool(.bpmTapper))
-        _ = router.takePendingTool()
+        window.update()
         router.execute(.openTool(.bpmTapper))
-        XCTAssertEqual(published, [.bpmTapper, nil, .bpmTapper], "a repeat after the window took it is a new change")
-        cancellable.cancel()
+        window.update()
+        XCTAssertEqual(window.selections, [.bpmTapper, .bpmTapper])
+        XCTAssertNil(router.pendingTool)
+    }
+
+    func testARequestWithoutAWindowIsAppliedOnceWhenTheWindowAppears() {
+        let router = QuickAccessRouter()
+        router.execute(.openTool(.downloader))
+        let window = MainWindowStandIn(router: router)
+        window.update()
+        window.update()
+        XCTAssertEqual(window.selections, [.downloader])
+    }
+
+    func testAReopenedWindowDoesNotReplayAnOldRequest() {
+        let router = QuickAccessRouter()
+        let first = MainWindowStandIn(router: router)
+        router.execute(.openTool(.stemSeparation))
+        first.update()
+        XCTAssertEqual(first.selections, [.stemSeparation])
+
+        let reopened = MainWindowStandIn(router: router)
+        reopened.update()
+        XCTAssertEqual(reopened.selections, [])
+    }
+
+    func testEveryToolRequestIsANewSequenceValue() {
+        let router = QuickAccessRouter()
+        router.execute(.openTool(.wavConverter))
+        router.execute(.openTool(.wavConverter))
+        router.execute(.openApp)
+        router.execute(.revealOutputInbox)
+        XCTAssertEqual(router.toolRequest, 2, "only tool requests count")
+        router.execute(.focusArchiveSearch)
+        router.openConverter(with: [])
+        XCTAssertEqual(router.toolRequest, 4)
     }
 
     func testExecuteOpenToolDoesNotAffectRevealFlag() {
@@ -205,4 +240,30 @@ final class QuickAccessRouterTests: XCTestCase {
         XCTAssertEqual(router.helperSetupRequest, 2)
     }
 
+}
+
+/// What `AppShellView` does with tool requests: on appear it takes the pending tool; on each
+/// later render where `toolRequest` differs from the value it last saw (`onChange`) it takes
+/// it again. `update()` is one render.
+@MainActor
+private final class MainWindowStandIn {
+    private let router: QuickAccessRouter
+    private var seenRequest: UInt64
+    private(set) var selections: [HubTool] = []
+
+    init(router: QuickAccessRouter) {
+        self.router = router
+        seenRequest = router.toolRequest
+        take()
+    }
+
+    func update() {
+        guard router.toolRequest != seenRequest else { return }
+        seenRequest = router.toolRequest
+        take()
+    }
+
+    private func take() {
+        if let tool = router.takePendingTool() { selections.append(tool) }
+    }
 }

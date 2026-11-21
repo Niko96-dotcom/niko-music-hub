@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public struct StemSeparationView: View {
-    /// Owned by the feature session (`viewModel(for:)`), not by this view.
+    /// Owned by the shell's `HubToolSessions`, not by this view.
     @ObservedObject private var viewModel: StemSeparationViewModel
     /// The Results list, held by the view model. Observed here so new stems
     /// re-render the page; the view model does not republish it.

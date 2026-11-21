@@ -37,7 +37,7 @@ public enum OutputHandoff {
         guard fileExists(at: item.fileURL, fileManager: fileManager) else { return nil }
 
         let ext = item.fileURL.pathExtension.lowercased()
-        if item.sourceToolID == .downloader {
+        if item.tool == .downloader {
             guard downloaderDragExtensions.contains(ext) else { return nil }
             return item.fileURL
         }
@@ -61,7 +61,7 @@ public enum OutputHandoff {
         guard fileExists(at: item.fileURL, fileManager: fileManager) else { return nil }
 
         let ext = item.fileURL.pathExtension.lowercased()
-        if item.sourceToolID == .downloader {
+        if item.tool == .downloader {
             guard downloaderRevealExtensions.contains(ext) else { return nil }
             return item.fileURL
         }

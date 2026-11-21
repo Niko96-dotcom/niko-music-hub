@@ -36,6 +36,18 @@ final class HubToolTests: XCTestCase {
         XCTAssertEqual(HubTool.allCases.map(\.commandDigit), ["1", "2", "3", "4", "5", "6"])
     }
 
+    /// The Tools menu lists every tool in sidebar order with ⌘1…⌘6 and puts Settings last, with
+    /// no digit (ported from the shortcut-map tests).
+    func testToolsMenuEndsWithSettingsWhichHasNoDigit() {
+        let menu = HubToolsMenuItem.all
+        XCTAssertEqual(menu, HubTool.allCases.map(HubToolsMenuItem.tool) + [.settings])
+        XCTAssertEqual(menu.map(\.title),
+                       ["Archive Browser", "BPM Tapper", "WAV Converter", "Audio Recorder", "Downloader", "Stem Separation", "Settings"])
+        XCTAssertEqual(menu.map(\.commandDigit), ["1", "2", "3", "4", "5", "6", nil])
+        XCTAssertEqual(menu.last, .settings)
+        XCTAssertNil(HubToolsMenuItem.settings.commandDigit)
+    }
+
     func testLaunchToolPrefersUIToolThenStoredThenArchive() {
         XCTAssertEqual(HubTool.launchTool(storedRaw: "downloader", environment: ["NIKO_MUSIC_HUB_UI_TOOL": "archive-browser"]), .archiveBrowser)
         XCTAssertEqual(HubTool.launchTool(storedRaw: "downloader", environment: [:]), .downloader)

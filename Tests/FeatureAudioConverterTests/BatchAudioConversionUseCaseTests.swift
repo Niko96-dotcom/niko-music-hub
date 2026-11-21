@@ -108,7 +108,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         XCTAssertEqual(inbox.items.count, 1)
         let item = try XCTUnwrap(inbox.items.first)
         XCTAssertEqual(item.status, .available)
-        XCTAssertEqual(item.sourceToolID, .wavConverter)
+        XCTAssertEqual(item.tool, .wavConverter)
         XCTAssertEqual(item.metadata["sourceFile"], verified.sourceURL.path)
         XCTAssertEqual(item.metadata["sampleRate"], "44100")
         XCTAssertEqual(item.metadata["bitDepth"], "24")

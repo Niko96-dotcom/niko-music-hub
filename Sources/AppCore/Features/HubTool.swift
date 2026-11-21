@@ -109,3 +109,26 @@ extension HubTool: Codable {
         return try decoder.singleValueContainer().decode(String.self)
     }
 }
+
+/// The Tools menu, top to bottom: every tool in sidebar order with its ⌘ digit, then Settings,
+/// which has no digit (⌘, is its own shortcut). `HubToolsCommands` builds the menu from this list.
+public enum HubToolsMenuItem: Hashable, Sendable {
+    case tool(HubTool)
+    case settings
+
+    public static let all: [HubToolsMenuItem] = HubTool.allCases.map(Self.tool) + [.settings]
+
+    public var title: String {
+        switch self {
+        case .tool(let tool): tool.title
+        case .settings: "Settings"
+        }
+    }
+
+    public var commandDigit: Character? {
+        switch self {
+        case .tool(let tool): tool.commandDigit
+        case .settings: nil
+        }
+    }
+}

@@ -165,7 +165,7 @@ final class OutputInboxStoreTests: XCTestCase {
 
         items = try store.listItems()
         XCTAssertEqual(items.count, 2)
-        XCTAssertEqual(Set(items.map(\.sourceToolID)), [.wavConverter, .audioRecorder])
+        XCTAssertEqual(Set(items.map(\.tool)), [.wavConverter, .audioRecorder])
     }
 
     func testNewestItemsAppearFirst() throws {

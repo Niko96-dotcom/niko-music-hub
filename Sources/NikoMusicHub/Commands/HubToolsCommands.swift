@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 /// Tools menu: switch the main-window tool with the sidebar hidden (NMH-013).
-/// The tools in sidebar order with ⌘1…⌘9, then Settings (⌘, is its own shortcut).
+/// The items are `HubToolsMenuItem.all`: the tools in sidebar order with ⌘1…⌘9, then Settings.
 struct HubToolsCommands: Commands {
     let router: QuickAccessRouter
     @ObservedObject var session: HubShellSession
@@ -17,20 +17,24 @@ struct HubToolsCommands: Commands {
         CommandMenu("Tools") {
             // These commands exist even when no window is open, so their action can reopen the main window.
             let _ = mainWindowReveal.keep(openWindow, from: .toolsCommands)
-            ForEach(HubTool.allCases) { tool in
-                Toggle(tool.title, isOn: Binding(
-                    get: { session.selectedToolID == tool },
-                    set: { _ in
-                        router.execute(.openTool(tool))
-                        openWindow(id: "main")
-                        NSApp.activate()
+            ForEach(HubToolsMenuItem.all, id: \.self) { item in
+                switch item {
+                case .tool(let tool):
+                    Toggle(item.title, isOn: Binding(
+                        get: { session.selectedToolID == tool },
+                        set: { _ in
+                            router.execute(.openTool(tool))
+                            openWindow(id: "main")
+                            NSApp.activate()
+                        }
+                    ))
+                    .hubToolsCommandDigit(item.commandDigit.map { KeyEquivalent($0) })
+                case .settings:
+                    Divider()
+                    Button(item.title) {
+                        openSettings()
                     }
-                ))
-                .hubToolsCommandDigit(tool.commandDigit.map { KeyEquivalent($0) })
-            }
-            Divider()
-            Button("Settings") {
-                openSettings()
+                }
             }
         }
     }

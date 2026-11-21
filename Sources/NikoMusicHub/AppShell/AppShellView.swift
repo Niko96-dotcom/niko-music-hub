@@ -146,8 +146,7 @@ struct AppShellView: View {
             )
             .hubAllowsApplicationQuit()
         }
-        .onChange(of: router.pendingTool) { _, tool in
-            guard tool != nil else { return }
+        .onChange(of: router.toolRequest) { _, _ in
             applyPendingTool()
         }
         .onChange(of: router.revealOutputInbox) { _, reveal in

@@ -507,9 +507,10 @@ Shared shell code reads what it needs from the case's properties (`title`, `syst
 
 - **IDs.** The raw value is the tool's ID (`archive-browser` … `stem-separation`). It is stored (the shell's
   selection, Output Inbox rows) and typed (`-ui-tool`), so it never changes. Output Inbox rows store it as the
-  1.9.1 object `{"rawValue": "<id>"}`; `HubTool` decodes that and a bare string and encodes the object, so a 1.9.1
-  build still reads the file. An inbox row from an unknown tool is left out; the other rows stay
-  (`PersistedToolIDGoldenTests`).
+  1.9.1 object `{"rawValue": "<id>"}` and encode that object, so a 1.9.1 build still reads the file. A row keeps
+  its stored ID as an open value (`OutputInboxItem.SourceToolID`) and routes by `tool` (`nil` for a tool this build
+  does not know), so a row from an unknown tool is listed and survives every rewrite of the inbox and its trimmed
+  archive, as in 1.9.1 (`PersistedToolIDGoldenTests`).
 - **Panes.** The app layer builds each tool's pane in one `switch` ([`HubToolViews`](../Sources/NikoMusicHub/AppShell/HubToolViews.swift)).
   A tool's view model is built on its first visit and kept for the app's life in `HubToolSessions`, so a tab switch
   or a reopened window keeps its work.
@@ -520,7 +521,9 @@ Shared shell code reads what it needs from the case's properties (`title`, `syst
   and symbols (`MenuBarMenuModel`).
 - **Requests.** A menu bar, Dock or Tools menu command leaves its tool pending on `QuickAccessRouter`
   (`pendingTool`) until the main window takes it (`takePendingTool()`): a request made while the window was closed
-  is shown once when it appears, and a reopened window replays nothing.
+  is shown once when it appears, and a reopened window replays nothing. The open window observes `toolRequest`,
+  which goes up with every request, so the same tool asked for twice is two changes. The Tools menu's items and
+  digits are `HubToolsMenuItem.all` (the tools, then Settings with no digit).
 - **Esc and ⌘.** Each job says what the keys cancel it as (`ShellJobStatus.cancelTarget`) and whose it is
   (`sourceToolID`; `nil` for shell work such as a Vault transfer or a scan). Each tool says whether its pane keeps
   Esc (`HubTool.handlesEscape`: the Archive Browser, Downloader, Stem Separation and WAV Converter).
