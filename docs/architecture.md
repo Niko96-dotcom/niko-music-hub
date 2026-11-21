@@ -674,6 +674,16 @@ saved in `vault_restores`) each change only through one table.
   when a held record was saved after it, so Recover stays reachable. Recover (`recoverInterruptedRemoval`) marks every
   held record `superseded` by the removal before it saves the removal `archiveVerified`: nothing is deleted, no held
   copy can promote staging taken from an incomplete folder, and the next Backup or Done copies the restored folder.
+- While the restore journal has an unreadable row, restore work waits. Such a row's project, Vault copy and
+  destination are in its blob, so it may own the folder any restore would promote into. The launch reconcile
+  (`reconcileRestoreRecordsForRecoveryReport()`) retires no duplicate and returns no restore, `LocalVaultRestoreEngine`
+  resumes nothing at launch and refuses a retry, and `claimRestore` refuses a new restore; the rows are reported and
+  never rewritten. The runtime asks under the mutation lease before it changes anything
+  (`requireReadableRestoreJournal()`, `requireRestoreJournalAdmits(…)`, which uses the store's `restoreClaimOwner`, the
+  claim's own question): Restore & Open, Retry Restore and Recover Verified Project throw `journalRecordsUnreadable`, or
+  `restoreAlreadyInProgress` when an open restore owns the project, the Vault copy or the destination, before a Keep
+  Local pin is written, the Active folder is set aside or the transfer advances. Transfer launch recovery keeps its own
+  journal and rule; it writes only inside the Vault folder, so it cannot collide with a restore's destination.
 - Write-ahead order: each writer saves the new state before the side effect it describes. The phase fault points
   (`VaultTransferFaultPoint`, `VaultRestoreFaultPoint`) and the crash windows (`VaultTransferCrashWindow`,
   `VaultRestoreCrashWindow`: between a side effect and the save that records it) let a test stop an engine as if the

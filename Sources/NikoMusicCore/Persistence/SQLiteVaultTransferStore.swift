@@ -196,16 +196,12 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
             defer {
                 if !committed { _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil) }
             }
-            let archiveGeneration = Self.canonicalPath(record.archiveGenerationURL)
-            let destination = Self.canonicalPath(record.destinationURL)
-            if let existing = try restoreRecords(on: db).first(where: {
-                $0.completedAt == nil
-                    && $0.phase != .superseded
-                    && $0.supersededBy == nil
-                    && ($0.projectID == record.projectID
-                        || Self.canonicalPath($0.archiveGenerationURL) == archiveGeneration
-                        || Self.canonicalPath($0.destinationURL) == destination)
-            }) {
+            if let existing = try restoreClaimOwner(
+                projectID: record.projectID,
+                archiveGenerationURL: record.archiveGenerationURL,
+                destinationURL: record.destinationURL,
+                on: db
+            ) {
                 try Self.execute("COMMIT;", on: db)
                 committed = true
                 return .existing(existing)
@@ -214,6 +210,45 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
             try Self.execute("COMMIT;", on: db)
             committed = true
             return .claimed(record)
+        }
+    }
+
+    /// The answer `claimRestore` gives for a restore of this project, Vault copy
+    /// and destination, without writing: the open restore that owns one of
+    /// them, or nil. Like the claim it throws `StoreError.decode` while any
+    /// restore row is unreadable. A caller that moves a folder or advances a
+    /// record before it claims asks this first, so a refused claim finds
+    /// nothing changed.
+    public func restoreClaimOwner(
+        projectID: ProjectID,
+        archiveGenerationURL: URL,
+        destinationURL: URL
+    ) throws -> VaultRestoreRecord? {
+        try database.withConnection { db in
+            try restoreClaimOwner(
+                projectID: projectID,
+                archiveGenerationURL: archiveGenerationURL,
+                destinationURL: destinationURL,
+                on: db
+            )
+        }
+    }
+
+    private func restoreClaimOwner(
+        projectID: ProjectID,
+        archiveGenerationURL: URL,
+        destinationURL: URL,
+        on db: OpaquePointer
+    ) throws -> VaultRestoreRecord? {
+        let archiveGeneration = Self.canonicalPath(archiveGenerationURL)
+        let destination = Self.canonicalPath(destinationURL)
+        return try restoreRecords(on: db).first {
+            $0.completedAt == nil
+                && $0.phase != .superseded
+                && $0.supersededBy == nil
+                && ($0.projectID == projectID
+                    || Self.canonicalPath($0.archiveGenerationURL) == archiveGeneration
+                    || Self.canonicalPath($0.destinationURL) == destination)
         }
     }
 
@@ -234,11 +269,9 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
         try reconcileRestores(reportingUnreadable: false).records
     }
 
-    /// An undecodable row is never rewritten. Unless its `phase` column says
-    /// `superseded`, it fences its `project_id` (every project when that column
-    /// is empty): any conflict component holding a restore of a fenced project
-    /// is neither retired nor returned, since the unreadable row may be the one
-    /// that should win.
+    /// An undecodable row is never rewritten, and while one exists no restore is
+    /// retired or returned: its project, Vault copy and destination are in the
+    /// blob, so it may conflict with any restore and be the one that should win.
     public func reconcileRestoreRecordsForRecoveryReport() throws -> VaultJournalReadReport<VaultRestoreRecord> {
         try reconcileRestores(reportingUnreadable: true)
     }
@@ -257,14 +290,9 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
                 as: VaultRestoreRecord.self,
                 reportingUnreadable: reportingUnreadable ? .restores : nil
             )
-            let fencingRows = journal.unreadableRows.filter {
-                $0.state != VaultRestorePhase.superseded.rawValue
-            }
-            // A row without a readable project fences every restore.
-            let fencesAll = fencingRows.contains { ($0.projectID ?? "").isEmpty }
-            let fencedProjects = Set(fencingRows.compactMap(\.projectID))
-            func isFenced(_ record: VaultRestoreRecord) -> Bool {
-                fencesAll || fencedProjects.contains(record.projectID.description)
+            // Nothing was written, so the deferred ROLLBACK only ends the read.
+            guard journal.unreadableRows.isEmpty else {
+                return VaultJournalReadReport(records: [], unreadableRows: journal.unreadableRows)
             }
             let candidates = journal.records.filter {
                 $0.completedAt == nil
@@ -296,9 +324,6 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
             }
             var winners: [VaultRestoreRecord] = []
             for component in components.values {
-                // A held restore still conflicts with other projects' restores
-                // (shared destination or generation), so its whole component waits.
-                guard !component.contains(where: isFenced) else { continue }
                 guard let winner = component.max(by: Self.isOlderRestoreCandidate) else { continue }
                 for loser in component where loser.id != winner.id {
                     var retired = loser

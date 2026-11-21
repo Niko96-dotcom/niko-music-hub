@@ -137,7 +137,8 @@ exceptions with their reasons ([architecture.md § How a tool runs its work](arc
    File Provider sync for a cloud folder), promotes the generation, and removes the active copy only with a
    removal token and fresh evidence. Each phase change is checked against `ProjectVaultStateMachine` and saved in
    `SQLiteVaultTransferStore`, the authoritative journal ([architecture.md § Vault state changes](architecture.md#vault-state-changes)).
-5. Restore: `ProjectVaultRestoreSheet` → `restoreAndOpen` in the runtime (pins Keep Local first) →
+5. Restore: `ProjectVaultRestoreSheet` → `restoreAndOpen` in the runtime (asks the restore journal, then pins Keep
+   Local, both before the engine runs) →
    `LocalVaultRestoreEngine` from `makeRestoreEngine` (materialize, verify, copy, promote, save the
    location, open through `SafeVaultProjectOpener`).
 6. Recover: the view model calls `recoverAtLaunch()` at launch and after settings changes;

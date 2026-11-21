@@ -36,6 +36,11 @@ enum UndecodableVaultJournalRow {
         )
     }
 
+    /// Removes a planted restore row, the way a repaired journal looks.
+    static func deleteRestore(id: UUID, databaseURL: URL) throws {
+        try exec("DELETE FROM vault_restores WHERE id='\(id.uuidString)';", databaseURL: databaseURL)
+    }
+
     /// A restore row's stored columns and blob, byte for byte, to prove a row was never rewritten.
     struct StoredRow: Equatable {
         var projectID: String

@@ -521,7 +521,7 @@ extension LiveProjectVaultRuntime {
         let configuration = try configuration()
         let settings = try settingsStore.loadSettings()
         guard !settings.vault.automationEmergencyStop else { throw ProjectVaultRuntimeError.emergencyStop }
-        guard try transferStore.verifiedArchiveGeneration(projectID: snapshot.record.id) != nil else {
+        guard let archive = try transferStore.verifiedArchiveGeneration(projectID: snapshot.record.id) else {
             throw ProjectVaultRuntimeError.noVerifiedArchive
         }
         let engine = makeRestoreEngine(
@@ -531,6 +531,17 @@ extension LiveProjectVaultRuntime {
         )
         let relativePath = destinationRelativePath ?? snapshot.transfer?.sourceURL.lastPathComponent
             ?? snapshot.record.canonicalTitle
+        // Before the pin, so a restore the journal refuses leaves no pin behind.
+        // An unsafe destination never reaches the claim: the engine refuses it.
+        if let destination = safeRestoreDestinationURL(relativePath: relativePath, activeRoot: configuration.active.url) {
+            try requireRestoreJournalAdmits(
+                projectID: snapshot.record.id,
+                archiveGenerationURL: archive.destinationURL,
+                destinationURL: destination
+            )
+        } else {
+            try requireReadableRestoreJournal()
+        }
         // Fail closed: persist Keep Local before any materialization or DAW
         // open. A settings-write failure aborts before the engine runs, so a
         // failed pin never reports a successful unpinned restore and no
@@ -568,6 +579,8 @@ extension LiveProjectVaultRuntime {
         // before the engine runs, so retry never materializes unpinned. A
         // storage read error propagates here before the engine re-reads, so a
         // transient failure never falls through to unprotected materialization.
+        // The journal is read first, so a retry it refuses writes no pin.
+        try requireReadableRestoreJournal()
         if let known = try transferStore.restoreRecord(id: id) {
             try prePersistRestoreProtection(projectID: known.projectID, destinationURL: known.destinationURL, activeRoot: configuration.active.url)
         }
@@ -580,6 +593,35 @@ extension LiveProjectVaultRuntime {
                 persistKeepLocalForVerifiedDestination(projectID: known.projectID)
             }
             throw error
+        }
+    }
+
+    /// Restore work waits while the restore journal has an unreadable row: that
+    /// row's project, Vault copy and destination are unknown, so any restore
+    /// could promote into a folder it owns. Called under the mutation lease,
+    /// before a pin is written, a folder is set aside or a record advances.
+    func requireReadableRestoreJournal() throws {
+        do {
+            _ = try transferStore.recoverableRestoreRecords()
+        } catch SQLiteArchiveDatabase.StoreError.decode {
+            throw ProjectVaultRuntimeError.journalRecordsUnreadable
+        }
+    }
+
+    /// `requireReadableRestoreJournal()` for a restore that still has to claim:
+    /// also refuses, as the claim would, while an open restore owns the project,
+    /// the Vault copy or the destination.
+    func requireRestoreJournalAdmits(projectID: ProjectID, archiveGenerationURL: URL, destinationURL: URL) throws {
+        do {
+            guard try transferStore.restoreClaimOwner(
+                projectID: projectID,
+                archiveGenerationURL: archiveGenerationURL,
+                destinationURL: destinationURL
+            ) == nil else {
+                throw LocalVaultRestoreError.restoreAlreadyInProgress
+            }
+        } catch SQLiteArchiveDatabase.StoreError.decode {
+            throw ProjectVaultRuntimeError.journalRecordsUnreadable
         }
     }
 
@@ -755,6 +797,23 @@ extension LiveProjectVaultRuntime {
               let transfer = Self.currentTransfer(among: projectTransfers),
               transfer.id == requested.id, transfer.state == .recoveryRequired else {
             throw ProjectVaultRuntimeError.unavailable
+        }
+        // Recovery sets the Active folder aside and advances the transfer before
+        // the restore claims. Ask the journal first, so a claim it would refuse
+        // (an unreadable row, an open restore, an unsafe destination) stops here
+        // with the folder in place, the transfer as saved and no pin written.
+        guard let destination = safeRestoreDestinationURL(
+            relativePath: transfer.sourceURL.lastPathComponent, activeRoot: configuration.active.url
+        ) else { throw LocalVaultRestoreError.invalidDestination }
+        // The restore claims the project's newest verified Vault copy: this
+        // transfer's once recovery saves it verified, or a newer one there is now.
+        let newerVaultCopy = try transferStore.verifiedArchiveGeneration(projectID: transfer.projectID)?.destinationURL
+        for vaultCopy in [transfer.destinationURL, newerVaultCopy].compactMap({ $0 }) {
+            try requireRestoreJournalAdmits(
+                projectID: transfer.projectID,
+                archiveGenerationURL: vaultCopy,
+                destinationURL: destination
+            )
         }
         // Fail closed Keep Local pin before any materialization or before
         // recovery sets the partial Active folder aside. Reuses the shared

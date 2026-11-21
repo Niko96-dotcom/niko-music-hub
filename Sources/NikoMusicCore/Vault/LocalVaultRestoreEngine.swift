@@ -228,13 +228,17 @@ public actor LocalVaultRestoreEngine {
 
     /// `recoverAtLaunch()` plus the journal rows it could not decode, or nil
     /// when reconciliation failed (nothing is recovered then). Undecodable rows
-    /// are never rewritten, and reconciliation holds every restore of the
-    /// project they belong to; other projects still recover.
+    /// are never rewritten, and while one exists no restore of any project is
+    /// resumed: the row's destination is unknown, so a resumed restore could
+    /// promote its staging copy into a folder that row owns.
     public func recoverAtLaunchReport() async -> VaultJournalReadReport<VaultRestoreRecord>? {
         // Reconciliation is a persistence barrier: every legacy duplicate loser
         // is terminally retired before any owner can reach a provider or byte
         // side effect. A failed transaction yields no executable records.
         guard let journal = try? store.reconcileRestoreRecordsForRecoveryReport() else { return nil }
+        guard journal.unreadableRows.isEmpty else {
+            return VaultJournalReadReport(records: [], unreadableRows: journal.unreadableRows)
+        }
         var results: [VaultRestoreRecord] = []
         // A stopped restore waits for an explicit retry: resuming it here would
         // download the Vault copy and open the project nobody asked for.
@@ -250,6 +254,9 @@ public actor LocalVaultRestoreEngine {
 
     @discardableResult
     public func retryRestore(id: UUID) async throws -> VaultRestoreRecord {
+        // A retry can promote its staging copy, so it waits like launch
+        // recovery while any restore row is unreadable: this read throws then.
+        _ = try store.recoverableRestoreRecords()
         guard let record = try store.restoreRecord(id: id),
               record.completedAt == nil,
               record.phase != .superseded,

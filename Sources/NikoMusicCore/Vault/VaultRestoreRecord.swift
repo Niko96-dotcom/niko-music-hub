@@ -129,8 +129,9 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         // A row of the removed linked-archive restore is unreadable on purpose:
-        // the store reports it, never rewrites it, and fences its project, so
-        // nothing resumes, retries, supersedes or cleans up its folders.
+        // the store reports it and never rewrites it, and restore work waits
+        // while it exists, so nothing resumes, retries, supersedes or cleans up
+        // its folders.
         if values.contains(.linkedArchiveLocation), try !values.decodeNil(forKey: .linkedArchiveLocation) {
             throw DecodingError.dataCorruptedError(forKey: .linkedArchiveLocation, in: values,
                 debugDescription: "legacy linked-archive restore row; held for review")
@@ -202,12 +203,14 @@ public protocol VaultRestoreStoring: Sendable {
     func saveRestore(_ record: VaultRestoreRecord) throws
     func claimRestore(_ record: VaultRestoreRecord) throws -> VaultRestoreClaimResult
     func restoreRecord(id: UUID) throws -> VaultRestoreRecord?
+    /// Every restore that is neither complete nor superseded. Throws while any
+    /// restore row is unreadable.
     func recoverableRestoreRecords() throws -> [VaultRestoreRecord]
     func reconcileRestoreRecordsForRecovery() throws -> [VaultRestoreRecord]
     /// Launch-recovery twin of `reconcileRestoreRecordsForRecovery()`: a row
     /// whose blob cannot be decoded is reported instead of failing the read,
-    /// and every restore of its project is held (neither retired nor returned).
-    /// A failed statement or transaction still throws.
+    /// and while one exists every restore is held (neither retired nor
+    /// returned). A failed statement or transaction still throws.
     func reconcileRestoreRecordsForRecoveryReport() throws -> VaultJournalReadReport<VaultRestoreRecord>
 }
 

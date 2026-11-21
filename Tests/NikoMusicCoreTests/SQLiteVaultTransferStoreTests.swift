@@ -216,7 +216,7 @@ final class SQLiteVaultTransferStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.claimTransfer(makeRecord(root: root, state: .activeLocal)))
     }
 
-    func testRestoreReconciliationSkipsUndecodableRowAndReportsIt() throws {
+    func testRestoreReconciliationReportsAnUndecodableRowAndReturnsNoRestore() throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let databaseURL = root.appendingPathComponent("vault.sqlite")
@@ -242,7 +242,10 @@ final class SQLiteVaultTransferStoreTests: XCTestCase {
 
         let report = try store.reconcileRestoreRecordsForRecoveryReport()
 
-        XCTAssertEqual(report.records, [readable])
+        // The unreadable row belongs to another project, but its destination
+        // is unknown: the readable restore waits as well.
+        XCTAssertTrue(report.records.isEmpty)
+        XCTAssertEqual(try store.restoreRecord(id: readable.id), readable)
         XCTAssertEqual(report.unreadableRows, [VaultJournalUnreadableRow(
             journal: .restores,
             id: unreadableID.uuidString,
@@ -252,9 +255,152 @@ final class SQLiteVaultTransferStoreTests: XCTestCase {
         )])
         XCTAssertThrowsError(try store.reconcileRestoreRecordsForRecovery())
         XCTAssertThrowsError(try store.recoverableRestoreRecords())
+
+        // A readable journal returns the restore as before.
+        try UndecodableVaultJournalRow.deleteRestore(id: unreadableID, databaseURL: databaseURL)
+        let repaired = try store.reconcileRestoreRecordsForRecoveryReport()
+        XCTAssertEqual(repaired.records, [readable])
+        XCTAssertTrue(repaired.unreadableRows.isEmpty)
+        XCTAssertEqual(try store.reconcileRestoreRecordsForRecovery(), [readable])
     }
 
-    func testRestoreReconciliationHoldsEveryConflictComponentTouchingAnUnreadableProject() throws {
+    /// Whatever its project column and phase column say, an unreadable row
+    /// holds every restore: nothing is returned and no duplicate is retired,
+    /// since the row may be the restore that should win. The row is not
+    /// rewritten. Once the journal is readable, reconciliation retires the
+    /// older duplicate and returns the winners as before.
+    func testRestoreReconciliationHoldsEveryRestoreForAnyUnreadableRow() throws {
+        let unreadableRows: [(name: String, projectColumn: String, phase: VaultRestorePhase)] = [
+            ("another project", ProjectID().description, .copyingToActiveStaging),
+            ("no project column", "", .materializingArchive),
+            ("superseded phase column", ProjectID().description, .superseded),
+        ]
+        for unreadable in unreadableRows {
+            let root = temporaryRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let databaseURL = root.appendingPathComponent("vault.sqlite")
+            let store = try SQLiteVaultTransferStore(databaseURL: databaseURL)
+            func makeRestore(destination: String, updatedAt: TimeInterval) -> VaultRestoreRecord {
+                var record = VaultRestoreRecord(
+                    projectID: ProjectID(),
+                    archiveGenerationURL: root.appendingPathComponent("archive/generations/\(UUID().uuidString)"),
+                    stagingURL: root.appendingPathComponent("active/.niko-staging/\(UUID().uuidString)"),
+                    destinationURL: root.appendingPathComponent("active/\(destination)"),
+                    manifest: VaultManifest(entries: []),
+                    createdAt: Date(timeIntervalSince1970: 100)
+                )
+                record.plantJournalPhase(.promotingActiveCopy)
+                record.updatedAt = Date(timeIntervalSince1970: updatedAt)
+                return record
+            }
+            let older = makeRestore(destination: "Shared", updatedAt: 200)
+            let newer = makeRestore(destination: "Shared", updatedAt: 210)
+            let independent = makeRestore(destination: "Elsewhere", updatedAt: 220)
+            try store.saveRestore(older)
+            try store.saveRestore(newer)
+            try store.saveRestore(independent)
+            let unreadableID = UUID()
+            try UndecodableVaultJournalRow.insertRestore(
+                id: unreadableID,
+                projectIDColumn: unreadable.projectColumn,
+                phase: unreadable.phase.rawValue,
+                databaseURL: databaseURL
+            )
+            let rowBefore = try UndecodableVaultJournalRow.restoreRow(id: unreadableID, databaseURL: databaseURL)
+
+            let held = try store.reconcileRestoreRecordsForRecoveryReport()
+
+            XCTAssertTrue(held.records.isEmpty, unreadable.name)
+            XCTAssertEqual(held.unreadableRows.map(\.id), [unreadableID.uuidString], unreadable.name)
+            XCTAssertEqual(try store.restoreRecord(id: older.id), older, unreadable.name)
+            XCTAssertEqual(try store.restoreRecord(id: newer.id), newer, unreadable.name)
+            XCTAssertEqual(try store.restoreRecord(id: independent.id), independent, unreadable.name)
+            XCTAssertEqual(
+                try UndecodableVaultJournalRow.restoreRow(id: unreadableID, databaseURL: databaseURL), rowBefore,
+                unreadable.name
+            )
+
+            try UndecodableVaultJournalRow.deleteRestore(id: unreadableID, databaseURL: databaseURL)
+            let repaired = try store.reconcileRestoreRecordsForRecoveryReport()
+            XCTAssertEqual(repaired.records.map(\.id), [newer.id, independent.id], unreadable.name)
+            let retired = try XCTUnwrap(try store.restoreRecord(id: older.id), unreadable.name)
+            XCTAssertEqual(retired.phase, .superseded, unreadable.name)
+            XCTAssertEqual(retired.supersededBy, newer.id, unreadable.name)
+        }
+    }
+
+    /// `restoreClaimOwner` answers as `claimRestore` does and writes nothing:
+    /// an open restore owns its project, its Vault copy and its destination; a
+    /// completed or superseded one owns nothing; an unreadable row refuses both.
+    func testRestoreClaimOwnerGivesTheClaimsAnswerWithoutWriting() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("vault.sqlite")
+        let store = try SQLiteVaultTransferStore(databaseURL: databaseURL)
+        func makeRestore(_ name: String, destination: String? = nil) -> VaultRestoreRecord {
+            VaultRestoreRecord(
+                projectID: ProjectID(),
+                archiveGenerationURL: root.appendingPathComponent("archive/generations/\(name)"),
+                stagingURL: root.appendingPathComponent("active/.niko-staging/\(name)"),
+                destinationURL: root.appendingPathComponent("active/\(destination ?? name)"),
+                manifest: VaultManifest(entries: []),
+                createdAt: Date(timeIntervalSince1970: 100)
+            )
+        }
+        let open = makeRestore("open")
+        var completed = makeRestore("completed")
+        completed.completedAt = Date(timeIntervalSince1970: 150)
+        var superseded = makeRestore("superseded")
+        superseded.plantJournalPhase(.superseded)
+        superseded.supersededBy = open.id
+        try store.saveRestore(open)
+        try store.saveRestore(completed)
+        try store.saveRestore(superseded)
+        let other = makeRestore("other")
+
+        XCTAssertEqual(try store.restoreClaimOwner(
+            projectID: open.projectID, archiveGenerationURL: other.archiveGenerationURL, destinationURL: other.destinationURL
+        ), open)
+        XCTAssertEqual(try store.restoreClaimOwner(
+            projectID: other.projectID, archiveGenerationURL: open.archiveGenerationURL, destinationURL: other.destinationURL
+        ), open)
+        XCTAssertEqual(try store.restoreClaimOwner(
+            projectID: other.projectID, archiveGenerationURL: other.archiveGenerationURL, destinationURL: open.destinationURL
+        ), open)
+        for finished in [completed, superseded] {
+            XCTAssertNil(try store.restoreClaimOwner(
+                projectID: finished.projectID,
+                archiveGenerationURL: finished.archiveGenerationURL,
+                destinationURL: finished.destinationURL
+            ))
+        }
+        XCTAssertNil(try store.restoreClaimOwner(
+            projectID: other.projectID, archiveGenerationURL: other.archiveGenerationURL, destinationURL: other.destinationURL
+        ))
+        // The claim gives the same answers, and the question wrote nothing.
+        XCTAssertEqual(try store.claimRestore(makeRestore("sharing", destination: "open")), .existing(open))
+        XCTAssertEqual(try store.recoverableRestoreRecords(), [open])
+
+        try UndecodableVaultJournalRow.insertRestore(
+            id: UUID(), projectID: ProjectID(),
+            phase: VaultRestorePhase.superseded.rawValue, databaseURL: databaseURL
+        )
+        for refused in [
+            { _ = try store.restoreClaimOwner(
+                projectID: other.projectID, archiveGenerationURL: other.archiveGenerationURL, destinationURL: other.destinationURL
+            ) },
+            { _ = try store.claimRestore(other) },
+        ] as [() throws -> Void] {
+            XCTAssertThrowsError(try refused()) { error in
+                guard case SQLiteArchiveDatabase.StoreError.decode = error else {
+                    return XCTFail("expected a decode refusal, got \(error)")
+                }
+            }
+        }
+        XCTAssertNil(try store.restoreRecord(id: other.id), "a refused claim writes no row")
+    }
+
+    func testRestoreReconciliationHoldsEveryConflictComponentWhileARowIsUnreadable() throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let databaseURL = root.appendingPathComponent("vault.sqlite")
@@ -289,10 +435,13 @@ final class SQLiteVaultTransferStoreTests: XCTestCase {
 
         let report = try store.reconcileRestoreRecordsForRecoveryReport()
 
-        XCTAssertEqual(report.records.map(\.id), [independent.id])
+        // The unreadable row's destination is unknown, so the independent
+        // restore of another project waits with the component it names.
+        XCTAssertTrue(report.records.isEmpty)
         // Nothing in the held component was retired.
         XCTAssertEqual(try store.restoreRecord(id: held.id), held)
         XCTAssertEqual(try store.restoreRecord(id: sharing.id), sharing)
+        XCTAssertEqual(try store.restoreRecord(id: independent.id), independent)
 
         // A row whose project column is empty could belong to any project.
         try UndecodableVaultJournalRow.insertRestore(
