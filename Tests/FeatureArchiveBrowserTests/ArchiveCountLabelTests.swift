@@ -30,16 +30,8 @@ final class ArchiveCountLabelTests: XCTestCase {
         XCTAssertEqual(ArchiveBoardColumn(status: nil, songs: [solo, duo]).accessibilityLabel, "No Status column, 2 songs")
     }
 
-    func testSidebarHealthAndFilesystemStatusSayOneSong() {
+    func testFilesystemStatusSaysOneSong() {
         let solo = song(named: "Solo", warnings: ["No preview"])
-        let health = ArchiveSidebarHealthContext.make(report: ArchiveHealthReport(songs: [solo]), skippedEntryCount: 0)
-        XCTAssertEqual(health.summary, "1 song · 1 song with warnings")
-
-        let noisy = song(named: "Noisy", warnings: ["No preview", "No CPR", "Odd name"])
-        let quiet = song(named: "Quiet", warnings: ["No preview"])
-        let multi = ArchiveSidebarHealthContext.make(report: ArchiveHealthReport(songs: [noisy, quiet]), skippedEntryCount: 0)
-        XCTAssertEqual(multi.summary, "2 songs · 2 songs with warnings")
-
         let diagnostics = ArchiveScanDiagnostics(
             scannedAt: Date(timeIntervalSince1970: 1),
             rootPaths: ["/tmp/nmh-count"],

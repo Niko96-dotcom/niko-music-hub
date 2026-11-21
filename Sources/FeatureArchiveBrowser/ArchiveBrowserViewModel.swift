@@ -79,8 +79,8 @@ public final class ArchiveBrowserViewModel: ObservableObject {
             didApplyResults: { [weak self] in self?.reconcileSelectedSong(requireVisibleInFilteredList: true) }
         )
     )
-    /// The page (board, detail, list, analytics), the selected song, the detail's
-    /// disclosures and the analytics snapshot. Every write of the selection
+    /// The page (board, detail, list), the selected song and the detail's
+    /// disclosures. Every write of the selection
     /// reaches `selectionDidChange(previousSongID:)`.
     private(set) lazy var page = ArchivePageModel(selectionDidChange: { [weak self] previousSongID in
         self?.selectionDidChange(previousSongID: previousSongID)
@@ -94,18 +94,14 @@ public final class ArchiveBrowserViewModel: ObservableObject {
         plugins: ArchiveCPRPluginCoordinator(processRunner: processRunner),
         selectedSong: { [weak self] in self?.page.selectedSong }
     )
-    /// Collaborator suggestions, duplicate hints, the missing-audio summary and
-    /// the "until the next scan" dismissals. `refreshIntelligence()` feeds it.
-    let intelligence = ArchiveIntelligenceModel()
     /// The collaborator address book and a removal waiting for confirmation.
     private(set) lazy var addressBook = ArchiveAddressBookModel(
         store: collaboratorStore,
         diagnostics: diagnostics,
         reportWarning: { [weak self] warning in self?.recordPersistenceWarning(warning) }
     )
-    /// Opening a project or preview, revealing files and writing the exports,
-    /// inside the archive's allowed roots and the Vault block; the nearby open
-    /// error, the dry-run path and the export paths.
+    /// Opening a project or preview and revealing files, inside the archive's
+    /// allowed roots and the Vault block; the nearby open error and the dry-run path.
     private(set) lazy var fileAccess = ArchiveFileAccessModel(
         opener: opener,
         fileActions: fileActions,
@@ -117,20 +113,8 @@ public final class ArchiveBrowserViewModel: ObservableObject {
             outputFolder: { [weak self] in
                 self?.appSettings.settings.outputFolder.url ?? AppSettings.default.outputFolder.url
             },
-            writeProtectedRoots: { [weak self] in
-                guard let self else { throw ArchiveWriteGuardError.settingsUnreadable }
-                return try self.library.writeProtectedRoots()
-            },
             isVaultBlocked: { [weak self] song in self?.blocksGenericProjectVaultFileActions(for: song) ?? true },
             vaultBlockReason: { [weak self] song in self?.projectOpenBlockReason(for: song) },
-            scanDiagnostics: { [weak self] in self?.scanDiagnostics },
-            exportContexts: { [weak self] in
-                ArchiveDiagnosticsExportContexts(
-                    search: self?.browse.searchExportContext(),
-                    skippedSearch: self?.browse.skippedSearchExportContext(),
-                    selectedSong: self?.page.selectedSongExportContext()
-                )
-            },
             reportStatus: { [weak self] message in self?.setStatusMessage(message) }
         )
     )
@@ -252,7 +236,7 @@ public final class ArchiveBrowserViewModel: ObservableObject {
     ///
     /// - a new visible list rebuilds the Vault card cache, then publishes;
     /// - any change recomputes the browse results (they reconcile the
-    ///   selection), refreshes intelligence and open analytics, and lets the
+    ///   selection), and lets the
     ///   song analysis follow it (`ArchiveSongAnalysisModel.follow`);
     /// - `.load`, `.rescan` and `.add` sync the repair state;
     /// - `.rescan` and `.add` persist the index (a rescan even when the songs are
@@ -321,18 +305,9 @@ public final class ArchiveBrowserViewModel: ObservableObject {
 
     /// The browse follow-up of a catalog change (and of new scan diagnostics,
     /// whose skipped entries the browse list shows): recompute the browse results
-    /// (they reconcile the selection) and refresh intelligence.
+    /// (they reconcile the selection).
     func refreshAfterCatalogChange() {
         browse.recompute()
-        refreshIntelligence()
-        // Analytics stays on screen (a `switch` case, no re-appear), so a scan
-        // or status edit that lands while it is open must refresh the snapshot.
-        // Browse inputs (keystrokes, filters, sort) and selection go through
-        // other paths and stay cheap: no history read there. Outside analytics
-        // the snapshot stays lazy and is rebuilt on entry.
-        if page.viewMode == .analytics {
-            refreshAnalytics()
-        }
     }
 
     // MARK: - Root reset
@@ -350,7 +325,6 @@ public final class ArchiveBrowserViewModel: ObservableObject {
     func clearRootBoundArchiveState(statusMessage nextStatusMessage: String?) {
         cancelPendingProjectVaultOperations()
         vaultOperations.clearAllOperationMessages()
-        intelligence.clearForRootChange()
         metadataEditing.clearForRootChange()
         songAnalysis.clearForRootChange()
         clearFooterWarning()
@@ -557,7 +531,6 @@ public final class ArchiveBrowserViewModel: ObservableObject {
         forwardChanges(of: library)
         forwardChanges(of: browse)
         forwardChanges(of: page)
-        forwardChanges(of: intelligence)
         forwardChanges(of: songAnalysis)
         forwardChanges(of: addressBook)
         forwardChanges(of: fileAccess)
@@ -639,8 +612,8 @@ public final class ArchiveBrowserViewModel: ObservableObject {
         // Each owner cancels its own work when it is released with this view
         // model: the Vault queue and retries (`ProjectVaultOperationCoordinator`),
         // the recovery timer (`ArchiveVaultObservation`), the delayed index
-        // persist (`ArchiveMetadataEditingCoordinator`), the authorization capture
-        // (`ArchiveVaultDialogsModel`) and the intelligence refresh.
+        // persist (`ArchiveMetadataEditingCoordinator`) and the authorization capture
+        // (`ArchiveVaultDialogsModel`).
     }
 
     // MARK: - Intents across owners
@@ -686,27 +659,6 @@ public final class ArchiveBrowserViewModel: ObservableObject {
         } else {
             jobStatusCenter.setExtraJob(sourceID: ShellJobExtraSourceID.vaultTransfer, status: nil)
         }
-    }
-
-    /// Recomputes the intelligence hints from the catalog and the address book,
-    /// after the debounce. `refreshIntelligenceNow()` skips it.
-    func refreshIntelligence() {
-        intelligence.refresh(songs: songs, collaborators: collaborators, immediate: false)
-    }
-
-    func refreshIntelligenceNow() {
-        intelligence.refresh(songs: songs, collaborators: collaborators, immediate: true)
-    }
-
-    var sidebarHealthContext: ArchiveSidebarHealthContext {
-        ArchiveSidebarHealthContext.make(
-            report: healthReport(),
-            skippedEntryCount: scanDiagnostics?.skippedEntries.count ?? 0
-        )
-    }
-
-    func healthReport() -> ArchiveHealthReport {
-        ArchiveHealthReport(songs: songs, includeHidden: browse.showHiddenSongs)
     }
 
     func convertMainPreview(for song: Song) {

@@ -212,21 +212,6 @@ final class ArchivePhases15to18Tests: XCTestCase {
         ))
     }
 
-    func testExportIndexJSON() throws {
-        let song = Song(
-            folderPath: URL(fileURLWithPath: "/tmp/export", isDirectory: true),
-            originalFolderName: "Export",
-            displayTitle: "Export"
-        )
-        let root = URL(fileURLWithPath: "/tmp/root", isDirectory: true)
-        let data = try ArchiveIndexExporter.exportJSON(roots: [root], songs: [song])
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let decoded = try decoder.decode(ArchiveIndexExport.self, from: data)
-        XCTAssertEqual(decoded.songCount, 1)
-        XCTAssertEqual(decoded.songs.first?.displayTitle, "Export")
-    }
-
     func testCollaboratorStoreRoundtrip() throws {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("collab-\(UUID().uuidString).sqlite")

@@ -34,7 +34,7 @@ public protocol RootLevelSongMetadataMigrating: Sendable {
 }
 
 /// Optional capability: stores that record workflow status transitions expose
-/// them for analytics (per-stage dwell time) and per-song history UI.
+/// them for the per-song history UI.
 /// The SQLite store conforms.
 public protocol WorkflowStatusHistoryReading: Sendable {
     func loadAllStatusHistory() throws -> [WorkflowStatusChange]

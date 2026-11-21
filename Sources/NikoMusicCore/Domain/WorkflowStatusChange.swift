@@ -1,7 +1,7 @@
 import Foundation
 
 /// One recorded workflow status transition for a song (app-owned; feeds
-/// stuck-time and per-stage analytics).
+/// the song detail's status history).
 public struct WorkflowStatusChange: Equatable, Sendable, Codable {
     public let songID: String
     public let fromStatus: ProjectWorkflowStatus?

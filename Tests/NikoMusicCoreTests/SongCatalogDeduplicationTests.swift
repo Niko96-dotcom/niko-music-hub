@@ -13,16 +13,6 @@ final class SongCatalogDeduplicationTests: XCTestCase {
         XCTAssertEqual(result.map(\.effectiveDisplayTitle), ["First", "Second"])
     }
 
-    func testMissingAudioReportAcceptsDuplicateSongIDsWithoutTrapping() {
-        let song = song(path: "/path/that/does/not/exist", title: "Song")
-
-        let report = ArchiveIntelligence.missingAudioReport(songs: [song, song])
-
-        XCTAssertEqual(report.noPreview, ["Song"])
-        XCTAssertEqual(report.noCPR, ["Song"])
-        XCTAssertTrue(report.orphanAudioBySongID.isEmpty)
-    }
-
     private func song(path: String, title: String) -> Song {
         Song(
             folderPath: URL(fileURLWithPath: path, isDirectory: true),

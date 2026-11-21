@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The one page header. A fixed 56pt band: `screenTitle` title on the left,
 /// an optional one-line status under it, and 30pt icon actions on the right
-/// centred on the title line. Tool pages, the Board, the Archive list,
-/// Analytics and the Output Inbox all use it, so their titles and header
+/// centred on the title line. Tool pages, the Board, the Archive list
+/// and the Output Inbox all use it, so their titles and header
 /// actions sit on a single keyline across the app.
 public struct HubPageHeader<Trailing: View, Leading: View>: View {
     private let title: String

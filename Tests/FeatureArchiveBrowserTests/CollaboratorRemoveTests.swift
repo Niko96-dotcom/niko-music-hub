@@ -16,7 +16,7 @@ final class CollaboratorRemoveTests: XCTestCase {
             context: TestToolContext.make(),
             collaboratorStore: collaboratorStore
         )
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
         let song = Song(
             folderPath: FileManager.default.temporaryDirectory
                 .appendingPathComponent("collab-remove-song-\(UUID().uuidString)", isDirectory: true),
@@ -51,7 +51,7 @@ final class CollaboratorRemoveTests: XCTestCase {
             context: TestToolContext.make(),
             collaboratorStore: collaboratorStore
         )
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
         let song = Song(
             folderPath: FileManager.default.temporaryDirectory
                 .appendingPathComponent("collab-remove-cancel-song-\(UUID().uuidString)", isDirectory: true),

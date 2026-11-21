@@ -4,50 +4,10 @@ import NikoMusicCore
 
 // MARK: - Collaborator intents that cross owners
 //
-// `ArchiveAddressBookModel` owns the address book and a staged removal;
-// `ArchiveIntelligenceModel` owns the suggestions. Accepting a suggestion and
-// confirming a removal also edit song metadata, so they live with the composition.
+// `ArchiveAddressBookModel` owns the address book and a staged removal.
+// Confirming a removal also edits song metadata, so it lives with the composition.
 
 extension ArchiveBrowserViewModel {
-    func acceptCollaboratorSuggestion(_ suggestion: CollaboratorSuggestion) {
-        guard let song = songs.first(where: { $0.id == suggestion.songID }) else { return }
-        if song.collaboratorIDs.contains(suggestion.suggestedCollaboratorID) {
-            // Already assigned: the suggestion row is stale. Drop it without
-            // touching the song.
-            intelligence.removeSuggestion(suggestion)
-            return
-        }
-        var ids = song.collaboratorIDs
-        ids.append(suggestion.suggestedCollaboratorID)
-        let warningBefore = persistenceWarningMessage
-        assignCollaborators(to: song, collaboratorIDs: ids)
-        // A refused edit (Vault/metadata block) must keep its suggestion row
-        // and its warning — never hide the refusal as a success.
-        let landed = songs.first(where: { $0.id == suggestion.songID })?
-            .collaboratorIDs.contains(suggestion.suggestedCollaboratorID) == true
-        guard landed else {
-            if persistenceWarningMessage == warningBefore {
-                if blocksGenericProjectVaultFileActions(for: song) {
-                    recordPersistenceWarning(
-                        projectOpenBlockReason(for: song)
-                            ?? "This collaborator could not be assigned because a Project Vault transfer owns the song. Nothing was changed."
-                    )
-                } else if let blockWarning = catalog.metadataEditBlockWarning(for: song.id) {
-                    recordPersistenceWarning(blockWarning)
-                }
-            }
-            return
-        }
-        intelligence.removeSuggestion(suggestion)
-    }
-
-    /// Adds a collaborator to the address book; the suggestions follow at once.
-    func upsertCollaborator(name: String) -> Collaborator? {
-        guard let collaborator = addressBook.add(name: name) else { return nil }
-        refreshIntelligenceNow()
-        return collaborator
-    }
-
     /// NMH-090: unassign the collaborator from every song it can leave, then
     /// delete the address-book row. Song metadata besides the id list is kept.
     /// Music files are untouched.
@@ -179,8 +139,6 @@ extension ArchiveBrowserViewModel {
             recordPersistenceWarning(
                 "The collaborator was unassigned from its songs, but the address-book entry could not be deleted: \(error.localizedDescription). You can try deleting it again."
             )
-            return
         }
-        refreshIntelligenceNow()
     }
 }

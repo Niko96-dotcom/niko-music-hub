@@ -333,26 +333,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertTrue(
             diagnostics.skippedEntries.contains { $0.kind == .nonFolderAtRoot }
         )
-        XCTAssertFalse(diagnostics.summaryLine.isEmpty)
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let panel = ArchiveDiagnosticsPanelContext.from(diagnostics, homeDirectory: home)
-        XCTAssertEqual(panel.supportSummaryLine, diagnostics.exportSummaryLine(homeDirectory: home))
-        XCTAssertEqual(panel.rootHealthBadge, "1 song warning · 2 skipped at roots")
-        XCTAssertTrue(panel.supportSummaryLine.contains("Scanned 9 songs"))
-        XCTAssertFalse(diagnostics.displayRootPaths().isEmpty)
-        XCTAssertTrue(
-            diagnostics.displayRootPaths().first?.contains("CubaseArchive") == true
-                || diagnostics.displayRootPaths().first?.hasPrefix("~") == true
-        )
-    }
-
-    func testPerformExportSurfacesFailureOnStatusMessage() {
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
-        struct SampleError: LocalizedError {
-            var errorDescription: String? { "sample failure" }
-        }
-        viewModel.fileAccess.performExport { throw SampleError() }
-        XCTAssertEqual(viewModel.statusMessage, "Export failed: sample failure")
+        XCTAssertTrue(diagnostics.summaryLine.contains("Scanned 9 songs"))
     }
 
     /// Views observe the view model, so a footer change that no owner publishes must still
@@ -402,65 +383,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.page.selectedSong)
     }
 
-    func testIntelligenceRefreshRetainsOnlyMissingAudioSummary() async throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("NikoMusicHubIntelligenceSummary-\(UUID().uuidString)", isDirectory: true)
-        let songFolder = root.appendingPathComponent("Song", isDirectory: true)
-        try FileManager.default.createDirectory(at: songFolder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        FileManager.default.createFile(
-            atPath: songFolder.appendingPathComponent("orphan.wav").path,
-            contents: Data("fixture".utf8)
-        )
-        let song = Song(
-            folderPath: songFolder,
-            originalFolderName: "Song",
-            displayTitle: "Song"
-        )
-        let viewModel = ArchiveBrowserViewModel(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-        viewModel.applyCatalogEdit(.load([song]))
-
-        viewModel.refreshIntelligenceNow()
-        try await waitUntil("the missing-audio report", on: viewModel) { viewModel.intelligence.missingAudioReport != nil }
-
-        let summary = try XCTUnwrap(viewModel.intelligence.missingAudioReport)
-        XCTAssertEqual(summary.noPreview, ["Song"])
-        XCTAssertEqual(summary.noCPR, ["Song"])
-        XCTAssertTrue(summary.orphanAudioBySongID.isEmpty)
-    }
-
-    func testImmediateIntelligenceRefreshCancelsSupersededSnapshot() async throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        let firstSong = Song(
-            folderPath: root.appendingPathComponent("First", isDirectory: true),
-            originalFolderName: "First",
-            displayTitle: "First"
-        )
-        let secondSong = Song(
-            folderPath: root.appendingPathComponent("Second", isDirectory: true),
-            originalFolderName: "Second",
-            displayTitle: "Second"
-        )
-        let viewModel = ArchiveBrowserViewModel(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-
-        viewModel.applyCatalogEdit(.load([firstSong]))
-        viewModel.refreshIntelligenceNow()
-        viewModel.applyCatalogEdit(.load([secondSong]))
-        viewModel.refreshIntelligenceNow()
-
-        try await waitUntil("the missing-audio report", on: viewModel) { viewModel.intelligence.missingAudioReport != nil }
-
-        let summary = try XCTUnwrap(viewModel.intelligence.missingAudioReport)
-        XCTAssertEqual(summary.noPreview, ["Second"])
-        XCTAssertEqual(summary.noCPR, ["Second"])
-    }
-
     func testRemoveRootClearsRootBoundArchiveState() async throws {
         try CubaseFixtures.ensureGenerated()
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
@@ -484,7 +406,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.browse.toggleBrowseFilter(.hasWarnings)
         // Selection may clear when the song leaves the filtered list — that is intentional.
         viewModel.selectShelf(.recentlyBounced)
-        viewModel.refreshIntelligenceNow()
 
         XCTAssertFalse(viewModel.songs.isEmpty)
         XCTAssertNotNil(viewModel.scanDiagnostics)
@@ -503,9 +424,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.browse.searchQuery, "")
         XCTAssertEqual(viewModel.browse.selectedShelf, .allSongs)
         XCTAssertTrue(viewModel.browse.browseFilter.isEmpty)
-        XCTAssertTrue(viewModel.intelligence.pendingCollaboratorSuggestions.isEmpty)
-        XCTAssertTrue(viewModel.intelligence.duplicateSongHints.isEmpty)
-        XCTAssertNil(viewModel.intelligence.missingAudioReport)
     }
 
     func testRemoveOneRootClearsCatalogAndPersistsRemainingRoot() throws {
@@ -1182,7 +1100,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             context: TestToolContext.make(),
             collaboratorStore: collaboratorStore
         )
-        let collaborator = try XCTUnwrap(viewModel.upsertCollaborator(name: "Shelf Default"))
+        let collaborator = try XCTUnwrap(viewModel.addressBook.add(name: "Shelf Default"))
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
         viewModel.assignCollaborators(to: neon, collaboratorIDs: [collaborator.id])
@@ -1207,8 +1125,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             context: TestToolContext.make(),
             collaboratorStore: collaboratorStore
         )
-        let collabA = try XCTUnwrap(viewModel.upsertCollaborator(name: "Collab A"))
-        let collabB = try XCTUnwrap(viewModel.upsertCollaborator(name: "Collab B"))
+        let collabA = try XCTUnwrap(viewModel.addressBook.add(name: "Collab A"))
+        let collabB = try XCTUnwrap(viewModel.addressBook.add(name: "Collab B"))
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
         let lab = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
@@ -1255,78 +1173,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })
         XCTAssertNil(neon.displaySidecarNotes())
-    }
-
-    func testScanExposesPreviewRankingSummaryForLab() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
-        await viewModel.scan()
-
-        let lab = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
-        let summary = try XCTUnwrap(PreviewRankingExplainability.mainPreviewSummary(for: lab))
-        XCTAssertTrue(summary.contains("v3"))
-        XCTAssertTrue(summary.contains("wav"))
-    }
-
-    func testExportDiagnosticsIncludesSelectedSongPreviewRanking() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
-        await viewModel.scan()
-        let lab = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
-        viewModel.selectSong(lab)
-
-        try viewModel.fileAccess.exportDiagnostics()
-        let exportPath = try XCTUnwrap(viewModel.fileAccess.lastDiagnosticsExportPath)
-        let text = try String(contentsOf: URL(fileURLWithPath: exportPath), encoding: .utf8)
-        XCTAssertTrue(text.contains("selected_song_title=Lab Song"))
-        XCTAssertTrue(text.contains("selected_song_cpr=1 version"))
-        XCTAssertTrue(text.contains("main_preview_summary="))
-        XCTAssertTrue(text.contains("v3"))
-        XCTAssertTrue(text.contains("preview_rank_line="))
-        XCTAssertTrue(text.contains("preview_ranking_tiebreak_legend="))
-        XCTAssertTrue(text.contains("too_short_non_main="))
-        XCTAssertTrue(text.contains("songs_with_too_short="))
-        XCTAssertTrue(
-            text.contains(
-                "too_short_song=Lab Song count=1 clips=Lab Song short clip.wav"
-            )
-        )
-        XCTAssertTrue(text.contains("preview_ranking_scan_callout="))
-        XCTAssertTrue(text.contains("preview_ranking_selected_header="))
-    }
-
-    func testExportDiagnosticsIncludesSelectedSongCPRAndWarnings() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
-        await viewModel.scan()
-
-        let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })
-        viewModel.selectSong(neon)
-        try viewModel.fileAccess.exportDiagnostics()
-        let neonPath = try XCTUnwrap(viewModel.fileAccess.lastDiagnosticsExportPath)
-        let neonText = try String(contentsOf: URL(fileURLWithPath: neonPath), encoding: .utf8)
-        XCTAssertTrue(neonText.contains("selected_song_cpr=2 versions"))
-        XCTAssertTrue(neonText.contains("latest Neon Hook.cpr"))
-        XCTAssertFalse(neonText.contains("selected_song_warning="))
-
-        let broken = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Broken Folder Example" })
-        viewModel.selectSong(broken)
-        try viewModel.fileAccess.exportDiagnostics()
-        let brokenPath = try XCTUnwrap(viewModel.fileAccess.lastDiagnosticsExportPath)
-        let brokenText = try String(contentsOf: URL(fileURLWithPath: brokenPath), encoding: .utf8)
-        XCTAssertTrue(brokenText.contains("selected_song_title=Broken Folder Example"))
-        XCTAssertTrue(brokenText.contains("selected_song_cpr=no project versions"))
-        XCTAssertTrue(brokenText.contains("selected_song_warning=No project files (.cpr or .als) found"))
-        XCTAssertTrue(brokenText.contains("selected_song_notes=notes only"))
     }
 
     func testSelectSongCollapsesDetailsForCalmFirstViewport() async throws {
@@ -1392,79 +1238,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         XCTAssertEqual(viewModel.page.selectedSong?.id, neon.id)
         XCTAssertEqual(viewModel.page.selectedSong?.appNote, "post-scan note")
-    }
-
-    func testExportDiagnosticsIncludesSkippedSearchContext() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
-        await viewModel.scan()
-        viewModel.browse.setSearchQuery("LOOSE_FILE.txt", immediate: true)
-        XCTAssertEqual(viewModel.browse.skippedSearchMatches.count, 1)
-
-        try viewModel.fileAccess.exportDiagnostics()
-        let exportPath = try XCTUnwrap(viewModel.fileAccess.lastDiagnosticsExportPath)
-        let text = try String(contentsOf: URL(fileURLWithPath: exportPath), encoding: .utf8)
-        XCTAssertTrue(text.contains("skipped_search_query=LOOSE_FILE.txt"))
-        XCTAssertTrue(text.contains("skipped_search_match label=LOOSE_FILE.txt"))
-        XCTAssertTrue(text.contains("summary="))
-        XCTAssertTrue(text.contains("skipped label"))
-    }
-
-    func testExportDiagnosticsIncludesWarningSearchContext() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
-        await viewModel.scan()
-        viewModel.browse.setSearchQuery("project", immediate: true)
-        XCTAssertEqual(viewModel.browse.filteredSongs.count, 1)
-
-        try viewModel.fileAccess.exportDiagnostics()
-        let exportPath = try XCTUnwrap(viewModel.fileAccess.lastDiagnosticsExportPath)
-        let text = try String(contentsOf: URL(fileURLWithPath: exportPath), encoding: .utf8)
-        XCTAssertTrue(text.contains("search_query=project"))
-        XCTAssertTrue(text.contains("search_match title=Broken Folder Example"))
-        XCTAssertTrue(text.contains("scan warning"))
-    }
-
-    func testExportDiagnosticsIncludesNotesSearchContext() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
-        await viewModel.scan()
-        viewModel.browse.setSearchQuery("nts nly", immediate: true)
-        XCTAssertEqual(viewModel.browse.filteredSongs.count, 1)
-
-        try viewModel.fileAccess.exportDiagnostics()
-        let exportPath = try XCTUnwrap(viewModel.fileAccess.lastDiagnosticsExportPath)
-        let text = try String(contentsOf: URL(fileURLWithPath: exportPath), encoding: .utf8)
-        XCTAssertTrue(text.contains("search_query=nts nly"))
-        XCTAssertTrue(text.contains("search_match title=Broken Folder Example"))
-        XCTAssertTrue(text.contains("fuzzy song note"))
-    }
-
-    func testExportDiagnosticsIncludesActiveSearchContext() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
-        await viewModel.scan()
-        viewModel.browse.setSearchQuery("neon hk", immediate: true)
-        XCTAssertEqual(viewModel.browse.filteredSongs.count, 1)
-
-        try viewModel.fileAccess.exportDiagnostics()
-        let exportPath = try XCTUnwrap(viewModel.fileAccess.lastDiagnosticsExportPath)
-        let text = try String(contentsOf: URL(fileURLWithPath: exportPath), encoding: .utf8)
-        XCTAssertTrue(text.contains("search_query=neon hk"))
-        XCTAssertTrue(text.contains("search_match title=Neon Hook"))
-        XCTAssertTrue(text.contains("summary="))
     }
 
     func testLoadsCachedIndexWhenRootsMatch() async throws {
@@ -3090,7 +2863,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             archiveRootWatcher: NoopArchiveRootWatcher(),
             collaboratorStore: collaboratorStore
         )
-        let collaborator = try XCTUnwrap(viewModel.upsertCollaborator(name: "Studio Alex"))
+        let collaborator = try XCTUnwrap(viewModel.addressBook.add(name: "Studio Alex"))
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
         viewModel.assignCollaborators(to: neon, collaboratorIDs: [collaborator.id])
@@ -3293,13 +3066,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         viewModel.library.roots = []
         XCTAssertFalse(viewModel.showsSidebarMorePanel)
-        XCTAssertEqual(viewModel.sidebarHealthContext.summary, "Health & insights")
 
         viewModel.library.roots = [
             URL(fileURLWithPath: "/tmp/archive-root", isDirectory: true)
         ]
         XCTAssertTrue(viewModel.showsSidebarMorePanel)
-        XCTAssertEqual(viewModel.sidebarHealthContext.summary, "Health & insights")
     }
 
     func testIncrementalFilesystemChangeUpdatesOnlyAffectedSong() async throws {
@@ -3702,25 +3473,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first)
         XCTAssertTrue(song.previewCandidates.isEmpty)
         XCTAssertFalse(viewModel.statusMessage?.contains("filesystem change") ?? false)
-    }
-
-    func testExportIndexJSONFromViewModel() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveBrowserViewModel(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-        await viewModel.scan()
-        try viewModel.fileAccess.exportIndexJSON()
-        let path = try XCTUnwrap(viewModel.fileAccess.lastIndexExportPath)
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let decoded = try decoder.decode(ArchiveIndexExport.self, from: data)
-        XCTAssertGreaterThan(decoded.songCount, 0)
     }
 
     func testStaleIncrementalRescanDoesNotClearIsScanningDuringFullScan() async throws {
@@ -4349,9 +4101,9 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.isScanning = false
     }
 
-    // MARK: - ENG-10: exports and New Song never write into archive folders
+    // MARK: - ENG-10: New Song never writes into archive folders
 
-    func testExportsAndNewSongRefuseVaultArchiveFolderWhenVaultEnabled() throws {
+    func testNewSongRefusesVaultArchiveFolderWhenVaultEnabled() throws {
         let fixture = try VaultArchiveWriteGuardFixture()
         defer { fixture.cleanUp() }
         let viewModel = fixture.makeViewModel()
@@ -4360,12 +4112,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             "precondition: the enabled Vault archive root is filtered out of the browser roots"
         )
 
-        XCTAssertThrowsError(try viewModel.fileAccess.exportIndexJSON(to: fixture.vaultArchive.appendingPathComponent("index.json"))) { error in
-            XCTAssertEqual(error as? ArchiveDiagnosticsExportError, .destinationInsideArchiveRoot)
-        }
-        XCTAssertThrowsError(try viewModel.fileAccess.exportDiagnostics(to: fixture.vaultArchive.appendingPathComponent("scan.txt"))) { error in
-            XCTAssertEqual(error as? ArchiveDiagnosticsExportError, .destinationInsideArchiveRoot)
-        }
         XCTAssertThrowsError(
             try viewModel.createNewSong(request: NewSongRequest(name: "Vault Draft", root: fixture.vaultArchive))
         ) { error in
@@ -4376,31 +4122,18 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             ["Existing Song"],
             "a refused write leaves the Vault archive folder untouched"
         )
-        XCTAssertNil(viewModel.fileAccess.lastIndexExportPath)
-        XCTAssertNil(viewModel.fileAccess.lastDiagnosticsExportPath)
 
-        // Control: the same calls into a plain folder still write.
-        try viewModel.fileAccess.exportIndexJSON(to: fixture.plain.appendingPathComponent("index.json"))
-        try viewModel.fileAccess.exportDiagnostics(to: fixture.plain.appendingPathComponent("scan.txt"))
+        // Control: the same call into a plain folder still writes.
         _ = try viewModel.createNewSong(request: NewSongRequest(name: "Plain Draft", root: fixture.plain))
-        XCTAssertEqual(
-            Set(try FileManager.default.contentsOfDirectory(atPath: fixture.plain.path)),
-            ["index.json", "scan.txt", "Plain Draft"]
-        )
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.plain.path), ["Plain Draft"])
     }
 
-    func testExportRefusesVaultArchiveFolderAtItsBookmarkedLocation() throws {
+    func testNewSongRefusesVaultArchiveFolderAtItsBookmarkedLocation() throws {
         for stale in [false, true] {
             let fixture = try VaultArchiveWriteGuardFixture(bookmarkedArchive: true)
             defer { fixture.cleanUp() }
             let viewModel = fixture.makeViewModel(staleBookmark: stale)
 
-            XCTAssertThrowsError(
-                try viewModel.fileAccess.exportIndexJSON(to: fixture.bookmarkTarget.appendingPathComponent("index.json")),
-                "stale bookmark: \(stale)"
-            ) { error in
-                XCTAssertEqual(error as? ArchiveDiagnosticsExportError, .destinationInsideArchiveRoot)
-            }
             XCTAssertThrowsError(
                 try viewModel.createNewSong(request: NewSongRequest(name: "Moved Draft", root: fixture.bookmarkTarget)),
                 "stale bookmark: \(stale)"
@@ -4410,8 +4143,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
     }
 
     /// T-001: switching Vault off drops the archive from browsing but must not make
-    /// its retained generations writable by index export, diagnostics export or New Song.
-    func testExportsAndNewSongRefuseConfiguredArchiveFolderWhenVaultIsOff() throws {
+    /// its retained generations writable by New Song.
+    func testNewSongRefusesConfiguredArchiveFolderWhenVaultIsOff() throws {
         let fixture = try VaultArchiveWriteGuardFixture(vaultEnabled: false)
         defer { fixture.cleanUp() }
         let viewModel = fixture.makeViewModel()
@@ -4425,18 +4158,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         // The archive itself, a generation-like subfolder and a symlink alias of the archive.
         for folder in [fixture.vaultArchive, fixture.generation, fixture.archiveAlias] {
             XCTAssertThrowsError(
-                try viewModel.fileAccess.exportIndexJSON(to: folder.appendingPathComponent("index.json")),
-                "index export into \(folder.lastPathComponent)"
-            ) { error in
-                XCTAssertEqual(error as? ArchiveDiagnosticsExportError, .destinationInsideArchiveRoot)
-            }
-            XCTAssertThrowsError(
-                try viewModel.fileAccess.exportDiagnostics(to: folder.appendingPathComponent("scan.txt")),
-                "diagnostics export into \(folder.lastPathComponent)"
-            ) { error in
-                XCTAssertEqual(error as? ArchiveDiagnosticsExportError, .destinationInsideArchiveRoot)
-            }
-            XCTAssertThrowsError(
                 try viewModel.createNewSong(request: NewSongRequest(name: "Vault Draft", root: folder)),
                 "New Song into \(folder.lastPathComponent)"
             ) { error in
@@ -4444,12 +4165,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             }
         }
         XCTAssertEqual(try Self.snapshot(of: fixture.vaultArchive), before, "a refused write leaves the archive untouched")
-        XCTAssertNil(viewModel.fileAccess.lastIndexExportPath)
-        XCTAssertNil(viewModel.fileAccess.lastDiagnosticsExportPath)
     }
 
     /// T-001 positive control: Active and plain folders stay writable with Vault off.
-    func testExportsAndNewSongStillWriteToActiveAndPlainFoldersWhenVaultIsOff() throws {
+    func testNewSongStillWritesToActiveAndPlainFoldersWhenVaultIsOff() throws {
         let fixture = try VaultArchiveWriteGuardFixture(vaultEnabled: false)
         defer { fixture.cleanUp() }
         let viewModel = fixture.makeViewModel()
@@ -4457,36 +4176,19 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let activeSong = try viewModel.createNewSong(request: NewSongRequest(name: "Active Draft", root: fixture.active))
         XCTAssertTrue(FileManager.default.fileExists(atPath: activeSong.folderPath.path))
         _ = try viewModel.createNewSong(request: NewSongRequest(name: "Plain Draft", root: fixture.plain))
-        try viewModel.fileAccess.exportIndexJSON(to: fixture.plain.appendingPathComponent("index.json"))
-        try viewModel.fileAccess.exportDiagnostics(to: fixture.plain.appendingPathComponent("scan.txt"))
-        XCTAssertEqual(
-            Set(try FileManager.default.contentsOfDirectory(atPath: fixture.plain.path)),
-            ["index.json", "scan.txt", "Plain Draft"]
-        )
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.plain.path), ["Plain Draft"])
         XCTAssertEqual(
             try FileManager.default.contentsOfDirectory(atPath: fixture.active.path),
             ["Active Draft"]
         )
     }
 
-    func testExportRefusesConfiguredArchiveFolderAtItsBookmarkedLocationWhenVaultIsOff() throws {
+    func testNewSongRefusesConfiguredArchiveFolderAtItsBookmarkedLocationWhenVaultIsOff() throws {
         for stale in [false, true] {
             let fixture = try VaultArchiveWriteGuardFixture(bookmarkedArchive: true, vaultEnabled: false)
             defer { fixture.cleanUp() }
             let viewModel = fixture.makeViewModel(staleBookmark: stale)
 
-            XCTAssertThrowsError(
-                try viewModel.fileAccess.exportIndexJSON(to: fixture.bookmarkTarget.appendingPathComponent("index.json")),
-                "stale bookmark: \(stale)"
-            ) { error in
-                XCTAssertEqual(error as? ArchiveDiagnosticsExportError, .destinationInsideArchiveRoot)
-            }
-            XCTAssertThrowsError(
-                try viewModel.fileAccess.exportDiagnostics(to: fixture.bookmarkTarget.appendingPathComponent("scan.txt")),
-                "stale bookmark: \(stale)"
-            ) { error in
-                XCTAssertEqual(error as? ArchiveDiagnosticsExportError, .destinationInsideArchiveRoot)
-            }
             XCTAssertThrowsError(
                 try viewModel.createNewSong(request: NewSongRequest(name: "Moved Draft", root: fixture.bookmarkTarget)),
                 "stale bookmark: \(stale)"
@@ -4497,7 +4199,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
     /// With Vault off only settings name the archive root, so settings that turn
     /// unreadable after launch must refuse every writer, not fall back to `roots`.
-    func testExportsAndNewSongRefuseEveryWriteWhenSettingsAreUnreadable() throws {
+    func testNewSongRefusesEveryWriteWhenSettingsAreUnreadable() throws {
         let fixture = try VaultArchiveWriteGuardFixture(vaultEnabled: false)
         defer { fixture.cleanUp() }
         let viewModel = fixture.makeViewModel()
@@ -4507,18 +4209,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertThrowsError(try fixture.settingsStore.loadSettings(), "precondition: saved settings are unreadable")
 
         for folder in [fixture.generation, fixture.plain] {
-            XCTAssertThrowsError(
-                try viewModel.fileAccess.exportIndexJSON(to: folder.appendingPathComponent("index.json")),
-                "index export into \(folder.lastPathComponent)"
-            ) { error in
-                XCTAssertEqual(error as? ArchiveWriteGuardError, .settingsUnreadable)
-            }
-            XCTAssertThrowsError(
-                try viewModel.fileAccess.exportDiagnostics(to: folder.appendingPathComponent("scan.txt")),
-                "diagnostics export into \(folder.lastPathComponent)"
-            ) { error in
-                XCTAssertEqual(error as? ArchiveWriteGuardError, .settingsUnreadable)
-            }
             XCTAssertThrowsError(
                 try viewModel.createNewSong(request: NewSongRequest(name: "Draft", root: folder)),
                 "New Song into \(folder.lastPathComponent)"
@@ -4531,25 +4221,12 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         }
         XCTAssertEqual(try Self.snapshot(of: fixture.vaultArchive), archiveBefore, "nothing written into the archive")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.plain.path), [])
-        XCTAssertNil(viewModel.fileAccess.lastIndexExportPath)
-        XCTAssertNil(viewModel.fileAccess.lastDiagnosticsExportPath)
         XCTAssertFalse(viewModel.songs.contains { $0.originalFolderName == "Draft" })
-
-        viewModel.fileAccess.performExport { try viewModel.fileAccess.exportIndexJSON(to: fixture.plain.appendingPathComponent("index.json")) }
-        XCTAssertEqual(
-            viewModel.statusMessage,
-            "Export failed: Settings couldn't be read, so nothing was written. Repair them in Settings, then try again."
-        )
 
         // Control: once settings read again, plain writes go through and the archive stays refused.
         try fixture.restoreSavedSettings(savedSettings)
-        try viewModel.fileAccess.exportIndexJSON(to: fixture.plain.appendingPathComponent("index.json"))
-        try viewModel.fileAccess.exportDiagnostics(to: fixture.plain.appendingPathComponent("scan.txt"))
         _ = try viewModel.createNewSong(request: NewSongRequest(name: "Plain Draft", root: fixture.plain))
-        XCTAssertEqual(
-            Set(try FileManager.default.contentsOfDirectory(atPath: fixture.plain.path)),
-            ["index.json", "scan.txt", "Plain Draft"]
-        )
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.plain.path), ["Plain Draft"])
         XCTAssertThrowsError(
             try viewModel.createNewSong(request: NewSongRequest(name: "Vault Draft", root: fixture.generation))
         ) { error in
@@ -4568,24 +4245,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             result[url.path] = isDirectory.boolValue ? .some(nil) : .some(try Data(contentsOf: url))
         }
         return result
-    }
-
-    func testExportIndexRefusesDestinationInsideScanRoot() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-export-scan-root-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let viewModel = ArchiveBrowserViewModel(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-        viewModel.library.roots = [root]
-
-        XCTAssertThrowsError(try viewModel.fileAccess.exportIndexJSON(to: root.appendingPathComponent("Song/index.json"))) { error in
-            XCTAssertEqual(error as? ArchiveDiagnosticsExportError, .destinationInsideArchiveRoot)
-        }
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
-        XCTAssertNil(viewModel.fileAccess.lastIndexExportPath)
     }
 }
 
@@ -4652,17 +4311,6 @@ private struct VaultArchiveWriteGuardFixture {
             bookmarkProvider: VaultArchiveBookmarkResolver(target: bookmarkTarget, isStale: staleBookmark),
             scanOverride: { _ in ScanResult() }
         )
-        // `exportDiagnostics(to:)` returns early without a scan, so give it one.
-        viewModel.library.recordScan(ArchiveScanDiagnostics(
-            scannedAt: Date(),
-            rootPaths: [scanRoot.path],
-            songCount: 0,
-            songsWithWarningsCount: 0,
-            totalSongWarningCount: 0,
-            globalWarnings: [],
-            songWarningSummaries: [],
-            skippedEntries: []
-        ))
         return viewModel
     }
 

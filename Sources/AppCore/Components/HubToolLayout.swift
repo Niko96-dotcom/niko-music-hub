@@ -7,7 +7,7 @@ public enum HubToolLayout {
     public static let topPadding: CGFloat = 20
     public static let sectionSpacing: CGFloat = 20
     public static let maxContentWidth: CGFloat = 680
-    /// Every page header band (tool pages, Board, Archive list, Analytics, Inbox)
+    /// Every page header band (tool pages, Board, Archive list, Inbox)
     /// is exactly this tall so titles and header actions share one keyline.
     public static let headerHeight: CGFloat = 56
     public static let headerMinHeight: CGFloat = headerHeight

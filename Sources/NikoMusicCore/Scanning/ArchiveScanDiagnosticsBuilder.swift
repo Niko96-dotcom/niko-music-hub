@@ -22,8 +22,7 @@ public enum ArchiveScanDiagnosticsBuilder {
             totalSongWarningCount: totalWarnings,
             globalWarnings: result.globalWarnings,
             songWarningSummaries: summaries,
-            skippedEntries: result.skippedEntries,
-            previewRankingPanel: ArchiveDiagnosticsPreviewRankingPanelContext.from(songs: result.songs)
+            skippedEntries: result.skippedEntries
         )
     }
 
@@ -60,8 +59,7 @@ public enum ArchiveScanDiagnosticsBuilder {
             totalSongWarningCount: built.totalSongWarningCount,
             globalWarnings: priorGlobalWarnings.isEmpty ? built.globalWarnings : priorGlobalWarnings,
             songWarningSummaries: built.songWarningSummaries,
-            skippedEntries: mergeSkippedEntries(prior: priorSkipped, incremental: built.skippedEntries),
-            previewRankingPanel: built.previewRankingPanel
+            skippedEntries: mergeSkippedEntries(prior: priorSkipped, incremental: built.skippedEntries)
         )
     }
 

@@ -120,16 +120,6 @@ struct ArchiveBoardView: View {
             ) {
                 onChooseRoot()
             }
-
-            // Last trailing slot, mirroring analytics' flip icon — same x both ways.
-            HubIconButton(
-                systemImage: "chart.bar",
-                accessibilityLabel: "Show analytics",
-                help: "Analytics",
-                isEnabled: !viewModel.songs.isEmpty
-            ) {
-                viewModel.showAnalytics()
-            }
         }
     }
 

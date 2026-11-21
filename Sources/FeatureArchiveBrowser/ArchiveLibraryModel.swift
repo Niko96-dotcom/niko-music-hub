@@ -41,7 +41,7 @@ enum ArchiveStoredSettingsChange: Equatable {
 ///   compares what it last loaded (`ArchiveFollowedSettings`) and answers what the
 ///   change means; the view model acts on the answer.
 /// - A write or a Vault decision reads settings with `loadSettingsForWrite()`, which
-///   refuses instead of reading defaults; exports and New Song stay out of
+///   refuses instead of reading defaults; New Song stays out of
 ///   `writeProtectedRoots()` (the roots plus the Vault archive root).
 /// - First run shows only for a new user: never with roots, an access failure,
 ///   unreadable settings or a development bootstrap root.
@@ -170,7 +170,7 @@ final class ArchiveLibraryModel: ObservableObject {
             .appendingPathComponent("New Song Drafts", isDirectory: true)
     }
 
-    /// Folders an index/diagnostics export or a New Song must stay out of: the
+    /// Folders a New Song must stay out of: the
     /// browsed roots plus the configured Vault archive root, which `roots` leaves out
     /// (ENG-10). It stays protected whether or not Vault is switched on: turning the
     /// switch off drops the archive from browsing but does not make its retained
@@ -441,7 +441,7 @@ final class ArchiveLibraryModel: ObservableObject {
     }
 }
 
-/// Index export, diagnostics export and New Song refuse to write when the write
+/// New Song refuses to write when the write
 /// guard cannot read settings, matching the recorder's refusal.
 enum ArchiveWriteGuardError: LocalizedError, Equatable {
     case settingsUnreadable

@@ -111,13 +111,4 @@ final class ArchiveRescanApplyTests: XCTestCase {
         XCTAssertNil(model.songAnalysis.mixdownBPMBySongID[goneKey])
         XCTAssertNotNil(model.songAnalysis.mixdownBPMBySongID[keptKey])
     }
-
-    func testIntelligencePassStillRunsAfterAnUnchangedRescan() {
-        let model = makeModel((0..<30).map { makeSong($0) })
-        // `scan()` ends dismissals before a rescan lands; the intelligence pass then runs again on apply.
-        let before = model.intelligence.refreshTask
-        model.applyCatalogScanUpdate(update(model, songs: (0..<30).map { makeSong($0) }), roots: [])
-        XCTAssertNotNil(model.intelligence.refreshTask)
-        XCTAssertNotEqual(model.intelligence.refreshTask, before, "the intelligence refresh was scheduled")
-    }
 }

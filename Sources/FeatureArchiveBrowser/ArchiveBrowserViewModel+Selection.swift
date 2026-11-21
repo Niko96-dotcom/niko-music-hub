@@ -35,7 +35,7 @@ extension ArchiveBrowserViewModel {
             songAnalysis.refreshMixdown(for: next)
         case .board:
             selectSongOnBoard(next)
-        case .boardDetail, .analytics:
+        case .boardDetail:
             break
         }
     }
@@ -56,7 +56,7 @@ extension ArchiveBrowserViewModel {
         page.select(song)
     }
 
-    /// Back to the board from its detail or from analytics, keeping the selection.
+    /// Back to the board from its detail, keeping the selection.
     func showBoard() {
         page.showBoard()
     }
@@ -64,22 +64,6 @@ extension ArchiveBrowserViewModel {
     /// Board ⇄ list, keeping the selection.
     func setBrowseLayout(list: Bool) {
         page.setBrowseLayout(list: list)
-    }
-
-    /// Opens the analytics page over the board with a fresh snapshot built
-    /// from the live catalog and the recorded status history.
-    func showAnalytics() {
-        page.showAnalytics(makeAnalyticsSnapshot())
-    }
-
-    func refreshAnalytics() {
-        page.updateAnalytics(makeAnalyticsSnapshot())
-    }
-
-    private func makeAnalyticsSnapshot() -> ArchiveAnalyticsSnapshot {
-        let history = (catalog.songMetadataStore as? WorkflowStatusHistoryReading)
-            .flatMap { try? $0.loadAllStatusHistory() } ?? []
-        return ArchiveAnalyticsProjection.snapshot(songs: songs, history: history)
     }
 
     /// Keeps the selection in sync with the live catalog and current browse results.
@@ -108,11 +92,7 @@ extension ArchiveBrowserViewModel {
 
     /// The shell's back/forward put the archive on a recorded route.
     func restoreNavigationRoute(_ route: String?) {
-        page.restore(
-            route: route,
-            song: { id in songs.first(where: { $0.id == id }) },
-            analytics: makeAnalyticsSnapshot
-        )
+        page.restore(route: route, song: { id in songs.first(where: { $0.id == id }) })
     }
 
     /// Every write of the selection reaches the preview session; a new song

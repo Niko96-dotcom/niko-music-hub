@@ -187,9 +187,8 @@ comes from `VaultFolders` (Core); see [architecture.md § Vault folders](archite
 | Archive Vault dialogs (archive/Done confirmation and its authorization capture, restore sheet and progress, identity review, stop transfer, stopped for quit) | `ArchiveVaultDialogsModel`, held as `ArchiveBrowserViewModel.vaultDialogs` | memory |
 | Vault transfers and project identity | `LiveProjectVaultRuntime` (actor) → `SQLiteVaultTransferStore`, `SQLiteProjectCatalogStore` | `archive-index.sqlite` |
 | Vault transfer state, restore phase | the tables `ProjectVaultStateMachine` and `VaultRestorePhase.allowedNextPhases`; written only by each record's checked writer (`VaultTransferRecord.apply(_:)`, `VaultRestoreRecord.changePhase(to:)`), which each engine's `checkAndSave` and the restore reconcile call ([architecture.md § Vault state changes](architecture.md#vault-state-changes)) | `vault_transfers`, `vault_restores` in `archive-index.sqlite` |
-| Archive file access results (nearby open error, last dry-run path, last export paths) | `ArchiveFileAccessModel`, held as `ArchiveBrowserViewModel.fileAccess` | memory |
+| Archive file access results (nearby open error, last dry-run path) | `ArchiveFileAccessModel`, held as `ArchiveBrowserViewModel.fileAccess` | memory |
 | Collaborator address book as the archive shows it, and a staged removal | `ArchiveAddressBookModel`, held as `ArchiveBrowserViewModel.addressBook`, over `SQLiteCollaboratorStore` | `archive-index.sqlite` |
-| Archive intelligence (collaborator suggestions and their dismissals, duplicate hints, missing audio) | `ArchiveIntelligenceModel`, held as `ArchiveBrowserViewModel.intelligence` | memory |
 | Archive song analysis (BPM/key of the main preview, the project's plug-ins) | `ArchiveSongAnalysisModel`, held as `ArchiveBrowserViewModel.songAnalysis`; follows each catalog change | memory |
 | Preview playback | `ArchivePreviewSession`, held by `ArchiveBrowserViewModel.previewSession`; views get it by initializer ([architecture.md § Archive preview playback](architecture.md#archive-preview-playback)) | memory |
 | Running work | `JobRunner`, merged with extra sources in `ShellJobStatusCenter`; each row's verb, Cancel help and cancel target come from its tool | memory |
@@ -309,7 +308,7 @@ These rules are documented and, where named, enforced. The full table is in
    2026-10-24.)
 6. Closed on 2026-10-25: `ArchiveBrowserViewModel` is the composition of state owners. Each owner holds one set of
    state with its rules and its own tests: `ArchiveBrowseModel`, `ArchivePageModel`, `ArchiveLibraryModel`,
-   `ArchiveIntelligenceModel`, `ArchiveSongAnalysisModel`, `ArchiveAddressBookModel`, `ArchiveFileAccessModel`,
+   `ArchiveSongAnalysisModel`, `ArchiveAddressBookModel`, `ArchiveFileAccessModel`,
    `ArchiveVaultDialogsModel`, beside the earlier `ArchiveScanOrchestrator`, `ArchiveCatalogCoordinator`,
    `ArchiveMetadataEditingCoordinator`, `ProjectVaultOperationCoordinator` and `ArchiveVaultObservation`. The view
    model keeps the song catalog writer, the footer, the root reset (one call per owner, in a documented order) and

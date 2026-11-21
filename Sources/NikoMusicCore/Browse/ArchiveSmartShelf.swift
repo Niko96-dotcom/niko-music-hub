@@ -72,11 +72,6 @@ public enum ArchiveShelfRanker {
         return keyed.map { songs[$0.index] }
     }
 
-    /// `quietSongs(songs, now:).count` without ordering or copying the songs (the analytics overview).
-    public static func quietSongCount(_ songs: [Song], now: Date = Date()) -> Int {
-        songs.reduce(0) { $0 + (quietActivity(of: $1, now: now) == nil ? 0 : 1) }
-    }
-
     /// The song's newest CPR date when it is unfinished and older than the quiet threshold.
     private static func quietActivity(of song: Song, now: Date) -> Date? {
         let cutoff = now.addingTimeInterval(-TimeInterval(quietSongThresholdDays) * 86_400)

@@ -6,9 +6,8 @@ import NikoMusicCore
 import ProjectVaultRuntime
 import XCTest
 
-/// Regression coverage for four independently confirmed collaborator /
-/// diagnostics defects. Behavioral fixture tests only: real store contracts
-/// (SQLite address book, throwing metadata doubles, production Vault gates),
+/// Regression coverage for independently confirmed collaborator defects.
+/// Behavioral fixture tests only: real store contracts (SQLite address book, throwing metadata doubles, production Vault gates),
 /// temp folders as music-file stand-ins. No release, network, or real music.
 @MainActor
 final class CollaboratorAuditRegressionTests: XCTestCase {
@@ -72,23 +71,6 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         viewModel.cacheProjectVaultSnapshot(ProjectVaultRuntimeSnapshot(record: record, transfer: transfer))
     }
 
-    /// The pending collaborator suggestions; the intelligence owner publishes them through the view model.
-    private func waitForSuggestions(
-        _ viewModel: ArchiveBrowserViewModel,
-        count: Int,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) async throws {
-        try await waitUntil("the pending suggestions to reach \(count)", on: viewModel, file: file, line: line) {
-            viewModel.intelligence.pendingCollaboratorSuggestions.count == count
-        }
-    }
-
-    /// Waits for the running intelligence refresh (debounce, computation, apply) to end.
-    private func waitForIntelligenceApplied(_ viewModel: ArchiveBrowserViewModel) async {
-        await viewModel.intelligence.refreshTask?.value
-    }
-
     // MARK: - Finding 1: confirmRemoveCollaborator must not delete before safe unassign
 
     func testConfirmRemoveLeavesRowAndAssignmentsWhenVaultBlocksOneSong() throws {
@@ -97,7 +79,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let viewModel = makeViewModel(collaboratorStore: store)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let normalFolder = try makeSongFolder(named: "Normal Song", root: root)
         let blockedFolder = try makeSongFolder(named: "Blocked Song", root: root)
@@ -148,7 +130,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
             collaboratorStore: store,
             songMetadataStore: FailingLoadMetadataStore()
         )
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let folder = try makeSongFolder(named: "Degraded Song", root: root)
         let song = Song(
@@ -184,7 +166,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let viewModel = makeViewModel(collaboratorStore: store)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let folder = try makeSongFolder(named: "Assigned Song", root: root)
         let plainFolder = try makeSongFolder(named: "Unrelated Song", root: root)
@@ -220,7 +202,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         // The setup assignment persists; the confirm-time unassign fails.
         let metadataStore = SucceedThenFailMetadataStore(successes: 1)
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let folder = try makeSongFolder(named: "Persisted Song", root: root)
         let song = Song(
@@ -318,7 +300,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         // same identical storage error.
         let metadataStore = SucceedThenFailMetadataStore(successes: 1)
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let folder = try makeSongFolder(named: "Persisted Song", root: root)
         let song = Song(
@@ -363,7 +345,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         // Both setup assignments persist; the confirm-time batch write fails.
         let metadataStore = SucceedThenFailMetadataStore(successes: 2)
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let folderA = try makeSongFolder(named: "Song A", root: root)
         let folderB = try makeSongFolder(named: "Song B", root: root)
@@ -422,7 +404,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let metadataStore = AuthoritativeMetadataStore()
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let liveFolder = try makeSongFolder(named: "Live Song", root: root)
         let live = Song(
@@ -465,7 +447,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let metadataStore = AuthoritativeMetadataStore()
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         // Live catalog has no assignment at all; the only reference lives in
         // a stored row whose song is not loaded. Deleting the row would leave
@@ -504,7 +486,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let metadataStore = AuthoritativeMetadataStore()
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let liveFolder = try makeSongFolder(named: "Live Song", root: root)
         let live = Song(
@@ -541,7 +523,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let metadataStore = FailingReadCountingMetadataStore()
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let folder = try makeSongFolder(named: "Live Song", root: root)
         let live = Song(
@@ -572,7 +554,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let metadataStore = CorruptReportingMetadataStore()
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
+        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
         let folder = try makeSongFolder(named: "Live Song", root: root)
         let live = Song(
@@ -598,206 +580,6 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         XCTAssertTrue(warning.contains("could not be read"))
         XCTAssertTrue(warning.contains("Nothing was changed"))
         XCTAssertTrue(markerExists(folder: folder))
-    }
-
-    // MARK: - Finding 2: dismiss survives refresh, ends at next scan/reset
-
-    func testDismissedSuggestionSurvivesImmediateRefresh() async throws {
-        let (store, dbURL) = try makeCollaboratorStore()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let viewModel = makeViewModel(collaboratorStore: store)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie Rivera"))
-        let folder = try makeSongFolder(named: "Jamie Rivera Session", root: root)
-        let song = Song(
-            folderPath: folder, originalFolderName: "Jamie Rivera Session",
-            displayTitle: "Jamie Rivera Session"
-        )
-        viewModel.applyCatalogEdit(.load([song]))
-
-        viewModel.refreshIntelligenceNow()
-        try await waitForSuggestions(viewModel, count: 1)
-        let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
-        XCTAssertEqual(suggestion.suggestedCollaboratorID, jamie.id)
-
-        viewModel.intelligence.dismiss(suggestion)
-        XCTAssertTrue(viewModel.intelligence.pendingCollaboratorSuggestions.isEmpty)
-
-        viewModel.refreshIntelligenceNow()
-        await waitForIntelligenceApplied(viewModel)
-        XCTAssertTrue(viewModel.intelligence.pendingCollaboratorSuggestions.isEmpty)
-        XCTAssertTrue(viewModel.intelligence.dismissedCollaboratorSuggestionIDs.contains(suggestion.id))
-    }
-
-    func testDismissedSuggestionSurvivesHeldDebouncedRefresh() async throws {
-        let (store, dbURL) = try makeCollaboratorStore()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let viewModel = makeViewModel(collaboratorStore: store)
-        _ = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie Rivera"))
-        let folder = try makeSongFolder(named: "Jamie Rivera Session", root: root)
-        let song = Song(
-            folderPath: folder, originalFolderName: "Jamie Rivera Session",
-            displayTitle: "Jamie Rivera Session"
-        )
-        viewModel.applyCatalogEdit(.load([song]))
-
-        viewModel.refreshIntelligenceNow()
-        try await waitForSuggestions(viewModel, count: 1)
-        let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
-
-        // Schedule the debounced refresh, then dismiss before it applies: the
-        // older held refresh must filter at apply time and not reinsert.
-        viewModel.refreshIntelligence()
-        viewModel.intelligence.dismiss(suggestion)
-        await waitForIntelligenceApplied(viewModel)
-        XCTAssertTrue(viewModel.intelligence.pendingCollaboratorSuggestions.isEmpty)
-    }
-
-    func testClearScanResultsPermitsSuggestionAgain() async throws {
-        let (store, dbURL) = try makeCollaboratorStore()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let viewModel = makeViewModel(collaboratorStore: store)
-        _ = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie Rivera"))
-        let folder = try makeSongFolder(named: "Jamie Rivera Session", root: root)
-        let song = Song(
-            folderPath: folder, originalFolderName: "Jamie Rivera Session",
-            displayTitle: "Jamie Rivera Session"
-        )
-        viewModel.applyCatalogEdit(.load([song]))
-
-        viewModel.refreshIntelligenceNow()
-        try await waitForSuggestions(viewModel, count: 1)
-        let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
-        viewModel.intelligence.dismiss(suggestion)
-        XCTAssertTrue(viewModel.intelligence.pendingCollaboratorSuggestions.isEmpty)
-
-        viewModel.clearScanResults()
-        XCTAssertTrue(viewModel.intelligence.dismissedCollaboratorSuggestionIDs.isEmpty)
-        // A reset stands in for the next scan's fresh catalog.
-        viewModel.applyCatalogEdit(.load([song]))
-        viewModel.refreshIntelligenceNow()
-        try await waitForSuggestions(viewModel, count: 1)
-        XCTAssertEqual(viewModel.intelligence.pendingCollaboratorSuggestions.first?.id, suggestion.id)
-    }
-
-    func testFreshScanPermitsSuggestionAgain() async throws {
-        let (store, dbURL) = try makeCollaboratorStore()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let folder = try makeSongFolder(named: "Jamie Rivera Session", root: root)
-        let song = Song(
-            folderPath: folder, originalFolderName: "Jamie Rivera Session",
-            displayTitle: "Jamie Rivera Session"
-        )
-        let viewModel = makeViewModel(
-            collaboratorStore: store,
-            scanOverride: { _ in ScanResult(songs: [song], globalWarnings: [], skippedEntries: []) }
-        )
-        _ = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie Rivera"))
-        viewModel.library.roots = [root]
-        viewModel.applyCatalogEdit(.load([song]))
-
-        viewModel.refreshIntelligenceNow()
-        try await waitForSuggestions(viewModel, count: 1)
-        let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
-        viewModel.intelligence.dismiss(suggestion)
-
-        // A fresh successful scan ends the dismissal: the suggestion returns.
-        await viewModel.scan()
-        viewModel.refreshIntelligenceNow()
-        try await waitForSuggestions(viewModel, count: 1)
-        XCTAssertEqual(viewModel.intelligence.pendingCollaboratorSuggestions.first?.id, suggestion.id)
-    }
-
-    // MARK: - Finding 3: accept an already-assigned suggestion drops the stale row
-
-    func testAcceptAlreadyAssignedSuggestionDropsStaleRow() throws {
-        let (store, dbURL) = try makeCollaboratorStore()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let viewModel = makeViewModel(collaboratorStore: store)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
-
-        let folder = try makeSongFolder(named: "Assigned Song", root: root)
-        let song = Song(
-            folderPath: folder, originalFolderName: "Assigned Song", displayTitle: "Assigned Song",
-            appNote: "keep me", collaboratorIDs: [jamie.id]
-        )
-        viewModel.applyCatalogEdit(.load([song]))
-        let suggestion = CollaboratorSuggestion(
-            songID: song.id, songTitle: song.effectiveDisplayTitle,
-            suggestedCollaboratorID: jamie.id, suggestedName: jamie.displayName,
-            reason: "stale"
-        )
-        viewModel.intelligence.apply(suggestions: [suggestion], duplicates: [], missing: nil)
-
-        viewModel.acceptCollaboratorSuggestion(suggestion)
-
-        XCTAssertTrue(viewModel.intelligence.pendingCollaboratorSuggestions.isEmpty)
-        XCTAssertEqual(viewModel.songs.first?.collaboratorIDs, [jamie.id])
-        XCTAssertEqual(viewModel.songs.first?.appNote, "keep me")
-        XCTAssertNil(viewModel.persistenceWarningMessage)
-    }
-
-    func testAcceptRefusedAssignmentKeepsSuggestionAndWarns() throws {
-        let (store, dbURL) = try makeCollaboratorStore()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let viewModel = makeViewModel(collaboratorStore: store)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie"))
-
-        let folder = try makeSongFolder(named: "Blocked Song", root: root)
-        let song = Song(
-            folderPath: folder, originalFolderName: "Blocked Song", displayTitle: "Blocked Song"
-        )
-        viewModel.applyCatalogEdit(.load([song]))
-        blockSongWithVaultTransfer(viewModel, song: song)
-        XCTAssertTrue(viewModel.blocksGenericProjectVaultFileActions(for: song))
-        let suggestion = CollaboratorSuggestion(
-            songID: song.id, songTitle: song.effectiveDisplayTitle,
-            suggestedCollaboratorID: jamie.id, suggestedName: jamie.displayName,
-            reason: "refused"
-        )
-        viewModel.intelligence.apply(suggestions: [suggestion], duplicates: [], missing: nil)
-
-        viewModel.acceptCollaboratorSuggestion(suggestion)
-
-        // The refusal is not hidden as a success: the row and the warning stay.
-        XCTAssertEqual(viewModel.intelligence.pendingCollaboratorSuggestions.map(\.id), [suggestion.id])
-        XCTAssertEqual(viewModel.songs.first?.collaboratorIDs, [])
-        XCTAssertNotNil(viewModel.statusMessage)
-    }
-
-    func testAcceptNewAssignmentRemovesSuggestion() async throws {
-        let (store, dbURL) = try makeCollaboratorStore()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let viewModel = makeViewModel(collaboratorStore: store)
-        let jamie = try XCTUnwrap(viewModel.upsertCollaborator(name: "Jamie Rivera"))
-        let folder = try makeSongFolder(named: "Jamie Rivera Session", root: root)
-        let song = Song(
-            folderPath: folder, originalFolderName: "Jamie Rivera Session",
-            displayTitle: "Jamie Rivera Session"
-        )
-        viewModel.applyCatalogEdit(.load([song]))
-
-        viewModel.refreshIntelligenceNow()
-        try await waitForSuggestions(viewModel, count: 1)
-        let suggestion = try XCTUnwrap(viewModel.intelligence.pendingCollaboratorSuggestions.first)
-
-        viewModel.acceptCollaboratorSuggestion(suggestion)
-
-        XCTAssertTrue(viewModel.intelligence.pendingCollaboratorSuggestions.isEmpty)
-        XCTAssertEqual(viewModel.songs.first?.collaboratorIDs, [jamie.id])
     }
 }
 

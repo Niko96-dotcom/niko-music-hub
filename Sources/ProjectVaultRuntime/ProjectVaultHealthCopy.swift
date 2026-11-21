@@ -1,8 +1,8 @@
 import Foundation
 
 /// Sidebar copy for Project Vault provider status (NMH-057).
-/// The Archive sidebar separates scan counts ("Scan Health") from vault
-/// provider status ("Project Vault"). Non-offline statuses reuse
+/// The Archive sidebar's "Project Vault" row shows vault provider status.
+/// Non-offline statuses reuse
 /// `ProjectVaultHealth.summary` so Settings and the sidebar never disagree.
 public enum ProjectVaultHealthCopy: Sendable {
     public static let archiveSidebarOfflineLine =

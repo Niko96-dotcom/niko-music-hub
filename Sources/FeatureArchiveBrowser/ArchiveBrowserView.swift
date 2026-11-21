@@ -77,7 +77,7 @@ struct ArchiveBrowserView: View {
                     return .handledAfterViewUpdate { viewModel.cancelScan() }
                 }
                 switch viewModel.page.viewMode {
-                case .boardDetail, .analytics:
+                case .boardDetail:
                     return .handledAfterViewUpdate { viewModel.showBoard() }
                 case .board, .list:
                     return .ignored
@@ -162,8 +162,8 @@ private struct ArchiveBrowserPage: View {
     /// Owned by `ArchiveBrowserView`, whose keys read and move it.
     @FocusState.Binding private var keyboardFocus: ArchiveKeyboardFocus?
     /// Page-level state survives layout changes. The board's bounded card pool
-    /// also stays mounted during a detail visit, while list/analytics rebuild
-    /// their subtrees: disclosure flags and the column projection live here.
+    /// also stays mounted during a detail visit, while the list rebuilds
+    /// its subtree: disclosure flags and the column projection live here.
     @StateObject private var sidebarUI = ArchiveSidebarUIState()
     @StateObject private var boardProjectionCache: ArchiveBoardProjectionCache
     /// Find's request for the search field waits here (`archiveSearchFocusPending`) until this pane takes it.
@@ -246,11 +246,6 @@ private struct ArchiveBrowserPage: View {
                             .accessibilityHidden(!showsBoard)
                         if !showsBoard { boardDetailPage }
                     }
-                case .analytics:
-                    ArchiveAnalyticsView(viewModel: viewModel)
-                        .padding(.horizontal, HubToolLayout.horizontalPadding)
-                        .padding(.top, HubToolLayout.topPadding)
-                        .padding(.bottom, HubToolLayout.bottomPadding)
                 case .list:
                     // Below the split-view breakpoint the list and the detail pane take
                     // turns owning the full width instead of squeezing side by side.
@@ -585,7 +580,7 @@ private struct ArchiveBrowserPage: View {
     }
 
     /// The page has a search field: the board page, or the list column of the list layout, which a
-    /// narrow window hides behind an open detail. Analytics and the song detail have none.
+    /// narrow window hides behind an open detail. The song detail has none.
     private var pageShowsSearchField: Bool {
         viewModel.page.showsBoardPage || (viewModel.page.isListLayout && listColumnShown)
     }
@@ -607,7 +602,7 @@ private struct ArchiveBrowserPage: View {
 
     /// Find (⌘F, ⌥⌘F, Search Archive…) is decided once, the first moment this pane is the visible
     /// tool and can decide. With an enabled search field on the page it takes the keyboard; on a page
-    /// without one (a song detail, analytics, the narrow list's detail) the request is dropped, as is one
+    /// without one (a song detail, the narrow list's detail) the request is dropped, as is one
     /// that finds no songs and no load on its way. It waits only for the pane's first focus after a
     /// build and for a load that is still running; any other event drops it (`dropPendingFind()`).
     private func decidePendingFind() {

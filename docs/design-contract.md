@@ -120,8 +120,8 @@ on both rails — measured). If one changes, the other changes.
 
 `HubPageHeader` (AppCore) is the only page header: fixed 56pt band, `screenTitle`
 title on a 30pt row, optional one-line status, trailing 30pt icon actions spaced
-`controlGap`. Tool pages get it via `ToolHeaderBlock`; Board, Archive list,
-Analytics and Output Inbox use it directly. **Never** hand-roll a title with
+`controlGap`. Tool pages get it via `ToolHeaderBlock`; Board, Archive list
+and Output Inbox use it directly. **Never** hand-roll a title with
 `.font(.system(size: 20…))` / `17…` — that is exactly the drift this contract ended.
 
 ## 4. Tool pages = `HubInspectorPage`
@@ -162,13 +162,6 @@ Stem Separation) renders through `HubInspectorPage`:
   secondaries (Stop/Cancel/Retry/Reset/Copy) after it as `.ghost, expands: true`.
   `HubPrimaryLastStack` pins the first child to the bottom, so the primary lands on
   the same pixel on every tool regardless of how many secondaries exist.
-
-### Wide pages (exception)
-Archive Analytics is not a form — its charts use the FULL content column, never
-the 680pt form cap (a capped chart strands half the window empty). Board ⇄
-Analytics is ONE flipping `chart.bar` icon in the last header-trailing slot on
-both pages (selected while in Analytics, Esc works too) — going there and back
-never moves under the cursor. Same pattern as the board⇄list title-bar flip (§1).
 
 ### Inspector controls — one silhouette
 - Two or more fixed options → `HubSegmentedChoice` (one control, nav-row height,

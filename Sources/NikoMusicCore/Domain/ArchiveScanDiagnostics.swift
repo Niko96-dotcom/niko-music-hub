@@ -11,7 +11,7 @@ public struct SongWarningSummary: Sendable, Equatable, Codable {
 }
 
 public struct ArchiveScanDiagnostics: Sendable, Equatable, Codable {
-    /// Max song titles listed in `summaryLine` / pasteable support summary before an "and N more" suffix.
+    /// Max song titles listed in `summaryLine` before an "and N more" suffix.
     public static let summaryLineMaxSongWarningTitles = 5
 
     public let scannedAt: Date
@@ -22,7 +22,6 @@ public struct ArchiveScanDiagnostics: Sendable, Equatable, Codable {
     public let globalWarnings: [String]
     public let songWarningSummaries: [SongWarningSummary]
     public let skippedEntries: [SkippedScanEntry]
-    public let previewRankingPanel: ArchiveDiagnosticsPreviewRankingPanelContext
 
     public init(
         scannedAt: Date,
@@ -32,11 +31,7 @@ public struct ArchiveScanDiagnostics: Sendable, Equatable, Codable {
         totalSongWarningCount: Int,
         globalWarnings: [String],
         songWarningSummaries: [SongWarningSummary],
-        skippedEntries: [SkippedScanEntry],
-        previewRankingPanel: ArchiveDiagnosticsPreviewRankingPanelContext = .init(
-            tooShortNonMainPreviewCount: 0,
-            songsWithTooShortNonMainPreviews: 0
-        )
+        skippedEntries: [SkippedScanEntry]
     ) {
         self.scannedAt = scannedAt
         self.rootPaths = rootPaths
@@ -46,10 +41,9 @@ public struct ArchiveScanDiagnostics: Sendable, Equatable, Codable {
         self.globalWarnings = globalWarnings
         self.songWarningSummaries = songWarningSummaries
         self.skippedEntries = skippedEntries
-        self.previewRankingPanel = previewRankingPanel
     }
 
-    /// Short status for the archive sidebar (details live in Scan report).
+    /// Short status line for the archive footer after a scan.
     public var compactSummaryLine: String {
         let warningPart: String
         if totalSongWarningCount > 0 {
@@ -75,24 +69,6 @@ public struct ArchiveScanDiagnostics: Sendable, Equatable, Codable {
         CountCopy.count(songCount, "song")
     }
 
-    /// True when `summaryLine` lists only the first `summaryLineMaxSongWarningTitles` warning song titles.
-    public var summaryLineSongWarningTitlesTruncated: Bool {
-        songWarningSummaries.count > Self.summaryLineMaxSongWarningTitles
-    }
-
-    /// How many warning song titles are omitted from `summaryLine` when truncated.
-    public var summaryLineSongWarningTitlesOmittedCount: Int {
-        max(0, songWarningSummaries.count - Self.summaryLineMaxSongWarningTitles)
-    }
-
-    /// Operator-facing note when `summaryLine` omits warning song titles beyond the cap.
-    public var summaryLineSongWarningTitlesTruncationFootnote: String? {
-        guard summaryLineSongWarningTitlesTruncated else { return nil }
-        let cap = Self.summaryLineMaxSongWarningTitles
-        let omitted = summaryLineSongWarningTitlesOmittedCount
-        return "Support summary shows \(cap) warning song titles; \(omitted) more listed below."
-    }
-
     private var songWarningSummaryClause: String {
         guard totalSongWarningCount > 0 else { return "no warnings" }
         var clause = "\(CountCopy.count(songsWithWarningsCount, "song")) with \(CountCopy.count(totalSongWarningCount, "warning"))"
@@ -112,48 +88,5 @@ public struct ArchiveScanDiagnostics: Sendable, Equatable, Codable {
         let shown = sortedTitles.prefix(cap).joined(separator: ", ")
         let remainder = sortedTitles.count - cap
         return "\(shown) and \(remainder) more"
-    }
-
-    /// One pasteable support-ticket line: redacted roots plus scan counts.
-    public func exportSummaryLine(homeDirectory: String? = nil) -> String {
-        let rootsPart: String
-        let displayRoots = displayRootPaths(homeDirectory: homeDirectory)
-        if displayRoots.isEmpty {
-            rootsPart = "roots: (none)"
-        } else {
-            rootsPart = "roots: \(displayRoots.joined(separator: ", "))"
-        }
-        return "\(rootsPart) · \(summaryLine)"
-    }
-
-    public func displayRootPaths(homeDirectory: String? = nil) -> [String] {
-        rootPaths.map { DiagnosticsPathRedactor.redact($0, homeDirectory: homeDirectory) }
-    }
-
-    public func displayGlobalWarnings(homeDirectory: String? = nil) -> [String] {
-        globalWarnings.map {
-            DiagnosticsPathRedactor.redactPathsInText($0, homeDirectory: homeDirectory)
-        }
-    }
-
-    public func displaySkippedEntries(homeDirectory: String? = nil) -> [SkippedScanEntry] {
-        skippedEntries.map { entry in
-            SkippedScanEntry(
-                kind: entry.kind,
-                label: DiagnosticsPathRedactor.redact(entry.label, homeDirectory: homeDirectory),
-                reason: DiagnosticsPathRedactor.redactPathsInText(entry.reason, homeDirectory: homeDirectory)
-            )
-        }
-    }
-
-    public func displaySongWarningSummaries(homeDirectory: String? = nil) -> [SongWarningSummary] {
-        songWarningSummaries.map { summary in
-            SongWarningSummary(
-                displayTitle: summary.displayTitle,
-                warnings: summary.warnings.map {
-                    DiagnosticsPathRedactor.redactPathsInText($0, homeDirectory: homeDirectory)
-                }
-            )
-        }
     }
 }

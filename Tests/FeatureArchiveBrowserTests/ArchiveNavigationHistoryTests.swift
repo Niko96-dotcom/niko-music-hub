@@ -21,8 +21,6 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         XCTAssertEqual(viewModel.page.viewMode, .boardDetail)
         XCTAssertTrue(viewModel.page.showsBoardPage)
 
-        viewModel.showAnalytics()
-        XCTAssertFalse(viewModel.page.showsBoardPage)
         viewModel.setBrowseLayout(list: true)
         XCTAssertFalse(viewModel.page.showsBoardPage)
     }
@@ -164,13 +162,13 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         XCTAssertEqual(context.navigationHistory.lastRoute(for: ToolFeatureID.archiveBrowser), "board")
     }
 
-    func testShowBoardFromAnalyticsRecordsTheBoardAndOnTheBoardAddsNoEntry() {
+    func testShowBoardOnTheBoardAddsNoEntry() {
         let context = TestToolContext.make()
         let viewModel = ArchiveBrowserViewModel(context: context)
         let history = context.navigationHistory
         viewModel.applyCatalogEdit(.load([fixtureSong()]))
-        viewModel.showAnalytics()
-        XCTAssertEqual(history.lastRoute(for: ToolFeatureID.archiveBrowser), "analytics")
+        viewModel.setBrowseLayout(list: true)
+        XCTAssertEqual(history.lastRoute(for: ToolFeatureID.archiveBrowser), "list")
 
         viewModel.showBoard()
         XCTAssertEqual(viewModel.page.viewMode, .board)
@@ -179,6 +177,24 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         let entries = history.entries.count
         viewModel.showBoard()
         XCTAssertEqual(history.entries.count, entries, "the board again is not a new history entry")
+    }
+
+    /// The Analytics page is gone: a history entry recorded on it by an older build
+    /// (route "analytics") opens the board, and the history agrees.
+    func testRestoringTheRemovedAnalyticsRouteOpensTheBoard() {
+        let context = TestToolContext.make()
+        let viewModel = ArchiveBrowserViewModel(context: context)
+        let history = context.navigationHistory
+        let song = fixtureSong()
+        viewModel.applyCatalogEdit(.load([song]))
+        viewModel.setBrowseLayout(list: true)
+        XCTAssertEqual(viewModel.page.viewMode, .list)
+
+        history.restore(HubNavigationEntry(toolID: ToolFeatureID.archiveBrowser, route: "analytics"))
+
+        XCTAssertEqual(viewModel.page.viewMode, .board)
+        XCTAssertEqual(viewModel.page.navigationRoute, "board")
+        XCTAssertEqual(history.lastRoute(for: ToolFeatureID.archiveBrowser), "board")
     }
 
     private func fixtureSong() -> Song {

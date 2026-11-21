@@ -65,8 +65,7 @@ Archive domain and safety. No SwiftUI/AppKit.
   restores materialize only their recorded files and verify the saved manifest.
 - `Persistence/`: the SQLite stores (`SQLiteArchiveDatabase` and the index, metadata, collaborator, catalog and
   Vault transfer stores).
-- `Browse/` (filters, sort, smart shelves, health report), `Intelligence/` (archive intelligence, index export),
-  `Preview/` (mixdown BPM/key estimation, hook locator).
+- `Browse/` (filters, sort, smart shelves), `Preview/` (mixdown BPM/key estimation, hook locator).
 - `Support/`: the helpers that keep a 10,000-song archive fast without changing results. `ParallelMap` and
   `Array.equalsConcurrently` are order-preserving parallel map and equality with a per-call thread budget (use them
   only for pure per-element work: the `ParallelMap` transform is `@Sendable` and its elements are `Sendable`, so the
@@ -126,9 +125,9 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 - [`ArchiveBrowserViewModel.swift`](../Sources/FeatureArchiveBrowser/ArchiveBrowserViewModel.swift): the composition of the owners below for the views (init wiring, the song catalog writer `applyCatalogEdit(_:)`, the root reset, the footer methods, the jobs-strip rows), with the intents that cross owners in `+Scan.swift` (scan, roots, stored-settings reactions, scan host), `+Selection.swift`, `+Collaborators.swift`, `+Metadata.swift` and the Vault files.
 - Vault intent extensions: `+ProjectVault.swift` (snapshot refresh, recovery scheduling, gates, Keep Local, the observation lookups and the catalog projection), `+ProjectVaultArchive.swift` (archive, Done and the authorization capture), `+ProjectVaultActions.swift` (the card's primary action, retry, reveal, restore, recover), `+ProjectVaultQueue.swift` (queue messages, stop, the operation wrapper), `+ProjectVaultIdentityReview.swift`, and `+Metadata.swift` (Done revoke).
 - Coordinators: [`ArchiveScanOrchestrator`](../Sources/FeatureArchiveBrowser/ArchiveScanOrchestrator.swift), [`ArchiveCatalogCoordinator`](../Sources/FeatureArchiveBrowser/ArchiveCatalogCoordinator.swift), [`ProjectVaultOperationCoordinator`](../Sources/FeatureArchiveBrowser/ProjectVaultOperationCoordinator.swift), [`ArchiveMetadataEditingCoordinator`](../Sources/FeatureArchiveBrowser/ArchiveMetadataEditingCoordinator.swift) (song-metadata mutation ordering), [`ArchiveVaultObservation`](../Sources/FeatureArchiveBrowser/ArchiveVaultObservation.swift) (Vault observation/presentation).
-- State owners the view model composes (each an `ObservableObject` whose publishes the view model forwards, so views keep observing the view model): [`ArchiveSongAnalysisModel`](../Sources/FeatureArchiveBrowser/ArchiveSongAnalysisModel.swift) (BPM/key of the main preview and the project's plug-ins, and the rules that keep those caches true to the catalog), [`ArchiveIntelligenceModel`](../Sources/FeatureArchiveBrowser/ArchiveIntelligenceModel.swift) (collaborator suggestions, duplicate hints, the missing-audio summary, and the "until the next scan" dismissals), [`ArchiveBrowseModel`](../Sources/FeatureArchiveBrowser/ArchiveBrowseModel.swift) (browse inputs, the filtered list, the search index and debounce), [`ArchivePageModel`](../Sources/FeatureArchiveBrowser/ArchivePageModel.swift) (the page, the selected song, the route), [`ArchiveAddressBookModel`](../Sources/FeatureArchiveBrowser/ArchiveAddressBookModel.swift) (the collaborator list and a removal waiting for confirmation), [`ArchiveFileAccessModel`](../Sources/FeatureArchiveBrowser/ArchiveFileAccessModel.swift) (opening, revealing and the exports, with the open error and the last paths), [`ArchiveLibraryModel`](../Sources/FeatureArchiveBrowser/ArchiveLibraryModel.swift) (the loaded roots, their access, first run, the scan state and the write guard), [`ArchiveVaultDialogsModel`](../Sources/FeatureArchiveBrowser/ArchiveVaultDialogsModel.swift) (the Vault dialogs the page presents and the bound-authorization capture before the archive dialog).
+- State owners the view model composes (each an `ObservableObject` whose publishes the view model forwards, so views keep observing the view model): [`ArchiveSongAnalysisModel`](../Sources/FeatureArchiveBrowser/ArchiveSongAnalysisModel.swift) (BPM/key of the main preview and the project's plug-ins, and the rules that keep those caches true to the catalog), [`ArchiveBrowseModel`](../Sources/FeatureArchiveBrowser/ArchiveBrowseModel.swift) (browse inputs, the filtered list, the search index and debounce), [`ArchivePageModel`](../Sources/FeatureArchiveBrowser/ArchivePageModel.swift) (the page, the selected song, the route), [`ArchiveAddressBookModel`](../Sources/FeatureArchiveBrowser/ArchiveAddressBookModel.swift) (the collaborator list and a removal waiting for confirmation), [`ArchiveFileAccessModel`](../Sources/FeatureArchiveBrowser/ArchiveFileAccessModel.swift) (opening and revealing, with the open error and the last dry-run path), [`ArchiveLibraryModel`](../Sources/FeatureArchiveBrowser/ArchiveLibraryModel.swift) (the loaded roots, their access, first run, the scan state and the write guard), [`ArchiveVaultDialogsModel`](../Sources/FeatureArchiveBrowser/ArchiveVaultDialogsModel.swift) (the Vault dialogs the page presents and the bound-authorization capture before the archive dialog).
 - Playback: [`ArchivePreviewSession`](../Sources/FeatureArchiveBrowser/ArchivePreviewSession.swift), held by the view model (see [Archive preview playback](#archive-preview-playback)).
-- Views: `ArchiveBrowserView`, `SongDetailView`, board/list/analytics subviews (see `docs/design-contract.md`; do not regress).
+- Views: `ArchiveBrowserView`, `SongDetailView`, board/list subviews (see `docs/design-contract.md`; do not regress).
 - A board lane is an `NSTableView` (`ArchiveBoardNativeSongList`) with reusable rows; each row hosts the unchanged
   SwiftUI `ArchiveBoardSongCard`. AppKit owns the document height, so a fling to the end always realizes the last card.
 - Horizontal board movement uses `ArchiveBoardHorizontalScroll`: one native viewport whose document directly
@@ -157,7 +156,7 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
   the place. A search keeps its relevance order and takes no place; a drop into Done waits for its confirmation.
 - The board stays mounted under the song detail page (`ArchivePageModel.showsBoardPage`): going back must not
   rebuild its lanes. While covered it is transparent, takes no hits, is hidden from accessibility, and its native lane
-  hosts are hidden; lanes rewind to the top when the detail page opens. Leaving for the list or analytics drops it.
+  hosts are hidden; lanes rewind to the top when the detail page opens. Leaving for the list drops it.
 - Applying a rescan (`applyCatalogScanUpdate`) reacts to the changed songs only, keeps the held catalog arrays when
   nothing changed, skips the browse projection for an unchanged catalog and releases the scan result off the main
   thread (`OffMainRelease`).
@@ -221,10 +220,9 @@ The remaining ownership is intentional:
 | `ArchiveLibraryModel` | Roots from the stored scan list, bookmarks and security-scoped access, the access failure, first run, the root generation, the scanning flag, the nearby scan error and the last diagnostics, what a stored-settings change means (`noteStoredSettings()`), `loadSettingsForWrite()` and `writeProtectedRoots()`. |
 | View model: scan host | Scan-result application and the reactions to a settings change (`+Scan.swift`); `ArchiveScanOrchestrator` owns scan execution. |
 | View model: UI integration | Page intents that cross owners (selection with analysis and playback, reconciliation with the catalog and browse list), playback, collaborator edits, and the footer methods (the footer rules belong to `ArchiveFooterStatus`). |
-| `ArchivePageModel` | The page (`viewMode`, `listShowsDetail`), the selected song, the detail's disclosures, the analytics snapshot, the route recorded in `HubNavigationHistory` and its restore (see [Archive page state](#archive-page-state)). Every selection write reaches the view model's `selectionDidChange(previousSongID:)` (preview session, open error). |
-| `ArchiveFileAccessModel` | Opening a project or preview, revealing a file and writing the index and diagnostics exports: the allowed roots (archive roots, output folder, the song's folder unless the Vault holds it), `PathSafety`, the Vault block, dry-run opening, the nearby open error and the last dry-run and export paths. Exports refuse a write-protected destination (`writeProtectedRoots()`). |
+| `ArchivePageModel` | The page (`viewMode`, `listShowsDetail`), the selected song, the detail's disclosures, the route recorded in `HubNavigationHistory` and its restore (see [Archive page state](#archive-page-state)); a route it does not know, such as the removed `analytics`, restores the board. Every selection write reaches the view model's `selectionDidChange(previousSongID:)` (preview session, open error). |
+| `ArchiveFileAccessModel` | Opening a project or preview and revealing a file: the allowed roots (archive roots, output folder, the song's folder unless the Vault holds it), `PathSafety`, the Vault block, dry-run opening, the nearby open error and the last dry-run path. |
 | `ArchiveAddressBookModel` | The collaborator list (a failed load keeps the last list and warns), adding a name, and a staged removal. The view model's `confirmRemoveCollaborator()` unassigns the collaborator from every song through the edit gates before the owner deletes the row. |
-| `ArchiveIntelligenceModel` | The intelligence panel's hints, computed off the main actor from the catalog and address book the view model passes (`refreshIntelligence()`), and the dismissals that every apply filters against; a scan or root change ends them. |
 | `ArchiveSongAnalysisModel` | BPM/key and plug-in caches, their two loaders, and the rule that a result lands only for the selected song. The catalog writer hands it each `SongCatalogChange`; a metadata edit that changes the main preview invalidates through it. |
 | `ArchiveVaultDialogsModel` | The archive/Done confirmation and its bound-authorization capture (generation, task, test probe; only the current capture presents, a per-song cancel keeps other songs' dialogs), the restore sheet, restore-options loading and restore progress, the identity review, the stop-transfer alert and the stopped-for-quit flag. |
 | View model: Vault actions | The capture body, runtime dispatch and the Done revocation bridge. Metadata commands request Done capture or revocation through callbacks; they do not create or reuse authorization. |
@@ -235,15 +233,15 @@ The metadata extension retains the user-created-folder flow, plus preview/playba
 
 ## Archive page state
 
-The Archive Browser's page (`viewMode`: board, board detail, list, analytics; `listShowsDetail` for the compact list's
+The Archive Browser's page (`viewMode`: board, board detail, list; `listShowsDetail` for the compact list's
 detail) and the selected song belong to [`ArchivePageModel`](../Sources/FeatureArchiveBrowser/ArchivePageModel.swift),
 held as `ArchiveBrowserViewModel.page`. Views read the page through it and state intent on the view model, never
-writing it: `openSongDetail(_:)`, `showBoard()` (back from the detail or analytics, keeping the selection),
-`setBrowseLayout(list:)`, `showAnalytics()`, `clearSelection(stopPlayback:)` and `restoreNavigationRoute(_:)`. The
+writing it: `openSongDetail(_:)`, `showBoard()` (back from the detail, keeping the selection),
+`setBrowseLayout(list:)`, `clearSelection(stopPlayback:)` and `restoreNavigationRoute(_:)`. The
 setters are `private(set)`, so the compiler refuses a write outside `ArchivePageModel.swift`; `ArchiveViewIntentSourceTests` keeps them private. When the page changes, the archive page (`ArchiveBrowserPage`) gives the archive the keyboard
 (unless the search field has it), so Esc and the song shortcuts work after a page change that did not come from a
 click: VoiceOver's "Open song detail", the Song menu, Back/Forward (`ArchiveKeyboardFocusTests`).
-A root change (`clearForRootChange()`) keeps the page the person chose (board, list or analytics) and forgets the
+A root change (`clearForRootChange()`) keeps the page the person chose (board or list) and forgets the
 song and the compact list's detail, so the first click afterwards selects instead of opening a detail for a song of
 the old root (`ArchivePageModelTests`).
 
@@ -268,8 +266,8 @@ reports a `SongCatalogChange`: the changed songs with their old values and the r
   "Show archived", Vault settings, roots), `add` (New Song), `replace` (metadata edits and collaborator removal, one
   batch) and `clear` (a root change). All but `replace` and `clear` run the Vault projection.
 - The follow-up work of a change lives in that function. A new visible list rebuilds the Vault card cache before it
-  publishes. Every change recomputes the browse results (they reconcile the selection), refreshes intelligence and
-  open analytics, and lets the song analysis follow it (`ArchiveSongAnalysisModel.follow`: changed and removed songs
+  publishes. Every change recomputes the browse results (they reconcile the selection) and lets the song analysis
+  follow it (`ArchiveSongAnalysisModel.follow`: changed and removed songs
   only, never new ones). `load`, `rescan` and `add` sync the repair state; `rescan` and `add` persist the index, and `reproject`
   does when it changed the baseline. Edits leave the index persist to `ArchiveMetadataEditingCoordinator`.
 - Equal lists stay as held: an unchanged 10,000-song rescan keeps one copy of the catalog and reports an empty
@@ -463,7 +461,7 @@ where the source text can show them.
     archive pane, its one consumer (`consumeArchiveSearchFocus()`), decides it once, the first moment it is the
     visible tool and can decide (`ArchiveBrowserPage.decidePendingFind()`): with an enabled search field on the page
     (the board page, the list column) the field takes the keyboard; on a page without one (a song detail,
-    analytics, the narrow list's detail) the request is dropped, as Find did nothing there before. It waits only
+    the narrow list's detail) the request is dropped, as Find did nothing there before. It waits only
     for two things: the pane's first focus after it is built (until then its field cannot take the keyboard), and
     a load that is still running while there are no songs (the fields are disabled until the cached index or the
     first scan brings them; a load that ends without songs drops it). Any other event drops a waiting request:

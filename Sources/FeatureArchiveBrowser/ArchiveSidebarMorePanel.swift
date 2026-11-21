@@ -3,14 +3,13 @@ import NikoMusicCore
 import ProjectVaultRuntime
 import SwiftUI
 
-/// Health, collaborators, intelligence, and diagnostics tucked under a collapsible Library section.
+/// Project Vault status and collaborators tucked under a collapsible Library section.
 struct ArchiveSidebarMorePanel: View {
     @ObservedObject var viewModel: ArchiveBrowserViewModel
     @Binding var isExpanded: Bool
     @ObservedObject var sidebarUI: ArchiveSidebarUIState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
-    @State private var showDiagnosticsSheet = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -38,14 +37,6 @@ struct ArchiveSidebarMorePanel: View {
 
             if isExpanded {
                 libraryRow(
-                    title: "Scan Health",
-                    systemImage: "chart.bar.doc.horizontal",
-                    isExpanded: $sidebarUI.healthRowExpanded
-                ) {
-                    ArchiveHealthReportView(report: viewModel.sidebarHealthContext.report, compact: true)
-                }
-
-                libraryRow(
                     title: "Project Vault",
                     systemImage: "archivebox",
                     isExpanded: $sidebarUI.vaultRowExpanded
@@ -62,62 +53,6 @@ struct ArchiveSidebarMorePanel: View {
                     isExpanded: $sidebarUI.collaboratorsRowExpanded
                 ) {
                     ArchiveCollaboratorAddressBookView(viewModel: viewModel)
-                }
-
-                libraryRow(
-                    title: "Insights",
-                    systemImage: "sparkles",
-                    isExpanded: $sidebarUI.intelligenceRowExpanded
-                ) {
-                    ArchiveIntelligencePanelView(viewModel: viewModel)
-                }
-
-                if let diagnostics = viewModel.library.scanDiagnostics {
-                    libraryRow(
-                        title: "Diagnostics",
-                        systemImage: "stethoscope",
-                        isExpanded: $sidebarUI.diagnosticsRowExpanded
-                    ) {
-                        // NMH-092: the inline row keeps only a 3-line support summary;
-                        // the long warning list lives in the diagnostics sheet.
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(diagnosticsPreviewSummary(for: diagnostics))
-                                .font(HubDesignSystem.Typography.micro())
-                                .foregroundStyle(HubDesignSystem.Palette.textSecondary)
-                                .lineLimit(3)
-                                .textSelection(.enabled)
-                            HubLabeledButton(
-                                icon: "stethoscope",
-                                label: "Show Diagnostics",
-                                style: .secondary
-                            ) {
-                                showDiagnosticsSheet = true
-                            }
-                        }
-                        .sheet(isPresented: $showDiagnosticsSheet) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                HStack {
-                                    Text("Scan diagnostics")
-                                        .font(HubDesignSystem.Typography.bodySmall().weight(.semibold))
-                                    Spacer()
-                                    Button("Done") { showDiagnosticsSheet = false }
-                                        .keyboardShortcut(.cancelAction)
-                                }
-                                ScrollView {
-                                    ArchiveDiagnosticsPanelView(
-                                        viewModel: viewModel,
-                                        diagnostics: diagnostics,
-                                        selectedSong: viewModel.page.selectedSong,
-                                        searchContext: viewModel.browse.searchExportContext(),
-                                        skippedSearchContext: viewModel.browse.skippedSearchExportContext()
-                                    )
-                                }
-                            }
-                            .padding(20)
-                            .frame(minWidth: 420, minHeight: 360)
-                            .hubAllowsApplicationQuit()
-                        }
-                    }
                 }
             }
         }
@@ -176,14 +111,6 @@ struct ArchiveSidebarMorePanel: View {
         }
     }
 
-    /// NMH-092: inline diagnostics preview stays a short support summary.
-    private func diagnosticsPreviewSummary(for diagnostics: ArchiveScanDiagnostics) -> String {
-        ArchiveDiagnosticsPanelContext.from(
-            diagnostics,
-            homeDirectory: FileManager.default.homeDirectoryForCurrentUser.path
-        ).supportSummaryLine
-    }
-
     /// NMH-057: deep-link to the Vault Settings pane. The router holds the
     /// pending pane, so a freshly opened Settings window consumes it on appear
     /// and an already-open one switches on change.
@@ -193,8 +120,7 @@ struct ArchiveSidebarMorePanel: View {
     }
 }
 
-/// NMH-057: Project Vault provider status. Scan counts live under Scan Health;
-/// this row reports only the vault disk/provider state and links to Settings.
+/// NMH-057: Project Vault provider status. This row reports only the vault disk/provider state and links to Settings.
 private struct SidebarProjectVaultStatusView: View {
     let health: ProjectVaultHealth
     let openVaultSettings: () -> Void
@@ -248,7 +174,7 @@ private struct ForwardDisclosureChevron: View {
             ForwardDisclosureChevron(isExpanded: false)
         }
         HStack {
-            Text("Scan Health")
+            Text("Collaborators")
             Spacer(minLength: 0)
             ForwardDisclosureChevron(isExpanded: true)
         }

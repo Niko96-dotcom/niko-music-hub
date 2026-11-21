@@ -31,11 +31,8 @@ final class ArchiveFileAccessModelTests: XCTestCase {
                 songs: { host.songs },
                 roots: { host.roots },
                 outputFolder: { host.outputFolder },
-                writeProtectedRoots: { host.roots },
                 isVaultBlocked: { host.blockedSongIDs.contains($0.id) },
                 vaultBlockReason: { host.blockedSongIDs.contains($0.id) ? "Use Restore & Open." : nil },
-                scanDiagnostics: { nil },
-                exportContexts: { ArchiveDiagnosticsExportContexts(search: nil, skippedSearch: nil, selectedSong: nil) },
                 reportStatus: { host.statuses.append($0) }
             )
         )
@@ -80,15 +77,5 @@ final class ArchiveFileAccessModelTests: XCTestCase {
         model.dismissOpenError()
 
         XCTAssertNil(model.openError)
-    }
-
-    func testDiagnosticsExportBeforeAScanWritesNothing() throws {
-        let host = Host()
-        let model = makeModel(host)
-
-        try model.exportDiagnostics(to: URL(fileURLWithPath: "/tmp/file-access/never.txt"))
-
-        XCTAssertNil(model.lastDiagnosticsExportPath)
-        XCTAssertEqual(host.statuses.last ?? nil, "Scan the archive before exporting diagnostics.")
     }
 }

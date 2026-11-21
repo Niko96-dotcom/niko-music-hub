@@ -14,18 +14,14 @@ extension ArchiveBrowserViewModel {
     }
 
     func scan() async {
-        // A fresh scan ends every "until the next scan" dismissal.
-        intelligence.endDismissalsForNewScan()
         await scanOrchestrator.scan()
     }
 
     func scanInBackground() async {
-        intelligence.endDismissalsForNewScan()
         await scanOrchestrator.scanInBackground()
     }
 
     func scanSync() {
-        intelligence.endDismissalsForNewScan()
         scanOrchestrator.scanSync()
     }
 
@@ -206,16 +202,11 @@ extension ArchiveBrowserViewModel: ArchiveScanHost {
             recordPersistenceWarning(warning)
         }
         // A rescan that finds nothing new keeps the held catalog (no second copy of
-        // every song) and an empty change: the browse list is not projected again.
+        // every song) and an empty change: the browse list is not projected again,
+        // unless the skipped entries changed.
         let change = applyCatalogEdit(.rescan(update.songs))
-        if change.isEmpty {
-            if skippedEntriesUnchanged {
-                // "Until the next scan" dismissals end with the scan, so the intelligence pass still runs.
-                refreshIntelligence()
-                if page.viewMode == .analytics { refreshAnalytics() }
-            } else {
-                refreshAfterCatalogChange()
-            }
+        if change.isEmpty, !skippedEntriesUnchanged {
+            refreshAfterCatalogChange()
         }
         // NMH-042: announce only full scans (announceCompletion), not every
         // incremental filesystem apply. Failures stay on statusMessage (NMH-049).

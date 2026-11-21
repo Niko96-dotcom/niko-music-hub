@@ -31,7 +31,7 @@ struct ArchiveCollaboratorAddressBookView: View {
             }
 
             CollaboratorAddRow(draftName: $newName) { name in
-                viewModel.upsertCollaborator(name: name) != nil
+                viewModel.addressBook.add(name: name) != nil
             }
         }
         .padding(8)

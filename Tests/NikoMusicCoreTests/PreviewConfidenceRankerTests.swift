@@ -82,7 +82,7 @@ final class PreviewConfidenceRankerTests: XCTestCase {
         XCTAssertEqual(rankedExtensions[0].confidenceScore, rankedExtensions[1].confidenceScore)
     }
 
-    func testEqualScoreVersionTiebreakLabFixtureUsesVersionTiebreakCallout() throws {
+    func testEqualScoreVersionTiebreakLabFixtureDecidesByVersion() throws {
         try CubaseFixtures.ensureGenerated()
         let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
@@ -93,11 +93,9 @@ final class PreviewConfidenceRankerTests: XCTestCase {
         XCTAssertEqual(main.fileName, "Tie Song v3 mix.wav")
         XCTAssertEqual(main.confidenceScore, runnerUp.confidenceScore)
         XCTAssertEqual(ranker.decidingFactor(winner: main, runnerUp: runnerUp), .version)
-        let callout = try XCTUnwrap(PreviewRankingExplainability.tiebreakCallout(for: lab))
-        XCTAssertTrue(callout.contains("Equal score — version v3 beat v2"))
     }
 
-    func testEqualScoreExtensionTiebreakLabFixtureUsesExtensionTiebreakCallout() throws {
+    func testEqualScoreExtensionTiebreakLabFixtureDecidesByExtension() throws {
         try CubaseFixtures.ensureGenerated()
         let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
@@ -108,11 +106,9 @@ final class PreviewConfidenceRankerTests: XCTestCase {
         XCTAssertEqual(main.fileName, "Tie Song mix.flac")
         XCTAssertEqual(main.confidenceScore, runnerUp.confidenceScore)
         XCTAssertEqual(ranker.decidingFactor(winner: main, runnerUp: runnerUp), .extensionFormat)
-        let callout = try XCTUnwrap(PreviewRankingExplainability.tiebreakCallout(for: lab))
-        XCTAssertTrue(callout.contains("Equal score — preferred flac over mp3"))
     }
 
-    func testEqualScoreTiebreakLabFixtureUsesDurationTiebreakCallout() throws {
+    func testEqualScoreTiebreakLabFixtureDecidesByDuration() throws {
         try CubaseFixtures.ensureGenerated()
         let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
@@ -123,8 +119,6 @@ final class PreviewConfidenceRankerTests: XCTestCase {
         XCTAssertEqual(main.fileName, "Tie Song mix long.wav")
         XCTAssertEqual(main.confidenceScore, runnerUp.confidenceScore)
         XCTAssertEqual(ranker.decidingFactor(winner: main, runnerUp: runnerUp), .duration)
-        let callout = try XCTUnwrap(PreviewRankingExplainability.tiebreakCallout(for: lab))
-        XCTAssertTrue(callout.contains("Equal score — longer preview"))
     }
 
     // MARK: - Unit ranking scenarios

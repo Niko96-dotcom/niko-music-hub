@@ -40,7 +40,7 @@ final class ArchiveBrowseSortEquivalenceTests: XCTestCase {
         XCTAssertEqual(ArchiveBrowseSortMode.sort(songs, mode: .recentCPR).count, songs.count)
     }
 
-    func testQuietSongsAndTheirCountMatchTheTupleSort() {
+    func testQuietSongsMatchTheTupleSort() {
         var songs = makeSongs(count: 600)
         let statuses: [ProjectWorkflowStatus?] = [nil, .done] + ProjectWorkflowStatus.allCases.filter { $0 != .done }.map { Optional($0) }
         for index in songs.indices { songs[index].workflowStatus = statuses[index % statuses.count] }
@@ -56,43 +56,6 @@ final class ArchiveBrowseSortEquivalenceTests: XCTestCase {
             .map(\.0)
         XCTAssertFalse(reference.isEmpty)
         XCTAssertEqual(ArchiveShelfRanker.quietSongs(songs, now: now).map(\.id), reference.map(\.id))
-        XCTAssertEqual(ArchiveShelfRanker.quietSongCount(songs, now: now), reference.count)
-    }
-
-    func testCollaboratorSuggestionsMatchTheUnhoistedLoop() {
-        let collaborators = ["Lena", "Max Muster", "Jo", "Ünal Çelik", "Mira"].map {
-            Collaborator(id: "id-\($0)", displayName: $0, updatedAt: Date(timeIntervalSince1970: 1_600_000_000))
-        }
-        let names = ["Amber Lena Hook", "Max Muster demo", "unal celik session", "Mira and Lena", "Plain Song", "Jo only"]
-        var songs = names.enumerated().map { index, name in
-            Song(folderPath: URL(fileURLWithPath: "/tmp/collab-\(index)", isDirectory: true),
-                 originalFolderName: name, displayTitle: name)
-        }
-        songs[3].collaboratorIDs = ["id-Lena"]
-        songs[4].isIgnored = true
-        let suggestions = ArchiveIntelligence.collaboratorSuggestions(songs: songs, collaborators: collaborators)
-        // Reference: tokenize the collaborator inside the song loop, exactly as before the change.
-        var expected: [String] = []
-        for song in songs where !song.isIgnored {
-            let folderTokens = Self.tokens(song.originalFolderName)
-            for collaborator in collaborators where !song.collaboratorIDs.contains(collaborator.id) {
-                let nameTokens = Self.tokens(collaborator.displayName)
-                if !nameTokens.isEmpty, nameTokens.allSatisfy({ folderTokens.contains($0) }) {
-                    expected.append(song.id + "|" + collaborator.id)
-                }
-            }
-        }
-        XCTAssertEqual(suggestions.map { $0.songID + "|" + $0.suggestedCollaboratorID }, expected)
-        XCTAssertFalse(expected.isEmpty)
-    }
-
-    private static func tokens(_ value: String) -> Set<String> {
-        func normalize(_ value: String) -> String {
-            value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-                .lowercased()
-                .filter { $0.isLetter || $0.isNumber }
-        }
-        return Set(value.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { normalize(String($0)) }.filter { $0.count >= 3 })
     }
 }
 

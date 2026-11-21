@@ -9,12 +9,11 @@ enum ArchiveViewMode {
     case board
     case boardDetail
     case list
-    case analytics
 }
 
 /// The archive page: which page shows (`viewMode`, the compact list's
 /// `listShowsDetail`), which song is selected, the song detail's two
-/// disclosures, and the analytics snapshot on screen.
+/// disclosures.
 ///
 /// Rules it owns:
 ///
@@ -25,7 +24,8 @@ enum ArchiveViewMode {
 ///   on a calm first viewport.
 /// - The page's route (`navigationRoute`) is what the shell's back/forward
 ///   records; board selection is not part of it. A restored route whose song is
-///   gone falls back to its page without the song.
+///   gone falls back to its page without the song. A route this build does
+///   not know (the removed `analytics` page) opens the board.
 /// - A detail page whose song disappeared shows the board under it
 ///   (`showsBoardPage`), so board-only commands and visibility agree.
 ///
@@ -36,7 +36,7 @@ enum ArchiveViewMode {
 final class ArchivePageModel: ObservableObject {
     @Published private(set) var viewMode: ArchiveViewMode = .board {
         didSet {
-            // NMH-042: board ↔ list ↔ boardDetail ↔ analytics changes layout.
+            // NMH-042: board ↔ list ↔ boardDetail changes layout.
             if oldValue != viewMode {
                 HubAccessibilityAnnouncer.layoutChanged()
             }
@@ -54,7 +54,6 @@ final class ArchivePageModel: ObservableObject {
     /// One-shot "show the Versions tab" for the song detail (`showVersions()`). Repeating the
     /// request produces a new value, so the detail switches back after the person picked another tab.
     @Published private(set) var versionsRequest: UInt64 = 0
-    @Published private(set) var analyticsSnapshot: ArchiveAnalyticsSnapshot?
 
     /// Called after every write of `selectedSong`, with the previous song's id.
     private let selectionDidChange: @MainActor (_ previousSongID: String?) -> Void
@@ -96,14 +95,14 @@ final class ArchivePageModel: ObservableObject {
 
     /// A root change: no song is selected, and the compact list leaves its
     /// detail (the song it showed is gone; a stale flag would open the detail
-    /// on the next single click). The page (board, list, analytics) stays: it
+    /// on the next single click). The page (board or list) stays: it
     /// is the person's layout choice, not song state.
     func clearForRootChange() {
         clearSelection()
     }
 
     /// Where an arrow key moves the highlight: through the list in list order, on
-    /// the board by lane. Detail and analytics take no arrow moves.
+    /// the board by lane. Detail takes no arrow moves.
     func keyboardMoveTarget(
         _ direction: ArchiveSongMoveDirection,
         in filteredSongs: [Song],
@@ -123,7 +122,7 @@ final class ArchivePageModel: ObservableObject {
                 selectedID: selectedSong?.id,
                 preservingOrder: isSearching
             )
-        case .boardDetail, .analytics:
+        case .boardDetail:
             return nil
         }
     }
@@ -134,23 +133,16 @@ final class ArchivePageModel: ObservableObject {
         versionsRequest &+= 1
     }
 
-    /// The selected song a diagnostics export describes.
-    func selectedSongExportContext() -> ArchiveDiagnosticsSelectedSongContext? {
-        selectedSong.map(ArchiveDiagnosticsSelectedSongContext.from(song:))
-    }
-
     // MARK: - Pages
 
     /// Opens the selected song's detail: the board goes to fullscreen detail, the
-    /// list shows its detail column, analytics stays.
+    /// list shows its detail column.
     func openDetail() {
         switch viewMode {
         case .board, .boardDetail:
             viewMode = .boardDetail
         case .list:
             listShowsDetail = true
-        case .analytics:
-            break
         }
     }
 
@@ -160,30 +152,20 @@ final class ArchivePageModel: ObservableObject {
         viewMode = .boardDetail
     }
 
-    /// Back to the board from its detail or from analytics. The selection stays,
+    /// Back to the board from its detail. The selection stays,
     /// so the board highlights the song the person came from.
     func showBoard() {
         viewMode = .board
     }
 
     /// Switches between the board and the classic list without disturbing
-    /// the selection; detail/analytics fold back to their parent board.
+    /// the selection; detail folds back to its parent board.
     func setBrowseLayout(list: Bool) {
         if list {
             viewMode = .list
         } else {
             viewMode = selectedSong != nil && viewMode == .boardDetail ? .boardDetail : .board
         }
-    }
-
-    func showAnalytics(_ snapshot: ArchiveAnalyticsSnapshot) {
-        analyticsSnapshot = snapshot
-        viewMode = .analytics
-    }
-
-    /// A newer snapshot for the analytics page (a scan or status edit landed).
-    func updateAnalytics(_ snapshot: ArchiveAnalyticsSnapshot) {
-        analyticsSnapshot = snapshot
     }
 
     var isListLayout: Bool { viewMode == .list }
@@ -205,7 +187,6 @@ final class ArchivePageModel: ObservableObject {
     static func navigationRoute(viewMode: ArchiveViewMode, songID: String?) -> String {
         switch viewMode {
         case .board: return "board"
-        case .analytics: return "analytics"
         case .boardDetail: return "detail:" + (songID ?? "")
         case .list: return songID.map { "list:" + $0 } ?? "list"
         }
@@ -230,13 +211,9 @@ final class ArchivePageModel: ObservableObject {
             }
     }
 
-    /// Puts the page back on a recorded route. `song` finds a catalog song by id;
-    /// `analytics` builds a fresh snapshot for the analytics page.
-    func restore(
-        route: String?,
-        song: (String) -> Song?,
-        analytics: () -> ArchiveAnalyticsSnapshot
-    ) {
+    /// Puts the page back on a recorded route. `song` finds a catalog song by id.
+    /// An unknown route, such as the removed "analytics" page, opens the board.
+    func restore(route: String?, song: (String) -> Song?) {
         guard let route else { viewMode = .board; return }
         let parts = route.split(separator: ":", maxSplits: 1).map(String.init)
         let routeSong = parts.count > 1 ? song(parts[1]) : nil
@@ -251,8 +228,6 @@ final class ArchivePageModel: ObservableObject {
         case "list":
             selectedSong = routeSong
             viewMode = .list
-        case "analytics":
-            showAnalytics(analytics())
         default:
             viewMode = .board
         }
