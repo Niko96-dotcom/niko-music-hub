@@ -5,8 +5,9 @@ import XCTest
 /// `OutputInboxModel` is the app's one view of the Output Inbox. These tests prove a tool's
 /// slice (tool, order, limit), that a store's write refreshes its own model at once (on the
 /// main thread) or after one hop (off it), that two stores never refresh each other's model,
-/// that a failed pass keeps the list, that a released model is never kept alive by its
-/// store, and that a `.snapshot` pass (tool pages, store changes) writes nothing and leaves
+/// that a failed pass keeps the list (a failed panel pass lists read-only), that a reopened
+/// panel does not show an old notice again before its pass, that a released model is never
+/// kept alive by its store, and that a `.snapshot` pass (tool pages, store changes) writes nothing and leaves
 /// the recovery notice for the panel's `.panel` pass. Coalescing, the off-main pass and the
 /// corruption warning are in `OutputInboxRefreshTests`.
 @MainActor
@@ -108,6 +109,61 @@ final class OutputInboxModelTests: XCTestCase {
         await model.waitForIdle()
         XCTAssertEqual(names(model.items), ["take"], "a failed pass must keep the last list")
         XCTAssertNotNil(model.lastError)
+    }
+
+    func testAFailedPanelPassListsTheRowsReadOnlyAndReportsTheError() async throws {
+        let (model, _, storage) = makeModelAtFile()
+        let folder = storage.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let earlierFile = folder.appendingPathComponent("earlier.wav")
+        try Data("audio".utf8).write(to: earlierFile)
+        let earlier = OutputInboxItem(
+            fileURL: earlierFile,
+            sourceToolID: .audioRecorder,
+            createdAt: Date(timeIntervalSince1970: 100),
+            status: .available
+        )
+        try JSONEncoder().encode([earlier]).write(to: storage, options: .atomic)
+        model.panelDidAppear()
+        await model.waitForIdle()
+        XCTAssertEqual(model.items.map(\.id), [earlier.id])
+        XCTAssertNil(model.lastError)
+
+        // A take is saved (here written straight to the file, so no pass runs yet); its file
+        // is gone, so the next panel pass must save `.missing`, and the folder becomes unwritable.
+        let take = OutputInboxItem(
+            fileURL: folder.appendingPathComponent("moved-away.wav"),
+            sourceToolID: .audioRecorder,
+            createdAt: Date(timeIntervalSince1970: 200),
+            status: .available
+        )
+        try JSONEncoder().encode([earlier, take]).write(to: storage, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        }
+
+        model.requestRefresh(.panel)
+        await model.waitForIdle()
+        XCTAssertNotNil(model.lastError, "the panel pass reports the failed save")
+        XCTAssertEqual(model.items.map(\.id), [take.id, earlier.id], "the new take must still be listed, read-only")
+        XCTAssertEqual(model.items(from: .audioRecorder).map(\.id), [take.id, earlier.id], "the tool shelf shows it too")
+    }
+
+    func testANoticeShownInAnEarlierAppearanceIsNotShownAgainBeforeTheNextPass() async {
+        let store = MemoryInboxStore(rows: [row("take", createdAt: 100)])
+        store.failLoading()
+        let model = OutputInboxModel(store: store)
+        model.panelDidAppear()
+        await model.waitForIdle()
+        XCTAssertNotNil(model.lastError, "the notice is shown in the first appearance")
+
+        model.panelDidDisappear()
+        model.panelDidAppear()
+        XCTAssertNil(model.lastError, "a reopened panel must not show the old notice before its pass ends")
+
+        await model.waitForIdle()
+        XCTAssertNotNil(model.lastError, "the new pass sets its own notice")
     }
 
     // MARK: - Snapshot and panel passes

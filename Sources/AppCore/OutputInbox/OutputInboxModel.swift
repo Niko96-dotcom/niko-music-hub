@@ -22,8 +22,12 @@ import Foundation
 ///   `.panel` pass when any of the requests it stands for asked for one.
 /// - Corruption is quarantined by the store, never masked or deleted. Its one-time warning
 ///   stays in the store until a `.panel` pass takes it into `lastError`; the next clean
-///   `.panel` pass clears it. Only a `.panel` pass sets or clears `lastError`. A failed pass
-///   keeps the last `items`.
+///   `.panel` pass clears it. Only a `.panel` pass sets `lastError`; `panelDidAppear()` also
+///   clears a notice an earlier appearance already showed, so a slow first pass never shows
+///   it again.
+/// - A failed `.snapshot` pass keeps the last `items`. A failed `.panel` pass (say, the inbox
+///   folder became unwritable) lists the rows read-only (`listItems()`), so a take saved just
+///   before still shows, and keeps the last `items` only when that fails too.
 @MainActor
 public final class OutputInboxModel: ObservableObject {
     /// What a pass does.
@@ -49,6 +53,9 @@ public final class OutputInboxModel: ObservableObject {
     /// The follow-up a request during a pass asked for; `.panel` wins over `.snapshot`.
     private var pendingPass: Pass?
     private var panelIsShown = false
+    /// `lastError` was on screen in a panel appearance (set while the panel was shown, or
+    /// still set when it appeared).
+    private var lastErrorWasShown = false
 
     /// `makeStore` gets the callback the store must call after each change it writes.
     public init(makeStore: (_ onDidChange: @escaping @Sendable () -> Void) -> any OutputInboxStore) {
@@ -72,6 +79,10 @@ public final class OutputInboxModel: ObservableObject {
     /// The Output Inbox panel is on screen: run its pass now and on each store change
     /// until `panelDidDisappear()`.
     public func panelDidAppear() {
+        if lastErrorWasShown {
+            lastError = nil
+        }
+        lastErrorWasShown = lastError != nil
         panelIsShown = true
         requestRefresh(.panel)
     }
@@ -121,14 +132,17 @@ public final class OutputInboxModel: ObservableObject {
                     if let store = store as? JSONOutputInboxStore,
                        let warning = store.takeCorruptionWarning()
                     {
-                        lastError = warning
+                        setLastError(warning)
                     } else if lastError != nil {
-                        lastError = nil
+                        setLastError(nil)
                     }
                 }
-            case .failure(let message):
+            case .failure(let message, let readOnlyRows):
+                if let readOnlyRows, readOnlyRows != items {
+                    items = readOnlyRows
+                }
                 if pass == .panel {
-                    lastError = message
+                    setLastError(message)
                 }
             }
             guard let next = pendingPass, !Task.isCancelled else { break }
@@ -139,10 +153,17 @@ public final class OutputInboxModel: ObservableObject {
         isRefreshing = false
     }
 
+    private func setLastError(_ message: String?) {
+        lastError = message
+        lastErrorWasShown = message != nil && panelIsShown
+    }
+
     /// Only `Sendable` values (the snapshot, an error message) cross the boundary.
     private enum RefreshOutcome: Sendable {
         case success([OutputInboxItem])
-        case failure(String)
+        /// `readOnlyRows`: a failed `.panel` pass's fallback `listItems()`, `nil` when that
+        /// failed too or the pass was a `.snapshot`.
+        case failure(String, readOnlyRows: [OutputInboxItem]?)
     }
 
     private func runOnePass(_ pass: Pass) async -> RefreshOutcome {
@@ -153,12 +174,17 @@ public final class OutputInboxModel: ObservableObject {
                 case .snapshot: try store.listItems()
                 case .panel: try store.loadRefreshedItems()
                 }
-                // Stable sort: a fake store's insertion order breaks ties.
-                return .success(rows.sorted { $0.createdAt > $1.createdAt })
+                return .success(Self.newestFirst(rows))
             } catch {
-                return .failure(error.localizedDescription)
+                let readOnlyRows = pass == .panel ? (try? store.listItems()).map(Self.newestFirst) : nil
+                return .failure(error.localizedDescription, readOnlyRows: readOnlyRows)
             }
         }.value
+    }
+
+    /// Stable sort: a fake store's insertion order breaks ties.
+    private nonisolated static func newestFirst(_ rows: [OutputInboxItem]) -> [OutputInboxItem] {
+        rows.sorted { $0.createdAt > $1.createdAt }
     }
 }
 
