@@ -4,7 +4,7 @@ import XCTest
 
 /// Refresh-correction proofs for the Output Inbox.
 ///
-/// The production path is `OutputInboxRefreshModel.requestRefresh()` (main
+/// The production path is `OutputInboxModel.requestRefresh()` (main
 /// thread only enqueues) driving `JSONOutputInboxStore.loadRefreshedItems()`
 /// (single load/scan/save/sort pass) on a background task. These tests prove:
 /// main-thread responsiveness with a blocked store, burst coalescing without
@@ -26,7 +26,7 @@ final class OutputInboxRefreshTests: XCTestCase {
             )
         }
         let store = GatedInboxStore(items: items, blockFirstPass: true)
-        let model = OutputInboxRefreshModel(store: store)
+        let model = OutputInboxModel(store: store)
 
         model.requestRefresh()
         XCTAssertTrue(model.isRefreshing, "request must be accepted without blocking")
@@ -54,7 +54,7 @@ final class OutputInboxRefreshTests: XCTestCase {
     // MARK: - Burst coalescing without a lost refresh
 
     @MainActor
-    func testNotificationBurstsCoalesceIntoOneFollowUpPass() async throws {
+    func testRequestBurstsCoalesceIntoOneFollowUpPass() async throws {
         let first = OutputInboxItem(
             fileURL: temporaryDirectory().appendingPathComponent("first.wav"),
             sourceToolID: .wavConverter,
@@ -62,7 +62,7 @@ final class OutputInboxRefreshTests: XCTestCase {
             status: .available
         )
         let store = GatedInboxStore(items: [first], blockFirstPass: true)
-        let model = OutputInboxRefreshModel(store: store)
+        let model = OutputInboxModel(store: store)
 
         model.requestRefresh()
         try await store.passEntered.wait("the first pass entering the store")
@@ -128,9 +128,6 @@ final class OutputInboxRefreshTests: XCTestCase {
             }
             try await group.waitForAll()
         }
-        // The off-main adds and refresh queued main-queue posts; deliver them inside this test.
-        await drainQueuedOutputInboxPosts()
-
         let slots = try store.listItems().compactMap { $0.metadata["slot"] }
         XCTAssertEqual(slots.count, 20, "every concurrent add must survive the refresh save")
         XCTAssertEqual(Set(slots).count, 20)
@@ -206,24 +203,24 @@ final class OutputInboxRefreshTests: XCTestCase {
         XCTAssertEqual(combined, sequential, "single pass must equal refresh + list exactly")
     }
 
-    @MainActor
-    func testLoadRefreshedItemsNotifiesOnlyWhenStatusesChange() async throws {
+    func testLoadRefreshedItemsNotifiesOnlyWhenStatusesChange() throws {
         let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
-        let store = JSONOutputInboxStore(storageURL: storeURL)
+        let changes = TestEvent()
+        let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
         try store.addItem(OutputInboxItem(
             fileURL: try makeExistingFile(named: "flip.wav"),
             sourceToolID: .wavConverter,
             status: .pending
         ))
 
-        let changed = expectOutputInboxChange(storageURL: storeURL)
+        // The store calls back on the calling thread before it returns, so each count is final.
+        var before = changes.count
         _ = try store.loadRefreshedItems()
-        await fulfillment(of: [changed], timeout: 2.0)
+        XCTAssertEqual(changes.count - before, 1, "a status flip is a change")
 
-        let posts = try await outputInboxChanges(storageURL: storeURL) {
-            _ = try store.loadRefreshedItems()
-        }
-        XCTAssertEqual(posts, 0, "an unchanged refresh must not notify")
+        before = changes.count
+        _ = try store.loadRefreshedItems()
+        XCTAssertEqual(changes.count - before, 0, "an unchanged refresh must not notify")
     }
 
     func testCorruptInboxJSONIsQuarantinedInSameCall() throws {
@@ -278,7 +275,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try badBytes.write(to: storage)
         let store = JSONOutputInboxStore(storageURL: storage)
-        let model = OutputInboxRefreshModel(store: store)
+        let model = OutputInboxModel(store: store)
 
         // Auto-recovery needs no manual fix: empty snapshot plus a visible
         // one-time warning through the existing error channel.

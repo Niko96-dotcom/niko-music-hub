@@ -25,7 +25,7 @@ public protocol OutputInboxStore: Sendable {
     /// Single-pass refresh + sorted snapshot.
     ///
     /// Blocking filesystem/JSON I/O: call off the main actor (see
-    /// `OutputInboxRefreshModel`). The default implementation preserves the
+    /// `OutputInboxModel`). The default implementation preserves the
     /// historical two-step behavior (`refreshAvailability()` + `listItems()`);
     /// stores may override it with one load/sort pass. Implementations must
     /// preserve item identity, ordering, and available outputs. The JSON store

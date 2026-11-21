@@ -18,7 +18,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port, useCase: RecordSystemAudioUseCase(capturePort: port),
-            destination: .noProtectedRoots(at: directory), outputInboxStore: inbox
+            destination: .noProtectedRoots(at: directory), outputInbox: OutputInboxModel(store: inbox)
         )
         await vm.startRecording()
         await fulfillment(of: [startEntered], timeout: 1)
@@ -54,7 +54,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: directory),
-            outputInboxStore: InMemoryOutputInboxStore()
+            outputInbox: OutputInboxModel(store: InMemoryOutputInboxStore())
         )
         let recording = expectation(description: "recording only after readiness")
         var cancellable: AnyCancellable?
@@ -82,7 +82,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInboxStore: outputInboxStore
+            outputInbox: OutputInboxModel(store: outputInboxStore)
         )
 
         await vm.startRecording()
@@ -102,7 +102,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInboxStore: outputInboxStore
+            outputInbox: OutputInboxModel(store: outputInboxStore)
         )
 
         await vm.startRecording()
@@ -123,7 +123,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInboxStore: outputInboxStore
+            outputInbox: OutputInboxModel(store: outputInboxStore)
         )
 
         await vm.startRecording()
@@ -151,7 +151,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInboxStore: outputInboxStore
+            outputInbox: OutputInboxModel(store: outputInboxStore)
         )
 
         await vm.startRecording()
@@ -178,7 +178,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInboxStore: InMemoryOutputInboxStore(),
+            outputInbox: OutputInboxModel(store: InMemoryOutputInboxStore()),
             now: { frozen }
         )
 
@@ -195,7 +195,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInboxStore: outputInboxStore,
+            outputInbox: OutputInboxModel(store: outputInboxStore),
             initialMaxDurationMinutes: 90
         )
 
@@ -211,12 +211,15 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let port = WritingCapturePort(writesAudioFrames: true)
         // The real store at a temp path, so the row is read back from disk below.
         let inboxURL = tempDir.appendingPathComponent("output-inbox.json")
-        let inbox = JSONOutputInboxStore(storageURL: inboxURL)
+        let outputInbox = OutputInboxModel { onDidChange in
+            JSONOutputInboxStore(storageURL: inboxURL, onDidChange: onDidChange)
+        }
+        let inbox = outputInbox.store
         let vm = AudioRecorderViewModel(
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: outputInbox
         )
 
         await vm.startRecording()
@@ -232,9 +235,10 @@ final class AudioRecorderViewModelTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(vm.lastRecordedURL).path))
         XCTAssertTrue(vm.showSaveConfirmation)
 
-        // The saved take tops the page's list without waiting for a change notification.
-        await vm.recentOutputs.waitForIdle()
-        XCTAssertEqual(vm.recentOutputs.items.first?.fileURL, vm.lastRecordedURL)
+        // The saved take tops the page's list: the store's change signal refreshed the model.
+        try await waitUntil("the saved take listed", on: vm.outputInbox) {
+            vm.recentOutputs.first?.fileURL.standardizedFileURL == vm.lastRecordedURL?.standardizedFileURL
+        }
 
         // A second store on the same file (the next launch) reads the same one row back.
         let reread = try JSONOutputInboxStore(storageURL: inboxURL).listItems()
@@ -267,14 +271,14 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: FileManager.default.temporaryDirectory),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         vm.onAppear()
-        await vm.recentOutputs.waitForIdle()
+        await vm.outputInbox.waitForIdle()
 
         XCTAssertEqual(
-            vm.recentOutputs.items.map(\.fileURL.lastPathComponent),
+            vm.recentOutputs.map(\.fileURL.lastPathComponent),
             ["take-6.wav", "take-5.wav", "take-4.wav", "take-3.wav", "take-2.wav"]
         )
     }
@@ -291,7 +295,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -319,7 +323,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -345,7 +349,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: missingOutputDirectory),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -372,7 +376,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -396,7 +400,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
         vm.maxDurationMinutes = 1
 
@@ -431,7 +435,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobStatusCenter: center
         )
         XCTAssertTrue(center.quitBlockingWork.isEmpty)
@@ -478,7 +482,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         let first = Task { await vm.startRecording() }
@@ -514,7 +518,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -544,7 +548,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -570,7 +574,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: InMemoryOutputInboxStore()
+            outputInbox: OutputInboxModel(store: InMemoryOutputInboxStore())
         )
 
         await vm.startRecording()
@@ -639,7 +643,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -669,7 +673,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -703,7 +707,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -748,7 +752,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
 
         await vm.startRecording()
@@ -1239,7 +1243,7 @@ private final class StopFailingOnceCapturePort: AudioCapturePort, @unchecked Sen
     }
 }
 
-/// Locked: `recentOutputs` reads it off the main actor while the view model writes on it.
+/// Locked: `outputInbox` reads it off the main actor while the view model writes on it.
 private final class InMemoryOutputInboxStore: OutputInboxStore, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [OutputInboxItem] = []

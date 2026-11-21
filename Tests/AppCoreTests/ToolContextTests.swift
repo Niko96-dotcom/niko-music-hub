@@ -2,13 +2,14 @@ import AppCore
 import HubTestSupport
 import XCTest
 
+@MainActor
 final class ToolContextTests: XCTestCase {
     func testContextInjectsSharedServices() throws {
         let context = ToolContext.testFixture()
         let settings = try context.settingsStore.loadSettings()
 
         XCTAssertEqual(settings.outputFolder.url.lastPathComponent, "Inbox")
-        XCTAssertTrue(try context.outputInboxStore.listItems().isEmpty)
+        XCTAssertTrue(try context.outputInbox.store.listItems().isEmpty)
         XCTAssertTrue(context.jobRunner.listJobs().isEmpty)
     }
 
@@ -36,11 +37,12 @@ final class ToolContextTests: XCTestCase {
 }
 
 private extension ToolContext {
+    @MainActor
     static func testFixture() -> ToolContext {
         ToolContext.testing(
             settingsStore: FixtureSettingsStore(),
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: FixtureOutputInboxStore(),
+            outputInbox: OutputInboxModel(store: FixtureOutputInboxStore()),
             jobRunner: FixtureJobRunner(),
             fileActions: FixtureFileActions(),
             diagnostics: FixtureDiagnostics(),

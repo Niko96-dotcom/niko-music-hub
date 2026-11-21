@@ -359,7 +359,7 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
             capturePort: adapter,
             useCase: RecordSystemAudioUseCase(capturePort: adapter),
             destination: .noProtectedRoots(at: directory),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
         let recording = expectation(description: "view model becomes recording after fallback PCM")
         var cancellable: AnyCancellable?
@@ -851,7 +851,7 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
             capturePort: adapter,
             useCase: RecordSystemAudioUseCase(capturePort: adapter),
             destination: .noProtectedRoots(at: directory),
-            outputInboxStore: inbox
+            outputInbox: OutputInboxModel(store: inbox)
         )
         return (viewModel, inbox, directory)
     }

@@ -39,7 +39,7 @@ public final class AudioConverterViewModel: ObservableObject {
         self.scanner = scanner
         self.batchUseCase = batchUseCase ?? BatchAudioConversionUseCase(
             settingsStore: context.settingsStore,
-            outputInboxStore: context.outputInboxStore,
+            outputInboxStore: context.outputInbox.store,
             converterFactory: { settings in
                 AudioConversionPipeline(
                     helperSettings: settings.helperTools,

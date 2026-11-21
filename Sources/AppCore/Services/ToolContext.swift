@@ -15,7 +15,8 @@ public struct PersistenceIssue: Identifiable, Equatable, Sendable {
 public struct ToolContext: Sendable {
     public let settingsStore: any SettingsStore
     public let preferences: any PreferenceStore
-    public let outputInboxStore: any OutputInboxStore
+    /// The app's one Output Inbox: writers use `outputInbox.store`, pages read its items.
+    public let outputInbox: OutputInboxModel
     public let jobRunner: any JobRunning
     public let fileActions: any FileActions
     public let launchAtLogin: any LaunchAtLoginControlling
@@ -45,7 +46,7 @@ public struct ToolContext: Sendable {
     public init(
         settingsStore: any SettingsStore,
         preferences: any PreferenceStore,
-        outputInboxStore: any OutputInboxStore,
+        outputInbox: OutputInboxModel,
         jobRunner: any JobRunning,
         fileActions: any FileActions,
         launchAtLogin: any LaunchAtLoginControlling = NoopLaunchAtLoginController(),
@@ -61,7 +62,7 @@ public struct ToolContext: Sendable {
     ) {
         self.settingsStore = settingsStore
         self.preferences = preferences
-        self.outputInboxStore = outputInboxStore
+        self.outputInbox = outputInbox
         self.jobRunner = jobRunner
         self.fileActions = fileActions
         self.launchAtLogin = launchAtLogin

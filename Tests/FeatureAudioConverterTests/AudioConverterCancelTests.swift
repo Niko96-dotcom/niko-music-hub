@@ -208,7 +208,7 @@ final class AudioConverterCancelTests: XCTestCase {
                 settings: AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))
             ),
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: IdleJobRunner(),
             fileActions: NoFileActions(),
             diagnostics: SilentDiagnostics(),

@@ -6,39 +6,37 @@ import SwiftUI
 struct OutputInboxInspectorView: View {
     let context: ToolContext
 
-    // Refresh I/O runs off the main actor inside the model; this view only
-    // mirrors its published snapshot (body/layout below are untouched).
-    @StateObject private var refreshModel: OutputInboxRefreshModel
-    @State private var items: [OutputInboxItem] = []
+    /// The app's one Output Inbox (`ToolContext.outputInbox`). Refresh I/O runs
+    /// off the main actor inside it; the store's change signal refreshes it.
+    @ObservedObject private var outputInbox: OutputInboxModel
     @State private var outputFolder: URL = AppSettings.default.outputFolder.url
     @State private var hoveredItemID: OutputInboxItem.ID?
     @State private var settingsError: String?
-    @State private var inboxError: String?
     @State private var analyzingItemIDs: Set<OutputInboxItem.ID> = []
     /// Rows whose last "Analyze BPM" found no tempo. View state only: a new
     /// analysis clears it, nothing is written to the inbox.
     @State private var noTempoItemIDs: Set<OutputInboxItem.ID> = []
     /// Rows whose last BPM write failed. View state only, like `noTempoItemIDs`:
-    /// `inboxError` mirrors `refreshModel.lastError` and is only cleared when that
-    /// value changes, so a write error stored there hid the whole list.
+    /// `outputInbox.lastError` is the inbox's load error and is only cleared by the
+    /// next clean pass, so a write error stored there would hide the whole list.
     @State private var bpmNotSavedItemIDs: Set<OutputInboxItem.ID> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(context: ToolContext) {
         self.context = context
-        _refreshModel = StateObject(wrappedValue: OutputInboxRefreshModel(store: context.outputInboxStore))
+        outputInbox = context.outputInbox
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: HubDesignSystem.Spacing.section) {
             headerBlock
 
-            if let inboxError {
+            if let inboxError = outputInbox.lastError {
                 errorState(message: inboxError)
-            } else if items.isEmpty {
+            } else if outputInbox.items.isEmpty {
                 emptyState
             } else {
-                List(items) { item in
+                List(outputInbox.items) { item in
                     itemRow(item)
                         .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                         .listRowSeparator(.hidden)
@@ -56,17 +54,12 @@ struct OutputInboxInspectorView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
             refreshSettings()
-            refreshModel.requestRefresh()
+            outputInbox.requestRefresh()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .outputInboxDidChange)) { _ in
+        .onChange(of: outputInbox.items) { _, _ in
             refreshSettings()
-            refreshModel.requestRefresh()
         }
-        .onChange(of: refreshModel.items) { _, snapshot in
-            items = snapshot
-        }
-        .onChange(of: refreshModel.lastError) { _, message in
-            inboxError = message
+        .onChange(of: outputInbox.lastError) { _, message in
             if let message {
                 context.diagnostics.log(.error, "Output Inbox load failed: \(message)")
             }
@@ -140,14 +133,6 @@ struct OutputInboxInspectorView: View {
             settingsError = "Settings could not be loaded."
             context.diagnostics.log(.error, "Output Inbox settings load failed: \(error)")
         }
-    }
-
-    /// Refresh plumbing only: the blocking refresh + list pass runs off the
-    /// main actor inside `refreshModel` (single `loadRefreshedItems()` pass,
-    /// bursts coalesced); results and errors arrive via `onChange` above so
-    /// inbox corruption still surfaces instead of being masked.
-    private func requestInboxRefresh() {
-        refreshModel.requestRefresh()
     }
 
     private func chooseOutputFolder() {
@@ -429,14 +414,13 @@ struct OutputInboxInspectorView: View {
                 "bpmConfidence": estimate.confidence,
             ]
             do {
-                let applied = try context.outputInboxStore.patchBPMMetadata(
+                // A merged patch refreshes `outputInbox` through the store's
+                // change signal; a skipped one changed nothing.
+                _ = try context.outputInbox.store.patchBPMMetadata(
                     id: itemID,
                     expectedFileURL: fileURL,
                     bpmMetadata: bpmMetadata
                 )
-                if applied {
-                    requestInboxRefresh()
-                }
             } catch {
                 // A failed write is this row's problem, not a failed inbox load:
                 // the list stays visible and the next analysis of the row clears it.

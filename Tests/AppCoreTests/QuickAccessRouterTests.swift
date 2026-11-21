@@ -51,6 +51,19 @@ final class QuickAccessRouterTests: XCTestCase {
         XCTAssertNil(router.pendingTool)
     }
 
+    /// The open window observes `$toolRequest`: the same tool asked for twice publishes two distinct values.
+    func testTheSameToolRequestedTwicePublishesTwoDistinctSequenceValues() {
+        let router = QuickAccessRouter()
+        var published: [UInt64] = []
+        let subscription = router.$toolRequest.dropFirst().sink { published.append($0) }
+        router.execute(.openTool(.bpmTapper))
+        XCTAssertEqual(router.takePendingTool(), .bpmTapper)
+        router.execute(.openTool(.bpmTapper))
+        subscription.cancel()
+        XCTAssertEqual(published.count, 2)
+        XCTAssertEqual(Set(published).count, 2)
+    }
+
     func testARequestWithoutAWindowIsAppliedOnceWhenTheWindowAppears() {
         let router = QuickAccessRouter()
         router.execute(.openTool(.downloader))

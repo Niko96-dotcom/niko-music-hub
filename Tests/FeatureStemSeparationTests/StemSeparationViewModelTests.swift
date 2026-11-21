@@ -10,14 +10,15 @@ final class StemSeparationViewModelTests: XCTestCase {
 
     private func makeViewModel(
         settingsStore: any SettingsStore = FakeSettingsStore(),
-        outputInboxStore: OutputInboxStore = FakeOutputInboxStore(),
+        outputInbox: OutputInboxModel? = nil,
         jobRunner: JobRunner = JobRunner(),
         youtubeWorkflow: YouTubeStemSeparationWorkflow? = nil
     ) -> StemSeparationViewModel {
+        let outputInbox = outputInbox ?? OutputInboxModel(store: FakeOutputInboxStore())
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: outputInboxStore,
+            outputInbox: outputInbox,
             jobRunner: jobRunner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -28,10 +29,20 @@ final class StemSeparationViewModelTests: XCTestCase {
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
         let service = StemSeparationService(
             backend: backend,
-            outputInboxStore: outputInboxStore,
+            outputInboxStore: outputInbox.store,
             jobRunner: jobRunner
         )
         return StemSeparationViewModel(context: context, service: service, youtubeWorkflow: youtubeWorkflow)
+    }
+
+    /// A model over a real store at a temp path, wired as `AppComposition` wires the app's.
+    private func makeJSONOutputInbox() -> OutputInboxModel {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StemSeparationViewModelTests-\(UUID().uuidString)")
+            .appendingPathComponent("output-inbox.json")
+        return OutputInboxModel { onDidChange in
+            JSONOutputInboxStore(storageURL: url, onDidChange: onDidChange)
+        }
     }
 
     /// The shell builds the pane through the app's `HubToolSessions` with `make(context:)`, as
@@ -41,7 +52,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: FakeSettingsStore(),
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: FakeOutputInboxStore(),
+            outputInbox: OutputInboxModel(store: FakeOutputInboxStore()),
             jobRunner: JobRunner(),
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -134,7 +145,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -159,7 +170,7 @@ final class StemSeparationViewModelTests: XCTestCase {
     }
 
     func testStartSeparation_enqueuesJobAndObservesProgress() async throws {
-        let vm = makeViewModel()
+        let vm = makeViewModel(outputInbox: makeJSONOutputInbox())
         let url = URL(fileURLWithPath: "/Users/music/song.wav")
         _ = vm.handleDrop(urls: [url])
 
@@ -170,8 +181,8 @@ final class StemSeparationViewModelTests: XCTestCase {
 
         try await waitUntil("the separation's end", on: vm) { !vm.isRunning }
 
-        await vm.recentOutputs.waitForIdle()
-        XCTAssertEqual(vm.recentOutputs.items.count, 4)
+        // No refresh call: the service's write reaches the page through the store's change signal.
+        try await waitUntil("the four stems listed", on: vm.outputInbox) { vm.recentOutputs.count == 4 }
     }
 
     func testStartYouTubeSeparation_requiresYouTubeURL() {
@@ -195,17 +206,17 @@ final class StemSeparationViewModelTests: XCTestCase {
 
     func testStartYouTubeSeparation_enqueuesWorkflowJob() async throws {
         let runner = JobRunner()
-        let inbox = FakeOutputInboxStore()
+        let inbox = makeJSONOutputInbox()
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
-        let service = StemSeparationService(backend: backend, outputInboxStore: inbox, jobRunner: runner)
+        let service = StemSeparationService(backend: backend, outputInboxStore: inbox.store, jobRunner: runner)
         let workflow = YouTubeStemSeparationWorkflow(
             downloader: FakeViewModelYouTubeAudioDownloader(),
             stemService: service,
             jobRunner: runner
         )
-        let vm = makeViewModel(outputInboxStore: inbox, jobRunner: runner, youtubeWorkflow: workflow)
+        let vm = makeViewModel(outputInbox: inbox, jobRunner: runner, youtubeWorkflow: workflow)
         vm.youtubeURLText = "https://youtu.be/test"
 
         vm.startYouTubeSeparation()
@@ -215,8 +226,7 @@ final class StemSeparationViewModelTests: XCTestCase {
 
         try await waitUntil("the YouTube separation's end", on: vm) { !vm.isRunning }
 
-        await vm.recentOutputs.waitForIdle()
-        XCTAssertEqual(vm.recentOutputs.items.count, 4)
+        try await waitUntil("the four stems listed", on: vm.outputInbox) { vm.recentOutputs.count == 4 }
     }
 
     func testCancelSeparation_stopsRunningJob() async throws {
@@ -261,7 +271,7 @@ final class StemSeparationViewModelTests: XCTestCase {
             let context = ToolContext.testing(
                 settingsStore: settingsStore,
                 preferences: InMemoryPreferenceStore(),
-                outputInboxStore: inbox,
+                outputInbox: OutputInboxModel(store: inbox),
                 jobRunner: runner,
                 fileActions: FixtureFileActions(),
                 diagnostics: FakeDiagnostics(),
@@ -322,12 +332,12 @@ final class StemSeparationViewModelTests: XCTestCase {
         try inbox.addItem(stemItem)
         try inbox.addItem(otherItem)
 
-        let vm = makeViewModel(outputInboxStore: inbox)
-        vm.recentOutputs.refresh()
-        await vm.recentOutputs.waitForIdle()
+        let vm = makeViewModel(outputInbox: OutputInboxModel(store: inbox))
+        vm.outputInbox.requestRefresh()
+        await vm.outputInbox.waitForIdle()
 
-        XCTAssertEqual(vm.recentOutputs.items.count, 1)
-        XCTAssertEqual(vm.recentOutputs.items.first?.id, stemItem.id)
+        XCTAssertEqual(vm.recentOutputs.count, 1)
+        XCTAssertEqual(vm.recentOutputs.first?.id, stemItem.id)
     }
 
     func testRecentOutputs_sortsNewestFirst() async throws {
@@ -345,11 +355,11 @@ final class StemSeparationViewModelTests: XCTestCase {
         try inbox.addItem(older)
         try inbox.addItem(newer)
 
-        let vm = makeViewModel(outputInboxStore: inbox)
-        vm.recentOutputs.refresh()
-        await vm.recentOutputs.waitForIdle()
+        let vm = makeViewModel(outputInbox: OutputInboxModel(store: inbox))
+        vm.outputInbox.requestRefresh()
+        await vm.outputInbox.waitForIdle()
 
-        XCTAssertEqual(vm.recentOutputs.items.first?.id, newer.id)
+        XCTAssertEqual(vm.recentOutputs.first?.id, newer.id)
     }
 
     func testCanStart_isFalseWhileHelperNeedsSetup() async throws {
@@ -364,7 +374,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -412,7 +422,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: runner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -459,7 +469,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -521,7 +531,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -560,7 +570,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: runner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -589,7 +599,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -633,7 +643,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -682,7 +692,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: UserDefaultsSettingsStore(userDefaults: defaults),
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: FakeOutputInboxStore(),
+            outputInbox: OutputInboxModel(store: FakeOutputInboxStore()),
             jobRunner: JobRunner(),
             fileActions: ChoosingFileActions(
                 folder: FileManager.default.temporaryDirectory.appendingPathComponent("stem-unreadable-\(UUID().uuidString)"),
@@ -730,7 +740,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
             fileActions: FixtureFileActions(),
             diagnostics: FakeDiagnostics(),
@@ -793,7 +803,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         )
         let vm = makeViewModel(
             settingsStore: UserDefaultsSettingsStore(userDefaults: defaults),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: runner,
             youtubeWorkflow: workflow
         )

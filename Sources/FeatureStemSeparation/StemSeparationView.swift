@@ -5,14 +5,14 @@ import UniformTypeIdentifiers
 public struct StemSeparationView: View {
     /// Owned by the shell's `HubToolSessions`, not by this view.
     @ObservedObject private var viewModel: StemSeparationViewModel
-    /// The Results list, held by the view model. Observed here so new stems
-    /// re-render the page; the view model does not republish it.
-    @ObservedObject private var recentOutputs: ToolRecentOutputs
+    /// The app's Output Inbox, the source of the Results list. Observed here so
+    /// new stems re-render the page; the view model does not republish it.
+    @ObservedObject private var outputInbox: OutputInboxModel
     @State private var isTargeted = false
 
     public init(viewModel: StemSeparationViewModel) {
         self.viewModel = viewModel
-        self.recentOutputs = viewModel.recentOutputs
+        self.outputInbox = viewModel.outputInbox
     }
 
     public var body: some View {
@@ -301,7 +301,7 @@ public struct StemSeparationView: View {
     private var resultsSection: some View {
         ToolOutputShelf(
             title: "Results",
-            items: recentOutputs.items,
+            items: viewModel.recentOutputs,
             emptyText: "No stems yet",
             subtitle: { $0.metadata["displayName"] },
             onReveal: { viewModel.reveal(item: $0) }

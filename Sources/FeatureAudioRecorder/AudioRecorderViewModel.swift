@@ -80,8 +80,13 @@ public final class AudioRecorderViewModel: ObservableObject {
     /// The failed take's file when audio recorded before the error is still on disk.
     @Published public private(set) var keptPartialTakeURL: URL?
     @Published private var stoppingBeforeCapture = false
+    /// The app's Output Inbox; this page lists its five newest takes (`recentOutputs`).
+    public let outputInbox: OutputInboxModel
+
     /// The five newest takes, for the list on this page. The full history lives in the Output Inbox.
-    public let recentOutputs: ToolRecentOutputs
+    public var recentOutputs: [OutputInboxItem] {
+        outputInbox.items(from: .audioRecorder, limit: 5)
+    }
 
     public var captureStartupMessage: String? {
         if recordingState == .starting {
@@ -111,7 +116,6 @@ public final class AudioRecorderViewModel: ObservableObject {
     private let useCase: RecordSystemAudioUseCase
     private let now: @Sendable () -> Date
     private let destinationProvider: @MainActor () throws -> ToolOutputDestination
-    private let outputInboxStore: any OutputInboxStore
     private let jobStatusCenter: ShellJobStatusCenter?
     private var isStartInFlight = false
     private var activeTakeURL: URL?
@@ -120,7 +124,7 @@ public final class AudioRecorderViewModel: ObservableObject {
         capturePort: AudioCapturePort,
         useCase: RecordSystemAudioUseCase,
         destination: ToolOutputDestination,
-        outputInboxStore: any OutputInboxStore,
+        outputInbox: OutputInboxModel,
         initialMaxDurationMinutes: Int = 30,
         jobStatusCenter: ShellJobStatusCenter? = nil,
         audioCaptureActivity: AudioCaptureActivity? = nil,
@@ -130,7 +134,7 @@ public final class AudioRecorderViewModel: ObservableObject {
             capturePort: capturePort,
             useCase: useCase,
             destinationProvider: { destination },
-            outputInboxStore: outputInboxStore,
+            outputInbox: outputInbox,
             initialMaxDurationMinutes: initialMaxDurationMinutes,
             jobStatusCenter: jobStatusCenter,
             audioCaptureActivity: audioCaptureActivity,
@@ -142,7 +146,7 @@ public final class AudioRecorderViewModel: ObservableObject {
         capturePort: AudioCapturePort,
         useCase: RecordSystemAudioUseCase,
         destinationProvider: @escaping @MainActor () throws -> ToolOutputDestination,
-        outputInboxStore: any OutputInboxStore,
+        outputInbox: OutputInboxModel,
         initialMaxDurationMinutes: Int = 30,
         jobStatusCenter: ShellJobStatusCenter? = nil,
         audioCaptureActivity: AudioCaptureActivity? = nil,
@@ -152,8 +156,7 @@ public final class AudioRecorderViewModel: ObservableObject {
         self.useCase = useCase
         self.now = now
         self.destinationProvider = destinationProvider
-        self.outputInboxStore = outputInboxStore
-        self.recentOutputs = ToolRecentOutputs(store: outputInboxStore, toolID: .audioRecorder, limit: 5)
+        self.outputInbox = outputInbox
         self.jobStatusCenter = jobStatusCenter
         self.audioCaptureActivity = audioCaptureActivity
         self.maxDurationMinutes = RecordingDurationOptions.normalized(initialMaxDurationMinutes)
@@ -439,7 +442,8 @@ public final class AudioRecorderViewModel: ObservableObject {
             ]
         )
         do {
-            try outputInboxStore.addItem(item)
+            // The store's change signal refreshes `outputInbox` at once.
+            try outputInbox.store.addItem(item)
             handoffWarningMessage = nil
         } catch {
             handoffWarningMessage = Self.handoffWarningMessage(for: error)
@@ -453,7 +457,6 @@ public final class AudioRecorderViewModel: ObservableObject {
         currentLevel = nil
         refreshProposedFilename()
         HubAccessibilityAnnouncer.announce(HubAccessibilityCopy.recordingStopped)
-        recentOutputs.refresh()
         if result.silentBecauseCaptureWasBlocked {
             // The take is kept (and handed off) like any other; the card explains why
             // it is silent.
@@ -501,7 +504,7 @@ public final class AudioRecorderViewModel: ObservableObject {
 
     public func onAppear() {
         refreshProposedFilename()
-        recentOutputs.refresh()
+        outputInbox.requestRefresh()
     }
 
     private static func handoffWarningMessage(for error: Error) -> String {
@@ -519,7 +522,7 @@ public extension AudioRecorderViewModel {
             capturePort: capturePort,
             useCase: RecordSystemAudioUseCase(capturePort: capturePort),
             destinationProvider: { try ToolOutputDestination.load(from: context.settingsStore) },
-            outputInboxStore: context.outputInboxStore,
+            outputInbox: context.outputInbox,
             initialMaxDurationMinutes: RecordingDurationOptions.normalized(settings.maxRecordingDurationMinutes),
             jobStatusCenter: context.jobStatusCenter,
             audioCaptureActivity: context.audioCaptureActivity

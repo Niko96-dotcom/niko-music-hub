@@ -1,4 +1,5 @@
 import AppCore
+import CoreTestSupport
 import XCTest
 
 final class OutputInboxStoreTests: XCTestCase {
@@ -20,19 +21,18 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(items[0].metadata["kind"], "sample")
     }
 
-    func testAddItemsPersistsWholeBatchWithOneNotification() throws {
+    func testAddItemsPersistsWholeBatchWithOneChangeCall() throws {
         let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
-        let store = JSONOutputInboxStore(storageURL: storeURL)
+        let changes = TestEvent()
+        let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
         let urls = try (1...4).map { try makeExistingFile(named: "batch-\($0).wav") }
         let batch = urls.map {
             OutputInboxItem(fileURL: $0, sourceToolID: .wavConverter, status: .available)
         }
-        let posted = expectOutputInboxChange(storageURL: storeURL)
-        posted.assertForOverFulfill = true
 
         try store.addItems(batch)
 
-        wait(for: [posted], timeout: 1.0)
+        XCTAssertEqual(changes.count, 1, "one batch is one change")
         let fresh = JSONOutputInboxStore(storageURL: storeURL)
         XCTAssertEqual(Set(try fresh.listItems().map(\.fileURL)), Set(urls.map(\.standardizedFileURL)))
         XCTAssertEqual(try fresh.listItems().count, 4)
@@ -364,18 +364,15 @@ final class OutputInboxStoreTests: XCTestCase {
             }
             try await group.waitForAll()
         }
-        // The 40 off-main adds queued 40 main-queue posts; deliver them inside this test.
-        await drainQueuedOutputInboxPosts()
-
         let indexes = try store.listItems().compactMap { $0.metadata["index"] }.sorted()
         XCTAssertEqual(indexes.count, 40)
         XCTAssertEqual(Set(indexes).count, 40)
     }
 
-    @MainActor
-    func testRefreshAvailabilityDoesNotNotifyWhenItemsAreUnchanged() async throws {
+    func testRefreshAvailabilityDoesNotNotifyWhenItemsAreUnchanged() throws {
         let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
-        let store = JSONOutputInboxStore(storageURL: storeURL)
+        let changes = TestEvent()
+        let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
         let item = OutputInboxItem(
             fileURL: try makeExistingFile(named: "stable.wav"),
             sourceToolID: .wavConverter,
@@ -383,11 +380,11 @@ final class OutputInboxStoreTests: XCTestCase {
         )
         try store.addItem(item)
 
-        let posts = try await outputInboxChanges(storageURL: storeURL) {
-            try store.refreshAvailability()
-        }
+        let before = changes.count
+        try store.refreshAvailability()
 
-        XCTAssertEqual(posts, 0, "an unchanged refresh must not notify")
+        // The store calls back on the writing thread before it returns, so this count is final.
+        XCTAssertEqual(changes.count - before, 0, "an unchanged refresh must not notify")
     }
 
     func testPatchBPMMetadataAppliesKeysAndPreservesUnrelatedFields() throws {
@@ -397,7 +394,8 @@ final class OutputInboxStoreTests: XCTestCase {
         let file = directory.appendingPathComponent("bpm.wav")
         try Data("audio".utf8).write(to: file)
         let storeURL = directory.appendingPathComponent("inbox.json")
-        let store = JSONOutputInboxStore(storageURL: storeURL)
+        let changes = TestEvent()
+        let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
         let item = OutputInboxItem(
             fileURL: file,
             sourceToolID: .wavConverter,
@@ -406,7 +404,7 @@ final class OutputInboxStoreTests: XCTestCase {
         )
         try store.addItem(item)
 
-        let posted = expectOutputInboxChange(storageURL: storeURL)
+        let before = changes.count
         let applied = try store.patchBPMMetadata(
             id: item.id,
             expectedFileURL: file,
@@ -414,7 +412,7 @@ final class OutputInboxStoreTests: XCTestCase {
         )
 
         XCTAssertTrue(applied, "matching available row must be patched")
-        wait(for: [posted], timeout: 1.0)
+        XCTAssertEqual(changes.count - before, 1, "an applied patch reports one change")
         let row = try XCTUnwrap(try store.listItems().first(where: { $0.id == item.id }))
         XCTAssertEqual(row.metadata["bpm"], "120.0")
         XCTAssertEqual(row.metadata["bpmConfidence"], "high")
@@ -423,32 +421,30 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(row.fileURL.standardizedFileURL, file.standardizedFileURL)
     }
 
-    @MainActor
-    func testPatchBPMMetadataSkipsRemovedRowWithoutResurrection() async throws {
+    func testPatchBPMMetadataSkipsRemovedRowWithoutResurrection() throws {
         let directory = temporaryDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("trimmed.wav")
         try Data("audio".utf8).write(to: file)
         let storeURL = directory.appendingPathComponent("inbox.json")
-        let store = JSONOutputInboxStore(storageURL: storeURL)
+        let changes = TestEvent()
+        let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
         let item = OutputInboxItem(fileURL: file, sourceToolID: .wavConverter, status: .available)
         try store.addItem(item)
 
         // Simulate a trim/refresh that dropped the row while estimating.
         try JSONEncoder().encode([OutputInboxItem]()).write(to: storeURL, options: .atomic)
 
-        var applied = true
-        let posts = try await outputInboxChanges(storageURL: storeURL) {
-            applied = try store.patchBPMMetadata(
-                id: item.id,
-                expectedFileURL: file,
-                bpmMetadata: ["bpm": "120.0"]
-            )
-        }
+        let before = changes.count
+        let applied = try store.patchBPMMetadata(
+            id: item.id,
+            expectedFileURL: file,
+            bpmMetadata: ["bpm": "120.0"]
+        )
 
         XCTAssertFalse(applied, "stale input after trim/removal must skip")
-        XCTAssertEqual(posts, 0, "a skipped patch must not notify")
+        XCTAssertEqual(changes.count - before, 0, "a skipped patch must not notify")
         XCTAssertNil(
             try store.listItems().first(where: { $0.id == item.id }),
             "a removed row must never come back"
@@ -589,11 +585,11 @@ final class OutputInboxStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("inbox.json")
         try badBytes.write(to: storeURL)
-        let store = JSONOutputInboxStore(storageURL: storeURL)
+        let changes = TestEvent()
+        let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
         let missingID = UUID()
         let expectedFile = directory.appendingPathComponent("ghost.wav")
 
-        let posted = expectOutputInboxChange(storageURL: storeURL)
         let applied = try store.patchBPMMetadata(
             id: missingID,
             expectedFileURL: expectedFile,
@@ -601,7 +597,7 @@ final class OutputInboxStoreTests: XCTestCase {
         )
 
         XCTAssertFalse(applied, "a corrupt payload has no row to patch")
-        wait(for: [posted], timeout: 1.0)
+        XCTAssertEqual(changes.count, 1, "the quarantine changed the file, so the store reports it")
         let quarantineURL = try XCTUnwrap(store.lastQuarantineURL, "quarantine must be recorded")
         XCTAssertEqual(try Data(contentsOf: quarantineURL), badBytes, "quarantine bytes must be preserved")
         XCTAssertNil(

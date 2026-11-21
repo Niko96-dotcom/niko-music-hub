@@ -752,7 +752,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: store,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: inbox,
+            outputInbox: OutputInboxModel(store: inbox),
             jobRunner: StaticJobRunner(job: job),
             fileActions: FixtureFileActions(),
             diagnostics: FixtureDiagnostics(),
@@ -1353,7 +1353,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: store,
             preferences: preferences,
-            outputInboxStore: outputInboxStore,
+            outputInbox: OutputInboxModel(store: outputInboxStore),
             jobRunner: jobRunner,
             fileActions: FixtureFileActions(),
             diagnostics: FixtureDiagnostics(),

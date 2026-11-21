@@ -26,8 +26,13 @@ public final class StemSeparationViewModel: ObservableObject {
     /// Nil when the helper is missing or ready. Drops and job errors never
     /// change it, so the setup card keeps the real cause.
     @Published public private(set) var helperSetupDiagnostic: String?
-    /// Every stem this tool made, for the Results list on this page.
-    public let recentOutputs: ToolRecentOutputs
+    /// The app's Output Inbox; the Results list on this page is `recentOutputs`.
+    public var outputInbox: OutputInboxModel { context.outputInbox }
+
+    /// Every stem this tool made, newest first, for the Results list on this page.
+    public var recentOutputs: [OutputInboxItem] {
+        outputInbox.items(from: .stemSeparation)
+    }
 
     public let supportedPresets = StemSeparationPreset.allCases
 
@@ -50,7 +55,6 @@ public final class StemSeparationViewModel: ObservableObject {
         self.context = context
         self.service = service
         self.youtubeWorkflow = youtubeWorkflow
-        self.recentOutputs = ToolRecentOutputs(store: context.outputInboxStore, toolID: .stemSeparation)
         loadSettings()
     }
 
@@ -271,7 +275,7 @@ public final class StemSeparationViewModel: ObservableObject {
     }
 
     public func onAppear() {
-        recentOutputs.refresh()
+        context.outputInbox.requestRefresh()
         // The owner probes once and again after an install or a saved path;
         // its answers arrive here.
         context.helperHealth.check(.demucsMlx)
@@ -364,7 +368,6 @@ public final class StemSeparationViewModel: ObservableObject {
         case .completed:
             finish(message: "Stems ready")
             helperRelatedErrorActive = false
-            recentOutputs.refresh()
             return true
         case .failed:
             finish(message: current.message, error: current.message)
@@ -477,7 +480,7 @@ public extension StemSeparationViewModel {
         )
         let service = StemSeparationService(
             backend: backend,
-            outputInboxStore: context.outputInboxStore,
+            outputInboxStore: context.outputInbox.store,
             jobRunner: context.jobRunner
         )
         let downloaderUseCase = DownloaderUseCase(

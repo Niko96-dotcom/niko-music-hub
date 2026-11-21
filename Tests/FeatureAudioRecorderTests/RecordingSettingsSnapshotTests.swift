@@ -171,7 +171,7 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
             capturePort: port,
             useCase: RecordSystemAudioUseCase(capturePort: port),
             destinationProvider: destination,
-            outputInboxStore: NullOutputInboxStore()
+            outputInbox: OutputInboxModel(store: NullOutputInboxStore())
         )
     }
 }

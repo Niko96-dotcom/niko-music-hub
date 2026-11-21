@@ -6,6 +6,8 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     @SendableFileManager private var fileManager: FileManager
     private let lock = NSLock()
     private let recovery = RecoveryBox()
+    /// Called after each change this store writes, on the writing thread, outside the lock.
+    private let onDidChange: @Sendable () -> Void
 
     /// Refresh bounds retained missing rows to this many (newest by
     /// `createdAt`), counting only rows whose folder still exists; rows on an
@@ -16,7 +18,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     public static let maxRetainedMissingCount = 1000
 
     /// One-shot corruption notice: non-nil when the store has quarantined
-    /// unreadable JSON since the last take. `OutputInboxRefreshModel` drains
+    /// unreadable JSON since the last take. `OutputInboxModel` drains
     /// this after a successful pass to surface a one-time warning.
     public func takeCorruptionWarning() -> String? {
         recovery.lock.withLock {
@@ -39,12 +41,17 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
         recovery.lock.withLock { recovery.lastQuarantineURL }
     }
 
+    /// `onDidChange` is this store's own change signal: `AppComposition` wires it to the
+    /// app's `OutputInboxModel` (`OutputInboxModel.init(makeStore:)`). A store built
+    /// without one (a second reader of the same file, a test) reports to no one.
     public init(
         storageURL: URL,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        onDidChange: @escaping @Sendable () -> Void = {}
     ) {
         self.storageURL = storageURL
         _fileManager = SendableFileManager(fileManager)
+        self.onDidChange = onDidChange
     }
 
     public func listItems() throws -> [OutputInboxItem] {
@@ -62,7 +69,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     /// Blocking I/O: one JSON load, one availability scan, at most one save,
     /// one sort — all under a single lock hold so an `addItem`/`updateItem`
     /// racing this call is serialized before or after it, never overwritten.
-    /// Must be called off the main actor (see `OutputInboxRefreshModel`).
+    /// Must be called off the main actor (see `OutputInboxModel`).
     public func loadRefreshedItems() throws -> [OutputInboxItem] {
         let (snapshot, changed) = try lock.withLock {
             let (items, recovered) = try loadItemsOrRecover()
@@ -74,7 +81,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
             return (sortedNewestFirst(refreshed), changed)
         }
         if changed {
-            notifyChanged()
+            onDidChange()
         }
         return snapshot
     }
@@ -102,7 +109,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
             }
             try save(items)
         }
-        notifyChanged()
+        onDidChange()
     }
 
     private func merge(_ item: OutputInboxItem, into items: inout [OutputInboxItem]) {
@@ -131,7 +138,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
             }
             try save(items)
         }
-        notifyChanged()
+        onDidChange()
     }
 
     /// Locked load-check-patch-save for an async BPM estimate.
@@ -176,7 +183,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
         // Normal stale skips without recovery stay quiet. Return value is
         // still whether the keys were merged and saved.
         if applied || recovered {
-            notifyChanged()
+            onDidChange()
         }
         return applied
     }
@@ -190,7 +197,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
             return true
         }
         if changed {
-            notifyChanged()
+            onDidChange()
         }
     }
 
@@ -382,17 +389,6 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
         var isDirectory: ObjCBool = false
         let exists = fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory)
         return exists && !isDirectory.boolValue
-    }
-
-    private func notifyChanged() {
-        let userInfo = [Notification.outputInboxStorageURLKey: storageURL.standardizedFileURL]
-        if Thread.isMainThread {
-            NotificationCenter.default.post(name: .outputInboxDidChange, object: nil, userInfo: userInfo)
-        } else {
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .outputInboxDidChange, object: nil, userInfo: userInfo)
-            }
-        }
     }
 }
 

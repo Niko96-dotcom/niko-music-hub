@@ -170,7 +170,7 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: FixtureIntegrationPreferenceStore(),
-            outputInboxStore: outputInboxStore,
+            outputInbox: OutputInboxModel(store: outputInboxStore),
             jobRunner: jobRunner,
             fileActions: FixtureIntegrationFileActions(),
             diagnostics: FixtureIntegrationDiagnostics(),

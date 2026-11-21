@@ -3,6 +3,7 @@ import AppCore
 import Foundation
 import HubTestSupport
 
+@MainActor
 enum TestToolContext {
     static func make() -> ToolContext {
         make(
@@ -23,10 +24,13 @@ enum TestToolContext {
         return ToolContext(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: JSONOutputInboxStore(
-                storageURL: FileManager.default.temporaryDirectory
-                    .appendingPathComponent("inbox-\(UUID()).json")
-            ),
+            outputInbox: OutputInboxModel { onDidChange in
+                JSONOutputInboxStore(
+                    storageURL: FileManager.default.temporaryDirectory
+                        .appendingPathComponent("inbox-\(UUID()).json"),
+                    onDidChange: onDidChange
+                )
+            },
             jobRunner: jobRunner,
             fileActions: fileActions ?? NoopTestFileActions(),
             diagnostics: diagnostics,

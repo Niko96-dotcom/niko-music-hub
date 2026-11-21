@@ -58,7 +58,7 @@ final class AudioCaptureActivityWiringTests: XCTestCase {
         ToolContext.testing(
             settingsStore: FixedSettingsStore(settings: AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))),
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: EmptyOutputInboxStore(),
+            outputInbox: OutputInboxModel(store: EmptyOutputInboxStore()),
             jobRunner: JobRunner(),
             fileActions: NoFileActions(),
             diagnostics: SilentDiagnostics(),

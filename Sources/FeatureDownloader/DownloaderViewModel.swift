@@ -484,7 +484,7 @@ public final class DownloaderViewModel: ObservableObject {
                 metadata: ["dlSourceURL": sourceURL.absoluteString]
             )
             do {
-                try context.outputInboxStore.addItem(item)
+                try context.outputInbox.store.addItem(item)
             } catch {
                 if firstFailure == nil {
                     firstFailure = error.localizedDescription

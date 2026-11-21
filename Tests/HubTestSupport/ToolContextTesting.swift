@@ -8,7 +8,7 @@ extension ToolContext {
     package static func testing(
         settingsStore: any SettingsStore,
         preferences: any PreferenceStore,
-        outputInboxStore: any OutputInboxStore,
+        outputInbox: OutputInboxModel,
         jobRunner: any JobRunning,
         fileActions: any FileActions,
         launchAtLogin: any LaunchAtLoginControlling = NoopLaunchAtLoginController(),
@@ -25,7 +25,7 @@ extension ToolContext {
         ToolContext(
             settingsStore: settingsStore,
             preferences: preferences,
-            outputInboxStore: outputInboxStore,
+            outputInbox: outputInbox,
             jobRunner: jobRunner,
             fileActions: fileActions,
             launchAtLogin: launchAtLogin,

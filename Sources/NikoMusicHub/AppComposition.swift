@@ -45,7 +45,10 @@ struct AppComposition {
         let appSettings = AppSettingsObserver(store: settingsStore)
         let appearanceController = AppAppearanceController(appearance: appSettings.settings.appearance)
         let preferences = UserDefaultsPreferenceStore(userDefaults: userDefaults)
-        let outputInboxStore = JSONOutputInboxStore(storageURL: AppPaths.outputInboxStoreURL(runtime: runtime))
+        // The store reports each write to this model and to no other.
+        let outputInbox = OutputInboxModel { onDidChange in
+            JSONOutputInboxStore(storageURL: AppPaths.outputInboxStoreURL(runtime: runtime), onDidChange: onDidChange)
+        }
         let jobRunner = JobRunner()
         let jobStatusCenter = ShellJobStatusCenter(jobRunner: jobRunner)
         let fileActions = AppKitFileActions()
@@ -161,7 +164,7 @@ struct AppComposition {
         let context = ToolContext(
             settingsStore: settingsStore,
             preferences: preferences,
-            outputInboxStore: outputInboxStore,
+            outputInbox: outputInbox,
             jobRunner: jobRunner,
             fileActions: fileActions,
             launchAtLogin: launchAtLogin,

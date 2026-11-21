@@ -450,9 +450,9 @@ where the source text can show them.
   `ToolContext.router`.
 - A command or view reaches another view through an owner handed in by initializer, never a notification
   name (2026-11-09; four app-defined names carried the commands below). `NotificationRoutingSourceTests` fails on
-  an app-defined `Notification.Name` under `Sources/` and on a post; the one exception is the Output Inbox
-  store's own change signal ([Tool recent outputs](#tool-recent-outputs)). Observing a system notification
-  (AppKit windows, the audio engine) stays allowed.
+  an app-defined `Notification.Name` under `Sources/` and on a post, with no exception: the Output Inbox store
+  reports its changes through its own callback ([Output Inbox model](#output-inbox-model)). Observing a system
+  notification (AppKit windows, the audio engine) stays allowed.
   - **Find** (⌘F, ⌥⌘F, Search Archive…): the command leaves one request pending on the router
     (`archiveSearchFocusPending`, then the event `archiveSearchFocusRequests`) and asks for the archive tool. The
     archive pane, its one consumer (`consumeArchiveSearchFocus()`), decides it once, the first moment it is the
@@ -715,23 +715,24 @@ snapshot, so a settings change during a run cannot move the rest of the run.
   file each and warn on a failed write. A shared delivery module would hold only item construction and a `do/catch`,
   and making the failure policy the same is a product decision. Revisit it only after that decision.
 
-## Tool recent outputs
+## Output Inbox model
 
-A tool page lists its own outputs through [`ToolRecentOutputs`](../Sources/AppCore/OutputInbox/ToolRecentOutputs.swift).
-The tool's view model creates it with the store, its tool ID and a limit (Audio Recorder 5, Stem Separation none) and
-calls `refresh()` on appear and after its own handoff. The view observes it directly, so a list change does not pass
-through the view model.
+The app has one view of the Output Inbox, [`OutputInboxModel`](../Sources/AppCore/OutputInbox/OutputInboxModel.swift)
+(AppCore). `AppComposition` builds it once and `ToolContext.outputInbox` holds it. Writers use `outputInbox.store`;
+the Output Inbox panel reads `items` and `lastError`; a tool page reads its own rows with `items(from:limit:)`
+(Audio Recorder 5, Stem Separation none). Views observe the model directly, so a list change does not pass through a
+view model.
 
-- It follows `.outputInboxDidChange` and reads `listItems()` off the main actor; filter, sort (newest first) and limit
-  run there too. `items` changes only when the tool's slice changed, so another tool's output does not re-render the
-  page. Requests during a pass coalesce into one follow-up pass, as in `OutputInboxRefreshModel`.
-- It is read side only. It never writes the inbox, refreshes availability or takes the one-time corruption warning;
-  the Output Inbox panel (`OutputInboxRefreshModel`) owns those. A failed read keeps the last list, and the panel
-  shows read errors.
-- `HandoffSurfacingSourceTests` fails when a feature module calls `listItems()` or observes `.outputInboxDidChange`.
-- There is no inbox snapshot shared by the panel and the tool pages. Each tool would still need its own deduplicated
-  slice, and the snapshot's availability refresh would write the inbox while the panel is hidden. Revisit it only if
-  profiling shows the extra reads matter.
+- The store reports each change through the `onDidChange` callback it was built with
+  (`OutputInboxModel.init(makeStore:)` hands it over). A store refreshes only its own model; two stores, for example
+  two tests, never refresh each other's. There is no `NotificationCenter` signal for the inbox.
+- A write on the main thread starts the refresh before the write returns; a write off it (the converter, Stem
+  Separation and Downloader jobs) hops to the main actor once. A tool page therefore does not refresh after its own
+  handoff; it only asks for a refresh on appear.
+- A pass runs `loadRefreshedItems()` off the main actor and sorts newest first. Requests during a pass coalesce into
+  exactly one follow-up pass, so the last write is never lost and a burst never queues more.
+- The store quarantines a corrupt file; its one-time warning reaches `lastError`, and the next clean pass clears it.
+  A failed pass keeps the last `items`.
 
 ## How a tool runs its work
 

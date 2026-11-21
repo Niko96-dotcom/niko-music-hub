@@ -1065,7 +1065,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
-            outputInboxStore: outputInboxStore,
+            outputInbox: OutputInboxModel(store: outputInboxStore),
             jobRunner: FixtureJobRunner(),
             fileActions: FixtureFileActions(),
             diagnostics: diagnostics,
@@ -1077,7 +1077,7 @@ final class AudioConverterViewModelTests: XCTestCase {
             context: context,
             batchUseCase: BatchAudioConversionUseCase(
                 settingsStore: context.settingsStore,
-                outputInboxStore: context.outputInboxStore,
+                outputInboxStore: context.outputInbox.store,
                 converterFactory: { _ in converter }
             )
         )
