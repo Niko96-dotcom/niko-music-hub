@@ -127,6 +127,46 @@ public struct ProjectVaultArchiveAuthorization: Codable, Sendable, Equatable {
         )
     }
 
+    /// The live Active/Archive roots an execution compares to the confirmed ones.
+    public typealias LiveRoots = (
+        activeID: UUID,
+        activePath: String,
+        activeIdentity: ProjectVaultSourceFileSystemIdentity,
+        archiveID: UUID,
+        archivePath: String,
+        archiveIdentity: ProjectVaultSourceFileSystemIdentity
+    )
+
+    /// The live roots from `settings` (`currentRoots(from:)` and its errors),
+    /// or `rootMismatch` when any ID, canonical path or filesystem object
+    /// differs from the confirmed one.
+    func confirmedRoots(from settings: AppSettings) throws -> LiveRoots {
+        let roots = try Self.currentRoots(from: settings)
+        guard activeRootID == roots.activeID,
+              activeRootCanonicalPath == roots.activePath,
+              activeRootFileSystemIdentity == roots.activeIdentity,
+              archiveRootID == roots.archiveID,
+              archiveRootCanonicalPath == roots.archivePath,
+              archiveRootFileSystemIdentity == roots.archiveIdentity else {
+            throw ProjectVaultAuthorizationError.rootMismatch
+        }
+        return roots
+    }
+
+    /// `sourceIdentityMismatch` unless the folder at `url` is the confirmed
+    /// filesystem object (device and inode).
+    func requireSourceIdentity(at url: URL) throws {
+        let liveIdentity: ProjectVaultSourceFileSystemIdentity
+        do {
+            liveIdentity = try Self.fileSystemIdentity(at: url)
+        } catch {
+            throw ProjectVaultAuthorizationError.sourceIdentityMismatch
+        }
+        guard liveIdentity == sourceFileSystemIdentity else {
+            throw ProjectVaultAuthorizationError.sourceIdentityMismatch
+        }
+    }
+
     public static func canonicalPath(for url: URL) -> String {
         url.standardizedFileURL.resolvingSymlinksInPath().path
     }
@@ -157,14 +197,7 @@ public struct ProjectVaultArchiveAuthorization: Codable, Sendable, Equatable {
     /// value and throw `rootMismatch` on any difference (including a path
     /// change with an unchanged UUID, or a same-path replacement with new
     /// device/inode).
-    public static func currentRoots(from settings: AppSettings) throws -> (
-        activeID: UUID,
-        activePath: String,
-        activeIdentity: ProjectVaultSourceFileSystemIdentity,
-        archiveID: UUID,
-        archivePath: String,
-        archiveIdentity: ProjectVaultSourceFileSystemIdentity
-    ) {
+    public static func currentRoots(from settings: AppSettings) throws -> LiveRoots {
         guard settings.vault.isEnabled,
               let activeID = settings.vault.activeRootID,
               let archiveID = settings.vault.archiveRootID,

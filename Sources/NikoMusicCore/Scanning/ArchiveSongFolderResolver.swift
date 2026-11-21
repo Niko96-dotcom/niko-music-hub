@@ -98,15 +98,10 @@ public enum ArchiveSongFolderResolver {
     }
 
     private static func contains(root: URL, path: URL) -> Bool {
-        let rootPath = root.path
-        let pathString = path.path
-        return pathString == rootPath || pathString.hasPrefix(rootPath + "/")
+        PathSafety.isPath(path.path, atOrBelow: root.path)
     }
 
     private static func relativePath(from root: URL, to path: URL) -> String? {
-        let rootPath = root.path
-        let pathString = path.path
-        guard pathString.hasPrefix(rootPath + "/") else { return nil }
-        return String(pathString.dropFirst(rootPath.count + 1))
+        PathSafety.relativePath(of: path.path, below: root.path)
     }
 }

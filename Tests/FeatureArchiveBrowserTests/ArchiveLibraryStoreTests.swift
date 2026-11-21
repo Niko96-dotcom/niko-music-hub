@@ -4953,7 +4953,7 @@ private final class DegradedLoadSongUserMetadataStore: SongUserMetadataStoring, 
 }
 
 /// Race fixture for commit ordering: clean on load, corrupt at write.
-private final class CleanLoadCorruptWriteMetadataStore: SongUserMetadataStoring, SongUserMetadataLoadReporting, @unchecked Sendable {
+private final class CleanLoadCorruptWriteMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var recordedBulkUpserts = 0
 
@@ -4979,7 +4979,7 @@ private final class CleanLoadCorruptWriteMetadataStore: SongUserMetadataStoring,
 
 /// Sequenced load reports: the scan's metadata load runs while the cache index
 /// load is gated, so reports[0] serves the scan and reports[1] the delayed cache.
-private final class SequencedReportMetadataStore: SongUserMetadataStoring, SongUserMetadataLoadReporting, @unchecked Sendable {
+private final class SequencedReportMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
     private let lock = NSLock()
     private let reports: [SongUserMetadataLoadReport]
     private var loadCount = 0
@@ -5091,7 +5091,7 @@ private struct FailedMetadataLoadFixture {
 
 /// Wraps a real SQLite store: the first load throws, later loads succeed and
 /// run `onSuccessfulLoad` once on the main actor (ENG-03).
-private final class FailFirstLoadMetadataStore: SongUserMetadataStoring, SongUserMetadataLoadReporting, @unchecked Sendable {
+private final class FailFirstLoadMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
     private let lock = NSLock()
     private let wrapped: SQLiteSongUserMetadataStore
     private var loads = 0

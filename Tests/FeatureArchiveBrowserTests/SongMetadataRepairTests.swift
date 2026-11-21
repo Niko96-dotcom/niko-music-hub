@@ -227,7 +227,7 @@ final class SongMetadataRepairTests: XCTestCase {
         case flaky
     }
 
-    private final class FlakyLoadMetadataStore: SongUserMetadataStoring, SongUserMetadataLoadReporting, @unchecked Sendable {
+    private final class FlakyLoadMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
         private let base: SQLiteSongUserMetadataStore
         private let lock = NSLock()
         private var failing = false

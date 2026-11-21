@@ -607,11 +607,8 @@ struct ArchiveCatalogCoordinator {
         songs: [Song] = []
     ) -> Result<SongUserMetadataLoadReport, any Error> {
         Result {
-            try (store as? any RootLevelSongMetadataMigrating)?.migrateRootLevelSongIdentities(for: songs)
-            if let reporting = store as? any SongUserMetadataLoadReporting {
-                return try reporting.loadAllWithReport()
-            }
-            return SongUserMetadataLoadReport(metadata: try store.loadAll())
+            try store.migrateRootLevelSongIdentities(for: songs)
+            return try store.loadAllWithReport()
         }
     }
 
@@ -794,16 +791,16 @@ struct ArchiveCatalogCoordinator {
             var corruptSongIDs: [String] = []
             var metadataLoadFailed = false
             do {
-                try (songMetadataStore as? any RootLevelSongMetadataMigrating)?.migrateRootLevelSongIdentities(for: uniqueSongs)
-                if let reporting = songMetadataStore as? any SongUserMetadataLoadReporting {
-                    let report = try reporting.loadAllWithReport()
+                try songMetadataStore?.migrateRootLevelSongIdentities(for: uniqueSongs)
+                if let songMetadataStore {
+                    let report = try songMetadataStore.loadAllWithReport()
                     metadata = report.metadata
                     corruptSongIDs = report.corruptSongIDs
                     if !report.corruptSongIDs.isEmpty {
                         logs.append("Song metadata skipped corrupt rows for: \(report.corruptSongIDs.sorted().joined(separator: ", "))")
                     }
                 } else {
-                    metadata = try songMetadataStore?.loadAll() ?? [:]
+                    metadata = [:]
                 }
             } catch {
                 logs.append("Song metadata load failed: \(error)")

@@ -114,29 +114,8 @@ public struct VaultTransferRecord: Codable, Equatable, Sendable, Identifiable {
         preservedArchiveCopies = try values.decodeIfPresent([URL].self, forKey: .preservedArchiveCopies)
     }
 
-    public func encode(to encoder: Encoder) throws {
-        var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(id, forKey: .id)
-        try values.encode(projectID, forKey: .projectID)
-        try values.encode(sourceURL, forKey: .sourceURL)
-        try values.encode(stagingURL, forKey: .stagingURL)
-        try values.encode(destinationURL, forKey: .destinationURL)
-        try values.encodeIfPresent(manifestID, forKey: .manifestID)
-        try values.encodeIfPresent(manifest, forKey: .manifest)
-        try values.encodeIfPresent(projectionSupplement, forKey: .projectionSupplement)
-        try values.encode(state, forKey: .state)
-        try values.encode(completedBytes, forKey: .completedBytes)
-        try values.encode(totalBytes, forKey: .totalBytes)
-        try values.encode(retryCount, forKey: .retryCount)
-        try values.encodeIfPresent(nextRetryAt, forKey: .nextRetryAt)
-        try values.encode(createdAt, forKey: .createdAt)
-        try values.encode(updatedAt, forKey: .updatedAt)
-        try values.encodeIfPresent(error, forKey: .error)
-        try values.encodeIfPresent(durability, forKey: .durability)
-        try values.encodeIfPresent(supersededBy, forKey: .supersededBy)
-        try values.encodeIfPresent(preservedActiveCopies, forKey: .preservedActiveCopies)
-        try values.encodeIfPresent(preservedArchiveCopies, forKey: .preservedArchiveCopies)
-    }
+    // `encode(to:)` is synthesized from `CodingKeys`: the same keys in the
+    // same order, and `encodeIfPresent` for every optional.
 }
 
 public enum VaultTransferClaimResult: Equatable, Sendable {

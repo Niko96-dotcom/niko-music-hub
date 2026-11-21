@@ -263,10 +263,8 @@ final class ArchiveMetadataController: ObservableObject {
     }
 
     func statusHistory(for song: Song, limit: Int = 5) -> [WorkflowStatusChange] {
-        guard let reader = catalog.songMetadataStore as? WorkflowStatusHistoryReading else {
-            return []
-        }
-        let all = (try? reader.statusHistory(forSongID: song.id)) ?? []
+        guard let store = catalog.songMetadataStore else { return [] }
+        let all = (try? store.statusHistory(forSongID: song.id)) ?? []
         return Array(all.suffix(limit))
     }
 

@@ -40,6 +40,20 @@ public struct PathSafety: Sendable {
         return false
     }
 
+    /// The part of `path` strictly below `rootPath`, without the leading "/",
+    /// or nil. A plain string compare: the caller passes both paths already
+    /// standardized or resolved. Unlike `childPrefix(of:)`, a `rootPath` of
+    /// "/" has nothing below it here; these callers refused that root before.
+    public static func relativePath(of path: String, below rootPath: String) -> String? {
+        guard path.hasPrefix(rootPath + "/") else { return nil }
+        return String(path.dropFirst(rootPath.count + 1))
+    }
+
+    /// `path` equals `rootPath` or lies below it, by `relativePath(of:below:)`.
+    public static func isPath(_ path: String, atOrBelow rootPath: String) -> Bool {
+        path == rootPath || relativePath(of: path, below: rootPath) != nil
+    }
+
     /// The prefix every path strictly below `rootPath` starts with. The
     /// filesystem root "/" already ends in a separator, so appending another
     /// would give "//" and match nothing.

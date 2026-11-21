@@ -1278,19 +1278,15 @@ extension ArchiveLibraryStore {
         if let metadataStore = catalog.songMetadataStore {
             let stored: [String: SongUserMetadata]
             do {
-                if let reporting = metadataStore as? any SongUserMetadataLoadReporting {
-                    let report = try reporting.loadAllWithReport()
-                    guard report.corruptSongIDs.isEmpty else {
-                        addressBook.cancelRemoval()
-                        recordPersistenceWarning(
-                            "This collaborator could not be removed because some stored project details could not be read. Nothing was changed."
-                        )
-                        return
-                    }
-                    stored = report.metadata
-                } else {
-                    stored = try metadataStore.loadAll()
+                let report = try metadataStore.loadAllWithReport()
+                guard report.corruptSongIDs.isEmpty else {
+                    addressBook.cancelRemoval()
+                    recordPersistenceWarning(
+                        "This collaborator could not be removed because some stored project details could not be read. Nothing was changed."
+                    )
+                    return
                 }
+                stored = report.metadata
             } catch {
                 addressBook.cancelRemoval()
                 recordPersistenceWarning(

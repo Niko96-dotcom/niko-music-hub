@@ -700,7 +700,7 @@ private final class FailingReadCountingMetadataStore: SongUserMetadataStoring, @
 
 /// Reporting-aware double with unreadable rows: the guard must fail closed
 /// without inventing default metadata for the corrupt rows.
-private final class CorruptReportingMetadataStore: SongUserMetadataStoring, SongUserMetadataLoadReporting, @unchecked Sendable {
+private final class CorruptReportingMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
     private let lock = NSLock()
     var metadata: [String: SongUserMetadata] = [:]
     var corruptSongIDs: [String] = []

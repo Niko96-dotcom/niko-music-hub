@@ -5,35 +5,25 @@ import XCTest
 @testable import NikoMusicCore
 
 final class VaultAutomationTests: XCTestCase {
-    private let now = Date(timeIntervalSince1970: 2_000_000_000)
-
-    func testVaultSwitchAndCopyReserveGateTheDoneCopy() {
-        let evaluator = VaultAutomationEligibilityEvaluator()
+    func testCopyReserveGatesTheDoneCopy() {
+        let evaluator = VaultArchiveWriteAdmissionEvaluator()
         let gib: Int64 = 1_073_741_824
-        let roomy = VaultAutomationCandidate(
-            projectID: candidateID, sourceURL: URL(fileURLWithPath: "/tmp/project"),
-            archiveAvailableCapacityBytes: 117 * gib, projectedArchiveBytes: 4 * gib
-        )
-        XCTAssertEqual(evaluator.evaluate(roomy, policy: enabledPolicy), .eligible)
+        XCTAssertNil(evaluator.postponement(
+            availableCapacityBytes: 117 * gib, projectedCopyBytes: 4 * gib, minimumFreeSpaceGiB: 5
+        ))
         XCTAssertEqual(
-            evaluator.evaluate(roomy, policy: VaultAutomationPolicy(isVaultEnabled: false)),
-            .postponed(.vaultDisabled)
+            evaluator.postponement(availableCapacityBytes: 8 * gib, projectedCopyBytes: 4 * gib, minimumFreeSpaceGiB: 5),
+            .insufficientArchiveCapacity
         )
-        let tight = VaultAutomationCandidate(
-            projectID: candidateID, sourceURL: roomy.sourceURL,
-            archiveAvailableCapacityBytes: 8 * gib, projectedArchiveBytes: 4 * gib
+        XCTAssertEqual(
+            evaluator.postponement(availableCapacityBytes: nil, projectedCopyBytes: 4 * gib, minimumFreeSpaceGiB: 5),
+            .archiveCapacityUnavailable
         )
-        XCTAssertEqual(evaluator.evaluate(tight, policy: enabledPolicy), .postponed(.insufficientArchiveCapacity))
-        let unknown = VaultAutomationCandidate(
-            projectID: candidateID, sourceURL: roomy.sourceURL,
-            archiveAvailableCapacityBytes: nil, projectedArchiveBytes: 4 * gib
-        )
-        XCTAssertEqual(evaluator.evaluate(unknown, policy: enabledPolicy), .postponed(.archiveCapacityUnavailable))
     }
 
     func testPostponementTextsNameNoRemovedSetting() {
         let postponements: [VaultAutomationPostponement] = [
-            .vaultDisabled, .invalidPolicy, .archiveCapacityUnavailable, .insufficientArchiveCapacity,
+            .invalidPolicy, .archiveCapacityUnavailable, .insufficientArchiveCapacity,
             .cubaseRunning, .openFiles, .recentWriteActivity, .uncertainActivity("probe-failed")
         ]
         for postponement in postponements {
@@ -45,145 +35,22 @@ final class VaultAutomationTests: XCTestCase {
     }
 
     func testWorkflowDonePostponesWhenProjectedCopyWouldBreachFreeSpaceFloor() {
-        let evaluator = VaultAutomationEligibilityEvaluator()
         let bytesPerGiB: Int64 = 1_073_741_824
         let availableCapacityBytes = 80 * bytesPerGiB
         let projectedProjectBytes = 21 * bytesPerGiB
         let projectedRemainingBytes = availableCapacityBytes - projectedProjectBytes
         XCTAssertEqual(projectedRemainingBytes, 59 * bytesPerGiB)
-        let policy = VaultAutomationPolicy(isVaultEnabled: true, transferFreeSpaceReserveGiB: 60)
-        let candidate = VaultAutomationCandidate(
-            projectID: candidateID,
-            sourceURL: URL(fileURLWithPath: "/tmp/projected-headroom-fixture"),
-            archiveAvailableCapacityBytes: availableCapacityBytes,
-            projectedArchiveBytes: projectedProjectBytes
+
+        let result = VaultArchiveWriteAdmissionEvaluator().postponement(
+            availableCapacityBytes: availableCapacityBytes,
+            projectedCopyBytes: projectedProjectBytes,
+            minimumFreeSpaceGiB: 60
         )
 
-        let result = evaluator.evaluate(candidate, policy: policy)
-
-        if case .eligible = result {
-            XCTFail("80 GiB available minus 21 GiB projected must not cross a 60 GiB floor")
-        }
+        XCTAssertNotNil(result, "80 GiB available minus 21 GiB projected must not cross a 60 GiB floor")
     }
 
-    func testEveryBusyOrUncertainActivityProbePostponesWithoutArchiving() async throws {
-        let cases: [(VaultActivityStatus, VaultActivityStatus, VaultActivityStatus, VaultAutomationPostponement)] = [
-            (.busy, .clear, .clear, .cubaseRunning),
-            (.uncertain("cubase-probe"), .clear, .clear, .uncertainActivity("cubase-probe")),
-            (.clear, .busy, .clear, .openFiles),
-            (.clear, .uncertain("open-file-probe"), .clear, .uncertainActivity("open-file-probe")),
-            (.clear, .clear, .busy, .recentWriteActivity),
-            (.clear, .clear, .uncertain("write-probe"), .uncertainActivity("write-probe"))
-        ]
-
-        for (cubase, openFiles, writes, expected) in cases {
-            let archiver = RecordingAutomaticArchiver()
-            let fixedNow = now
-            let scheduler = VaultAutomationScheduler(
-                policy: enabledPolicy,
-                activityProbe: FixedActivityProbe(cubase: cubase, openFiles: openFiles, writes: writes),
-                archiver: archiver,
-                removesActiveCopy: true,
-                now: { fixedNow }
-            )
-
-            let results = try await scheduler.run(candidates: [candidate()])
-
-            XCTAssertEqual(results, [.postponed(candidateID, expected)])
-            let archiveCalls = await archiver.archiveCallCount()
-            let removalCalls = await archiver.removalCallCount()
-            XCTAssertEqual(archiveCalls, 0)
-            XCTAssertEqual(removalCalls, 0)
-        }
-    }
-
-    func testActivityBecomingBusyAfterCopyRetainsActiveCopy() async throws {
-        let archiver = RecordingAutomaticArchiver()
-        let probe = SequencedActivityProbe(cubase: [.clear, .busy], openFiles: [.clear], writes: [.clear])
-        let fixedNow = now
-        let scheduler = VaultAutomationScheduler(
-            policy: enabledPolicy,
-            activityProbe: probe,
-            archiver: archiver,
-            removesActiveCopy: true,
-            now: { fixedNow }
-        )
-
-        let results = try await scheduler.run(candidates: [candidate()])
-
-        XCTAssertEqual(results, [.postponed(candidateID, .cubaseRunning)])
-        let archiveCalls = await archiver.archiveCallCount()
-        let removalCalls = await archiver.removalCallCount()
-        XCTAssertEqual(archiveCalls, 1)
-        XCTAssertEqual(removalCalls, 0)
-    }
-
-    func testCopyOnlyRunKeepsTheActiveCopyWithoutProbingAgain() async throws {
-        let archiver = RecordingAutomaticArchiver()
-        let probe = SequencedActivityProbe(cubase: [.clear, .busy], openFiles: [.clear], writes: [.clear])
-        let fixedNow = now
-        let scheduler = VaultAutomationScheduler(
-            policy: enabledPolicy,
-            activityProbe: probe,
-            archiver: archiver,
-            removesActiveCopy: false,
-            now: { fixedNow }
-        )
-
-        let results = try await scheduler.run(candidates: [candidate()])
-
-        guard case let .archived(projectID, record) = results.first else {
-            return XCTFail("Expected a copy-only archive, got \(results)")
-        }
-        XCTAssertEqual(projectID, candidateID)
-        XCTAssertEqual(record.state, .archiveVerified)
-        let archiveCalls = await archiver.archiveCallCount()
-        let removalCalls = await archiver.removalCallCount()
-        XCTAssertEqual(archiveCalls, 1)
-        XCTAssertEqual(removalCalls, 0)
-    }
-
-    func testStoppedArchiveIsRethrownAndFailuresUseLocalizedCopy() async throws {
-        let fixedNow = now
-        let stops: [any Error] = [CancellationError(), VaultTransferInterruption()]
-        for stop in stops {
-            let archiver = ThrowingAutomaticArchiver(error: stop)
-            let scheduler = VaultAutomationScheduler(
-                policy: enabledPolicy,
-                activityProbe: FixedActivityProbe(cubase: .clear, openFiles: .clear, writes: .clear),
-                archiver: archiver,
-                removesActiveCopy: true,
-                now: { fixedNow }
-            )
-            do {
-                let results = try await scheduler.run(candidates: [
-                    candidate(), candidate()
-                ])
-                XCTFail("Expected \(stop) to be rethrown, got \(results)")
-            } catch {
-                XCTAssertEqual(String(describing: type(of: error)), String(describing: type(of: stop)))
-            }
-            let archiveCalls = await archiver.archiveCallCount()
-            XCTAssertEqual(archiveCalls, 1)
-        }
-
-        let failing = ThrowingAutomaticArchiver(error: LocalVaultTransferError.sourceMutated)
-        let scheduler = VaultAutomationScheduler(
-            policy: enabledPolicy,
-            activityProbe: FixedActivityProbe(cubase: .clear, openFiles: .clear, writes: .clear),
-            archiver: failing,
-            removesActiveCopy: true,
-            now: { fixedNow }
-        )
-        let results = try await scheduler.run(candidates: [candidate()])
-        guard case let .failed(failure) = results.first else {
-            return XCTFail("Expected a failure, got \(results)")
-        }
-        XCTAssertEqual(failure.message, LocalVaultTransferError.sourceMutated.errorDescription)
-        XCTAssertNotEqual(failure.message, "sourceMutated")
-    }
-
-    func testUnattendedFixtureAutomationArchivesAndRemovesActiveOnlyAfterPersistedVerification() async throws {
+    func testUnattendedFixtureArchiveRemovesActiveOnlyAfterPersistedVerification() async throws {
         let fixture = try AutomationFixture()
         defer { fixture.remove() }
         let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
@@ -194,28 +61,13 @@ final class VaultAutomationTests: XCTestCase {
             writeAdmission: { _, operation in try await operation() },
             removalAdmission: { _ in }
         )
-        let fixedNow = now
-        let scheduler = VaultAutomationScheduler(
-            policy: enabledPolicy,
-            activityProbe: FixedActivityProbe(cubase: .clear, openFiles: .clear, writes: .clear),
-            archiver: engine,
-            removesActiveCopy: true,
-            now: { fixedNow }
-        )
 
-        let results = try await scheduler.run(candidates: [
-            VaultAutomationCandidate(
-                projectID: candidateID,
-                sourceURL: fixture.source,
-                archiveAvailableCapacityBytes: 500 * 1_073_741_824,
-                projectedArchiveBytes: 1_073_741_824
-            )
-        ])
+        let archived = try await engine.archive(projectID: candidateID, sourceURL: fixture.source)
+        XCTAssertEqual(archived.state, .archiveVerified)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.source.path))
+        let record = try await engine.removeActiveCopy(after: archived)
 
-        guard case let .archived(projectID, record) = results.first else {
-            return XCTFail("Expected unattended archive success, got \(results)")
-        }
-        XCTAssertEqual(projectID, candidateID)
+        XCTAssertEqual(record.projectID, candidateID)
         XCTAssertEqual(record.state, .archivedLocal)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.source.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: record.destinationURL.path))
@@ -394,45 +246,6 @@ final class VaultAutomationTests: XCTestCase {
     private var candidateID: ProjectID {
         ProjectID(rawValue: UUID(uuidString: "55555555-5555-5555-5555-555555555555")!)
     }
-
-    private var enabledPolicy: VaultAutomationPolicy {
-        VaultAutomationPolicy(isVaultEnabled: true)
-    }
-
-    private func candidate() -> VaultAutomationCandidate {
-        VaultAutomationCandidate(
-            projectID: candidateID,
-            sourceURL: URL(fileURLWithPath: "/tmp/fixture-project"),
-            archiveAvailableCapacityBytes: 500 * 1_073_741_824,
-            projectedArchiveBytes: 1_073_741_824
-        )
-    }
-}
-
-private struct FixedActivityProbe: VaultAutomationActivityProbing {
-    let cubase: VaultActivityStatus
-    let openFiles: VaultActivityStatus
-    let writes: VaultActivityStatus
-
-    func cubaseStatus() async -> VaultActivityStatus { cubase }
-    func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { openFiles }
-    func writeActivityStatus(in projectURL: URL, since: Date) async -> VaultActivityStatus { writes }
-}
-
-private actor SequencedActivityProbe: VaultAutomationActivityProbing {
-    private var cubase: [VaultActivityStatus]
-    private var openFiles: [VaultActivityStatus]
-    private var writes: [VaultActivityStatus]
-
-    init(cubase: [VaultActivityStatus], openFiles: [VaultActivityStatus], writes: [VaultActivityStatus]) {
-        self.cubase = cubase
-        self.openFiles = openFiles
-        self.writes = writes
-    }
-
-    func cubaseStatus() async -> VaultActivityStatus { cubase.removeFirst() }
-    func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { openFiles.removeFirst() }
-    func writeActivityStatus(in projectURL: URL, since: Date) async -> VaultActivityStatus { writes.removeFirst() }
 }
 
 private struct VaultActivityCommandCall: Equatable, Sendable {
@@ -457,53 +270,6 @@ private actor FixedVaultActivityCommandRunner: VaultActivityCommandRunning {
         calls.append(VaultActivityCommandCall(executable: executable, arguments: arguments, timeout: timeout))
         return nextStatus
     }
-}
-
-private actor RecordingAutomaticArchiver: VaultAutomaticArchiving {
-    private var archiveCalls = 0
-    private var removalCalls = 0
-
-    func archive(projectID: ProjectID, sourceURL: URL) async throws -> VaultTransferRecord {
-        archiveCalls += 1
-        var record = VaultTransferRecord(
-            projectID: projectID,
-            sourceURL: sourceURL,
-            stagingURL: URL(fileURLWithPath: "/tmp/staging"),
-            destinationURL: URL(fileURLWithPath: "/tmp/archive")
-        )
-        record.plantJournalState(.archiveVerified)
-        return record
-    }
-
-    func removeActiveCopy(after archivedRecord: VaultTransferRecord) async throws -> VaultTransferRecord {
-        removalCalls += 1
-        var record = archivedRecord
-        record.plantJournalState(.archivedLocal)
-        return record
-    }
-
-    func archiveCallCount() -> Int { archiveCalls }
-    func removalCallCount() -> Int { removalCalls }
-}
-
-private actor ThrowingAutomaticArchiver: VaultAutomaticArchiving {
-    private let error: any Error
-    private var archiveCalls = 0
-
-    init(error: any Error) {
-        self.error = error
-    }
-
-    func archive(projectID: ProjectID, sourceURL: URL) async throws -> VaultTransferRecord {
-        archiveCalls += 1
-        throw error
-    }
-
-    func removeActiveCopy(after archivedRecord: VaultTransferRecord) async throws -> VaultTransferRecord {
-        throw error
-    }
-
-    func archiveCallCount() -> Int { archiveCalls }
 }
 
 private struct AutomationFixture {

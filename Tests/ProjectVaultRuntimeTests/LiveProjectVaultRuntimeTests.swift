@@ -1316,6 +1316,147 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
+    func testDoneFullDiskPostponesBeforeTheActivityProbesAndClaimsNoRow() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
+        let gib: Int64 = 1_073_741_824
+        let probe = DoneSequencedActivityProbe(cubase: [.busy], openFiles: [], writes: [])
+        let runtime = try fixture.runtime(
+            activityProbe: probe,
+            capacity: ProjectVaultCapacitySnapshot(
+                activeAvailableCapacityBytes: 7 * gib,
+                archiveAvailableCapacityBytes: 7 * gib,
+                projectedArchiveBytes: 4 * gib
+            )
+        )
+
+        do {
+            _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
+            XCTFail("expected capacity postponement")
+        } catch {
+            XCTAssertEqual(error as? ProjectVaultRuntimeError, .activityPostponed(.insufficientArchiveCapacity))
+        }
+
+        let probeCalls = await probe.cubaseCalls
+        XCTAssertEqual(probeCalls, 0, "the capacity check runs before any activity probe")
+        XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: fixture.archive.path).isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
+    }
+
+    func testDoneEveryBusyOrUncertainProbeBeforeTheCopyPostponesWithoutARow() async throws {
+        let cases: [(VaultActivityStatus, VaultActivityStatus, VaultActivityStatus, VaultAutomationPostponement)] = [
+            (.busy, .clear, .clear, .cubaseRunning),
+            (.uncertain("cubase-probe"), .clear, .clear, .uncertainActivity("cubase-probe")),
+            (.clear, .busy, .clear, .openFiles),
+            (.clear, .uncertain("open-file-probe"), .clear, .uncertainActivity("open-file-probe")),
+            (.clear, .clear, .busy, .recentWriteActivity),
+            (.clear, .clear, .uncertain("write-probe"), .uncertainActivity("write-probe"))
+        ]
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
+
+        for (cubase, openFiles, writes, expected) in cases {
+            let runtime = try fixture.runtime(
+                activityProbe: DoneFixedActivityProbe(cubase: cubase, openFiles: openFiles, writes: writes)
+            )
+            do {
+                _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
+                XCTFail("expected \(expected)")
+            } catch {
+                XCTAssertEqual(error as? ProjectVaultRuntimeError, .activityPostponed(expected))
+            }
+            XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty, "\(expected)")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
+        }
+    }
+
+    func testCopyOnlyDoneKeepsTheActiveCopyWithoutProbingAgain() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
+        let probe = DoneSequencedActivityProbe(cubase: [.clear, .busy], openFiles: [.clear], writes: [.clear])
+        let runtime = try fixture.runtime(activityProbe: probe)
+
+        let result = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
+
+        XCTAssertEqual(result.transfer?.state, .archiveVerified)
+        let probeCalls = await probe.cubaseCalls
+        XCTAssertEqual(probeCalls, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
+    }
+
+    func testDoneWriteAdmissionRefusalIsATypedPostponementAndWritesNothing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        try fixture.saveSettings(
+            stage: .privateBeta,
+            backupConfirmed: false,
+            transferFreeSpaceReserveGiB: 1
+        )
+        let settingsStore = fixture.settingsStore
+        let provider = SettingsFloorRaisingProvider {
+            try settingsStore.updateSettings {
+                $0.vault.transferFreeSpaceReserveGiB = 80
+            }
+        }
+        let bytesPerGiB: Int64 = 1_073_741_824
+        let runtime = try fixture.runtime(
+            capacity: ProjectVaultCapacitySnapshot(
+                activeAvailableCapacityBytes: 80 * bytesPerGiB,
+                archiveAvailableCapacityBytes: 80 * bytesPerGiB,
+                projectedArchiveBytes: bytesPerGiB
+            ),
+            archiveProviderFactory: { _ in provider }
+        )
+
+        do {
+            _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
+            XCTFail("expected the raised floor to postpone the Done copy")
+        } catch {
+            XCTAssertEqual(error as? ProjectVaultRuntimeError, .activityPostponed(.insufficientArchiveCapacity))
+        }
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
+        let records = try fixture.transferStore().allTransferRecords()
+        XCTAssertEqual(records.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(records.first).stagingURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(records.first).destinationURL.path))
+    }
+
+    func testDoneStopIsRethrownAndAFailureUsesLocalizedCopy() async throws {
+        let stopped = try Fixture()
+        defer { stopped.cleanup() }
+        try stopped.saveSettings(stage: .privateBeta, backupConfirmed: false)
+        let stopping = try stopped.runtime(
+            archiveProviderFactory: { _ in SettingsFloorRaisingProvider { throw CancellationError() } }
+        )
+        do {
+            _ = try await stopping.archive(song: stopped.song, trigger: .workflowDone)
+            XCTFail("expected the stop to be rethrown")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+
+        let failed = try Fixture()
+        defer { failed.cleanup() }
+        try failed.saveSettings(stage: .privateBeta, backupConfirmed: false)
+        let failing = try failed.runtime(
+            archiveProviderFactory: { _ in SettingsFloorRaisingProvider { throw LocalVaultTransferError.sourceMutated } }
+        )
+        do {
+            _ = try await failing.archive(song: failed.song, trigger: .workflowDone)
+            XCTFail("expected an archive failure")
+        } catch {
+            let message = try XCTUnwrap(LocalVaultTransferError.sourceMutated.errorDescription)
+            XCTAssertEqual(error as? ProjectVaultRuntimeError, .archiveFailed(message))
+            XCTAssertNotEqual(message, "sourceMutated")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: failed.project.path))
+    }
+
     func testDynamicArchiveAdmissionReloadsLatestSettingsFloorAfterProviderPrepare() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -4865,4 +5006,34 @@ private extension LiveProjectVaultRuntimeTests.Fixture {
             return rows
         }
     }
+}
+
+private struct DoneFixedActivityProbe: VaultAutomationActivityProbing {
+    let cubase: VaultActivityStatus
+    let openFiles: VaultActivityStatus
+    let writes: VaultActivityStatus
+
+    func cubaseStatus() async -> VaultActivityStatus { cubase }
+    func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { openFiles }
+    func writeActivityStatus(in projectURL: URL, since: Date) async -> VaultActivityStatus { writes }
+}
+
+private actor DoneSequencedActivityProbe: VaultAutomationActivityProbing {
+    private var cubase: [VaultActivityStatus]
+    private var openFiles: [VaultActivityStatus]
+    private var writes: [VaultActivityStatus]
+    private(set) var cubaseCalls = 0
+
+    init(cubase: [VaultActivityStatus], openFiles: [VaultActivityStatus], writes: [VaultActivityStatus]) {
+        self.cubase = cubase
+        self.openFiles = openFiles
+        self.writes = writes
+    }
+
+    func cubaseStatus() async -> VaultActivityStatus {
+        cubaseCalls += 1
+        return cubase.removeFirst()
+    }
+    func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { openFiles.removeFirst() }
+    func writeActivityStatus(in projectURL: URL, since: Date) async -> VaultActivityStatus { writes.removeFirst() }
 }

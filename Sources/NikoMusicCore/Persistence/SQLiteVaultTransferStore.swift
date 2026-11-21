@@ -1,8 +1,6 @@
 import Foundation
 import SQLite3
 
-private let vaultTransferSQLiteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-
 public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenerationResolving, VaultRestoreStoring, VaultProjectionSupplementStoring, Sendable {
     private let database: SQLiteArchiveDatabase
     private let encoder = JSONEncoder()
@@ -35,7 +33,7 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
             CREATE INDEX IF NOT EXISTS vault_restores_phase ON vault_restores(phase);
             """
             guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                throw SQLiteArchiveDatabase.StoreError.exec(Self.message(db))
+                throw SQLiteArchiveDatabase.StoreError.exec(SQLiteStatement.errorMessage(db))
             }
         }
     }
@@ -93,7 +91,7 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
 
     public func record(id: UUID) throws -> VaultTransferRecord? {
         try query("SELECT record FROM vault_transfers WHERE id=? ORDER BY updated_at;", bind: { statement in
-            sqlite3_bind_text(statement, 1, id.uuidString, -1, vaultTransferSQLiteTransient)
+            sqlite3_bind_text(statement, 1, id.uuidString, -1, SQLiteStatement.transient)
         }).first
     }
 
@@ -110,7 +108,7 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
         let placeholders = terminal.map { _ in "?" }.joined(separator: ",")
         return try queryReport("SELECT record,id,state FROM vault_transfers WHERE state NOT IN (\(placeholders)) ORDER BY updated_at;", bind: { statement in
             for (offset, state) in terminal.enumerated() {
-                sqlite3_bind_text(statement, Int32(offset + 1), state.rawValue, -1, vaultTransferSQLiteTransient)
+                sqlite3_bind_text(statement, Int32(offset + 1), state.rawValue, -1, SQLiteStatement.transient)
             }
         }, reportingUnreadable: reportingUnreadable)
     }
@@ -120,7 +118,7 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
         let placeholders = states.map { _ in "?" }.joined(separator: ",")
         let candidates = try query("SELECT record FROM vault_transfers WHERE state IN (\(placeholders));", bind: { statement in
             for (offset, state) in states.enumerated() {
-                sqlite3_bind_text(statement, Int32(offset + 1), state.rawValue, -1, vaultTransferSQLiteTransient)
+                sqlite3_bind_text(statement, Int32(offset + 1), state.rawValue, -1, SQLiteStatement.transient)
             }
         }).filter { $0.projectID == projectID }
         guard let newest = candidates.max(by: Self.isEarlierVerifiedGeneration) else {
@@ -221,7 +219,7 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
 
     public func restoreRecord(id: UUID) throws -> VaultRestoreRecord? {
         try queryRestores("SELECT record FROM vault_restores WHERE id=?;", bind: { statement in
-            sqlite3_bind_text(statement, 1, id.uuidString, -1, vaultTransferSQLiteTransient)
+            sqlite3_bind_text(statement, 1, id.uuidString, -1, SQLiteStatement.transient)
         }).first
     }
 
@@ -336,7 +334,7 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                throw SQLiteArchiveDatabase.StoreError.prepare(Self.message(db))
+                throw SQLiteArchiveDatabase.StoreError.prepare(SQLiteStatement.errorMessage(db))
             }
             bind(statement)
             return try stepRecords(
@@ -371,23 +369,18 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
                     guard let journal, case .decode = error else { throw error }
                     report.unreadableRows.append(VaultJournalUnreadableRow(
                         journal: journal,
-                        id: Self.text(statement, column: 1),
-                        state: Self.text(statement, column: 2),
-                        projectID: journal == .restores ? Self.text(statement, column: 3) : nil,
+                        id: SQLiteStatement.text(statement, column: 1) ?? "",
+                        state: SQLiteStatement.text(statement, column: 2) ?? "",
+                        projectID: journal == .restores ? SQLiteStatement.text(statement, column: 3) ?? "" : nil,
                         reason: String(describing: error)
                     ))
                 }
             case SQLITE_DONE:
                 return report
             default:
-                throw SQLiteArchiveDatabase.StoreError.step(Self.message(db))
+                throw SQLiteArchiveDatabase.StoreError.step(SQLiteStatement.errorMessage(db))
             }
         }
-    }
-
-    private static func text(_ statement: OpaquePointer?, column: Int32) -> String {
-        guard let text = sqlite3_column_text(statement, column) else { return "" }
-        return String(cString: text)
     }
 
     private func decodedRecord<T: Decodable>(_ type: T.Type, from statement: OpaquePointer?) throws -> T {
@@ -409,16 +402,16 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
         defer { sqlite3_finalize(statement) }
         let sql = "INSERT INTO vault_transfers(id,state,updated_at,record) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at,record=excluded.record;"
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw SQLiteArchiveDatabase.StoreError.prepare(Self.message(db))
+            throw SQLiteArchiveDatabase.StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(statement, 1, record.id.uuidString, -1, vaultTransferSQLiteTransient)
-        sqlite3_bind_text(statement, 2, record.state.rawValue, -1, vaultTransferSQLiteTransient)
+        sqlite3_bind_text(statement, 1, record.id.uuidString, -1, SQLiteStatement.transient)
+        sqlite3_bind_text(statement, 2, record.state.rawValue, -1, SQLiteStatement.transient)
         sqlite3_bind_double(statement, 3, record.updatedAt.timeIntervalSince1970)
         _ = data.withUnsafeBytes { bytes in
-            sqlite3_bind_blob(statement, 4, bytes.baseAddress, Int32(bytes.count), vaultTransferSQLiteTransient)
+            sqlite3_bind_blob(statement, 4, bytes.baseAddress, Int32(bytes.count), SQLiteStatement.transient)
         }
         guard sqlite3_step(statement) == SQLITE_DONE else {
-            throw SQLiteArchiveDatabase.StoreError.step(Self.message(db))
+            throw SQLiteArchiveDatabase.StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -436,7 +429,7 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
             &statement,
             nil
         ) == SQLITE_OK else {
-            throw SQLiteArchiveDatabase.StoreError.prepare(Self.message(db))
+            throw SQLiteArchiveDatabase.StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         _ = data.withUnsafeBytes { bytes in
             sqlite3_bind_blob(
@@ -444,12 +437,12 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
                 1,
                 bytes.baseAddress,
                 Int32(bytes.count),
-                vaultTransferSQLiteTransient
+                SQLiteStatement.transient
             )
         }
-        sqlite3_bind_text(statement, 2, id.uuidString, -1, vaultTransferSQLiteTransient)
+        sqlite3_bind_text(statement, 2, id.uuidString, -1, SQLiteStatement.transient)
         guard sqlite3_step(statement) == SQLITE_DONE, sqlite3_changes(db) == 1 else {
-            throw SQLiteArchiveDatabase.StoreError.step(Self.message(db))
+            throw SQLiteArchiveDatabase.StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -458,17 +451,17 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
         defer { sqlite3_finalize(statement) }
         let sql = "INSERT INTO vault_restores(id,project_id,phase,updated_at,record) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET phase=excluded.phase,updated_at=excluded.updated_at,record=excluded.record;"
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw SQLiteArchiveDatabase.StoreError.prepare(Self.message(db))
+            throw SQLiteArchiveDatabase.StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(statement, 1, record.id.uuidString, -1, vaultTransferSQLiteTransient)
-        sqlite3_bind_text(statement, 2, record.projectID.description, -1, vaultTransferSQLiteTransient)
-        sqlite3_bind_text(statement, 3, record.phase.rawValue, -1, vaultTransferSQLiteTransient)
+        sqlite3_bind_text(statement, 1, record.id.uuidString, -1, SQLiteStatement.transient)
+        sqlite3_bind_text(statement, 2, record.projectID.description, -1, SQLiteStatement.transient)
+        sqlite3_bind_text(statement, 3, record.phase.rawValue, -1, SQLiteStatement.transient)
         sqlite3_bind_double(statement, 4, record.updatedAt.timeIntervalSince1970)
         _ = data.withUnsafeBytes { bytes in
-            sqlite3_bind_blob(statement, 5, bytes.baseAddress, Int32(bytes.count), vaultTransferSQLiteTransient)
+            sqlite3_bind_blob(statement, 5, bytes.baseAddress, Int32(bytes.count), SQLiteStatement.transient)
         }
         guard sqlite3_step(statement) == SQLITE_DONE else {
-            throw SQLiteArchiveDatabase.StoreError.step(Self.message(db))
+            throw SQLiteArchiveDatabase.StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -489,14 +482,14 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw SQLiteArchiveDatabase.StoreError.prepare(Self.message(db))
+            throw SQLiteArchiveDatabase.StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         return try stepRecords(statement, on: db, as: type, step: { sqlite3_step($0) }, reportingUnreadable: journal)
     }
 
     private static func execute(_ sql: String, on db: OpaquePointer) throws {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw SQLiteArchiveDatabase.StoreError.exec(message(db))
+            throw SQLiteArchiveDatabase.StoreError.exec(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -541,7 +534,7 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             guard sqlite3_prepare_v2(db, effectiveSQL, -1, &statement, nil) == SQLITE_OK else {
-                throw SQLiteArchiveDatabase.StoreError.prepare(Self.message(db))
+                throw SQLiteArchiveDatabase.StoreError.prepare(SQLiteStatement.errorMessage(db))
             }
             bind(statement)
             var records: [VaultRestoreRecord] = []
@@ -553,14 +546,50 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
                 case SQLITE_DONE:
                     return records
                 default:
-                    throw SQLiteArchiveDatabase.StoreError.step(Self.message(db))
+                    throw SQLiteArchiveDatabase.StoreError.step(SQLiteStatement.errorMessage(db))
                 }
             }
         }
     }
 
-    private static func message(_ db: OpaquePointer?) -> String {
-        guard let db, let message = sqlite3_errmsg(db) else { return "unknown sqlite error" }
-        return String(cString: message)
+}
+
+/// A Vault journal row whose `record` blob could not be decoded: a damaged blob,
+/// or a row written by a newer app version. Only its plain SQL columns are
+/// known, so launch recovery reports it and leaves it untouched.
+public struct VaultJournalUnreadableRow: Equatable, Hashable, Sendable {
+    public enum Journal: String, Sendable {
+        case transfers
+        case restores
+    }
+
+    public var journal: Journal
+    public var id: String
+    /// The row's `state` (transfers) or `phase` (restores) column as stored.
+    public var state: String
+    /// The `project_id` column. Only `vault_restores` has one.
+    public var projectID: String?
+    public var reason: String
+
+    public init(journal: Journal, id: String, state: String, projectID: String? = nil, reason: String) {
+        self.journal = journal
+        self.id = id
+        self.state = state
+        self.projectID = projectID
+        self.reason = reason
     }
 }
+
+/// The readable records of one journal read, plus the rows that could not be
+/// decoded. A failed statement or connection still throws instead.
+public struct VaultJournalReadReport<Record: Sendable>: Sendable {
+    public var records: [Record]
+    public var unreadableRows: [VaultJournalUnreadableRow]
+
+    public init(records: [Record], unreadableRows: [VaultJournalUnreadableRow] = []) {
+        self.records = records
+        self.unreadableRows = unreadableRows
+    }
+}
+
+extension VaultJournalReadReport: Equatable where Record: Equatable {}

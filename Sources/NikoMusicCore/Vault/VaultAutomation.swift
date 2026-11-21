@@ -1,45 +1,6 @@
 import Foundation
 
-public struct VaultAutomationPolicy: Equatable, Sendable {
-    public var isVaultEnabled: Bool
-    public var transferFreeSpaceReserveGiB: Int
-    public var writeQuietPeriod: TimeInterval
-
-    public init(
-        isVaultEnabled: Bool,
-        transferFreeSpaceReserveGiB: Int = 5,
-        writeQuietPeriod: TimeInterval = 10 * 60
-    ) {
-        self.isVaultEnabled = isVaultEnabled
-        self.transferFreeSpaceReserveGiB = transferFreeSpaceReserveGiB
-        self.writeQuietPeriod = writeQuietPeriod
-    }
-}
-
-/// One Done project to archive. Keep Local was checked before the run.
-public struct VaultAutomationCandidate: Equatable, Sendable {
-    public let projectID: ProjectID
-    public let sourceURL: URL
-    /// Free bytes on the Archive destination volume before a new automatic write.
-    public let archiveAvailableCapacityBytes: Int64?
-    /// Logical bytes the automatic Archive write is projected to add.
-    public let projectedArchiveBytes: Int64?
-
-    public init(
-        projectID: ProjectID,
-        sourceURL: URL,
-        archiveAvailableCapacityBytes: Int64?,
-        projectedArchiveBytes: Int64?
-    ) {
-        self.projectID = projectID
-        self.sourceURL = sourceURL
-        self.archiveAvailableCapacityBytes = archiveAvailableCapacityBytes
-        self.projectedArchiveBytes = projectedArchiveBytes
-    }
-}
-
 public enum VaultAutomationPostponement: Equatable, Sendable {
-    case vaultDisabled
     case invalidPolicy
     case archiveCapacityUnavailable
     case insufficientArchiveCapacity
@@ -50,7 +11,6 @@ public enum VaultAutomationPostponement: Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .vaultDisabled: "Project Vault is turned off."
         case .invalidPolicy: "Check the Project Vault free-space settings."
         case .archiveCapacityUnavailable: "Available space could not be checked. Reconnect the destination drive and check folder access, then retry."
         case .insufficientArchiveCapacity: "There isn’t enough free space on the Vault drive for this project plus the spare room you set. Free up space and retry. Every copy was kept."
@@ -69,11 +29,6 @@ public enum VaultAutomationPostponement: Equatable, Sendable {
             false
         }
     }
-}
-
-public enum VaultAutomationEligibility: Equatable, Sendable {
-    case eligible
-    case postponed(VaultAutomationPostponement)
 }
 
 public struct VaultArchiveWriteAdmissionEvaluator: Sendable {
@@ -102,25 +57,6 @@ public struct VaultArchiveWriteAdmissionEvaluator: Sendable {
             return .insufficientArchiveCapacity
         }
         return nil
-    }
-}
-
-public struct VaultAutomationEligibilityEvaluator: Sendable {
-    public init() {}
-
-    public func evaluate(
-        _ candidate: VaultAutomationCandidate,
-        policy: VaultAutomationPolicy
-    ) -> VaultAutomationEligibility {
-        guard policy.isVaultEnabled else { return .postponed(.vaultDisabled) }
-        if let postponement = VaultArchiveWriteAdmissionEvaluator().postponement(
-            availableCapacityBytes: candidate.archiveAvailableCapacityBytes,
-            projectedCopyBytes: candidate.projectedArchiveBytes,
-            minimumFreeSpaceGiB: policy.transferFreeSpaceReserveGiB
-        ) {
-            return .postponed(postponement)
-        }
-        return .eligible
     }
 }
 
@@ -472,131 +408,5 @@ struct CubaseProcessDetector: Sendable {
         let version = components.dropFirst().joined(separator: " ")
         return version.contains(where: \.isNumber)
             && version.allSatisfy { $0.isNumber || $0 == "." }
-    }
-}
-
-public protocol VaultAutomaticArchiving: Sendable {
-    func archive(projectID: ProjectID, sourceURL: URL) async throws -> VaultTransferRecord
-    func removeActiveCopy(after archivedRecord: VaultTransferRecord) async throws -> VaultTransferRecord
-}
-
-extension LocalVaultTransferEngine: VaultAutomaticArchiving {}
-
-public struct VaultAutomationFailureNotification: Equatable, Sendable {
-    public let projectID: ProjectID
-    public let stage: String
-    public let message: String
-
-    public init(projectID: ProjectID, stage: String, message: String) {
-        self.projectID = projectID
-        self.stage = stage
-        self.message = message
-    }
-}
-
-public enum VaultAutomationRunResult: Equatable, Sendable {
-    case postponed(ProjectID, VaultAutomationPostponement)
-    case archived(ProjectID, VaultTransferRecord)
-    case pending(ProjectID, VaultTransferRecord)
-    case failed(VaultAutomationFailureNotification)
-}
-
-/// Runs the Done archive: the Vault and capacity checks, the activity probes,
-/// the copy, and — only when the caller says the run removes the Active copy —
-/// the probes again and the removal. A busy or uncertain probe after the copy
-/// keeps both copies. Postponements and failures come back as results.
-public actor VaultAutomationScheduler {
-    private let policy: VaultAutomationPolicy
-    private let evaluator: VaultAutomationEligibilityEvaluator
-    private let activityProbe: any VaultAutomationActivityProbing
-    private let archiver: any VaultAutomaticArchiving
-    private let now: @Sendable () -> Date
-    private let removesActiveCopy: Bool
-
-    public init(
-        policy: VaultAutomationPolicy,
-        activityProbe: any VaultAutomationActivityProbing,
-        archiver: any VaultAutomaticArchiving,
-        removesActiveCopy: Bool,
-        now: @escaping @Sendable () -> Date = Date.init
-    ) {
-        self.policy = policy
-        self.evaluator = VaultAutomationEligibilityEvaluator()
-        self.activityProbe = activityProbe
-        self.archiver = archiver
-        self.removesActiveCopy = removesActiveCopy
-        self.now = now
-    }
-
-    /// Throws `CancellationError` or `VaultTransferInterruption` when the
-    /// archive is stopped; every other error becomes a `.failed` result.
-    public func run(candidates: [VaultAutomationCandidate]) async throws -> [VaultAutomationRunResult] {
-        var results: [VaultAutomationRunResult] = []
-        for candidate in candidates {
-            let eligibility = evaluator.evaluate(candidate, policy: policy)
-            guard case .eligible = eligibility else {
-                if case let .postponed(reason) = eligibility { results.append(.postponed(candidate.projectID, reason)) }
-                continue
-            }
-            if let postponed = await activityPostponement(for: candidate) {
-                results.append(.postponed(candidate.projectID, postponed))
-                continue
-            }
-            do {
-                let archived = try await archiver.archive(projectID: candidate.projectID, sourceURL: candidate.sourceURL)
-                if archived.isWaitingForProviderUpload {
-                    results.append(.pending(candidate.projectID, archived))
-                    continue
-                }
-                if !removesActiveCopy {
-                    results.append(.archived(candidate.projectID, archived))
-                    continue
-                }
-                // Repeat every volatile safety check after the copy. If anything
-                // became busy or uncertain, retain both copies.
-                if let postponed = await activityPostponement(for: candidate) {
-                    results.append(.postponed(candidate.projectID, postponed))
-                    continue
-                }
-                let completed = try await archiver.removeActiveCopy(after: archived)
-                results.append(.archived(candidate.projectID, completed))
-            } catch let admission as VaultWriteAdmissionError {
-                switch admission {
-                case .postponed(let reason):
-                    results.append(.postponed(candidate.projectID, reason))
-                }
-            } catch is CancellationError {
-                // A stop is not a failure: end the pass and let callers see it.
-                throw CancellationError()
-            } catch let interruption as VaultTransferInterruption {
-                throw interruption
-            } catch {
-                let failure = VaultAutomationFailureNotification(
-                    projectID: candidate.projectID,
-                    stage: "automatic-archive",
-                    message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                )
-                results.append(.failed(failure))
-            }
-        }
-        return results
-    }
-
-    private func activityPostponement(for candidate: VaultAutomationCandidate) async -> VaultAutomationPostponement? {
-        switch await activityProbe.cubaseStatus() {
-        case .clear: break
-        case .busy: return .cubaseRunning
-        case let .uncertain(reason): return .uncertainActivity(reason)
-        }
-        switch await activityProbe.openFileStatus(in: candidate.sourceURL) {
-        case .clear: break
-        case .busy: return .openFiles
-        case let .uncertain(reason): return .uncertainActivity(reason)
-        }
-        switch await activityProbe.writeActivityStatus(in: candidate.sourceURL, since: now().addingTimeInterval(-policy.writeQuietPeriod)) {
-        case .clear: return nil
-        case .busy: return .recentWriteActivity
-        case let .uncertain(reason): return .uncertainActivity(reason)
-        }
     }
 }

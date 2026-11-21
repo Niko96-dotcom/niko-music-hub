@@ -235,11 +235,11 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             guard sqlite3_prepare_v2(db, "PRAGMA journal_mode;", -1, &statement, nil) == SQLITE_OK else {
-                throw StoreError.prepare(message(db))
+                throw StoreError.prepare(SQLiteStatement.errorMessage(db))
             }
             guard sqlite3_step(statement) == SQLITE_ROW,
                   let cString = sqlite3_column_text(statement, 0) else {
-                throw StoreError.step(message(db))
+                throw StoreError.step(SQLiteStatement.errorMessage(db))
             }
             return String(cString: cString)
         }
@@ -260,7 +260,7 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
     private static func openConnection(at databaseURL: URL) throws -> OpaquePointer {
         var db: OpaquePointer?
         guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
-            let failure = message(db)
+            let failure = SQLiteStatement.errorMessage(db)
             if let db { sqlite3_close(db) }
             throw StoreError.open(failure)
         }
@@ -277,23 +277,23 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
     private static func configureWAL(at databaseURL: URL) throws {
         var db: OpaquePointer?
         guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
-            let failure = message(db)
+            let failure = SQLiteStatement.errorMessage(db)
             if let db { sqlite3_close(db) }
             throw StoreError.open(failure)
         }
         sqlite3_busy_timeout(db, 5_000)
         defer { sqlite3_close(db) }
         guard sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil) == SQLITE_OK else {
-            throw StoreError.exec(message(db))
+            throw StoreError.exec(SQLiteStatement.errorMessage(db))
         }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "PRAGMA journal_mode;", -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         guard sqlite3_step(statement) == SQLITE_ROW,
               let cString = sqlite3_column_text(statement, 0) else {
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
         let mode = String(cString: cString)
         guard mode.caseInsensitiveCompare("wal") == .orderedSame else {
@@ -327,10 +327,10 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
     /// `docs/vault-durability.md`.
     private static func configureDurability(on db: OpaquePointer) throws {
         guard sqlite3_exec(db, "PRAGMA synchronous = FULL;", nil, nil, nil) == SQLITE_OK else {
-            throw StoreError.exec(message(db))
+            throw StoreError.exec(SQLiteStatement.errorMessage(db))
         }
         guard sqlite3_exec(db, "PRAGMA fullfsync = ON;", nil, nil, nil) == SQLITE_OK else {
-            throw StoreError.exec(message(db))
+            throw StoreError.exec(SQLiteStatement.errorMessage(db))
         }
         let synchronous = intPragma(db, "synchronous")
         guard synchronous == 2 else {
@@ -386,20 +386,20 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
     static func checkpointTruncateStrict(_ db: OpaquePointer) throws {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, "PRAGMA wal_checkpoint(TRUNCATE);", -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.exec(message(db))
+            throw StoreError.exec(SQLiteStatement.errorMessage(db))
         }
         defer { sqlite3_finalize(statement) }
         guard sqlite3_step(statement) == SQLITE_ROW else {
-            throw StoreError.exec("wal checkpoint returned no status row: \(message(db))")
+            throw StoreError.exec("wal checkpoint returned no status row: \(SQLiteStatement.errorMessage(db))")
         }
         let busy = sqlite3_column_int(statement, 0)
         let logFrames = sqlite3_column_int(statement, 1)
         let checkpointed = sqlite3_column_int(statement, 2)
         guard busy == 0 else {
-            throw StoreError.exec("wal checkpoint busy (busy=\(busy) log=\(logFrames) checkpointed=\(checkpointed)): \(message(db))")
+            throw StoreError.exec("wal checkpoint busy (busy=\(busy) log=\(logFrames) checkpointed=\(checkpointed)): \(SQLiteStatement.errorMessage(db))")
         }
         guard logFrames >= 0, logFrames == checkpointed else {
-            throw StoreError.exec("wal checkpoint incomplete (log=\(logFrames) checkpointed=\(checkpointed)): \(message(db))")
+            throw StoreError.exec("wal checkpoint incomplete (log=\(logFrames) checkpointed=\(checkpointed)): \(SQLiteStatement.errorMessage(db))")
         }
     }
 
@@ -608,14 +608,7 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
         return sqlite3_column_int64(statement, 0)
     }
 
-    private static func message(_ db: OpaquePointer?) -> String {
-        guard let db, let cString = sqlite3_errmsg(db) else { return "unknown sqlite error" }
-        return String(cString: cString)
-    }
 
-    private func message(_ db: OpaquePointer?) -> String {
-        Self.message(db)
-    }
 
     public enum StoreError: Error, Equatable, CustomStringConvertible {
         case open(String)
@@ -635,5 +628,22 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
             case .decode(let message): "decode failed: \(message)"
             }
         }
+    }
+}
+
+/// The SQLite C-API pieces every store needs, in one place.
+enum SQLiteStatement {
+    /// `SQLITE_TRANSIENT`: SQLite copies a bound value before the call returns.
+    static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    static func errorMessage(_ db: OpaquePointer?) -> String {
+        guard let db, let cString = sqlite3_errmsg(db) else { return "unknown sqlite error" }
+        return String(cString: cString)
+    }
+
+    /// The column's text, or nil when it holds no text.
+    static func text(_ statement: OpaquePointer?, column: Int32) -> String? {
+        guard let statement, let cString = sqlite3_column_text(statement, column) else { return nil }
+        return String(cString: cString)
     }
 }

@@ -231,7 +231,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
 
     /// Write-counting wrapper: each metadata commit persists via one
     /// `upsertAll`, so the counter equals the number of metadata commits.
-    private final class CountingMetadataStore: SongUserMetadataStoring, SongUserMetadataLoadReporting, WorkflowStatusHistoryReading, @unchecked Sendable {
+    private final class CountingMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
         private let base: SQLiteSongUserMetadataStore
         private let lock = NSLock()
         private var count = 0

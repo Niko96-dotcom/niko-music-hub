@@ -32,7 +32,9 @@ public struct ProjectVaultRestoreOptions: Sendable {
         }
         let root = activeRoot.standardizedFileURL.resolvingSymlinksInPath()
         let destination = root.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
-        guard destination.path.hasPrefix(root.path + "/") else { return "Choose a folder inside Active Projects." }
+        guard PathSafety.relativePath(of: destination.path, below: root.path) != nil else {
+            return "Choose a folder inside Active Projects."
+        }
         if FileManager.default.fileExists(atPath: destination.path) {
             return "This folder already exists. Choose another name to keep its contents."
         }
@@ -72,7 +74,7 @@ public struct ProjectVaultRestoreOptions: Sendable {
         }
         let root = activeRoot.standardizedFileURL.resolvingSymlinksInPath()
         let destination = root.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
-        guard destination.path.hasPrefix(root.path + "/") else { return false }
+        guard PathSafety.relativePath(of: destination.path, below: root.path) != nil else { return false }
         return FileManager.default.fileExists(atPath: destination.path)
     }
 }

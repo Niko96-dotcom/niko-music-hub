@@ -232,3 +232,55 @@ public struct Song: Identifiable, Hashable, Sendable, Codable {
         try container.encode(ignoredCPRVersionIDs, forKey: .ignoredCPRVersionIDs)
     }
 }
+
+extension Array where Element == Song {
+    /// The songs that differ from the song with the same id in `held`, or that `held` does not contain,
+    /// in their original order.
+    ///
+    /// A rescan hands back every song of the catalog, nearly all of them equal to what is already held; what has to
+    /// react to a changed song (analysis caches, plugin summaries) only needs the few that are not. Songs that
+    /// share storage with the held one are equal without a field-by-field comparison, and the rest compare on several
+    /// cores (`ParallelMap`).
+    public func songsDiffering(from held: [String: Song]) -> [Song] {
+        let differs: [Bool] = ParallelMap.map(self) { song in held[song.id] != song }
+        return zip(self, differs).compactMap { $1 ? $0 : nil }
+    }
+}
+
+public enum CPRSelectionMode: String, Sendable, Codable, Equatable {
+    case auto
+    case manual
+}
+
+public enum PreviewSelectionMode: String, Sendable, Codable, Equatable {
+    case auto
+    case manual
+}
+
+/// Loose project versions share an identity; their opening path still names the latest file.
+/// The same filename grouping is used by scanning and by legacy metadata migration.
+public enum RootLevelSongIdentity {
+    // This grouping is part of the persisted key grammar; changing it requires a key migration.
+    static func groupKey(for version: ProjectVersion) -> String {
+        let title = SongTitleResolver().bestTitle(from: [version])
+            ?? (version.fileName as NSString).deletingPathExtension
+        return title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func id(forProjectFile file: URL) -> String? {
+        guard file.isFileURL, ProjectFileFormat(url: file) != nil else { return nil }
+        let version = ProjectVersion(filePath: file, fileName: file.lastPathComponent, modifiedAt: .distantPast)
+        let root = file.deletingLastPathComponent().standardizedFileURL.absoluteString
+        let key = Data(groupKey(for: version).utf8).base64EncodedString()
+        return "loose-project:\(root)#\(key)"
+    }
+
+    static func songID(folderPath: URL, versions: [ProjectVersion]) -> String {
+        let path = folderPath.standardizedFileURL.path
+        // Almost every song is a folder: avoid walking its versions to decide that.
+        guard let id = id(forProjectFile: folderPath),
+              versions.contains(where: { $0.filePath.standardizedFileURL.path == path }) else { return path }
+        return id
+    }
+}

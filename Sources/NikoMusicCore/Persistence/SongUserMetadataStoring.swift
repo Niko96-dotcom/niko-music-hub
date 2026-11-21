@@ -4,6 +4,30 @@ public protocol SongUserMetadataStoring: Sendable {
     func loadAll() throws -> [String: SongUserMetadata]
     func upsert(_ metadata: SongUserMetadata) throws
     func upsertAll(_ metadata: [SongUserMetadata]) throws
+    /// Per-row integrity: stores that decode rows independently report corrupt
+    /// rows instead of failing the whole load on one. The default wraps
+    /// `loadAll()` and reports no corrupt rows.
+    func loadAllWithReport() throws -> SongUserMetadataLoadReport
+    /// One-time key migration, separate from ordinary read-only loads.
+    /// Implementations must move metadata, status history and repair backups
+    /// atomically and refuse collisions. The default migrates nothing.
+    func migrateRootLevelSongIdentities(for songs: [Song]) throws
+    /// Workflow status transitions for the per-song history UI. The default
+    /// records none.
+    func loadAllStatusHistory() throws -> [WorkflowStatusChange]
+    func statusHistory(forSongID songID: String) throws -> [WorkflowStatusChange]
+}
+
+public extension SongUserMetadataStoring {
+    func loadAllWithReport() throws -> SongUserMetadataLoadReport {
+        SongUserMetadataLoadReport(metadata: try loadAll())
+    }
+
+    func migrateRootLevelSongIdentities(for songs: [Song]) throws {}
+
+    func loadAllStatusHistory() throws -> [WorkflowStatusChange] { [] }
+
+    func statusHistory(forSongID songID: String) throws -> [WorkflowStatusChange] { [] }
 }
 
 /// Per-row tolerant load outcome. `metadata` holds every row that decoded
@@ -17,28 +41,6 @@ public struct SongUserMetadataLoadReport: Sendable, Equatable {
         self.metadata = metadata
         self.corruptSongIDs = corruptSongIDs
     }
-}
-
-/// Optional capability: stores that can decode rows independently report
-/// per-row integrity instead of failing the whole load on one corrupt row.
-/// Fakes that only conform to `SongUserMetadataStoring` keep working; callers
-/// fall back to `loadAll()` for those.
-public protocol SongUserMetadataLoadReporting: Sendable {
-    func loadAllWithReport() throws -> SongUserMetadataLoadReport
-}
-
-/// One-time key migration, separate from ordinary read-only loads. Implementations must
-/// move metadata, status history and repair backups atomically and refuse collisions.
-public protocol RootLevelSongMetadataMigrating: Sendable {
-    func migrateRootLevelSongIdentities(for songs: [Song]) throws
-}
-
-/// Optional capability: stores that record workflow status transitions expose
-/// them for the per-song history UI.
-/// The SQLite store conforms.
-public protocol WorkflowStatusHistoryReading: Sendable {
-    func loadAllStatusHistory() throws -> [WorkflowStatusChange]
-    func statusHistory(forSongID songID: String) throws -> [WorkflowStatusChange]
 }
 
 /// Fail-closed refusal for per-row corruption. Thrown when an upsert targets a

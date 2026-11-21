@@ -3,6 +3,18 @@ import XCTest
 @testable import NikoMusicCore
 
 final class PathSafetyTests: XCTestCase {
+    func testStringContainmentMatchesTheRootOrBelowButNotASiblingPrefix() {
+        XCTAssertEqual(PathSafety.relativePath(of: "/root/a/b", below: "/root"), "a/b")
+        XCTAssertNil(PathSafety.relativePath(of: "/root", below: "/root"))
+        XCTAssertNil(PathSafety.relativePath(of: "/root-other/a", below: "/root"))
+        XCTAssertTrue(PathSafety.isPath("/root", atOrBelow: "/root"))
+        XCTAssertTrue(PathSafety.isPath("/root/a", atOrBelow: "/root"))
+        XCTAssertFalse(PathSafety.isPath("/root-other", atOrBelow: "/root"))
+        // The string rule keeps the callers' old refusal of "/" as a root.
+        XCTAssertNil(PathSafety.relativePath(of: "/a", below: "/"))
+        XCTAssertFalse(PathSafety.isPath("/a", atOrBelow: "/"))
+    }
+
     func testRejectsPathOutsideAllowedRoots() throws {
         let safety = PathSafety()
         let parent = try makeFixtureDirectory()

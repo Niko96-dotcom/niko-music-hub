@@ -1,9 +1,7 @@
 import Foundation
 import SQLite3
 
-private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-
-public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMetadataLoadReporting, SongUserMetadataRepairing, WorkflowStatusHistoryReading, RootLevelSongMetadataMigrating, Sendable {
+public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMetadataRepairing, Sendable {
     private let database: SQLiteArchiveDatabase
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
@@ -45,7 +43,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
             FROM song_metadata;
             """
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                throw StoreError.prepare(message(db))
+                throw StoreError.prepare(SQLiteStatement.errorMessage(db))
             }
             var result: [String: SongUserMetadata] = [:]
             var corruptSongIDs: [String] = []
@@ -58,22 +56,22 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
                 case SQLITE_DONE:
                     return SongUserMetadataLoadReport(metadata: result, corruptSongIDs: corruptSongIDs)
                 default:
-                    throw StoreError.step(message(db))
+                    throw StoreError.step(SQLiteStatement.errorMessage(db))
                 }
                 guard let idCString = sqlite3_column_text(statement, 0) else { continue }
                 let songID = String(cString: idCString)
                 let virtualTitle = optionalText(statement, column: 1)
-                let aliasesJSON = textColumn(statement, column: 2) ?? "[]"
+                let aliasesJSON = SQLiteStatement.text(statement, column: 2) ?? "[]"
                 let appNote = optionalText(statement, column: 3)
-                let modeRaw = textColumn(statement, column: 4) ?? PreviewSelectionMode.auto.rawValue
+                let modeRaw = SQLiteStatement.text(statement, column: 4) ?? PreviewSelectionMode.auto.rawValue
                 let manualPreviewID = optionalText(statement, column: 5)
-                let ignoredPreviewJSON = textColumn(statement, column: 6) ?? "[]"
-                let updatedText = textColumn(statement, column: 7) ?? ""
-                let collaboratorJSON = textColumn(statement, column: 8) ?? "[]"
+                let ignoredPreviewJSON = SQLiteStatement.text(statement, column: 6) ?? "[]"
+                let updatedText = SQLiteStatement.text(statement, column: 7) ?? ""
+                let collaboratorJSON = SQLiteStatement.text(statement, column: 8) ?? "[]"
                 let isIgnored = sqlite3_column_int(statement, 9) != 0
-                let cprModeRaw = textColumn(statement, column: 10) ?? CPRSelectionMode.auto.rawValue
+                let cprModeRaw = SQLiteStatement.text(statement, column: 10) ?? CPRSelectionMode.auto.rawValue
                 let manualCPRID = optionalText(statement, column: 11)
-                let ignoredCPRJSON = textColumn(statement, column: 12) ?? "[]"
+                let ignoredCPRJSON = SQLiteStatement.text(statement, column: 12) ?? "[]"
                 let workflowStatusRaw = optionalText(statement, column: 13)
                 let boardPosition = sqlite3_column_type(statement, 14) == SQLITE_NULL
                     ? nil : sqlite3_column_double(statement, 14)
@@ -134,7 +132,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         guard !targets.isEmpty else { return }
         try database.withConnection { db in
             guard sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil) == SQLITE_OK else {
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
             do {
                 // Include history-only and repaired rows, including versions that no longer exist.
@@ -145,7 +143,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
                 UNION SELECT song_id, 0 FROM song_metadata_repair_backup;
                 """
                 guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                    throw StoreError.prepare(message(db))
+                    throw StoreError.prepare(SQLiteStatement.errorMessage(db))
                 }
                 var metadataIDs = Set<String>()
                 var migrations: [String: String] = [:]
@@ -155,7 +153,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
                         let step = sqlite3_step(statement)
                         if step == SQLITE_DONE { break }
                         guard step == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else {
-                            throw StoreError.step(message(db))
+                            throw StoreError.step(SQLiteStatement.errorMessage(db))
                         }
                         let oldID = String(cString: text)
                         if sqlite3_column_int(statement, 1) == 1 { metadataIDs.insert(oldID) }
@@ -180,15 +178,15 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
                         var update: OpaquePointer?
                         defer { sqlite3_finalize(update) }
                         guard sqlite3_prepare_v2(db, "UPDATE \(table) SET song_id = ? WHERE song_id = ?;", -1, &update, nil) == SQLITE_OK else {
-                            throw StoreError.prepare(message(db))
+                            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
                         }
-                        sqlite3_bind_text(update, 1, target, -1, sqliteTransient)
-                        sqlite3_bind_text(update, 2, source, -1, sqliteTransient)
-                        guard sqlite3_step(update) == SQLITE_DONE else { throw StoreError.step(message(db)) }
+                        sqlite3_bind_text(update, 1, target, -1, SQLiteStatement.transient)
+                        sqlite3_bind_text(update, 2, source, -1, SQLiteStatement.transient)
+                        guard sqlite3_step(update) == SQLITE_DONE else { throw StoreError.step(SQLiteStatement.errorMessage(db)) }
                     }
                 }
                 guard sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
-                    throw StoreError.exec(message(db))
+                    throw StoreError.exec(SQLiteStatement.errorMessage(db))
                 }
             } catch {
                 sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
@@ -204,7 +202,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
             // Scan-time persists write the whole catalog; without an explicit transaction
             // SQLite commits (and fsyncs) once per row.
             guard sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil) == SQLITE_OK else {
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
             do {
                 for item in metadata {
@@ -216,7 +214,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
             }
             guard sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
                 _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
         }
     }
@@ -279,21 +277,21 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
           board_position = excluded.board_position;
         """
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(statement, 1, item.songID, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 1, item.songID, -1, SQLiteStatement.transient)
         bindOptionalText(statement, index: 2, value: item.virtualTitle)
-        sqlite3_bind_text(statement, 3, aliasesJSON, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 3, aliasesJSON, -1, SQLiteStatement.transient)
         bindOptionalText(statement, index: 4, value: item.appNote)
-        sqlite3_bind_text(statement, 5, item.previewSelectionMode.rawValue, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 5, item.previewSelectionMode.rawValue, -1, SQLiteStatement.transient)
         bindOptionalText(statement, index: 6, value: item.manualMainPreviewID)
-        sqlite3_bind_text(statement, 7, ignoredPreviewJSON, -1, sqliteTransient)
-        sqlite3_bind_text(statement, 8, updatedText, -1, sqliteTransient)
-        sqlite3_bind_text(statement, 9, collaboratorJSON, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 7, ignoredPreviewJSON, -1, SQLiteStatement.transient)
+        sqlite3_bind_text(statement, 8, updatedText, -1, SQLiteStatement.transient)
+        sqlite3_bind_text(statement, 9, collaboratorJSON, -1, SQLiteStatement.transient)
         sqlite3_bind_int(statement, 10, item.isIgnored ? 1 : 0)
-        sqlite3_bind_text(statement, 11, item.cprSelectionMode.rawValue, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 11, item.cprSelectionMode.rawValue, -1, SQLiteStatement.transient)
         bindOptionalText(statement, index: 12, value: item.manualMainCPRID)
-        sqlite3_bind_text(statement, 13, ignoredCPRJSON, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 13, ignoredCPRJSON, -1, SQLiteStatement.transient)
         bindOptionalText(statement, index: 14, value: item.workflowStatus?.rawValue)
         if let boardPosition = item.boardPosition {
             sqlite3_bind_double(statement, 15, boardPosition)
@@ -301,7 +299,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
             sqlite3_bind_null(statement, 15)
         }
         guard sqlite3_step(statement) == SQLITE_DONE else {
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -329,12 +327,12 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
     public func repairCorruptRow(songID: String) throws -> SongUserMetadataRowRepair? {
         try database.withConnection { db in
             guard sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil) == SQLITE_OK else {
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
             do {
                 let repair = try repairCorruptRowLocked(songID: songID, db: db)
                 guard sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
-                    throw StoreError.exec(message(db))
+                    throw StoreError.exec(SQLiteStatement.errorMessage(db))
                 }
                 return repair
             } catch {
@@ -360,13 +358,13 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         defer { sqlite3_finalize(insert) }
         let insertSQL = "INSERT INTO song_metadata_repair_backup (song_id, backed_up_at, row_json) VALUES (?, ?, ?);"
         guard sqlite3_prepare_v2(db, insertSQL, -1, &insert, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(insert, 1, songID, -1, sqliteTransient)
-        sqlite3_bind_text(insert, 2, ISO8601DateFormatter().string(from: Date()), -1, sqliteTransient)
-        sqlite3_bind_text(insert, 3, rowJSON, -1, sqliteTransient)
+        sqlite3_bind_text(insert, 1, songID, -1, SQLiteStatement.transient)
+        sqlite3_bind_text(insert, 2, ISO8601DateFormatter().string(from: Date()), -1, SQLiteStatement.transient)
+        sqlite3_bind_text(insert, 3, rowJSON, -1, SQLiteStatement.transient)
         guard sqlite3_step(insert) == SQLITE_DONE, sqlite3_changes(db) == 1 else {
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
 
         let assignments = cleared.map { "\($0.name) = '[]'" }.joined(separator: ", ")
@@ -374,11 +372,11 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         defer { sqlite3_finalize(update) }
         let updateSQL = "UPDATE song_metadata SET \(assignments) WHERE song_id = ?;"
         guard sqlite3_prepare_v2(db, updateSQL, -1, &update, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(update, 1, songID, -1, sqliteTransient)
+        sqlite3_bind_text(update, 1, songID, -1, SQLiteStatement.transient)
         guard sqlite3_step(update) == SQLITE_DONE, sqlite3_changes(db) == 1 else {
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
         return SongUserMetadataRowRepair(songID: songID, clearedLists: cleared.map(\.column))
     }
@@ -391,18 +389,18 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
             defer { sqlite3_finalize(statement) }
             let sql = "SELECT row_json FROM song_metadata_repair_backup WHERE song_id = ? ORDER BY id ASC;"
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                throw StoreError.prepare(message(db))
+                throw StoreError.prepare(SQLiteStatement.errorMessage(db))
             }
-            sqlite3_bind_text(statement, 1, songID, -1, sqliteTransient)
+            sqlite3_bind_text(statement, 1, songID, -1, SQLiteStatement.transient)
             var result: [String] = []
             while true {
                 switch sqlite3_step(statement) {
                 case SQLITE_ROW:
-                    result.append(textColumn(statement, column: 0) ?? "")
+                    result.append(SQLiteStatement.text(statement, column: 0) ?? "")
                 case SQLITE_DONE:
                     return result
                 default:
-                    throw StoreError.step(message(db))
+                    throw StoreError.step(SQLiteStatement.errorMessage(db))
                 }
             }
         }
@@ -413,16 +411,16 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         defer { sqlite3_finalize(statement) }
         let sql = "SELECT \(Self.rawRowColumns.joined(separator: ", ")) FROM song_metadata WHERE song_id = ?;"
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(statement, 1, songID, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 1, songID, -1, SQLiteStatement.transient)
         switch sqlite3_step(statement) {
         case SQLITE_ROW:
             break
         case SQLITE_DONE:
             return nil
         default:
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
         var row: [String: Any] = [:]
         for (index, name) in Self.rawRowColumns.enumerated() {
@@ -449,10 +447,10 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
             if songID != nil { sql += " WHERE song_id = ?" }
             sql += " ORDER BY changed_at ASC, id ASC;"
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                throw StoreError.prepare(message(db))
+                throw StoreError.prepare(SQLiteStatement.errorMessage(db))
             }
             if let songID {
-                sqlite3_bind_text(statement, 1, songID, -1, sqliteTransient)
+                sqlite3_bind_text(statement, 1, songID, -1, SQLiteStatement.transient)
             }
             let formatter = ISO8601DateFormatter()
             var result: [WorkflowStatusChange] = []
@@ -464,10 +462,10 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
                 case SQLITE_DONE:
                     return result
                 default:
-                    throw StoreError.step(message(db))
+                    throw StoreError.step(SQLiteStatement.errorMessage(db))
                 }
                 guard let idCString = sqlite3_column_text(statement, 0) else { continue }
-                let changedText = textColumn(statement, column: 3) ?? ""
+                let changedText = SQLiteStatement.text(statement, column: 3) ?? ""
                 result.append(
                     WorkflowStatusChange(
                         songID: String(cString: idCString),
@@ -491,21 +489,21 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         FROM song_metadata WHERE song_id = ?;
         """
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(statement, 1, songID, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 1, songID, -1, SQLiteStatement.transient)
         switch sqlite3_step(statement) {
         case SQLITE_ROW:
             break
         case SQLITE_DONE:
             return false
         default:
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
-        let aliasesJSON = textColumn(statement, column: 0) ?? "[]"
-        let ignoredPreviewJSON = textColumn(statement, column: 1) ?? "[]"
-        let collaboratorJSON = textColumn(statement, column: 2) ?? "[]"
-        let ignoredCPRJSON = textColumn(statement, column: 3) ?? "[]"
+        let aliasesJSON = SQLiteStatement.text(statement, column: 0) ?? "[]"
+        let ignoredPreviewJSON = SQLiteStatement.text(statement, column: 1) ?? "[]"
+        let collaboratorJSON = SQLiteStatement.text(statement, column: 2) ?? "[]"
+        let ignoredCPRJSON = SQLiteStatement.text(statement, column: 3) ?? "[]"
         do {
             _ = try decoder.decode([String].self, from: Data(aliasesJSON.utf8))
             _ = try decoder.decode([String].self, from: Data(ignoredPreviewJSON.utf8))
@@ -522,16 +520,16 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         defer { sqlite3_finalize(statement) }
         let sql = "SELECT workflow_status FROM song_metadata WHERE song_id = ?;"
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(statement, 1, songID, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 1, songID, -1, SQLiteStatement.transient)
         switch sqlite3_step(statement) {
         case SQLITE_ROW:
             return optionalText(statement, column: 0).flatMap(ProjectWorkflowStatus.init(rawValue:))
         case SQLITE_DONE:
             return nil
         default:
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -547,14 +545,14 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         VALUES (?, ?, ?, ?);
         """
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(statement, 1, change.songID, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 1, change.songID, -1, SQLiteStatement.transient)
         bindOptionalText(statement, index: 2, value: change.fromStatus?.rawValue)
         bindOptionalText(statement, index: 3, value: change.toStatus?.rawValue)
-        sqlite3_bind_text(statement, 4, formatter.string(from: change.changedAt), -1, sqliteTransient)
+        sqlite3_bind_text(statement, 4, formatter.string(from: change.changedAt), -1, SQLiteStatement.transient)
         guard sqlite3_step(statement) == SQLITE_DONE else {
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -580,7 +578,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
             );
             """
             guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
             let historySQL = """
             CREATE TABLE IF NOT EXISTS song_status_history (
@@ -594,7 +592,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
               ON song_status_history(song_id);
             """
             guard sqlite3_exec(db, historySQL, nil, nil, nil) == SQLITE_OK else {
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
             // Raw copies of rows taken before an explicit repair reset any of
             // their list columns. Never read by the app; kept for recovery.
@@ -607,7 +605,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
             );
             """
             guard sqlite3_exec(db, repairBackupSQL, nil, nil, nil) == SQLITE_OK else {
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
             try migrateLegacyColumns(db)
         }
@@ -626,7 +624,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         for migration in migrations {
             if try columnExists(migration.column, db: db) { continue }
             guard sqlite3_exec(db, migration.ddl, nil, nil, nil) == SQLITE_OK else {
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
         }
     }
@@ -635,7 +633,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "PRAGMA table_info(song_metadata);", -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         while true {
             let stepResult = sqlite3_step(statement)
@@ -645,31 +643,23 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
             case SQLITE_DONE:
                 return false
             default:
-                throw StoreError.step(message(db))
+                throw StoreError.step(SQLiteStatement.errorMessage(db))
             }
             guard let cString = sqlite3_column_text(statement, 1) else { continue }
             if String(cString: cString) == name { return true }
         }
     }
 
-    private func message(_ db: OpaquePointer?) -> String {
-        guard let db, let cString = sqlite3_errmsg(db) else { return "unknown sqlite error" }
-        return String(cString: cString)
-    }
 
-    private func textColumn(_ statement: OpaquePointer?, column: Int32) -> String? {
-        guard let statement, let cString = sqlite3_column_text(statement, column) else { return nil }
-        return String(cString: cString)
-    }
 
     private func optionalText(_ statement: OpaquePointer?, column: Int32) -> String? {
         guard sqlite3_column_type(statement, column) != SQLITE_NULL else { return nil }
-        return textColumn(statement, column: column)
+        return SQLiteStatement.text(statement, column: column)
     }
 
     private func bindOptionalText(_ statement: OpaquePointer?, index: Int32, value: String?) {
         if let value {
-            sqlite3_bind_text(statement, index, value, -1, sqliteTransient)
+            sqlite3_bind_text(statement, index, value, -1, SQLiteStatement.transient)
         } else {
             sqlite3_bind_null(statement, index)
         }

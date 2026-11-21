@@ -1,8 +1,6 @@
 import Foundation
 import SQLite3
 
-private let projectCatalogSQLiteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-
 /// Durable stable-identity catalog. Catalog rows, locations, reviews, and legacy metadata
 /// re-keying commit together, so a failed migration cannot expose a half-moved library.
 public struct SQLiteProjectCatalogStore: ActiveProjectLocationPersisting, Sendable {
@@ -141,8 +139,8 @@ public struct SQLiteProjectCatalogStore: ActiveProjectLocationPersisting, Sendab
         for row in rows {
             sqlite3_reset(statement)
             sqlite3_clear_bindings(statement)
-            sqlite3_bind_text(statement, 1, row.0, -1, projectCatalogSQLiteTransient)
-            sqlite3_bind_text(statement, 2, row.1, -1, projectCatalogSQLiteTransient)
+            sqlite3_bind_text(statement, 1, row.0, -1, SQLiteStatement.transient)
+            sqlite3_bind_text(statement, 2, row.1, -1, SQLiteStatement.transient)
             guard sqlite3_step(statement) == SQLITE_DONE else { throw storeError(db) }
         }
     }
@@ -188,7 +186,7 @@ public struct SQLiteProjectCatalogStore: ActiveProjectLocationPersisting, Sendab
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "SELECT 1 FROM \(table) WHERE \(key) = ? LIMIT 1;", -1, &statement, nil) == SQLITE_OK else { throw storeError(db) }
-        sqlite3_bind_text(statement, 1, value, -1, projectCatalogSQLiteTransient)
+        sqlite3_bind_text(statement, 1, value, -1, SQLiteStatement.transient)
         let result = sqlite3_step(statement)
         if result == SQLITE_ROW { return true }
         if result == SQLITE_DONE { return false }
@@ -199,8 +197,8 @@ public struct SQLiteProjectCatalogStore: ActiveProjectLocationPersisting, Sendab
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "UPDATE \(table) SET \(key) = ? WHERE \(key) = ?;", -1, &statement, nil) == SQLITE_OK else { throw storeError(db) }
-        sqlite3_bind_text(statement, 1, to, -1, projectCatalogSQLiteTransient)
-        sqlite3_bind_text(statement, 2, from, -1, projectCatalogSQLiteTransient)
+        sqlite3_bind_text(statement, 1, to, -1, SQLiteStatement.transient)
+        sqlite3_bind_text(statement, 2, from, -1, SQLiteStatement.transient)
         guard sqlite3_step(statement) == SQLITE_DONE else { throw storeError(db) }
     }
 

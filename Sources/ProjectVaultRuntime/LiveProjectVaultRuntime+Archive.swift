@@ -329,8 +329,8 @@ extension LiveProjectVaultRuntime {
         if trigger == .manual, !transfer.isWaitingForProviderUpload {
             // Compatibility (nil) and copy-only authorizations stay copy-only
             // inside `reuseVerifiedTerminal`; only a bound removal
-            // authorization deletes. `.workflowDone` returns the scheduler
-            // result directly: the scheduler already attempted bound removal
+            // authorization deletes. `.workflowDone` returns the Done steps'
+            // result directly: those steps already attempted bound removal
             // when authorized, and the compatibility path is copy-only by
             // construction (see the Done contract in
             // `ProjectVaultArchiveAuthorization.swift`).
@@ -444,54 +444,37 @@ extension LiveProjectVaultRuntime {
         return try snapshot(entry: entry, transfer: completed, configuration: configuration)
     }
 
-    /// Runs a workflow-done archive through the automation scheduler so the
-    /// capacity and activity checks gate the copy. The scheduler
-    /// only attempts removal when a bound authorization permits it; otherwise
-    /// it preserves the automatic copy. The bound admission still restricts
-    /// via live settings and revalidates after its final await.
+    /// What the Done archive steps ended with: a record, or a postponement
+    /// the caller turns into `activityPostponed` unless a verified copy landed.
+    private enum AutomaticArchiveOutcome {
+        case record(VaultTransferRecord)
+        case postponed(VaultAutomationPostponement)
+    }
+
+    /// Runs a workflow-done archive: the capacity check before any journal row
+    /// is claimed, the activity probes, the copy, and — only when a bound
+    /// authorization permits it — the probes again and the removal. A busy or
+    /// uncertain probe after the copy keeps both copies. The bound admission
+    /// still restricts via live settings and revalidates after its final await.
     private func runAutomaticArchive(
         entry: ProjectCatalogEntry,
         engine: LocalVaultTransferEngine,
         context: ArchiveContext,
         authorization: ProjectVaultArchiveAuthorization?
     ) async throws -> VaultTransferRecord {
-        let song = context.song
-        let settings = context.settings
+        let projectID = entry.record.id
         let previousVerifiedTransferID = try transferStore
-            .verifiedArchiveGeneration(projectID: entry.record.id)?.id
-        let policy = VaultAutomationPolicy(
-            isVaultEnabled: settings.vault.isEnabled,
-            // Done already passed `validateAutomaticArchivingEligibility`.
-            // Every other gate — vault enabled, capacity, activity probes,
-            // backup / removal admission, Keep Local, Emergency Stop — stays
-            // enforced by the scheduler evaluator, the engine admissions, and
-            // the bound removal admission.
-            transferFreeSpaceReserveGiB: settings.vault.transferFreeSpaceReserveGiB
+            .verifiedArchiveGeneration(projectID: projectID)?.id
+        let outcome = try await automaticArchiveOutcome(
+            projectID: projectID,
+            engine: engine,
+            context: context,
+            removesActiveCopy: authorization?.permitsRemoval == true
         )
-        let capacity = try? capacityProbe.snapshot(
-            sourceURL: song.folderPath,
-            archiveRootURL: context.configuration.archive.url
-        )
-        let scheduler = VaultAutomationScheduler(
-            policy: policy,
-            activityProbe: activityProbe,
-            archiver: engine,
-            removesActiveCopy: authorization?.permitsRemoval == true,
-            now: now
-        )
-        let candidate = VaultAutomationCandidate(
-            projectID: entry.record.id,
-            sourceURL: song.folderPath,
-            archiveAvailableCapacityBytes: capacity?.archiveAvailableCapacityBytes,
-            projectedArchiveBytes: capacity?.projectedArchiveBytes
-        )
-        guard let result = try await scheduler.run(candidates: [candidate]).first else {
-            throw ProjectVaultRuntimeError.unavailable
-        }
-        switch result {
-        case .archived(_, let record), .pending(_, let record): return record
-        case .postponed(_, let reason):
-            guard let verified = try transferStore.verifiedArchiveGeneration(projectID: entry.record.id),
+        switch outcome {
+        case .record(let record): return record
+        case .postponed(let reason):
+            guard let verified = try transferStore.verifiedArchiveGeneration(projectID: projectID),
                   verified.id != previousVerifiedTransferID else {
                 throw ProjectVaultRuntimeError.activityPostponed(reason)
             }
@@ -500,7 +483,63 @@ extension LiveProjectVaultRuntime {
             // generation as success so the UI does not schedule another full
             // Dropbox copy; the Active project remains untouched.
             return verified
-        case .failed(let failure): throw ProjectVaultRuntimeError.archiveFailed(failure.message)
+        }
+    }
+
+    /// The Done archive steps. Done already passed
+    /// `validateAutomaticArchivingEligibility`, and `performArchive` refused a
+    /// disabled Vault with these same settings. Every other gate — capacity,
+    /// activity probes, backup / removal admission, Keep Local, Emergency
+    /// Stop — stays enforced here, by the engine admissions, and by the bound
+    /// removal admission.
+    private func automaticArchiveOutcome(
+        projectID: ProjectID,
+        engine: LocalVaultTransferEngine,
+        context: ArchiveContext,
+        removesActiveCopy: Bool
+    ) async throws -> AutomaticArchiveOutcome {
+        let sourceURL = context.song.folderPath
+        // Runs before `engine.archive` claims a row: a full or unreadable Vault
+        // drive postpones with no journal row, and the typed reason tells the
+        // archive browser not to schedule a Done retry.
+        let capacity = try? capacityProbe.snapshot(
+            sourceURL: sourceURL,
+            archiveRootURL: context.configuration.archive.url
+        )
+        if let reason = VaultArchiveWriteAdmissionEvaluator().postponement(
+            availableCapacityBytes: capacity?.archiveAvailableCapacityBytes,
+            projectedCopyBytes: capacity?.projectedArchiveBytes,
+            minimumFreeSpaceGiB: context.settings.vault.transferFreeSpaceReserveGiB
+        ) {
+            return .postponed(reason)
+        }
+        if let reason = await Self.doneActivityPostponement(activityProbe, in: sourceURL, now: now) {
+            return .postponed(reason)
+        }
+        do {
+            let archived = try await engine.archive(projectID: projectID, sourceURL: sourceURL)
+            if archived.isWaitingForProviderUpload || !removesActiveCopy {
+                return .record(archived)
+            }
+            // Repeat every volatile safety check after the copy. If anything
+            // became busy or uncertain, retain both copies.
+            if let reason = await Self.doneActivityPostponement(activityProbe, in: sourceURL, now: now) {
+                return .postponed(reason)
+            }
+            return .record(try await engine.removeActiveCopy(after: archived))
+        } catch VaultWriteAdmissionError.postponed(let reason) {
+            // A write admission refused inside the engine (capacity or policy
+            // re-read after its awaits): the same typed postponement.
+            return .postponed(reason)
+        } catch is CancellationError {
+            // A stop is not a failure: let callers see it.
+            throw CancellationError()
+        } catch let interruption as VaultTransferInterruption {
+            throw interruption
+        } catch {
+            throw ProjectVaultRuntimeError.archiveFailed(
+                (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            )
         }
     }
 
@@ -551,6 +590,405 @@ extension LiveProjectVaultRuntime {
             }
         default:
             return false
+        }
+    }
+}
+
+// MARK: - Admissions
+
+extension LiveProjectVaultRuntime {
+    func makeWriteAdmission(settings _: AppSettings) -> LocalVaultTransferEngine.WriteAdmission {
+        let capacityProbe = self.capacityProbe
+        let settingsStore = self.settingsStore
+        return { request, operation in
+            let budget = try Self.resolveWriteAdmissionBudget(
+                request: request,
+                capacityProbe: capacityProbe,
+                settingsStore: settingsStore
+            )
+            if let reason = VaultArchiveWriteAdmissionEvaluator().postponement(
+                availableCapacityBytes: budget.availableCapacityBytes,
+                projectedCopyBytes: budget.projectedCopyBytes,
+                minimumFreeSpaceGiB: budget.settings.vault.transferFreeSpaceReserveGiB
+            ) {
+                throw VaultWriteAdmissionError.postponed(reason)
+            }
+            try await operation()
+        }
+    }
+
+    /// Bound write admission for an authorized archive copy. The entry check in
+    /// `performArchive` runs before the provider/terminal-reuse awaits, so this
+    /// admission binds the same confirmation (trigger, `Song.id`, source path +
+    /// filesystem object, root IDs + paths + filesystem objects, catalog
+    /// `ProjectID` where known, `authorizedAt` ordering) and rechecks it after
+    /// the projection/capacity/policy awaits, immediately before the enclosed
+    /// mutation. A root/source replacement during an awaited provider check
+    /// therefore cannot copy into a changed target or execute under a stale
+    /// approval. Copy-only authorizations stay copy-only here: this admission
+    /// admits writes only and never authorizes removal, however permissive
+    /// live settings become. Recovery/restore flows keep the unbound admission
+    /// above; their call signatures are unchanged.
+    func makeBoundWriteAdmission(
+        authorization: ProjectVaultArchiveAuthorization,
+        song: Song,
+        trigger: ProjectVaultArchiveTrigger,
+        settings _: AppSettings
+    ) -> LocalVaultTransferEngine.WriteAdmission {
+        let capacityProbe = self.capacityProbe
+        let settingsStore = self.settingsStore
+        let catalogStore = self.catalogStore
+        let now = self.now
+        return { request, operation in
+            try Self.validateBoundCopyIdentity(
+                authorization: authorization,
+                song: song,
+                trigger: trigger,
+                request: request,
+                settingsStore: settingsStore,
+                catalogStore: catalogStore,
+                now: now()
+            )
+            let budget = try Self.resolveWriteAdmissionBudget(
+                request: request,
+                capacityProbe: capacityProbe,
+                settingsStore: settingsStore
+            )
+            if let reason = VaultArchiveWriteAdmissionEvaluator().postponement(
+                availableCapacityBytes: budget.availableCapacityBytes,
+                projectedCopyBytes: budget.projectedCopyBytes,
+                minimumFreeSpaceGiB: budget.settings.vault.transferFreeSpaceReserveGiB
+            ) {
+                throw VaultWriteAdmissionError.postponed(reason)
+            }
+            // Recheck after the final await boundary, immediately before the
+            // enclosed mutation: live settings, roots, source identity, and
+            // the full confirmation binding.
+            try Self.validateBoundCopyIdentity(
+                authorization: authorization,
+                song: song,
+                trigger: trigger,
+                request: request,
+                settingsStore: settingsStore,
+                catalogStore: catalogStore,
+                now: now()
+            )
+            try await operation()
+        }
+    }
+
+    /// Shared projection/capacity/policy snapshot for write admissions.
+    /// Projection runs first (it can be long), capacity is sampled after it so
+    /// it is the last filesystem snapshot before policy, and the user floor is
+    /// reloaded last so stale policy never authorizes the enclosed mutation.
+    static func resolveWriteAdmissionBudget(
+        request: VaultWriteAdmissionRequest,
+        capacityProbe: any ProjectVaultCapacityProbing,
+        settingsStore: any SettingsStore
+    ) throws -> (
+        projectedCopyBytes: Int64,
+        availableCapacityBytes: Int64,
+        settings: AppSettings
+    ) {
+        let projectedCopyBytes: Int64
+        switch request.projection {
+        case .persistedManifest(let manifest, let supplement):
+            do {
+                projectedCopyBytes = try capacityProbe.conservativeProjectedBytes(
+                    manifest: manifest,
+                    projectionSupplement: supplement,
+                    targetRootURL: request.targetRootURL
+                )
+            } catch {
+                throw VaultWriteAdmissionError.postponed(.archiveCapacityUnavailable)
+            }
+        case .liveSource(let sourceURL):
+            do {
+                let projection = try capacityProbe.conservativeProjectedBytes(
+                    sourceURL: sourceURL,
+                    targetRootURL: request.targetRootURL
+                )
+                projectedCopyBytes = max(projection, request.minimumProjectedBytes)
+            } catch {
+                throw VaultWriteAdmissionError.postponed(.archiveCapacityUnavailable)
+            }
+        case .minimum:
+            do {
+                projectedCopyBytes = try capacityProbe.conservativeProjectedBytes(
+                    minimumBytes: request.minimumProjectedBytes,
+                    targetRootURL: request.targetRootURL
+                )
+            } catch {
+                throw VaultWriteAdmissionError.postponed(.archiveCapacityUnavailable)
+            }
+        }
+        let availableCapacityBytes: Int64
+        do {
+            availableCapacityBytes = try capacityProbe.availableCapacityBytes(
+                at: request.targetRootURL
+            )
+        } catch {
+            throw VaultWriteAdmissionError.postponed(.archiveCapacityUnavailable)
+        }
+        let currentSettings: AppSettings
+        do {
+            currentSettings = try settingsStore.loadSettings()
+        } catch {
+            throw VaultWriteAdmissionError.postponed(.invalidPolicy)
+        }
+        return (projectedCopyBytes, availableCapacityBytes, currentSettings)
+    }
+
+    /// Shared confirmation binding for the archive copy path, used before and
+    /// after the admission's awaits. Compares the confirmation-time
+    /// authorization against live state: trigger, `Song.id` (never conflated
+    /// with the catalog `ProjectID`), source canonical path and filesystem
+    /// object, active/archive root IDs, canonical paths, and filesystem
+    /// objects, and `authorizedAt` ordering. A known catalog `ProjectID` must
+    /// still claim the source folder; its disappearance or reassignment fails
+    /// closed. A nil catalog `ProjectID` (fresh unindexed project) skips only
+    /// the catalog clause. Removal-specific restrictions (backup/rollout
+    /// gates, Keep Local, Emergency Stop, activity probes) are intentionally
+    /// absent: they gate removal, never the copy itself.
+    static func validateBoundCopyIdentity(
+        authorization: ProjectVaultArchiveAuthorization,
+        song: Song,
+        trigger: ProjectVaultArchiveTrigger,
+        request: VaultWriteAdmissionRequest?,
+        settingsStore: any SettingsStore,
+        catalogStore: SQLiteProjectCatalogStore,
+        now: Date
+    ) throws {
+        guard authorization.trigger == trigger else {
+            throw ProjectVaultAuthorizationError.triggerMismatch
+        }
+        if trigger == .backupCopy, authorization.permitsRemoval {
+            throw ProjectVaultAuthorizationError.backupCopyRemovalForbidden
+        }
+        guard authorization.authorizedAt <= now else {
+            throw ProjectVaultAuthorizationError.authorizationRequired
+        }
+        guard authorization.songID == song.id else {
+            throw ProjectVaultAuthorizationError.songMismatch
+        }
+        guard authorization.sourceCanonicalPath == ProjectVaultArchiveAuthorization.canonicalPath(for: song.folderPath) else {
+            throw ProjectVaultAuthorizationError.sourcePathMismatch
+        }
+        let liveSettings = try settingsStore.loadSettings()
+        let roots = try authorization.confirmedRoots(from: liveSettings)
+        try authorization.requireSourceIdentity(at: song.folderPath)
+        if let expectedProjectID = authorization.catalogProjectID {
+            try validateBoundCatalogAssignment(
+                expectedProjectID,
+                sourceURL: song.folderPath,
+                activeRootID: roots.activeID,
+                activeRootPath: roots.activePath,
+                catalogStore: catalogStore
+            )
+        }
+        if let request {
+            if let requestSourceURL = request.sourceURL {
+                guard ProjectVaultArchiveAuthorization.canonicalPath(for: requestSourceURL) == authorization.sourceCanonicalPath else {
+                    throw ProjectVaultAuthorizationError.sourcePathMismatch
+                }
+                try authorization.requireSourceIdentity(at: requestSourceURL)
+            }
+            guard ProjectVaultArchiveAuthorization.canonicalPath(for: request.targetRootURL) == authorization.archiveRootCanonicalPath else {
+                throw ProjectVaultAuthorizationError.rootMismatch
+            }
+        }
+    }
+
+    /// Fail-closed catalog check for a previously bound catalog `ProjectID`.
+    /// The folder's current claimant must be exactly the bound project; an
+    /// empty claimant set (entry disappeared) or a reassignment (including an
+    /// ambiguity from duplicate claims) denies rather than executing under a
+    /// stale identity.
+    static func validateBoundCatalogAssignment(
+        _ expectedProjectID: ProjectID,
+        sourceURL: URL,
+        activeRootID: UUID,
+        activeRootPath: String,
+        catalogStore: SQLiteProjectCatalogStore
+    ) throws {
+        let canonicalSource = ProjectVaultArchiveAuthorization.canonicalPath(for: sourceURL)
+        guard PathSafety.isPath(canonicalSource, atOrBelow: activeRootPath) else {
+            throw ProjectVaultAuthorizationError.catalogMismatch
+        }
+        // The Active root itself has the empty relative path.
+        let relativePath = PathSafety.relativePath(of: canonicalSource, below: activeRootPath) ?? ""
+        let entries = try catalogStore.loadEntries()
+        let claimants = entries.filter { entry in
+            entry.record.locations.contains {
+                $0.kind == .active && $0.rootID == activeRootID && $0.relativePath == relativePath
+            }
+        }
+        guard claimants.count == 1, claimants[0].record.id == expectedProjectID else {
+            throw ProjectVaultAuthorizationError.catalogMismatch
+        }
+    }
+
+    /// Copy-only denial for the compatibility `archive(song:trigger:)` path.
+    /// It never authorizes removal; destructive callers must use a bound
+    /// authorization via `makeBoundRemovalAdmission`.
+    func makeCopyOnlyRemovalAdmission() -> LocalVaultTransferEngine.RemovalAdmission {
+        { _ in throw ProjectVaultAuthorizationError.authorizationRequired }
+    }
+
+    /// Bound removal admission for authorized execution. Validates the
+    /// confirmation-time authorization against live state before the volatile
+    /// probes, then revalidates everything after the final await, immediately
+    /// before the engine's synchronous remove (the engine invokes this
+    /// callback twice, but only this post-await recheck is adjacent to the
+    /// destructive operation). Live settings may only restrict: any stable
+    /// gate that now forbids removal, any Keep Local/emergency change during
+    /// the probe, any root ID, path, or filesystem-object change (even with
+    /// an unchanged UUID or an unchanged path), any source path or
+    /// filesystem-object (device/inode) change, any song/trigger/ceiling
+    /// mismatch, or any catalog reassignment of the bound project denies
+    /// removal.
+    func makeBoundRemovalAdmission(
+        authorization: ProjectVaultArchiveAuthorization,
+        song: Song,
+        trigger: ProjectVaultArchiveTrigger
+    ) -> LocalVaultTransferEngine.RemovalAdmission {
+        let settingsStore = self.settingsStore
+        let catalogStore = self.catalogStore
+        let activityProbe = self.activityProbe
+        let now = self.now
+        let executionSongID = song.id
+        return { record in
+            func validateBindingAndStableGates() throws {
+                let liveSettings = try settingsStore.loadSettings()
+                guard authorization.trigger == trigger else {
+                    throw ProjectVaultAuthorizationError.triggerMismatch
+                }
+                if trigger == .backupCopy || authorization.trigger == .backupCopy {
+                    throw ProjectVaultAuthorizationError.backupCopyRemovalForbidden
+                }
+                guard authorization.permitsRemoval else {
+                    throw ProjectVaultAuthorizationError.removalNotAuthorized
+                }
+                guard authorization.authorizedAt <= now() else {
+                    throw ProjectVaultAuthorizationError.authorizationRequired
+                }
+                guard authorization.songID == executionSongID else {
+                    throw ProjectVaultAuthorizationError.songMismatch
+                }
+                let canonicalRecordSource = ProjectVaultArchiveAuthorization.canonicalPath(for: record.sourceURL)
+                guard authorization.sourceCanonicalPath == canonicalRecordSource else {
+                    throw ProjectVaultAuthorizationError.sourcePathMismatch
+                }
+                let roots = try authorization.confirmedRoots(from: liveSettings)
+                if let expectedProjectID = authorization.catalogProjectID {
+                    guard record.projectID == expectedProjectID else {
+                        throw ProjectVaultAuthorizationError.catalogMismatch
+                    }
+                    try Self.validateBoundCatalogAssignment(
+                        expectedProjectID,
+                        sourceURL: record.sourceURL,
+                        activeRootID: roots.activeID,
+                        activeRootPath: roots.activePath,
+                        catalogStore: catalogStore
+                    )
+                }
+                try authorization.requireSourceIdentity(at: record.sourceURL)
+                guard !liveSettings.vault.automationEmergencyStop else {
+                    throw ProjectVaultRuntimeError.emergencyStop
+                }
+                // Durable review obligation, re-read live on every check so
+                // a captured token from before the repair cannot bypass it.
+                // Clearing Emergency Stop never clears this; only Review
+                // Keep Local in Settings does. Copy-only authorizations are
+                // unaffected (they never reach this admission).
+                guard !liveSettings.vault.keepLocalReviewRequired else {
+                    throw ProjectVaultRuntimeError.keepLocalReviewRequired
+                }
+                guard liveSettings.vault.isEnabled else { throw ProjectVaultRuntimeError.disabled }
+                if trigger == .manual {
+                    guard liveSettings.vault.independentBackupConfirmed else {
+                        throw ProjectVaultRuntimeError.independentBackupRequired
+                    }
+                } else {
+                    // Done removal follows the user-initiated gate (explicit
+                    // free-space intent plus the backup acknowledgement).
+                    // Live settings may only restrict.
+                    if let refusal = ProjectVaultRolloutPolicy.userInitiatedRefusal(liveSettings.vault, removing: true) {
+                        throw refusal
+                    }
+                }
+                let project = KeepLocalPins.Project(
+                    projectIDs: [record.projectID],
+                    songIDs: [executionSongID, authorization.songID],
+                    folders: [record.sourceURL]
+                )
+                guard !liveSettings.vault.keepLocalPins.contains(project) else {
+                    throw ProjectVaultRuntimeError.keepLocal
+                }
+            }
+            try validateBindingAndStableGates()
+            try await Self.requireProjectIdle(activityProbe, in: record.sourceURL)
+            // Explicit archiving may follow a save immediately. The engine still
+            // re-verifies Source and Archive bytes after the final open-file probe.
+            if trigger != .manual {
+                switch await activityProbe.writeActivityStatus(
+                    in: record.sourceURL,
+                    since: now().addingTimeInterval(-10 * 60)
+                ) {
+                case .clear: break
+                case .busy: throw ProjectVaultRuntimeError.activityPostponed(.recentWriteActivity)
+                case .uncertain(let reason): throw ProjectVaultRuntimeError.activityPostponed(.uncertainActivity(reason))
+                }
+            }
+            // Recheck after the final await boundary: settings, Keep Local,
+            // emergency, current roots (even with unchanged UUIDs), same-path
+            // replacement, and the full authorization binding.
+            try validateBindingAndStableGates()
+        }
+    }
+
+    /// The Done archive's probes, in order: a DAW, open files, then writes in
+    /// the last ten minutes. Returns the first postponement, or nil when all
+    /// are clear. It reports instead of throwing, so the caller can tell a
+    /// probe postponement from a refusal inside the engine's removal.
+    static func doneActivityPostponement(
+        _ activityProbe: any VaultAutomationActivityProbing,
+        in sourceURL: URL,
+        now: () -> Date
+    ) async -> VaultAutomationPostponement? {
+        switch await activityProbe.cubaseStatus() {
+        case .clear: break
+        case .busy: return .cubaseRunning
+        case .uncertain(let reason): return .uncertainActivity(reason)
+        }
+        switch await activityProbe.openFileStatus(in: sourceURL) {
+        case .clear: break
+        case .busy: return .openFiles
+        case .uncertain(let reason): return .uncertainActivity(reason)
+        }
+        switch await activityProbe.writeActivityStatus(in: sourceURL, since: now().addingTimeInterval(-10 * 60)) {
+        case .clear: return nil
+        case .busy: return .recentWriteActivity
+        case .uncertain(let reason): return .uncertainActivity(reason)
+        }
+    }
+
+    /// Refuses while a DAW or another program holds the project. An uncertain
+    /// probe is reported as uncertainty, never as a confirmed DAW or open-file hit,
+    /// so the user is not told to close a DAW that may not be running.
+    static func requireProjectIdle(
+        _ activityProbe: any VaultAutomationActivityProbing,
+        in sourceURL: URL
+    ) async throws {
+        switch await activityProbe.cubaseStatus() {
+        case .clear: break
+        case .busy: throw ProjectVaultRuntimeError.activityPostponed(.cubaseRunning)
+        case .uncertain(let reason): throw ProjectVaultRuntimeError.activityPostponed(.uncertainActivity(reason))
+        }
+        switch await activityProbe.openFileStatus(in: sourceURL) {
+        case .clear: break
+        case .busy: throw ProjectVaultRuntimeError.activityPostponed(.openFiles)
+        case .uncertain(let reason): throw ProjectVaultRuntimeError.activityPostponed(.uncertainActivity(reason))
         }
     }
 }

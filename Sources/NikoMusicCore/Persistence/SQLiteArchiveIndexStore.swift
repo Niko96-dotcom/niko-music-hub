@@ -1,8 +1,6 @@
 import Foundation
 import SQLite3
 
-private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-
 /// SQLite-backed latest archive snapshot, stored one row per song so saves only rewrite
 /// songs whose serialized form changed. Real catalogs serialize to tens of MB — as a single
 /// blob every scan or metadata edit rewrote all of it; per-song rows make the steady-state
@@ -115,7 +113,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         do {
             try database.withConnection { db in
                 guard sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil) == SQLITE_OK else {
-                    throw StoreError.exec(message(db))
+                    throw StoreError.exec(SQLiteStatement.errorMessage(db))
                 }
                 do {
                     try upsertMeta(
@@ -135,7 +133,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
                     }
                     // The per-song snapshot supersedes the single-blob era table.
                     guard sqlite3_exec(db, "DROP TABLE IF EXISTS archive_snapshot;", nil, nil, nil) == SQLITE_OK else {
-                        throw StoreError.exec(message(db))
+                        throw StoreError.exec(SQLiteStatement.errorMessage(db))
                     }
                 } catch {
                     _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
@@ -143,7 +141,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
                 }
                 guard sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
                     _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
-                    throw StoreError.exec(message(db))
+                    throw StoreError.exec(SQLiteStatement.errorMessage(db))
                 }
                 memo.replace(songs: songs, dataVersion: try dataVersion(db))
             }
@@ -163,7 +161,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
             DROP TABLE IF EXISTS archive_snapshot;
             """
             guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
         }
     }
@@ -175,7 +173,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         defer { sqlite3_finalize(statement) }
         let metaSQL = "SELECT roots_json, scanned_at, preview_semantics_version FROM archive_snapshot_meta WHERE id = 1;"
         guard sqlite3_prepare_v2(db, metaSQL, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         switch sqlite3_step(statement) {
         case SQLITE_ROW:
@@ -183,7 +181,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         case SQLITE_DONE:
             return nil
         default:
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
         guard let rootsCString = sqlite3_column_text(statement, 0),
               let scannedCString = sqlite3_column_text(statement, 1) else {
@@ -201,7 +199,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         defer { sqlite3_finalize(songsStatement) }
         let songsSQL = "SELECT song_json, song_id FROM archive_snapshot_song ORDER BY position ASC;"
         guard sqlite3_prepare_v2(db, songsSQL, -1, &songsStatement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         var rows: [Data] = []
         var ids: [String] = []
@@ -219,7 +217,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
                     songIDs: ids
                 )
             default:
-                throw StoreError.step(message(db))
+                throw StoreError.step(SQLiteStatement.errorMessage(db))
             }
             guard let songCString = sqlite3_column_text(songsStatement, 0),
                   let idCString = sqlite3_column_text(songsStatement, 1) else { continue }
@@ -245,17 +243,17 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
           preview_semantics_version = excluded.preview_semantics_version;
         """
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(statement, 1, rootsJSON, -1, sqliteTransient)
-        sqlite3_bind_text(statement, 2, scannedText, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 1, rootsJSON, -1, SQLiteStatement.transient)
+        sqlite3_bind_text(statement, 2, scannedText, -1, SQLiteStatement.transient)
         if let previewSemanticsVersion {
             sqlite3_bind_int64(statement, 3, Int64(previewSemanticsVersion))
         } else {
             sqlite3_bind_null(statement, 3)
         }
         guard sqlite3_step(statement) == SQLITE_DONE else {
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -294,15 +292,15 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "UPDATE archive_snapshot_song SET position = ? WHERE song_id = ?;", -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         for index in diff.movedIndices {
             sqlite3_reset(statement)
             sqlite3_clear_bindings(statement)
             sqlite3_bind_int64(statement, 1, Int64(index))
-            sqlite3_bind_text(statement, 2, songs[index].id, -1, sqliteTransient)
+            sqlite3_bind_text(statement, 2, songs[index].id, -1, SQLiteStatement.transient)
             guard sqlite3_step(statement) == SQLITE_DONE else {
-                throw StoreError.step(message(db))
+                throw StoreError.step(SQLiteStatement.errorMessage(db))
             }
         }
     }
@@ -312,7 +310,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, Self.upsertSongSQL, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         var start = 0
         while start < songs.count {
@@ -327,11 +325,11 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
             for (offset, row) in rows.enumerated() {
                 sqlite3_reset(statement)
                 sqlite3_clear_bindings(statement)
-                sqlite3_bind_text(statement, 1, row.id, -1, sqliteTransient)
-                sqlite3_bind_text(statement, 2, row.json, -1, sqliteTransient)
+                sqlite3_bind_text(statement, 1, row.id, -1, SQLiteStatement.transient)
+                sqlite3_bind_text(statement, 2, row.json, -1, SQLiteStatement.transient)
                 sqlite3_bind_int64(statement, 3, Int64(positions[start + offset]))
                 guard sqlite3_step(statement) == SQLITE_DONE else {
-                    throw StoreError.step(message(db))
+                    throw StoreError.step(SQLiteStatement.errorMessage(db))
                 }
             }
             start = end
@@ -343,10 +341,10 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "PRAGMA data_version;", -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         guard sqlite3_step(statement) == SQLITE_ROW else {
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
         return sqlite3_column_int64(statement, 0)
     }
@@ -355,7 +353,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "SELECT song_id FROM archive_snapshot_song;", -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         var ids: Set<String> = []
         while true {
@@ -366,7 +364,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
             case SQLITE_DONE:
                 return ids
             default:
-                throw StoreError.step(message(db))
+                throw StoreError.step(SQLiteStatement.errorMessage(db))
             }
             if let cString = sqlite3_column_text(statement, 0) {
                 ids.insert(String(cString: cString))
@@ -378,11 +376,11 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "DELETE FROM archive_snapshot_song WHERE song_id = ?;", -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        sqlite3_bind_text(statement, 1, id, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 1, id, -1, SQLiteStatement.transient)
         guard sqlite3_step(statement) == SQLITE_DONE else {
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -394,7 +392,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         defer { sqlite3_finalize(statement) }
         let sql = "SELECT roots_json, songs_json, scanned_at FROM archive_snapshot WHERE id = 1;"
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         switch sqlite3_step(statement) {
         case SQLITE_ROW:
@@ -402,7 +400,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         case SQLITE_DONE:
             return nil
         default:
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
         guard let rootsCString = sqlite3_column_text(statement, 0),
               let songsCString = sqlite3_column_text(statement, 1),
@@ -422,7 +420,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         defer { sqlite3_finalize(statement) }
         let sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'archive_snapshot';"
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         switch sqlite3_step(statement) {
         case SQLITE_ROW:
@@ -430,7 +428,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         case SQLITE_DONE:
             return false
         default:
-            throw StoreError.step(message(db))
+            throw StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }
 
@@ -449,7 +447,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
             );
             """
             guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                throw StoreError.exec(message(db))
+                throw StoreError.exec(SQLiteStatement.errorMessage(db))
             }
             try addPreviewSemanticsVersionColumnIfNeeded(db)
         }
@@ -461,7 +459,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "PRAGMA table_info(archive_snapshot_meta);", -1, &statement, nil) == SQLITE_OK else {
-            throw StoreError.prepare(message(db))
+            throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
         while sqlite3_step(statement) == SQLITE_ROW {
             if let name = sqlite3_column_text(statement, 1), String(cString: name) == "preview_semantics_version" {
@@ -470,14 +468,39 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         }
         let alter = "ALTER TABLE archive_snapshot_meta ADD COLUMN preview_semantics_version INTEGER;"
         guard sqlite3_exec(db, alter, nil, nil, nil) == SQLITE_OK else {
-            throw StoreError.exec(message(db))
+            throw StoreError.exec(SQLiteStatement.errorMessage(db))
         }
     }
 
-    private func message(_ db: OpaquePointer?) -> String {
-        guard let db, let cString = sqlite3_errmsg(db) else { return "unknown sqlite error" }
-        return String(cString: cString)
-    }
 
     public typealias StoreError = SQLiteArchiveDatabase.StoreError
+}
+
+public protocol ArchiveIndexStoring: Sendable {
+    func loadLatest() throws -> ArchiveIndexSnapshot?
+    func save(_ snapshot: ArchiveIndexSnapshot) throws
+    func clear() throws
+}
+
+/// Persisted archive scan snapshot for fast relaunch (read-only toward music roots).
+public struct ArchiveIndexSnapshot: Sendable, Equatable, Codable {
+    public let roots: [String]
+    public let songs: [Song]
+    public let scannedAt: Date
+    /// `PreviewAutoSelectionNormalizer.currentVersion` of the scan that wrote the songs. Nil marks a
+    /// snapshot written before the version was recorded, so the launch load refreshes every song.
+    public let previewSemanticsVersion: Int?
+
+    public init(roots: [String], songs: [Song], scannedAt: Date, previewSemanticsVersion: Int? = nil) {
+        self.roots = roots
+        self.songs = songs
+        self.scannedAt = scannedAt
+        self.previewSemanticsVersion = previewSemanticsVersion
+    }
+
+    public func matchesCurrentRoots(_ currentRoots: [URL]) -> Bool {
+        let persisted = roots.map { URL(fileURLWithPath: $0).standardizedFileURL.path }.sorted()
+        let current = currentRoots.map(\.standardizedFileURL.path).sorted()
+        return persisted == current
+    }
 }

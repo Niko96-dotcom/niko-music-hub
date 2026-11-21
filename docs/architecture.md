@@ -160,7 +160,7 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 ## Persistence, services, composition
 
 - Settings: `UserDefaultsSettingsStore` owns `AppSettings` (music roots, vault bindings, Keep Local pins). Vault presentation reads settings only at explicit boundaries (`refreshProjectVaultPresentationContext`). The archive's scan list is edited only through `ArchiveScanList` ([Archive scan list](#archive-scan-list)).
-- Archive persistence (production `AppComposition.make()`): one shared `SQLiteArchiveDatabase` backs `SQLiteArchiveIndexStore` (`ArchiveIndexStoring`), `SQLiteSongUserMetadataStore` (`SongUserMetadataStoring`), `SQLiteCollaboratorStore` (`CollaboratorStoring`), `SQLiteProjectCatalogStore`, and `SQLiteVaultTransferStore`. SQLite stores live in `NikoMusicCore/Persistence`; the Vault runtime (`LiveProjectVaultRuntime`, `ProjectVaultOperating`) lives in `ProjectVaultRuntime`. Scans reconcile with stored user metadata through `ArchiveCatalogCoordinator`. Project identity in `SQLiteProjectCatalogStore` is reconciled only by the Vault runtime, when a song is archived (`LiveProjectVaultRuntime+Catalog.swift`).
+- Archive persistence (production `AppComposition.make()`): one shared `SQLiteArchiveDatabase` backs `SQLiteArchiveIndexStore` (`ArchiveIndexStoring`), `SQLiteSongUserMetadataStore` (`SongUserMetadataStoring`), `SQLiteCollaboratorStore` (`CollaboratorStoring`), `SQLiteProjectCatalogStore`, and `SQLiteVaultTransferStore`. SQLite stores live in `NikoMusicCore/Persistence`; the Vault runtime (`LiveProjectVaultRuntime`, `ProjectVaultOperating`) lives in `ProjectVaultRuntime`. Scans reconcile with stored user metadata through `ArchiveCatalogCoordinator`. Project identity in `SQLiteProjectCatalogStore` is reconciled only by the Vault runtime, when a song is archived (`LiveProjectVaultRuntime.swift`, Catalog).
 - Song metadata: `SongUserMetadataStoring` SQLite rows (titles, aliases, notes, workflow status, collaborators); per-song merge/commit path with corrupt-row gating.
 - Vault transfers: `SQLiteVaultTransferStore` over `SQLiteArchiveDatabase` (transfer journal is authoritative for phases/recovery).
 - Vault catalog: `SQLiteProjectCatalogStore` (project records, locations, identity reviews).
@@ -571,9 +571,9 @@ Return and Esc on a tool page have one owner each (2026-10-24, finding #10 of th
   the exact token travels confirmation → queue → bounded Done retries and is never re-captured or
   escalated at execution (copy-only stays copy-only; drift fails closed in the runtime).
 - The automatic Done copy is the only automatic archiving: no timer, inactivity or low-space trigger
-  exists (the "Archive automatically" switch was removed on 2026-10-24). `VaultAutomationScheduler`
-  runs a Done archive and removes the Active copy only when its caller says so (`removesActiveCopy`,
-  true only for a bound removal authorization).
+  exists (the "Archive automatically" switch was removed on 2026-10-24). `LiveProjectVaultRuntime`
+  runs a Done archive (capacity check before any journal row, activity probes, copy) and removes the
+  Active copy only for a bound removal authorization.
 - The nil-authorization overload (automatic Done, relaunch) is always copy-only; a new destructive
   action needs a fresh confirmation. Undo or leaving Done revokes that song's capture, dialog,
   queued Done operation, retry budget, and inflight Done task; revoked approvals are never reused.

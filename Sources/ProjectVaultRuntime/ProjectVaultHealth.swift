@@ -56,3 +56,29 @@ public struct ProjectVaultHealthEvaluator: Sendable {
         return ProjectVaultHealth(providerStatus: status, lastSuccessfulVerificationAt: settings.vault.lastSuccessfulVerificationAt, hasIndependentBackup: settings.vault.independentBackupConfirmed)
     }
 }
+
+/// Sidebar copy for Project Vault provider status (NMH-057).
+/// The Archive sidebar's "Project Vault" row shows vault provider status.
+/// Non-offline statuses reuse
+/// `ProjectVaultHealth.summary` so Settings and the sidebar never disagree.
+public enum ProjectVaultHealthCopy: Sendable {
+    public static let archiveSidebarOfflineLine =
+        "The Project Vault disk is offline. Songs in Active stay on this Mac."
+
+    public static func archiveSidebarLine(_ status: ProjectVaultProviderStatus) -> String {
+        switch status {
+        case .offline:
+            archiveSidebarOfflineLine
+        case .notConfigured, .availableLocal, .availableProvider:
+            ProjectVaultHealth(
+                providerStatus: status,
+                lastSuccessfulVerificationAt: nil,
+                hasIndependentBackup: false
+            ).summary
+        }
+    }
+
+    public static func archiveSidebarLine(_ health: ProjectVaultHealth) -> String {
+        health.providerStatus == .offline ? archiveSidebarOfflineLine : health.summary
+    }
+}

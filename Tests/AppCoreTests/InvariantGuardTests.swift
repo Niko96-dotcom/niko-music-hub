@@ -62,7 +62,7 @@ final class InvariantGuardTests: XCTestCase {
     /// `try? …loadSettings()` turns unreadable settings into defaults, and a guard built from them protects
     /// nothing. The sites that stay, by file basename, each with its reason. Lower a count when a site goes.
     static let tryOptionalSettingsLoadAllowed: [String: Int] = [
-        "LiveProjectVaultRuntime+Recovery.swift": 1, // fails closed: unreadable settings skip launch recovery
+        "LiveProjectVaultRuntime.swift": 1, // fails closed: unreadable settings skip launch recovery
         "AppSettingsObserver.swift": 1, // the display mirror itself; writes load with `try`
         "HubFirstLaunchSetupPolicy.swift": 1, // a damaged blob belongs to a returning user: no Set Up sheet
         "ArchiveVaultController.swift": 2, // probe while the repair notice explains; card context
