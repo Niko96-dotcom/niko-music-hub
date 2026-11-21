@@ -38,6 +38,10 @@ public enum LocalVaultRestoreError: LocalizedError, Equatable, Sendable {
     case legacyProjectionIdentityMismatch
     case archiveTransferBindingUnavailable
     case activeDestinationIntegrityMismatch
+    /// The restore journal has a row that cannot be read, found right before
+    /// the staging copy would be renamed into Active Projects. Nothing moved,
+    /// and the restore's own row is as saved.
+    case journalRecordsUnreadable
 
     public var errorDescription: String? {
         switch self {
@@ -73,6 +77,8 @@ public enum LocalVaultRestoreError: LocalizedError, Equatable, Sendable {
             "This restore doesn’t match the verified Vault copy it was tied to, so it stopped. Every copy was kept."
         case .activeDestinationIntegrityMismatch:
             "The restored folder couldn’t be confirmed, so the project won’t open. The Vault copy was kept."
+        case .journalRecordsUnreadable:
+            "Some Project Vault records couldn’t be read, so the restore stopped before it moved anything."
         }
     }
 
@@ -450,6 +456,10 @@ public actor LocalVaultRestoreEngine {
             return record
         } catch is VaultTransferInterruption {
             throw VaultTransferInterruption()
+        } catch LocalVaultRestoreError.journalRecordsUnreadable {
+            // Not a failure of this restore: its row stays as saved, so launch
+            // resumes it once the journal is readable.
+            throw LocalVaultRestoreError.journalRecordsUnreadable
         } catch is CancellationError {
             record.error = "Restore stopped. The Vault copy is kept. Copied files remain available for retry or review."
             // Launch recovery was not started by the person, so a stop there
@@ -601,9 +611,25 @@ public actor LocalVaultRestoreEngine {
         // Volume lookup can await platform state or traverse a mounted parent.
         // Recheck canonical containment at the final rename boundary.
         try validate(record)
+        try requireReadableJournalBeforePromotion()
         try fileManager.createDirectory(at: destinationParent, withIntermediateDirectories: true)
         try fileManager.moveItem(at: record.stagingURL, to: record.destinationURL)
         try manifestBuilder.verify(record.manifest, at: record.destinationURL)
+    }
+
+    /// The journal's hold, asked again where it matters: launch recovery, a
+    /// retry and a new claim read the journal before their first `await`, and a
+    /// row can become unreadable after that. This read throws while any restore
+    /// row is unreadable, and nothing suspends between it and the rename. The
+    /// actor and the runtime's mutation lease keep the app's own writers out
+    /// until the rename is done; another program writing the database in that
+    /// instant is not excluded.
+    private func requireReadableJournalBeforePromotion() throws {
+        do {
+            _ = try store.recoverableRestoreRecords()
+        } catch SQLiteArchiveDatabase.StoreError.decode {
+            throw LocalVaultRestoreError.journalRecordsUnreadable
+        }
     }
 
     private func revalidatePromotedActiveDestination(

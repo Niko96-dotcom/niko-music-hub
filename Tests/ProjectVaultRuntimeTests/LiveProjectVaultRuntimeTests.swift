@@ -1822,99 +1822,262 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             .contains(restored.projectID.description))
     }
 
-    /// The same stop when the claim would find another open restore that owns
-    /// what the recovery restores: the Active folder it restores into, the
-    /// transfer's Vault copy, or a newer verified Vault copy of the project
-    /// (the restore claims the newest one).
-    func testRecoverVerifiedProjectStopsBeforeAnythingMovesWhileAnOpenRestoreOwnsWhatItRestores() async throws {
-        for owned in ["the destination", "the transfer's Vault copy", "a newer verified Vault copy"] {
+    /// A verified Vault copy of the transfer's project, saved later than the
+    /// transfer, with its own complete folder.
+    private func saveNewerVerifiedVaultCopy(
+        of transfer: VaultTransferRecord, in fixture: Fixture
+    ) throws -> VaultTransferRecord {
+        let id = UUID()
+        var newer = VaultTransferRecord(
+            id: id,
+            projectID: transfer.projectID,
+            sourceURL: transfer.sourceURL,
+            stagingURL: transfer.stagingURL.deletingLastPathComponent()
+                .appendingPathComponent(id.uuidString.lowercased(), isDirectory: true),
+            destinationURL: transfer.destinationURL.deletingLastPathComponent()
+                .appendingPathComponent(VaultFolders.generationFolderName(transferID: id), isDirectory: true),
+            state: .archiveVerified,
+            createdAt: transfer.createdAt.addingTimeInterval(60)
+        )
+        newer.manifestID = transfer.manifestID
+        newer.manifest = transfer.manifest
+        newer.durability = transfer.durability
+        try FileManager.default.copyItem(at: transfer.destinationURL, to: newer.destinationURL)
+        try fixture.transferStore().save(newer)
+        return newer
+    }
+
+    /// Review finding (T3-6-pre, round 1), behavior as before the hold existed.
+    /// The Active folder is already gone, the project has a newer verified
+    /// Vault copy, and a readable restore of another project owns only the
+    /// interrupted transfer's older copy. Recovery verifies the interrupted
+    /// transfer and restores from the newer copy: the owner of a copy it does
+    /// not use is no reason to refuse.
+    func testRecoverVerifiedProjectRestoresTheNewerVaultCopyWhileAnotherRestoreOwnsTheOlderOne() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
+        let opener = RuntimeRecordingOpener()
+        let runtime = try fixture.runtime(projectOpener: opener)
+        let interrupted = try await interruptedRemoval(in: fixture, runtime: runtime)
+        try FileManager.default.removeItem(at: fixture.project)
+        let newer = try saveNewerVerifiedVaultCopy(of: interrupted.transfer, in: fixture)
+        let owner = try saveOpenRestoreOfAnotherProject(in: fixture, vaultCopy: interrupted.transfer.destinationURL)
+
+        let restored = try await runtime.recoverInterruptedArchive(snapshot: interrupted.snapshot)
+
+        XCTAssertNotNil(restored.completedAt)
+        XCTAssertEqual(restored.archiveTransferID, newer.id, "the restore uses the newest verified copy")
+        XCTAssertEqual(
+            restored.destinationURL.resolvingSymlinksInPath().path, fixture.project.resolvingSymlinksInPath().path
+        )
+        try VaultManifestBuilder().verify(interrupted.original, at: restored.destinationURL)
+        XCTAssertEqual(try fixture.transferStore().record(id: interrupted.transfer.id)?.state, .archiveVerified)
+        XCTAssertEqual(try fixture.transferStore().recoverableRestoreRecords(), [owner], "the other restore is as saved")
+        XCTAssertEqual(opener.opened.count, 1)
+        XCTAssertTrue(try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm
+            .contains(restored.projectID.description))
+    }
+
+    /// Review finding (T3-6-pre, round 1), behavior as before the hold existed.
+    /// The Active folder is already gone and the restore cannot use the
+    /// transfer's folder name: another project's readable restore that waits
+    /// for review owns that folder, or the name now leads outside Active
+    /// Projects. Recovery still verifies the transfer first and only then is
+    /// refused, so the verified copy is free for Restore & Open into another
+    /// folder. A refusal in front would leave the only copy in review.
+    func testRecoverVerifiedProjectVerifiesTheTransferBeforeItsRestoreIsRefusedTheFolder() async throws {
+        for obstacle in ["another restore owns the folder", "the folder name leads outside Active Projects"] {
             let fixture = try Fixture()
             defer { fixture.cleanup() }
             try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
             let opener = RuntimeRecordingOpener()
             let runtime = try fixture.runtime(projectOpener: opener)
             let interrupted = try await interruptedRemoval(in: fixture, runtime: runtime)
-            let owner: VaultRestoreRecord
-            switch owned {
-            case "the destination":
-                owner = try saveOpenRestoreOfAnotherProject(in: fixture)
-            case "the transfer's Vault copy":
-                owner = try saveOpenRestoreOfAnotherProject(in: fixture, vaultCopy: interrupted.transfer.destinationURL)
-            default:
-                var newer = VaultTransferRecord(
-                    projectID: interrupted.transfer.projectID,
-                    sourceURL: interrupted.transfer.sourceURL,
-                    stagingURL: interrupted.transfer.stagingURL.deletingLastPathComponent()
-                        .appendingPathComponent("newer", isDirectory: true),
-                    destinationURL: interrupted.transfer.destinationURL.deletingLastPathComponent()
-                        .appendingPathComponent("generation-newer", isDirectory: true),
-                    state: .archiveVerified,
-                    createdAt: interrupted.transfer.createdAt.addingTimeInterval(60)
-                )
-                newer.manifestID = interrupted.transfer.manifestID
-                newer.manifest = interrupted.transfer.manifest
-                try fixture.transferStore().save(newer)
-                owner = try saveOpenRestoreOfAnotherProject(in: fixture, vaultCopy: newer.destinationURL)
+            try FileManager.default.removeItem(at: fixture.project)
+            var transfer = interrupted.transfer
+            var owner: VaultRestoreRecord?
+            let expected: LocalVaultRestoreError
+            if obstacle == "another restore owns the folder" {
+                var blocked = try saveOpenRestoreOfAnotherProject(in: fixture)
+                blocked.failureReason = .activeDestinationIntegrityMismatch
+                try fixture.transferStore().saveRestore(blocked)
+                owner = blocked
+                expected = .restoreAlreadyInProgress
+            } else {
+                // The removed folder was `Active/Album/Synthetic Song`; a link
+                // named like it now sits in Active Projects and leaves the root.
+                transfer.sourceURL = fixture.active
+                    .appendingPathComponent("Album", isDirectory: true)
+                    .appendingPathComponent(fixture.project.lastPathComponent, isDirectory: true)
+                try fixture.transferStore().save(transfer)
+                transfer = try XCTUnwrap(try fixture.transferStore().record(id: transfer.id))
+                let outside = fixture.root.appendingPathComponent("Outside", isDirectory: true)
+                try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+                try FileManager.default.createSymbolicLink(at: fixture.project, withDestinationURL: outside)
+                expected = .invalidDestination
             }
-            let pinsBefore = try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm
+            let snapshot = ProjectVaultRuntimeSnapshot(record: interrupted.snapshot.record, transfer: transfer)
+
+            do {
+                _ = try await runtime.recoverInterruptedArchive(snapshot: snapshot)
+                XCTFail("the restore cannot use the folder: \(obstacle)")
+            } catch {
+                XCTAssertEqual(error as? LocalVaultRestoreError, expected, obstacle)
+            }
+
+            let verified = try XCTUnwrap(try fixture.transferStore().record(id: transfer.id), obstacle)
+            XCTAssertEqual(verified.state, .archiveVerified, "the transfer is verified before the refusal: \(obstacle)")
+            XCTAssertEqual(try fixture.transferStore().recoverableRestoreRecords(), owner.map { [$0] } ?? [], obstacle)
+            XCTAssertTrue(opener.opened.isEmpty, obstacle)
+
+            let restored = try await runtime.restoreAndOpen(
+                snapshot: ProjectVaultRuntimeSnapshot(record: interrupted.snapshot.record, transfer: verified),
+                selectedProjectRelativePath: nil,
+                destinationRelativePath: "Synthetic Song restored"
+            )
+            XCTAssertNotNil(restored.completedAt, obstacle)
+            XCTAssertEqual(restored.archiveTransferID, transfer.id, obstacle)
+            try VaultManifestBuilder().verify(interrupted.original, at: restored.destinationURL)
+            XCTAssertEqual(opener.opened.count, 1, obstacle)
+        }
+    }
+
+    // MARK: - A restore row that becomes unreadable after the preflight
+
+    /// Writes the unreadable restore row `id` once; a hook may run more than once.
+    private static func plantUnreadableRestoreRow(_ id: UUID, in database: SQLiteArchiveDatabase) throws {
+        try database.withConnection { db in
+            let sql = """
+                INSERT OR IGNORE INTO vault_restores(id,project_id,phase,updated_at,record)
+                    VALUES('\(id.uuidString)','\(ProjectID().description)','copyingToActiveStaging',300,X'6E6F742D6A736F6E');
+                """
+            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+                throw SQLiteArchiveDatabase.StoreError.exec(String(cString: sqlite3_errmsg(db)))
+            }
+        }
+    }
+
+    /// Review finding (T3-6-pre, round 1). The journal is readable when
+    /// Recover Verified Project starts, and a restore row becomes unreadable
+    /// while recovery awaits the Vault provider or the idle check. The engine
+    /// asks again right before each change: the Active folder is not set aside
+    /// and the transfer stays in review. A row that arrives before the
+    /// preservation path is saved leaves the transfer byte for byte as saved;
+    /// one that arrives in the idle check, after that save, leaves only the
+    /// recorded path (never created), as a refused idle check always did.
+    func testRecoverVerifiedProjectStopsBeforeTheSetAsideWhenARestoreRowBecomesUnreadableMidway() async throws {
+        for arrival in ["while the Vault provider prepares", "in the idle check"] {
+            let fixture = try Fixture()
+            defer { fixture.cleanup() }
+            try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
+            let opener = RuntimeRecordingOpener()
+            let plain = try fixture.runtime(projectOpener: opener)
+            let interrupted = try await interruptedRemoval(in: fixture, runtime: plain)
+            let unreadableID = UUID()
+            let database = fixture.database
+            let plant: @Sendable () throws -> Void = {
+                try Self.plantUnreadableRestoreRow(unreadableID, in: database)
+            }
+            let runtime = arrival == "in the idle check"
+                ? try fixture.runtime(activityProbe: FinalBoundaryMutatingProbe { try? plant() }, projectOpener: opener)
+                : try fixture.runtime(
+                    archiveProviderFactory: { ReadHookArchiveStorage(base: LocalFolderArchiveStorage(root: $0), hook: plant) },
+                    projectOpener: opener
+                )
+            let projectBefore = try fixture.files(under: fixture.project)
             let activeBefore = try fixture.files(under: fixture.active)
 
             do {
                 _ = try await runtime.recoverInterruptedArchive(snapshot: interrupted.snapshot)
-                XCTFail("recovery must stop while another restore owns \(owned)")
+                XCTFail("recovery must stop at the next change: \(arrival)")
             } catch {
-                XCTAssertEqual(error as? LocalVaultRestoreError, .restoreAlreadyInProgress, owned)
+                XCTAssertEqual(error as? ProjectVaultRuntimeError, .journalRecordsUnreadable, arrival)
             }
 
-            XCTAssertEqual(try fixture.files(under: fixture.active), activeBefore, "nothing in Active Projects moved: \(owned)")
-            XCTAssertEqual(try fixture.transferStore().record(id: interrupted.transfer.id), interrupted.transfer, owned)
-            XCTAssertEqual(try fixture.transferStore().recoverableRestoreRecords(), [owner], owned)
-            XCTAssertEqual(try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm, pinsBefore, owned)
-            XCTAssertTrue(opener.opened.isEmpty, owned)
+            XCTAssertThrowsError(try fixture.transferStore().recoverableRestoreRecords(), "the row arrived: \(arrival)")
+            XCTAssertEqual(try fixture.files(under: fixture.project), projectBefore, "the Active folder is in place: \(arrival)")
+            let held = try XCTUnwrap(try fixture.transferStore().record(id: interrupted.transfer.id), arrival)
+            XCTAssertEqual(held.state, .recoveryRequired, arrival)
+            if arrival == "in the idle check" {
+                let recorded = try XCTUnwrap(held.preservedActiveCopies, arrival)
+                XCTAssertEqual(recorded.count, 1, arrival)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: recorded[0].path), "nothing was set aside")
+                var expected = interrupted.transfer
+                expected.preservedActiveCopies = recorded
+                expected.updatedAt = held.updatedAt
+                XCTAssertEqual(held, expected, "only the recorded path was added")
+            } else {
+                XCTAssertEqual(held, interrupted.transfer, "the transfer is as saved")
+                XCTAssertEqual(try fixture.files(under: fixture.active), activeBefore, "nothing in Active Projects changed")
+            }
+            XCTAssertTrue(opener.opened.isEmpty, arrival)
+
+            try removeRestoreRow(unreadableID, in: fixture)
+            XCTAssertTrue(try fixture.transferStore().recoverableRestoreRecords().isEmpty, "no restore was claimed: \(arrival)")
+            let restored = try await plain.recoverInterruptedArchive(snapshot: interrupted.snapshot)
+            XCTAssertNotNil(restored.completedAt, arrival)
+            try VaultManifestBuilder().verify(interrupted.original, at: restored.destinationURL)
+            let recovered = try XCTUnwrap(try fixture.transferStore().record(id: interrupted.transfer.id), arrival)
+            XCTAssertEqual(recovered.state, .archiveVerified, arrival)
+            let preserved = try XCTUnwrap(recovered.preservedActiveCopies?.last, arrival)
+            XCTAssertEqual(
+                try Data(contentsOf: preserved.appendingPathComponent(interrupted.survivor)),
+                Data("surviving partial contents".utf8), arrival
+            )
         }
     }
 
-    /// A recovery whose restore the engine would refuse for its destination
-    /// (the transfer's folder is one of the app's own folders) stops before a
-    /// pin is written or the transfer changes.
-    func testRecoverVerifiedProjectStopsBeforeAnyPinWhenItsRestoreDestinationIsUnsafe() async throws {
+    /// The same race for Restore & Open: the journal admits the restore, and a
+    /// row becomes unreadable while the engine prepares the Vault copy. The
+    /// engine asks again right before it renames the staging copy, so nothing
+    /// appears in Active Projects and nothing opens; the runtime reports
+    /// unreadable records. The restore's row is kept and completes on a retry
+    /// once the journal is readable.
+    func testRestoreAndOpenStopsBeforeThePromotionWhenARestoreRowBecomesUnreadableMidway() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let template = try fixture.failedDurabilityRecord()
-        let reserved = fixture.active.appendingPathComponent(".niko-recovery", isDirectory: true)
-        try FileManager.default.createDirectory(at: reserved, withIntermediateDirectories: true)
-        try Data("kept".utf8).write(to: reserved.appendingPathComponent("kept.txt"))
-        var planted = VaultTransferRecord(
-            projectID: template.projectID,
-            sourceURL: reserved,
-            stagingURL: template.stagingURL,
-            destinationURL: template.destinationURL,
-            state: .recoveryRequired,
-            createdAt: template.createdAt
+        try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.freeSpace) }
+        let opener = RuntimeRecordingOpener()
+        let plain = try fixture.runtime(projectOpener: opener)
+        let authorization = try await plain.captureArchiveAuthorization(
+            for: fixture.song, trigger: .workflowDone, removingActiveCopy: true, catalogProjectID: nil
         )
-        planted.manifestID = template.manifestID
-        planted.manifest = template.manifest
-        planted.error = .init(origin: .removingActiveCopy, reason: .unknown, message: "Interrupted")
-        try fixture.transferStore().save(planted)
-        let transfer = try XCTUnwrap(try fixture.transferStore().record(id: planted.id))
-        let runtime = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener())
-        let pinsBefore = try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm
-        let activeBefore = try fixture.files(under: fixture.active)
+        let original = try VaultManifestBuilder().build(at: fixture.project)
+        let archived = try await plain.archive(song: fixture.song, trigger: .workflowDone, authorization: authorization)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
+        let unreadableID = UUID()
+        let database = fixture.database
+        let runtime = try fixture.runtime(
+            archiveProviderFactory: { root in
+                ReadHookArchiveStorage(base: LocalFolderArchiveStorage(root: root)) {
+                    try Self.plantUnreadableRestoreRow(unreadableID, in: database)
+                }
+            },
+            projectOpener: opener
+        )
 
         do {
-            _ = try await runtime.recoverInterruptedArchive(snapshot: ProjectVaultRuntimeSnapshot(
-                record: ProjectRecord(id: transfer.projectID, canonicalTitle: "Song", locations: []),
-                transfer: transfer
-            ))
-            XCTFail("recovery must stop for an unsafe restore destination")
+            _ = try await runtime.restoreAndOpen(snapshot: archived)
+            XCTFail("the restore must stop at the promotion")
         } catch {
-            XCTAssertEqual(error as? LocalVaultRestoreError, .invalidDestination)
+            XCTAssertEqual(error as? ProjectVaultRuntimeError, .journalRecordsUnreadable)
         }
 
-        XCTAssertEqual(try fixture.files(under: fixture.active), activeBefore)
-        XCTAssertEqual(try fixture.transferStore().record(id: transfer.id), transfer)
-        XCTAssertEqual(try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm, pinsBefore)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path), "nothing was promoted")
+        XCTAssertTrue(opener.opened.isEmpty)
+        try removeRestoreRow(unreadableID, in: fixture)
+        let held = try XCTUnwrap(try fixture.transferStore().recoverableRestoreRecords().first)
+        XCTAssertEqual(held.phase, .promotingActiveCopy)
+        XCTAssertNil(held.error, "the hold is not a failure of this restore")
+        try VaultManifestBuilder().verify(original, at: held.stagingURL)
+
+        let completed = try await plain.retryRestore(id: held.id)
+        XCTAssertEqual(completed.id, held.id)
+        XCTAssertNotNil(completed.completedAt)
+        try VaultManifestBuilder().verify(original, at: fixture.project)
+        XCTAssertEqual(opener.opened.count, 1)
     }
 
     /// Restore & Open pins Keep Local before the engine claims. A restore the
@@ -4122,6 +4285,29 @@ private extension LiveProjectVaultRuntimeTests {
             try? FileManager.default.removeItem(at: root)
         }
     }
+}
+
+/// A local Vault folder whose `prepareForRead` runs `hook` first: a point after
+/// a restore flow's journal preflight and before its first folder change.
+private struct ReadHookArchiveStorage: ArchiveStorageProvider {
+    let base: LocalFolderArchiveStorage
+    let hook: @Sendable () throws -> Void
+
+    func capabilities() async throws -> StorageCapabilities { try await base.capabilities() }
+    func currentLocality(at location: URL, manifest: VaultManifest) async throws -> ArchiveStorageLocality {
+        try await base.currentLocality(at: location, manifest: manifest)
+    }
+    func prepareForRead(_ location: URL) async throws {
+        try hook()
+        try await base.prepareForRead(location)
+    }
+    func prepareForWrite(at root: URL) async throws { try await base.prepareForWrite(at: root) }
+    func waitUntilDurable(_ location: URL) async throws -> VaultDurability { try await base.waitUntilDurable(location) }
+    func materialize(_ location: URL) async throws { try await base.materialize(location) }
+    func materialize(_ location: URL, manifest: VaultManifest) async throws {
+        try await base.materialize(location, manifest: manifest)
+    }
+    func evictIfSupported(_ location: URL) async throws -> EvictionResult { try await base.evictIfSupported(location) }
 }
 
 private struct RuntimeNoopVaultProjectOpener: VaultProjectOpening {

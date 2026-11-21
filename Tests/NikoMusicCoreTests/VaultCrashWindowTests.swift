@@ -219,6 +219,69 @@ final class VaultCrashWindowTests: XCTestCase {
         }
     }
 
+    /// Review finding (T3-6-pre, round 1). Recovery asks its caller right before
+    /// each change it makes, after the last hook before that change, so a hold
+    /// that starts during recovery's awaits stops it with the change not made.
+    /// The runtime passes the restore journal's hold there. Here the hold starts
+    /// at the hook in front of each change in turn.
+    func testAHoldThatStartsDuringRecoveryStopsItBeforeTheNextChange() async throws {
+        struct Hold: Error {}
+        let boundaries: [(name: String, startsAt: VaultTransferCrashWindow?, activeFolderGone: Bool)] = [
+            ("the save of the preservation path", nil, false),
+            ("the set-aside", .recoveryBeforePreservingMove, false),
+            ("the verified save", .recoveryBeforeVerifiedSave, false),
+            ("the verified save, Active folder gone", .recoveryBeforeVerifiedSave, true),
+        ]
+        for boundary in boundaries {
+            let fixture = try TransferCrashFixture()
+            defer { fixture.remove() }
+            let interrupted = try await fixture.interruptedRemoval()
+            let saved = try XCTUnwrap(try fixture.store.record(id: interrupted.id))
+            let original = try fixture.snapshot(fixture.source)
+            if boundary.activeFolderGone { try FileManager.default.removeItem(at: fixture.source) }
+            let holding = VaultCrashCapture<Bool>()
+            if boundary.startsAt == nil { holding.value = true }
+            let engine = try fixture.engine(crash: { observed, _ in
+                if observed == boundary.startsAt { holding.value = true }
+            })
+
+            do {
+                _ = try await engine.recoverInterruptedRemoval(id: interrupted.id) {
+                    if holding.value == true { throw Hold() }
+                }
+                XCTFail("recovery must stop before \(boundary.name)")
+            } catch is Hold {}
+
+            let held = try XCTUnwrap(try fixture.store.record(id: interrupted.id))
+            XCTAssertEqual(held.state, .recoveryRequired, boundary.name)
+            XCTAssertEqual(try fixture.store.allTransferRecords().count, 1, boundary.name)
+            switch boundary.startsAt {
+            case nil:
+                XCTAssertEqual(held, saved, "the record is as saved")
+                XCTAssertEqual(try fixture.snapshot(fixture.source), original)
+            case .recoveryBeforePreservingMove:
+                // As after a crash there: the path is saved, the folder never moved.
+                let recordedPath = try XCTUnwrap(held.preservedActiveCopies?.first)
+                XCTAssertEqual(held.preservedActiveCopies?.count, 1)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: recordedPath.path))
+                XCTAssertEqual(try fixture.snapshot(fixture.source), original, "the Active folder is in place")
+            default:
+                XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.source.path), boundary.name)
+                if boundary.activeFolderGone {
+                    XCTAssertEqual(held, saved, "the record is as saved")
+                } else {
+                    let preserved = try XCTUnwrap(held.preservedActiveCopies?.last)
+                    XCTAssertEqual(try fixture.snapshot(preserved), original, "the folder set aside is complete")
+                }
+            }
+            try fixture.assertOnlyGeneration(of: saved)
+
+            let recovered = try await fixture.engine().recoverInterruptedRemoval(id: interrupted.id)
+            XCTAssertEqual(recovered.state, .archiveVerified, boundary.name)
+            fixture.assertEdgesWereObserved()
+        }
+    }
+
     // MARK: - Launch writes
 
     /// Survivor retirement, the legacy normalization and the destructive-phase

@@ -559,7 +559,7 @@ extension LiveProjectVaultRuntime {
             // A DAW-open failure still leaves a verified local copy behind.
             // Keep it pinned under the same keys so retry stays local.
             persistKeepLocalForVerifiedDestination(projectID: snapshot.record.id)
-            throw error
+            throw Self.reportingJournalHold(error)
         }
     }
 
@@ -592,20 +592,30 @@ extension LiveProjectVaultRuntime {
             if let known = try? transferStore.restoreRecord(id: id) {
                 persistKeepLocalForVerifiedDestination(projectID: known.projectID)
             }
-            throw error
+            throw Self.reportingJournalHold(error)
         }
     }
 
     /// Restore work waits while the restore journal has an unreadable row: that
     /// row's project, Vault copy and destination are unknown, so any restore
     /// could promote into a folder it owns. Called under the mutation lease,
-    /// before a pin is written, a folder is set aside or a record advances.
-    func requireReadableRestoreJournal() throws {
+    /// before a pin is written, and again by the engines, synchronously, right
+    /// before a folder is set aside, a transfer advances or a staging copy is
+    /// promoted: a row can become unreadable during the awaits in between.
+    nonisolated func requireReadableRestoreJournal() throws {
         do {
             _ = try transferStore.recoverableRestoreRecords()
         } catch SQLiteArchiveDatabase.StoreError.decode {
             throw ProjectVaultRuntimeError.journalRecordsUnreadable
         }
+    }
+
+    /// The restore engine asks the journal again right before it promotes; its
+    /// refusal is reported like the runtime's own.
+    private static func reportingJournalHold(_ error: any Error) -> any Error {
+        error as? LocalVaultRestoreError == .journalRecordsUnreadable
+            ? ProjectVaultRuntimeError.journalRecordsUnreadable
+            : error
     }
 
     /// `requireReadableRestoreJournal()` for a restore that still has to claim:
@@ -799,22 +809,14 @@ extension LiveProjectVaultRuntime {
             throw ProjectVaultRuntimeError.unavailable
         }
         // Recovery sets the Active folder aside and advances the transfer before
-        // the restore claims. Ask the journal first, so a claim it would refuse
-        // (an unreadable row, an open restore, an unsafe destination) stops here
-        // with the folder in place, the transfer as saved and no pin written.
-        guard let destination = safeRestoreDestinationURL(
-            relativePath: transfer.sourceURL.lastPathComponent, activeRoot: configuration.active.url
-        ) else { throw LocalVaultRestoreError.invalidDestination }
-        // The restore claims the project's newest verified Vault copy: this
-        // transfer's once recovery saves it verified, or a newer one there is now.
-        let newerVaultCopy = try transferStore.verifiedArchiveGeneration(projectID: transfer.projectID)?.destinationURL
-        for vaultCopy in [transfer.destinationURL, newerVaultCopy].compactMap({ $0 }) {
-            try requireRestoreJournalAdmits(
-                projectID: transfer.projectID,
-                archiveGenerationURL: vaultCopy,
-                destinationURL: destination
-            )
-        }
+        // the restore claims, and the claim is refused while a restore row is
+        // unreadable. So that hold is asked first: it stops here with the folder
+        // in place, the transfer as saved and no pin written. It is the only
+        // refusal added in front. A readable journal changes nothing: the
+        // transfer is verified first, and a restore the claim or the engine then
+        // refuses (an open restore, an unsafe folder name) leaves the verified
+        // copy free for Restore & Open into another folder.
+        try requireReadableRestoreJournal()
         // Fail closed Keep Local pin before any materialization or before
         // recovery sets the partial Active folder aside. Reuses the shared
         // restore helper so ordinary, retry, and recovery paths pin
@@ -840,7 +842,11 @@ extension LiveProjectVaultRuntime {
                 try await Self.requireProjectIdle(activity, in: record.sourceURL)
             }
         )
-        let verified = try await recovery.recoverInterruptedRemoval(id: transfer.id)
+        // The engine asks again, with no suspension after it, right before it
+        // sets the Active folder aside and before it saves the transfer verified.
+        let verified = try await recovery.recoverInterruptedRemoval(id: transfer.id) {
+            try self.requireReadableRestoreJournal()
+        }
         let restore = makeRestoreEngine(
             configuration,
             provider: provider,
@@ -854,7 +860,7 @@ extension LiveProjectVaultRuntime {
             return record
         } catch {
             persistKeepLocalForVerifiedDestination(projectID: verified.projectID)
-            throw error
+            throw Self.reportingJournalHold(error)
         }
     }
 

@@ -528,7 +528,17 @@ public actor LocalVaultTransferEngine {
 
     /// Explicit user recovery only. Never resumes removal: preserve any surviving
     /// Active directory, then make the freshly verified archive restorable again.
-    public func recoverInterruptedRemoval(id: UUID) async throws -> VaultTransferRecord {
+    ///
+    /// `beforeEachChange` is the caller's last word on each change recovery
+    /// makes: the save of the preservation path, the move that sets the Active
+    /// folder aside, and the saves that end the hold. It runs synchronously,
+    /// after every `await` and test hook before that change, and a throw stops
+    /// recovery with the change not made. The runtime passes the restore
+    /// journal's hold, since a restore claims right after this returns.
+    public func recoverInterruptedRemoval(
+        id: UUID,
+        beforeEachChange: @escaping @Sendable () throws -> Void = {}
+    ) async throws -> VaultTransferRecord {
         guard var record = try store.record(id: id), record.state == .recoveryRequired,
               let origin = record.error?.origin,
               [.removingActiveCopy, .evictingProviderCache].contains(origin),
@@ -559,6 +569,7 @@ public actor LocalVaultTransferEngine {
                 transferID: record.id,
                 folderName: record.sourceURL.lastPathComponent
             )
+            try beforeEachChange()
             record.preservedActiveCopies = (record.preservedActiveCopies ?? []) + [preserved]
             // Persist the preservation destination before moving anything. A crash
             // on either side of the move leaves both paths available for review.
@@ -571,7 +582,8 @@ public actor LocalVaultTransferEngine {
                 minimumProjectedBytes: manifest.totalBytes, manifest: manifest
             )) {
                 try await self.preserveActiveForRecovery(
-                    recoveryRecord, at: preserved, expectedIdentity: expectedIdentity
+                    recoveryRecord, at: preserved, expectedIdentity: expectedIdentity,
+                    beforeTheMove: beforeEachChange
                 )
             }
             withExtendedLifetime(binding) {}
@@ -582,6 +594,7 @@ public actor LocalVaultTransferEngine {
         }
         try manifestBuilder.verifyArchive(manifest, at: destination)
         try crash(.recoveryBeforeVerifiedSave, record)
+        try beforeEachChange()
         // Before the save that ends the hold, so no held transfer can resume.
         try supersedeHeldTransfers(behind: record)
         record.error = nil
@@ -610,7 +623,8 @@ public actor LocalVaultTransferEngine {
     }
 
     private func preserveActiveForRecovery(
-        _ record: VaultTransferRecord, at preserved: URL, expectedIdentity: SourceFileSystemIdentity
+        _ record: VaultTransferRecord, at preserved: URL, expectedIdentity: SourceFileSystemIdentity,
+        beforeTheMove: @Sendable () throws -> Void
     ) throws {
         try validatePaths(record)
         let safety = PathSafety()
@@ -627,6 +641,8 @@ public actor LocalVaultTransferEngine {
             throw LocalVaultTransferError.sourceMutated
         }
         try crash(.recoveryBeforePreservingMove, record)
+        // No suspension between this and the move.
+        try beforeTheMove()
         try fileManager.moveItem(at: record.sourceURL, to: preserved)
     }
 

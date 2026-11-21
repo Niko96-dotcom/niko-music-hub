@@ -338,6 +338,94 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         XCTAssertEqual(workspace.opened.count, 1)
     }
 
+    /// Review finding (T3-6-pre, round 1). Every flow reads the journal before
+    /// its first `await`, and a row can become unreadable after that (a second
+    /// connection). The engine asks again right before the rename: a new claim,
+    /// a retry and launch recovery all stop there. The staging copy is not
+    /// promoted, nothing is created in Active Projects, the restore's row is as
+    /// saved, and the same restore completes once the journal is readable.
+    func testARestoreRowThatBecomesUnreadableBeforeThePromotionStopsEveryFlowAtTheRename() async throws {
+        for flow in ["a new claim", "a retry", "launch recovery"] {
+            let fixture = try VaultRestoreFixture()
+            defer { fixture.remove() }
+            let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+            try store.save(fixture.archiveRecord)
+            let pending = flow == "a new claim"
+                ? nil
+                : try await interruptedRestore(at: .promotingActiveCopy, fixture: fixture, store: store)
+            let unreadableID = UUID()
+            let databaseURL = fixture.databaseURL
+            let events = VaultRestoreEventLog()
+            let catalog = VaultRestoreCatalogSpy(events: events)
+            let workspace = VaultRestoreWorkspaceSpy(events: events)
+            // The last hook before `promote`: after the journal reads of the
+            // claim, the retry and the launch reconcile, and after every await.
+            let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
+                activeRootID: fixture.activeRootID, resolver: store,
+                store: store, transferStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+                catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
+                faultInjector: { reached, _ in
+                    guard reached == .promotingActiveCopy else { return }
+                    try UndecodableVaultJournalRow.insertRestore(
+                        id: unreadableID, projectID: ProjectID(),
+                        phase: VaultRestorePhase.copyingToActiveStaging.rawValue, databaseURL: databaseURL
+                    )
+                }, writeAdmission: allowRestoreWrites)
+            let filesBefore = try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent())
+
+            switch flow {
+            case "launch recovery":
+                let reportResult = await engine.recoverAtLaunchReport()
+                let report = try XCTUnwrap(reportResult)
+                XCTAssertEqual(report.records, [try XCTUnwrap(pending)], "the restore comes back as saved")
+            default:
+                do {
+                    if let pending {
+                        _ = try await engine.retryRestore(id: pending.id)
+                    } else {
+                        _ = try await engine.restoreAndOpen(projectID: fixture.projectID, destinationRelativePath: "Restored")
+                    }
+                    XCTFail("\(flow) must stop at the rename")
+                } catch {
+                    XCTAssertEqual(error as? LocalVaultRestoreError, .journalRecordsUnreadable, flow)
+                }
+            }
+
+            XCTAssertThrowsError(try store.recoverableRestoreRecords(), "the row arrived: \(flow)")
+            try UndecodableVaultJournalRow.deleteRestore(id: unreadableID, databaseURL: fixture.databaseURL)
+            let held = try XCTUnwrap(try store.recoverableRestoreRecords().first, flow)
+            XCTAssertEqual(try store.recoverableRestoreRecords().count, 1, flow)
+            if let pending {
+                XCTAssertEqual(held, pending, "the restore's row is as saved: \(flow)")
+                XCTAssertEqual(
+                    try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent()),
+                    filesBefore, flow
+                )
+            } else {
+                XCTAssertEqual(held.phase, .promotingActiveCopy, flow)
+                XCTAssertNil(held.error, "the hold is not a failure of this restore")
+                XCTAssertNil(held.failureReason)
+                XCTAssertNil(held.stoppedAt)
+            }
+            try VaultManifestBuilder().verify(fixture.manifest, at: held.stagingURL)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: held.destinationURL.path), "nothing was promoted: \(flow)")
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.active.path), [".niko-staging"], flow)
+            XCTAssertTrue(catalog.locations.isEmpty, flow)
+            XCTAssertTrue(workspace.opened.isEmpty, flow)
+
+            let readable = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
+                activeRootID: fixture.activeRootID, resolver: store,
+                store: store, transferStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+                catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
+                writeAdmission: allowRestoreWrites)
+            let completed = await readable.recoverAtLaunch()
+            XCTAssertEqual(completed.map(\.id), [held.id], flow)
+            XCTAssertNotNil(completed.first?.completedAt, flow)
+            try VaultManifestBuilder().verify(fixture.manifest, at: held.destinationURL)
+            XCTAssertEqual(workspace.opened.count, 1, flow)
+        }
+    }
+
     func testRestoreLaunchRecoveryHoldsProjectOfUndecodableRestoreRow() async throws {
         let fixture = try VaultRestoreFixture()
         defer { fixture.remove() }

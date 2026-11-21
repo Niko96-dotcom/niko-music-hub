@@ -170,9 +170,8 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
     /// The answer `claimRestore` gives for a restore of this project, Vault copy
     /// and destination, without writing: the open restore that owns one of
     /// them, or nil. Like the claim it throws `StoreError.decode` while any
-    /// restore row is unreadable. A caller that moves a folder or advances a
-    /// record before it claims asks this first, so a refused claim finds
-    /// nothing changed.
+    /// restore row is unreadable. Restore & Open asks this before it writes
+    /// its Keep Local pin, so a claim that would be refused leaves no pin.
     public func restoreClaimOwner(
         projectID: ProjectID,
         archiveGenerationURL: URL,
