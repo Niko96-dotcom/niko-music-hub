@@ -110,7 +110,7 @@ Dated audits and their evidence. Rewriting them would falsify the record; `scrip
 
 ## Performance
 
-Dated benchmark reports and their raw results. The benchmark tools are `script/benchmark_*.sh` and `script/performance/`.
+Dated benchmark reports and their raw results. The benchmark scripts they used were removed on 2026-11-21.
 
 | File | Was | Date | What it was | Why it is history |
 | --- | --- | --- | --- | --- |

@@ -9,7 +9,7 @@ import XCTest
 /// inputs changed. Each lane is a hosting view of its own inside the board's AppKit scroller. While the pane's
 /// key handlers sat on the page and its Song menu value never compared equal, every redraw handed new ones
 /// down, and every lane (and each lane's rows) updated again: a redraw with 10,000 songs took 24–26 ms, and
-/// about 2 ms without that (the `redraw-10k.sh` benchmark). Either one alone still marks every lane.
+/// about 2 ms without that. Either one alone still marks every lane.
 @MainActor
 final class ArchivePaneRedrawTests: XCTestCase {
     func testAPublishThatChangesNoLaneLeavesTheBoardLanesAlone() throws {
@@ -54,8 +54,7 @@ final class ArchivePaneRedrawTests: XCTestCase {
     /// A selection changes two rows and, while nothing plays, the song the preview transport holds (it follows
     /// the selection). Only the lane that shows the selection and the rows of the old and the new song update.
     /// While each lane's render key held the board's selection, every lane updated; while every row observed the
-    /// preview session, every row did. With 10,000 songs a selection took 32–36 ms, and about 9 ms without both
-    /// (`redraw-10k.sh --interactions --background`, on a loaded Studio).
+    /// preview session, every row did. With 10,000 songs a selection took 32–36 ms, and about 9 ms without both.
     func testASelectionUpdatesOnlyItsLaneAndTheRowsItChanges() throws {
         let context = TestToolContext.make()
         let model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())

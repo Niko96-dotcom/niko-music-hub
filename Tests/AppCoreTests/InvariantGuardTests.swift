@@ -108,7 +108,6 @@ final class InvariantGuardTests: XCTestCase {
         "build_and_run.sh": "the person's own dev run of the real app; --verify-isolated opens the isolated copy",
         "capture_window_proof.sh": "`dev.sh proof`: screenshots the person's own dev run",
         "ui_review_tabs.sh": "exports a suite before each capture, so nmh_open_app opens the isolated copy",
-        "app.sh": "script/bakeoff: opens the nmh_prepare_isolated_app copy with --env NIKO_MUSIC_HUB_SETTINGS_SUITE",
         "app_lifecycle.sh": "defines nmh_open_app, which opens the isolated copy whenever a suite is set",
     ]
 
@@ -354,7 +353,7 @@ final class InvariantGuardTests: XCTestCase {
     static let launchServicesLaunch: [(pattern: String, what: String)] = [
         (command + #"(?:/usr/bin/)?open\s"#, "runs `open`, which hands the launch to LaunchServices"),
         (#"\bnmh_open_app\b(?!\s*\(\))"#, "calls nmh_open_app, which launches through LaunchServices"),
-        (command + #"(?:bash\s+|sh\s+)?["']?(?:\./|\$\{?\w+\}?/)(?:[\w.-]+/)*(?:build_and_run|capture_window_proof|ui_review_tabs|dev|bakeoff/app)\.sh\b"#,
+        (command + #"(?:bash\s+|sh\s+)?["']?(?:\./|\$\{?\w+\}?/)(?:[\w.-]+/)*(?:build_and_run|capture_window_proof|ui_review_tabs|dev)\.sh\b"#,
          "runs a script that launches through LaunchServices"),
         (#"(?i)tell\s+application\s+(?:id\s+)?\\?["'](?:niko ?music ?hub|[\w.-]*nikomusichub)"#, "drives the app through AppleScript, which launches it through LaunchServices"),
     ]

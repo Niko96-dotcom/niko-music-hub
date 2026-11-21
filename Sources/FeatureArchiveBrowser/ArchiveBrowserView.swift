@@ -10,7 +10,7 @@ import SwiftUI
 /// as a change. On the page, which redraws on each publish of the view model, every redraw made all lanes and
 /// rows update and lay out again. With 10,000 songs a redraw took 24–26 ms; with the keys here, and the page's
 /// Song menu value equal while it shows the same state (`ArchiveSongFocusedActions`), about 2 ms
-/// (`script/performance/redraw-10k.sh`, `ArchivePaneRedrawTests`). The actions are made again only when the
+/// (`ArchivePaneRedrawTests`). The actions are made again only when the
 /// keyboard focus or the active-tool flag changes, and they read the archive when a key comes.
 struct ArchiveBrowserView: View {
     private let context: ToolContext

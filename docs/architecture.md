@@ -79,9 +79,8 @@ Archive domain and safety. No SwiftUI/AppKit.
   enforces it). `Scanning/ScanWorkerBudget` decides how many
   song folders a full scan walks at once: the smaller of the root volume's limit (network 2, other external 4,
   internal 8) and the caller's budget (a scan someone waits for, including a first scan: 8; a rescan behind cached
-  songs already on screen: 4). Measurements and the benchmark tools:
-  `docs/history/performance/archive-startup-2026-10-20.md`, `script/performance/`, `script/benchmark_scan_workers.sh`
-  (read-only worker sweep on a real archive disk), `script/bakeoff/` (synthetic 1k/10k archive and isolated launch).
+  songs already on screen: 4). Measurements:
+  `docs/history/performance/archive-startup-2026-10-20.md` (the benchmark scripts were removed on 2026-11-21).
   Memory: `SQLiteArchiveIndexStore` saves by diffing against the songs its rows hold (`SnapshotRowsMemo`, `SongRowDiff`),
   so an unchanged catalog costs no JSON and no row writes, and the launch load of a current snapshot records what the
   rows hold; `ConfidenceReasonPool` keeps one array per distinct list of preview confidence reasons; `ArchiveFileURL`
@@ -320,7 +319,6 @@ plays at a time by construction; no coordinator sits between players.
   during playback. Only the bar's `ArchivePreviewProgressView` (elapsed time and position slider) observes `position`;
   everything else reads `currentTime`. `ArchivePreviewSeekRelativeTests.testPlaybackPublishesThePositionNotThePlayer`
   plays a preview and fails on any player publish while the position moves.
-  `script/benchmark_archive_startup.sh playback` measures the main-thread cost of a playing preview.
 - The time observer runs on the main queue, and the player handles each tick in that turn
   (`receivePlaybackTick`). A transport seek (`seek(to:)`, the hook seek) sets the position at once and holds the
   ticks until its completion handler runs (`seekInFlight`; a newer seek or `stop()` supersedes it): a tick sampled
@@ -495,8 +493,7 @@ where the source text can show them.
   views: `ArchiveBrowserView`, which observes nothing, owns the pane's keyboard focus and its `onKeyPress` keys, and
   `ArchiveBrowserPage`, which observes the view model, holds the rest. The Song menu's `ArchiveSongFocusedActions`
   compares equal when it shows the same state for the same archive. With 10,000 songs spread over the lanes a
-  redraw of the pane went from 24–26 ms to about 2 ms (`script/performance/redraw-10k.sh`, which prints PASS or
-  FAIL against the 8 ms frame budget); `ArchivePaneRedrawTests` fails when a publish that changes no lane makes a
+  redraw of the pane went from 24–26 ms to about 2 ms; `ArchivePaneRedrawTests` fails when a publish that changes no lane makes a
   lane update.
 - A board lane's render key (`ArchiveBoardColumnRenderKey`) holds the lane's own selection
   (`ArchiveBoardLaneState.selectedSongID(in:)`, which the lane's content uses too), not the board's: a selection gives

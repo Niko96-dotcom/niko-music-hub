@@ -130,7 +130,7 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
     // MARK: - Differential vs frozen original
 
     func testDifferentialAgainstFrozenOriginalBenchmarkShape() throws {
-        // Mirrors script/performance/vault-recovery.swift catalog shape at small
+        // Mirrors the benchmark catalog shape at small
         // scale: half merge at same location, half new with matching folder name.
         let scale = 60
         func fakeSHA(_ i: Int) -> String { String(format: "%064x", UInt(i)) }

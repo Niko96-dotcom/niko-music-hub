@@ -391,8 +391,8 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
     so each of the eight lanes and their rows updated and laid out again, and each lane measured its song list
     through a temporary Auto Layout engine. The keys now sit on `ArchiveBrowserView`, which observes nothing, over
     `ArchiveBrowserPage`, and `ArchiveSongFocusedActions` compares equal when it shows the same state: a redraw costs
-    about 2 ms (list layout 6.2–6.5 → 5.7 ms). `script/performance/redraw-10k.sh` prints the redraw and PASS or FAIL
-    against 8 ms; [architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership).
+    about 2 ms (list layout 6.2–6.5 → 5.7 ms).
+    [architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership).
 13. Settled on 2026-11-10: the Vault queue keeps its polls (restore progress every 500 ms, archive phase every
     750 ms, the lease wait every 1 s; `ArchiveBrowserViewModel+ProjectVaultQueue.swift`). They run only while an
     operation is active and re-read snapshots the engine already saved; in the measurement of question 11 a poll

@@ -191,7 +191,7 @@ text = (root / "script/export-source-sale.sh").read_text(encoding="utf-8")
 block = re.search(r"^EXPORT_PATHS=\(\n(.*?)^\)", text, re.S | re.M).group(1)
 exported = [line.strip() for line in block.splitlines() if line.strip()]
 # Named only in a comment; no exported test reads it.
-comment_only = {"script/performance/vault-recovery.swift"}
+comment_only = set()
 def covered(rel):
     return any(rel == path or rel.startswith(path + "/") for path in exported)
 missing = set()
