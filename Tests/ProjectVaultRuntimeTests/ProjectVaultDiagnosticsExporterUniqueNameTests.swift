@@ -78,6 +78,85 @@ final class ProjectVaultDiagnosticsExporterUniqueNameTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: besideTheRoot.path))
     }
 
+    /// (a) plain path inside a root, (b) symlink leaf inside a root to an existing
+    /// outside file, (c) dangling symlink leaf inside a root to a missing outside file,
+    /// (d) outside path whose parent is a symlink into a root: all refused, nothing
+    /// written, the root's tree unchanged. (e) a plain outside path is written.
+    func testWriteGuardRefusesEverySpellingThatReachesARootEntry() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("nmh-055-links-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Archive", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let existingOutside = outside.appendingPathComponent("existing.txt")
+        try Data("untouched".utf8).write(to: existingOutside)
+        let missingOutside = outside.appendingPathComponent("missing.txt")
+        let linkToExisting = root.appendingPathComponent("existing-link.txt")
+        try fm.createSymbolicLink(at: linkToExisting, withDestinationURL: existingOutside)
+        let danglingLink = root.appendingPathComponent("diag.txt")
+        try fm.createSymbolicLink(at: danglingLink, withDestinationURL: missingOutside)
+        let folderIntoRoot = outside.appendingPathComponent("into-root", isDirectory: true)
+        try fm.createSymbolicLink(at: folderIntoRoot, withDestinationURL: root)
+
+        var settings = AppSettings()
+        settings.musicRoots = [StoredMusicRoot(role: .archive, url: root)]
+        let health = ProjectVaultHealth(
+            providerStatus: .availableLocal,
+            lastSuccessfulVerificationAt: nil,
+            hasIndependentBackup: false
+        )
+        let treeBefore = try Self.tree(at: root)
+        let refused = [
+            root.appendingPathComponent("plain.txt"),          // (a)
+            linkToExisting,                                     // (b)
+            danglingLink,                                       // (c)
+            folderIntoRoot.appendingPathComponent("new.txt"),   // (d)
+        ]
+
+        for destination in refused {
+            XCTAssertThrowsError(
+                try ProjectVaultDiagnosticsExporter.export(settings: settings, health: health, to: destination),
+                destination.path
+            ) { error in
+                XCTAssertEqual(error as? ProjectVaultDiagnosticsExportError, .destinationInsideMusicRoot)
+            }
+        }
+        XCTAssertEqual(try Self.tree(at: root), treeBefore, "A refused export must leave the root's tree unchanged.")
+        XCTAssertEqual(try String(contentsOf: existingOutside, encoding: .utf8), "untouched")
+        XCTAssertFalse(fm.fileExists(atPath: missingOutside.path))
+
+        let legitimate = outside.appendingPathComponent("diag.txt")    // (e)
+        try ProjectVaultDiagnosticsExporter.export(settings: settings, health: health, to: legitimate)
+        XCTAssertTrue(
+            try String(contentsOf: legitimate, encoding: .utf8)
+                .hasPrefix("Niko Music Hub — Project Vault diagnostics")
+        )
+        XCTAssertEqual(try Self.tree(at: root), treeBefore)
+    }
+
+    /// Every entry below `root` (links not followed) with its kind and, for a link,
+    /// its destination, or, for a file, its contents.
+    private static func tree(at root: URL) throws -> [String: String] {
+        let fm = FileManager.default
+        var entries: [String: String] = [:]
+        for name in try fm.subpathsOfDirectory(atPath: root.path) {
+            let path = root.appendingPathComponent(name).path
+            let attributes = try fm.attributesOfItem(atPath: path)
+            switch attributes[.type] as? FileAttributeType {
+            case .typeSymbolicLink?:
+                entries[name] = "link:" + (try fm.destinationOfSymbolicLink(atPath: path))
+            case .typeDirectory?:
+                entries[name] = "dir"
+            default:
+                entries[name] = "file:" + (try Data(contentsOf: URL(fileURLWithPath: path))).base64EncodedString()
+            }
+        }
+        return entries
+    }
+
     func testDefaultFilenameUsesDateNotFixedName() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!

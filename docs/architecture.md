@@ -834,8 +834,11 @@ Read-only archive writes are denied via
 
 ```swift
 try ReadOnlyArchivePolicy().enforceNoWrite(at: outputURL, archiveRoots: archiveRoots)
-// throws ReadOnlyArchivePolicyError.writeDenied when outputURL resolves
-// equal to or inside any protected archive root (symlinks resolved)
+// throws ReadOnlyArchivePolicyError.writeDenied when outputURL is equal to or
+// inside any protected archive root by EITHER spelling: lexically (the path as
+// given, or any directory entry it passes with its parent folder resolved, so a
+// symlink inside a root that points outside, dangling or not, is refused) or
+// resolved (symlinks followed, so an outside link into a root is refused)
 ```
 
 Tool output folders (converter, downloader, recorder, stems, and the Settings output picker)

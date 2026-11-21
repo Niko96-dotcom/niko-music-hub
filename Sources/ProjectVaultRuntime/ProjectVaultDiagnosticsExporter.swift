@@ -31,9 +31,10 @@ public enum ProjectVaultDiagnosticsExporter {
         ].joined(separator: "\n") + "\n"
     }
 
-    /// Refuses a destination equal to or inside any music root. Symlinks on both
-    /// sides resolve first, also through a missing tail (a new file in a linked
-    /// folder), so no path reaches a music folder.
+    /// Refuses a destination equal to or inside any music root, by
+    /// `ReadOnlyArchivePolicy`: by its own spelling (a symlink leaf inside a root
+    /// is refused even when it points outside) and by its resolved path (an outside
+    /// path that leads into a root through a symlink, also with a missing tail).
     public static func export(settings: AppSettings, health: ProjectVaultHealth, to destination: URL) throws {
         do {
             try ReadOnlyArchivePolicy().enforceNoWrite(

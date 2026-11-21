@@ -79,6 +79,39 @@ public struct PathSafety: Sendable {
         return false
     }
 
+    /// True when a write to `path` goes through a directory entry at or below a
+    /// root: `path` or one of its ancestors, taken as an entry (its parent folder
+    /// resolved, its own last component NOT followed), equals or lies inside a
+    /// root (taken resolved, and as an entry). Unlike `isResolvedContained`, a
+    /// symlink inside a root that points outside, dangling or not, counts as
+    /// inside: a write through it replaces or passes the entry inside the root.
+    /// Use for write refusal only; for an allow-list it would admit too much.
+    public func passesThroughEntry(_ path: URL, in roots: [URL]) -> Bool {
+        let rootPaths = roots.flatMap { [resolvedPath(of: $0), entryPath(of: $0)] }
+        if rootPaths.contains("/") { return true }
+        // `path` and each ancestor below "/", deepest first. Built from the
+        // components: `deletingLastPathComponent()` of "/" gives "/..", not "/".
+        let components = path.standardizedFileURL.pathComponents.dropFirst()
+        return components.indices.reversed().contains { last in
+            let ancestor = URL(fileURLWithPath: "/" + components[...last].joined(separator: "/"))
+            let entry = entryPath(of: ancestor)
+            return rootPaths.contains { Self.isPath(entry, atOrBelow: $0) }
+        }
+    }
+
+    /// `url`'s parent folder resolved, with `url`'s own last component appended
+    /// unresolved: the directory entry a write to `url` creates or replaces.
+    private func entryPath(of url: URL) -> String {
+        let standardized = url.standardizedFileURL
+        let leaf = standardized.lastPathComponent
+        let parent = standardized.deletingLastPathComponent()
+        guard parent.path != standardized.path, !leaf.isEmpty, leaf != "/" else {
+            return resolvedPath(of: standardized)
+        }
+        let parentPath = resolvedPath(of: parent)
+        return (parentPath.hasSuffix("/") ? parentPath : parentPath + "/") + leaf
+    }
+
     /// Validates a prospective mutation path below an already-canonical root.
     /// Existing child components must be real filesystem nodes rather than
     /// symlinks; a missing tail is allowed only below the verified ancestor.

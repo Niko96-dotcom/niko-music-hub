@@ -1427,17 +1427,23 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
     }
 
     func testDoneStopIsRethrownAndAFailureUsesLocalizedCopy() async throws {
-        let stopped = try Fixture()
-        defer { stopped.cleanup() }
-        try stopped.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let stopping = try stopped.runtime(
-            archiveProviderFactory: { _ in SettingsFloorRaisingProvider { throw CancellationError() } }
-        )
-        do {
-            _ = try await stopping.archive(song: stopped.song, trigger: .workflowDone)
-            XCTFail("expected the stop to be rethrown")
-        } catch {
-            XCTAssertTrue(error is CancellationError, "\(error)")
+        // Both stops propagate with their own type, never wrapped as an archive failure.
+        let stops: [any Error & Sendable] = [CancellationError(), VaultTransferInterruption()]
+        for stop in stops {
+            let stopped = try Fixture()
+            defer { stopped.cleanup() }
+            try stopped.saveSettings(stage: .privateBeta, backupConfirmed: false)
+            let stopping = try stopped.runtime(
+                archiveProviderFactory: { _ in SettingsFloorRaisingProvider { throw stop } }
+            )
+            do {
+                _ = try await stopping.archive(song: stopped.song, trigger: .workflowDone)
+                XCTFail("expected \(stop) to be rethrown")
+            } catch {
+                XCTAssertEqual(String(describing: type(of: error)), String(describing: type(of: stop)), "\(error)")
+                XCTAssertNil(error as? ProjectVaultRuntimeError, "\(error)")
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: stopped.project.path))
         }
 
         let failed = try Fixture()
