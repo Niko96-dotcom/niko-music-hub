@@ -17,7 +17,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let port = PromptPendingCapturePort(onStart: { startEntered.fulfill() }, onStop: { stopEntered.fulfill() })
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
-            capturePort: port, useCase: RecordSystemAudioUseCase(capturePort: port),
+            capturePort: port,
             destination: .noProtectedRoots(at: directory), outputInbox: OutputInboxModel(store: inbox)
         )
         await vm.startRecording()
@@ -52,7 +52,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let port = ReadinessControlledCapturePort(onStart: { startEntered.fulfill() })
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: directory),
             outputInbox: OutputInboxModel(store: InMemoryOutputInboxStore())
         )
@@ -76,11 +75,9 @@ final class AudioRecorderViewModelTests: XCTestCase {
 
     func testStartRecordingWhenPermissionDenied() async throws {
         let port = DenyingCapturePort()
-        let useCase = RecordSystemAudioUseCase(capturePort: port)
         let outputInboxStore = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
             outputInbox: OutputInboxModel(store: outputInboxStore)
         )
@@ -96,11 +93,9 @@ final class AudioRecorderViewModelTests: XCTestCase {
 
     func testStartRecordingWhenIncompatibleMacOS() async throws {
         let port = IncompatibleCapturePort()
-        let useCase = RecordSystemAudioUseCase(capturePort: port)
         let outputInboxStore = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
             outputInbox: OutputInboxModel(store: outputInboxStore)
         )
@@ -117,11 +112,9 @@ final class AudioRecorderViewModelTests: XCTestCase {
     // NMH-043: the Dismiss action on error cards must hide the card.
     func testDismissErrorReturnsToIdle() async throws {
         let port = StartFailingCapturePort(error: .writeError("disk full"))
-        let useCase = RecordSystemAudioUseCase(capturePort: port)
         let outputInboxStore = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
             outputInbox: OutputInboxModel(store: outputInboxStore)
         )
@@ -145,11 +138,9 @@ final class AudioRecorderViewModelTests: XCTestCase {
     // NMH-043: the Dismiss action on the incompatible-macOS card must hide it.
     func testDismissIncompatibleMacOSReturnsToIdle() async throws {
         let port = IncompatibleCapturePort()
-        let useCase = RecordSystemAudioUseCase(capturePort: port)
         let outputInboxStore = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
             outputInbox: OutputInboxModel(store: outputInboxStore)
         )
@@ -173,27 +164,23 @@ final class AudioRecorderViewModelTests: XCTestCase {
             year: 2020, month: 1, day: 2, hour: 3, minute: 4, second: 5
         )))
         let port = MockAudioCapturePort()
-        let useCase = RecordSystemAudioUseCase(capturePort: port)
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
             outputInbox: OutputInboxModel(store: InMemoryOutputInboxStore()),
             now: { frozen }
         )
 
         XCTAssertTrue(vm.filenameOverride.isEmpty)
-        XCTAssertEqual(vm.proposedFilename, useCase.generateOutputFilename(override: nil, now: { frozen }))
+        XCTAssertEqual(vm.proposedFilename, RecordingOutputFile.generateOutputFilename(override: nil, now: { frozen }))
         XCTAssertEqual(vm.proposedFilename, "Recording 2020-01-02 03-04-05.wav")
     }
 
     func testInitialMaxDurationMinutesSeededFromSettingsValue() {
         let port = MockAudioCapturePort()
-        let useCase = RecordSystemAudioUseCase(capturePort: port)
         let outputInboxStore = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: useCase,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
             outputInbox: OutputInboxModel(store: outputInboxStore),
             initialMaxDurationMinutes: 90
@@ -217,7 +204,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = outputInbox.store
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: outputInbox
         )
@@ -269,7 +255,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let port = WritingCapturePort(writesAudioFrames: true)
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: FileManager.default.temporaryDirectory),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -293,7 +278,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -321,7 +305,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = ThrowingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -347,7 +330,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: missingOutputDirectory),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -374,7 +356,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -398,7 +379,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -433,7 +413,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let center = ShellJobStatusCenter(jobRunner: JobRunner())
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox),
             jobStatusCenter: center
@@ -480,7 +459,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -516,7 +494,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -546,7 +523,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -572,7 +548,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         )
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: InMemoryOutputInboxStore())
         )
@@ -641,7 +616,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -671,7 +645,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -705,7 +678,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -750,7 +722,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let inbox = InMemoryOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destination: .noProtectedRoots(at: tempDir),
             outputInbox: OutputInboxModel(store: inbox)
         )

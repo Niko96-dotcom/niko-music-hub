@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 /// One place the user has been: a tool, plus an opaque tool-owned route
-/// (e.g. the archive's "board" / "detail:<songID>" / "list").
+/// (the archive's "board" / "detail:<songID>" / "list").
 public struct HubNavigationEntry: Equatable, Sendable {
     public let toolID: HubTool
     public let route: String?
@@ -15,9 +15,9 @@ public struct HubNavigationEntry: Equatable, Sendable {
 
 /// Browser-style back/forward stack for the shell.
 ///
-/// The shell records tool switches; tools that have inner navigation
-/// (the archive) record their own route changes and register a restorer
-/// so a back/forward step can put them back where they were. Recording is
+/// The shell records tool switches. The archive is the one tool with inner
+/// navigation: it records its own route changes and registers a restorer
+/// so a back/forward step can put it back where it was. Recording is
 /// suppressed while a restore runs so the step itself does not append.
 @MainActor
 public final class HubNavigationHistory: ObservableObject {
@@ -25,8 +25,10 @@ public final class HubNavigationHistory: ObservableObject {
 
     @Published public private(set) var entries: [HubNavigationEntry] = []
     @Published public private(set) var index: Int = -1
-    private var restorers: [HubTool: @MainActor (String?) -> Void] = [:]
-    private var lastRoutes: [HubTool: String] = [:]
+    private var archiveRestorer: (@MainActor (String?) -> Void)?
+    /// Last route the archive reported, so a plain tool switch lands on the
+    /// archive's current page rather than its default.
+    public private(set) var lastArchiveRoute: String?
     private var isRestoring = false
 
     nonisolated public init() {}
@@ -37,28 +39,23 @@ public final class HubNavigationHistory: ObservableObject {
         entries.indices.contains(index) ? entries[index] : nil
     }
 
-    /// Last route a tool reported, so a plain tool switch lands on the
-    /// tool's current page rather than its default.
-    public func lastRoute(for toolID: HubTool) -> String? {
-        lastRoutes[toolID]
+    /// Updates the archive's last-known route without adding an entry (used
+    /// when the archive attaches, before the shell has recorded anything).
+    public func noteArchiveRoute(_ route: String) {
+        lastArchiveRoute = route
     }
 
-    /// Updates the tool's last-known route without adding an entry (used
-    /// when a tool attaches, before the shell has recorded anything).
-    public func noteRoute(toolID: HubTool, route: String) {
-        lastRoutes[toolID] = route
-    }
-
-    public func registerRestorer(for toolID: HubTool, _ restore: @escaping @MainActor (String?) -> Void) {
-        restorers[toolID] = restore
+    public func registerArchiveRestorer(_ restore: @escaping @MainActor (String?) -> Void) {
+        archiveRestorer = restore
     }
 
     /// Appends an entry, dropping any forward history. Identical consecutive
     /// entries collapse; calls made during a restore are ignored.
     public func record(toolID: HubTool, route: String? = nil) {
-        if let route { lastRoutes[toolID] = route }
+        let isArchive = toolID == .archiveBrowser
+        if isArchive, let route { lastArchiveRoute = route }
         guard !isRestoring else { return }
-        let entry = HubNavigationEntry(toolID: toolID, route: route ?? lastRoutes[toolID])
+        let entry = HubNavigationEntry(toolID: toolID, route: route ?? (isArchive ? lastArchiveRoute : nil))
         if entry == current { return }
         if index < entries.count - 1 {
             entries.removeSubrange((index + 1)...)
@@ -84,13 +81,15 @@ public final class HubNavigationHistory: ObservableObject {
         return current
     }
 
-    /// Runs the tool's restorer for `entry` with recording suppressed.
+    /// Runs the archive's restorer for an archive `entry` with recording
+    /// suppressed; another tool's entry has nothing to restore.
     /// The caller is responsible for making `entry.toolID` the active tool.
     public func restore(_ entry: HubNavigationEntry) {
+        guard entry.toolID == .archiveBrowser else { return }
         isRestoring = true
         defer { isRestoring = false }
-        if let route = entry.route { lastRoutes[entry.toolID] = route }
-        restorers[entry.toolID]?(entry.route)
+        if let route = entry.route { lastArchiveRoute = route }
+        archiveRestorer?(entry.route)
     }
 
     /// Runs `body` without recording (for programmatic tool switches that

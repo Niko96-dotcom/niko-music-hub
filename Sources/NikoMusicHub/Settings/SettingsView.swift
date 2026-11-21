@@ -2,6 +2,7 @@ import AppCore
 import AppKit
 import AppUpdates
 import Combine
+import FeatureAudioConverter
 import NikoMusicCore
 import ProjectVaultRuntime
 import SwiftUI
@@ -770,6 +771,267 @@ struct SettingsSection<Content: View>: View {
                     .foregroundStyle(HubDesignSystem.Palette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+}
+
+/// One grouped-form row: label (+ optional one-line description) on the left,
+/// control flush right. Rows bring their own padding; the section card has none.
+struct SettingsRow<Control: View>: View {
+    private let label: String
+    private let description: String?
+    private let control: Control
+
+    init(_ label: String, description: String? = nil, @ViewBuilder control: () -> Control) {
+        self.label = label
+        self.description = description
+        self.control = control()
+    }
+
+    var body: some View {
+        HStack(spacing: HubDesignSystem.Spacing.controlGap) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(HubDesignSystem.Typography.body().weight(.medium))
+                    .foregroundStyle(HubDesignSystem.Palette.textPrimary)
+                if let description {
+                    Text(description)
+                        .font(HubDesignSystem.Typography.caption())
+                        .foregroundStyle(HubDesignSystem.Palette.textTertiary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: HubDesignSystem.Spacing.controlGap)
+            control
+        }
+        .padding(.horizontal, HubDesignSystem.Spacing.cardPadding)
+        .padding(.vertical, 10)
+        .frame(minHeight: 44)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Hairline between rows: inset on the left to the label's leading edge,
+/// running to the card's right edge. No separator after the last row.
+struct SettingsRowDivider: View {
+    var body: some View {
+        HubDesignSystem.Palette.separator
+            .frame(height: 1)
+            .padding(.leading, HubDesignSystem.Spacing.cardPadding)
+    }
+}
+
+/// Full-width warning/error card shown above or below the pane content, with
+/// an optional recovery action (verb + noun) on the trailing edge.
+struct SettingsErrorBanner: View {
+    enum Tone {
+        case warning
+        case error
+        case success
+    }
+
+    let message: String
+    let tone: Tone
+    var detail: String? = nil
+    var actionLabel: String? = nil
+    var actionIcon: String = "wrench.and.screwdriver"
+    var action: (() -> Void)? = nil
+
+    private var foreground: Color {
+        switch tone {
+        case .warning: return HubDesignSystem.Colors.warning
+        case .error: return HubDesignSystem.Colors.danger
+        case .success: return HubDesignSystem.Palette.textPrimary
+        }
+    }
+
+    private var symbol: String {
+        tone == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+    }
+
+    private var cardState: HubDesignSystem.ControlState {
+        switch tone {
+        case .warning: return .warning
+        case .error: return .error
+        case .success: return .normal
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: HubDesignSystem.Spacing.controlGap) {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(message, systemImage: symbol)
+                    .font(HubDesignSystem.Typography.bodySmall())
+                    .foregroundStyle(foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail {
+                    Text(detail)
+                        .font(HubDesignSystem.Typography.caption())
+                        .foregroundStyle(HubDesignSystem.Colors.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let actionLabel, let action {
+                HubLabeledButton(icon: actionIcon, label: actionLabel, style: .secondary, action: action)
+            }
+        }
+        .padding(HubDesignSystem.Spacing.section)
+        .hubCard(cornerRadius: HubDesignSystem.Radius.row, state: cardState)
+    }
+}
+
+/// "Output" section of the General pane: current output folder plus Choose / Reveal.
+struct SettingsOutputSection: View {
+    let outputFolderPath: String
+    let settingsAvailable: Bool
+    let onChooseFolder: () -> Void
+    let onRevealFolder: () -> Void
+
+    var body: some View {
+        SettingsSection(
+            title: "Output"
+        ) {
+            SettingsRow(
+                "Output folder",
+                description: outputFolderPath
+            ) {
+                HubLabeledButton(
+                    icon: "folder.badge.gearshape",
+                    label: "Choose",
+                    style: .secondary,
+                    help: "Pick where exports and recordings are saved",
+                    isEnabled: settingsAvailable,
+                    action: onChooseFolder
+                )
+            }
+            SettingsRowDivider()
+            SettingsRow("Reveal in Finder") {
+                HubLabeledButton(
+                    icon: "folder",
+                    label: "Reveal",
+                    style: .ghost,
+                    help: "Show output folder in Finder",
+                    action: onRevealFolder
+                )
+            }
+        }
+    }
+}
+
+/// "Recording" section of the General pane: max capture duration picker.
+struct SettingsRecordingSection: View {
+    @Binding var maxDurationMinutes: Int
+    let durationChoices: [Int]
+    let settingsAvailable: Bool
+
+    var body: some View {
+        SettingsSection(title: "Recording") {
+            SettingsRow("Max duration") {
+                Picker("Max duration", selection: $maxDurationMinutes) {
+                    ForEach(durationChoices, id: \.self) { minutes in
+                        Text(RecordingDurationOptions.label(for: minutes)).tag(minutes)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .disabled(!settingsAvailable)
+            }
+        }
+    }
+}
+
+/// "Privacy & recording" section of the General pane: shortcut into the
+/// Screen & System Audio Recording pane of System Settings.
+struct SettingsPrivacySection: View {
+    let onOpenSystemSettings: () -> Void
+
+    var body: some View {
+        SettingsSection(
+            title: "Privacy & recording",
+            footer: "Only the Recorder needs this"
+        ) {
+            SettingsRow(
+                "Open System Settings",
+                description: "Turn on Niko Music Hub under Screen & System Audio Recording"
+            ) {
+                HubLabeledButton(
+                    icon: "lock.shield",
+                    label: "Open",
+                    style: .primary,
+                    help: "Open Screen & System Audio Recording in System Settings",
+                    action: onOpenSystemSettings
+                )
+            }
+        }
+    }
+}
+
+/// "Audio conversion" section of the General pane: read-only preset summary
+/// with a jump into WAV Converter to change it.
+struct SettingsAudioConversionSection: View {
+    let preset: AudioPreset
+    let onEditInConverter: () -> Void
+
+    var body: some View {
+        SettingsSection(
+            title: "Audio conversion",
+            footer: "Default for the converter and recorder; each batch can override it"
+        ) {
+            SettingsRow("Sample rate") {
+                Text(AudioConverterViewModel.sampleRateLabel(for: preset.sampleRate))
+                    .font(HubDesignSystem.Typography.bodySmall())
+                    .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+            }
+            SettingsRowDivider()
+            SettingsRow("Bit depth") {
+                Text("\(preset.bitDepth)-bit")
+                    .font(HubDesignSystem.Typography.bodySmall())
+                    .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+            }
+            SettingsRowDivider()
+            SettingsRow("Channels") {
+                Text(channelModeLabel(preset.channelMode))
+                    .font(HubDesignSystem.Typography.bodySmall())
+                    .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+            }
+            SettingsRowDivider()
+            SettingsRow("Edit in WAV Converter") {
+                HubLabeledButton(
+                    icon: "waveform",
+                    label: "Edit",
+                    style: .secondary,
+                    help: "Opens WAV Converter to change the default preset",
+                    action: onEditInConverter
+                )
+            }
+        }
+    }
+
+    private func channelModeLabel(_ mode: AudioChannelMode) -> String {
+        switch mode {
+        case .preserveMonoStereo: return "Preserve mono / stereo"
+        case .mono: return "Mono"
+        case .stereo: return "Stereo"
+        }
+    }
+}
+
+/// Updates pane: hosts the shared Sparkle settings content inside one section.
+struct SettingsUpdatesPane: View {
+    let controller: AppUpdateController
+    let footer: String
+
+    var body: some View {
+        SettingsSection(
+            title: "Updates",
+            footer: footer
+        ) {
+            AppUpdateSettingsContent(controller: controller)
+                .padding(.horizontal, HubDesignSystem.Spacing.cardPadding)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 public enum BPMTapperStatusKind: Equatable, Sendable {
@@ -295,4 +296,23 @@ public final class BPMTapperViewModel: ObservableObject {
         }
         return String(Int(bpm.rounded()))
     }
+}
+
+public protocol BPMClipboardWriting: Sendable {
+    func copyPlainNumber(_ value: String)
+}
+
+public struct PasteboardBPMClipboard: BPMClipboardWriting, Sendable {
+    public init() {}
+
+    public func copyPlainNumber(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+    }
+}
+
+public struct NoOpBPMClipboard: BPMClipboardWriting {
+    public init() {}
+
+    public func copyPlainNumber(_ value: String) {}
 }

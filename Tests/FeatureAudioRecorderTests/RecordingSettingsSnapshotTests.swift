@@ -169,7 +169,6 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
     ) -> AudioRecorderViewModel {
         AudioRecorderViewModel(
             capturePort: port,
-            useCase: RecordSystemAudioUseCase(capturePort: port),
             destinationProvider: destination,
             outputInbox: OutputInboxModel(store: NullOutputInboxStore())
         )

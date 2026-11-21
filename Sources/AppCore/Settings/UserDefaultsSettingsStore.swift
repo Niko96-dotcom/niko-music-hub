@@ -4,7 +4,7 @@ import Foundation
 /// `@unchecked`: `UserDefaults` (documented thread-safe) and the Combine subject are not `Sendable`; reads and writes of the stored JSON run under `serializationLock`, and `send` runs outside it.
 /// So two saves at once can send in the reverse order of what was stored; `AppSettingsObserver` reads the store
 /// again on each notice, so it ends on the last save.
-public struct UserDefaultsSettingsStore: SettingsStore, SettingsRepairing, @unchecked Sendable {
+public struct UserDefaultsSettingsStore: SettingsStore, @unchecked Sendable {
     public static let defaultOutputFolderDisplayPath = "~/Music/Niko Music Hub/Inbox"
     private static let serializationLock = NSLock()
 
@@ -68,6 +68,7 @@ public struct UserDefaultsSettingsStore: SettingsStore, SettingsRepairing, @unch
         changeSubject.send(saved)
     }
 
+    /// True when stored settings exist but no longer decode.
     public func storedSettingsNeedRepair() -> Bool {
         Self.serializationLock.withLock {
             guard let data = userDefaults.data(forKey: key) else { return false }
@@ -77,8 +78,10 @@ public struct UserDefaultsSettingsStore: SettingsStore, SettingsRepairing, @unch
 
     /// Explicit repair (D1). Under the same lock as every other write: read
     /// the raw blob, write and verify the backup, then save the salvage. A
-    /// healthy or missing blob is left alone and nothing is backed up.
-    public func repairStoredSettings(backupDirectory: URL, now: Date) throws -> SettingsRepairOutcome? {
+    /// healthy or missing blob is left alone and nothing is backed up: nil.
+    /// Throws `SettingsRepairError.backupFailed` before changing anything when
+    /// the backup cannot be written and read back.
+    public func repairStoredSettings(backupDirectory: URL, now: Date = Date()) throws -> SettingsRepairOutcome? {
         let outcome: SettingsRepairOutcome? = try Self.serializationLock.withLock {
             guard let data = userDefaults.data(forKey: key),
                   (try? JSONDecoder().decode(AppSettings.self, from: data)) == nil

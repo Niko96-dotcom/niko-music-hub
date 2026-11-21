@@ -24,14 +24,12 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
 
     private func makeModel(
         selected: @escaping @MainActor () -> Song?,
-        bpm: @escaping ArchiveMixdownAnalysisCoordinator.BPMEstimator = { _ in MixdownBPMEstimate(bpm: 120, confidence: "test") }
+        bpm: @escaping ArchiveSongAnalysisModel.BPMEstimator = { _ in MixdownBPMEstimate(bpm: 120, confidence: "test") }
     ) -> ArchiveSongAnalysisModel {
         ArchiveSongAnalysisModel(
-            mixdown: ArchiveMixdownAnalysisCoordinator(
-                bpmEstimator: bpm,
-                keyEstimator: { _ in MixdownKeyEstimate(key: "C major", confidence: "test") }
-            ),
-            plugins: ArchiveCPRPluginCoordinator(processRunner: TestToolContext.make().processRunner),
+            processRunner: TestToolContext.make().processRunner,
+            bpmEstimator: bpm,
+            keyEstimator: { _ in MixdownKeyEstimate(key: "C major", confidence: "test") },
             selectedSong: selected
         )
     }
@@ -120,5 +118,43 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
         )
 
         XCTAssertTrue(model.cprPluginSummaryByCPRPath.isEmpty)
+    }
+
+    func testCancelPropagatesIntoStructuredEstimatorAndPreventsApply() async throws {
+        let probe = CancelableEstimatorProbe()
+        let song = makeSong("Cancelable")
+        let model = makeModel(selected: { song }, bpm: { _ in await probe.run() })
+        let cacheKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: song))
+        model.storeMixdownEstimates(cacheKey: cacheKey, bpm: nil, key: MixdownKeyEstimate(key: "C major", confidence: "cached"))
+
+        model.refreshMixdown(for: song)
+        let analysis = try XCTUnwrap(model.mixdownTask)
+        try await probe.started.wait("the estimator to start")
+        model.clearForRootChange()
+        try await probe.canceled.wait("the estimator to see the cancel")
+        // The analysis returns from the estimator and ends without applying.
+        await analysis.value
+
+        XCTAssertNil(model.bpmEstimate(for: song))
+        XCTAssertEqual(model.keyEstimate(for: song)?.confidence, "cached", "only the missing BPM was loaded")
+    }
+}
+
+/// An estimator that runs until its task is cancelled and signals both ends.
+private final class CancelableEstimatorProbe: Sendable {
+    let started = TestEvent()
+    let canceled = TestEvent()
+
+    func run() async -> MixdownBPMEstimate? {
+        started.signal()
+        do {
+            try await runUntilCancelled()
+            return MixdownBPMEstimate(bpm: 120, confidence: "test")
+        } catch is CancellationError {
+            canceled.signal()
+            return nil
+        } catch {
+            return nil
+        }
     }
 }

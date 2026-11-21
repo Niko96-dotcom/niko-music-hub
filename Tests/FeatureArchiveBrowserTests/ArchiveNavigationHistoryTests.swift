@@ -44,7 +44,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
 
         XCTAssertEqual(viewModel.page.viewMode, .board)
         XCTAssertEqual(viewModel.page.navigationRoute, "board")
-        XCTAssertEqual(history.lastRoute(for: archiveID), "board")
+        XCTAssertEqual(history.lastArchiveRoute, "board")
         XCTAssertEqual(history.entries.count, entriesBefore, "restore must not append entries")
         XCTAssertEqual(history.index, indexBefore)
     }
@@ -58,13 +58,13 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([song]))
         viewModel.selectSongOnBoard(song)
         viewModel.setBrowseLayout(list: true)
-        XCTAssertEqual(history.lastRoute(for: archiveID), "list:\(song.id)")
+        XCTAssertEqual(history.lastArchiveRoute, "list:\(song.id)")
 
         history.restore(HubNavigationEntry(toolID: archiveID, route: "detail:missing-song-id"))
 
         XCTAssertEqual(viewModel.page.viewMode, .board)
         XCTAssertEqual(viewModel.page.navigationRoute, "board")
-        XCTAssertEqual(history.lastRoute(for: archiveID), "board")
+        XCTAssertEqual(history.lastArchiveRoute, "board")
     }
 
     func testRestoredBoardListAndSubsequentToolSwitchUsesActualRoute() {
@@ -80,21 +80,21 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         history.restore(HubNavigationEntry(toolID: archiveID, route: "list:\(song.id)"))
         XCTAssertEqual(viewModel.page.viewMode, .list)
         XCTAssertEqual(viewModel.page.navigationRoute, "list:\(song.id)")
-        XCTAssertEqual(history.lastRoute(for: archiveID), "list:\(song.id)")
+        XCTAssertEqual(history.lastArchiveRoute, "list:\(song.id)")
 
         history.restore(HubNavigationEntry(toolID: archiveID, route: "list:missing-song-id"))
         XCTAssertEqual(viewModel.page.viewMode, .list)
         XCTAssertEqual(viewModel.page.navigationRoute, "list")
-        XCTAssertEqual(history.lastRoute(for: archiveID), "list")
+        XCTAssertEqual(history.lastArchiveRoute, "list")
 
         history.restore(HubNavigationEntry(toolID: archiveID, route: "board"))
         XCTAssertEqual(viewModel.page.viewMode, .board)
-        XCTAssertEqual(history.lastRoute(for: archiveID), "board")
+        XCTAssertEqual(history.lastArchiveRoute, "board")
 
         // Fallback then tool switch: the new archive entry must carry the
         // actual board route, not the stale detail token.
         history.restore(HubNavigationEntry(toolID: archiveID, route: "detail:missing-song-id"))
-        XCTAssertEqual(history.lastRoute(for: archiveID), "board")
+        XCTAssertEqual(history.lastArchiveRoute, "board")
 
         history.record(toolID: .bpmTapper)
         history.record(toolID: archiveID)
@@ -115,13 +115,13 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         history.record(toolID: archiveID, route: "board")
 
         viewModel.openSongDetail(song)
-        XCTAssertEqual(history.lastRoute(for: archiveID), "detail:\(song.id)")
+        XCTAssertEqual(history.lastArchiveRoute, "detail:\(song.id)")
 
         let back = history.goBack()
         XCTAssertEqual(back?.route, "board")
         history.restore(back!)
         XCTAssertEqual(viewModel.page.viewMode, .board)
-        XCTAssertEqual(history.lastRoute(for: archiveID), "board")
+        XCTAssertEqual(history.lastArchiveRoute, "board")
         XCTAssertTrue(history.canGoForward)
 
         // The song leaves the catalog while the board shows; the forward detail
@@ -136,7 +136,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         history.restore(forward!)
         XCTAssertEqual(viewModel.page.viewMode, .board, "missing detail must fall back to board")
         XCTAssertEqual(viewModel.page.navigationRoute, "board")
-        XCTAssertEqual(history.lastRoute(for: archiveID), "board")
+        XCTAssertEqual(history.lastArchiveRoute, "board")
         XCTAssertEqual(history.entries.count, entriesBeforeForwardRestore, "restore must not append entries")
         XCTAssertTrue(history.canGoBack)
 
@@ -153,13 +153,13 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         let song = fixtureSong()
         viewModel.applyCatalogEdit(.load([song]))
         viewModel.openSongDetail(song)
-        XCTAssertEqual(context.navigationHistory.lastRoute(for: HubTool.archiveBrowser), "detail:\(song.id)")
+        XCTAssertEqual(context.navigationHistory.lastArchiveRoute, "detail:\(song.id)")
 
         viewModel.showBoard()
 
         XCTAssertEqual(viewModel.page.viewMode, .board)
         XCTAssertEqual(viewModel.page.selectedSong, song)
-        XCTAssertEqual(context.navigationHistory.lastRoute(for: HubTool.archiveBrowser), "board")
+        XCTAssertEqual(context.navigationHistory.lastArchiveRoute, "board")
     }
 
     func testShowBoardOnTheBoardAddsNoEntry() {
@@ -168,11 +168,11 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         let history = context.navigationHistory
         viewModel.applyCatalogEdit(.load([fixtureSong()]))
         viewModel.setBrowseLayout(list: true)
-        XCTAssertEqual(history.lastRoute(for: HubTool.archiveBrowser), "list")
+        XCTAssertEqual(history.lastArchiveRoute, "list")
 
         viewModel.showBoard()
         XCTAssertEqual(viewModel.page.viewMode, .board)
-        XCTAssertEqual(history.lastRoute(for: HubTool.archiveBrowser), "board")
+        XCTAssertEqual(history.lastArchiveRoute, "board")
 
         let entries = history.entries.count
         viewModel.showBoard()
@@ -194,7 +194,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
 
         XCTAssertEqual(viewModel.page.viewMode, .board)
         XCTAssertEqual(viewModel.page.navigationRoute, "board")
-        XCTAssertEqual(history.lastRoute(for: HubTool.archiveBrowser), "board")
+        XCTAssertEqual(history.lastArchiveRoute, "board")
     }
 
     private func fixtureSong() -> Song {

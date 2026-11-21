@@ -2,7 +2,9 @@ import AppCore
 import Foundation
 import NikoMusicCore
 
-public final class RecordSystemAudioUseCase: Sendable {
+/// Where a take is written: the file name (a typed name made safe, or a dated
+/// default), a free name next to existing takes, and the guarded output folder.
+public enum RecordingOutputFile {
     public struct Config: Sendable {
         public let outputURL: URL
         public let preset: AudioPreset
@@ -26,13 +28,7 @@ public final class RecordSystemAudioUseCase: Sendable {
         }
     }
 
-    private let capturePort: AudioCapturePort
-
-    public init(capturePort: AudioCapturePort) {
-        self.capturePort = capturePort
-    }
-
-    public func resolvedOutputURL(config: Config) -> URL {
+    public static func resolvedOutputURL(config: Config) -> URL {
         let filename = generateOutputFilename(override: config.filenameOverride)
         var finalURL = config.outputURL
         if !filename.isEmpty {
@@ -41,14 +37,14 @@ public final class RecordSystemAudioUseCase: Sendable {
         return resolveFilenameCollision(url: finalURL)
     }
 
-    public func prepareOutputURL(config: Config) throws -> URL {
+    public static func prepareOutputURL(config: Config) throws -> URL {
         try config.outputGuard.validate(config.outputURL)
         let finalURL = resolvedOutputURL(config: config)
         try ensureOutputDirectoryExists(for: finalURL, outputGuard: config.outputGuard)
         return finalURL
     }
 
-    public func ensureOutputDirectoryExists(for fileURL: URL, outputGuard: ToolOutputGuard) throws {
+    public static func ensureOutputDirectoryExists(for fileURL: URL, outputGuard: ToolOutputGuard) throws {
         let outputDirectory = fileURL.deletingLastPathComponent()
         try outputGuard.validate(outputDirectory)
         do {
@@ -63,22 +59,7 @@ public final class RecordSystemAudioUseCase: Sendable {
         }
     }
 
-    public func execute(config: Config) async throws -> RecorderResult {
-        let finalURL = try prepareOutputURL(config: config)
-
-        let stream = try await capturePort.startRecording(
-            outputURL: finalURL,
-            preset: config.preset,
-            maxDuration: config.maxDuration
-        )
-
-        for await _ in stream {
-        }
-
-        return try await capturePort.stopRecording()
-    }
-
-    public func generateOutputFilename(override: String?, now: () -> Date = Date.init) -> String {
+    public static func generateOutputFilename(override: String?, now: () -> Date = Date.init) -> String {
         guard let override else {
             return defaultOutputFilename(now: now)
         }
@@ -101,14 +82,14 @@ public final class RecordSystemAudioUseCase: Sendable {
         return ensureWAVExtension(basename)
     }
 
-    private func defaultOutputFilename(now: () -> Date = Date.init) -> String {
+    private static func defaultOutputFilename(now: () -> Date = Date.init) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
         return "Recording \(formatter.string(from: now())).wav"
     }
 
-    private func ensureWAVExtension(_ filename: String) -> String {
+    private static func ensureWAVExtension(_ filename: String) -> String {
         // The capture pipeline always writes WAV; the free-text name must end
         // in .wav so the extension never misdescribes the bytes.
         // Strip trailing dots first so "Take.wav." resolves to "Take.wav"
@@ -159,7 +140,7 @@ public final class RecordSystemAudioUseCase: Sendable {
         "mp3", "m4a", "mp4", "aiff", "aif", "aifc", "flac", "ogg", "oga", "opus", "wma", "aac", "caf",
     ]
 
-    private func resolveFilenameCollision(url: URL) -> URL {
+    private static func resolveFilenameCollision(url: URL) -> URL {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return url
         }

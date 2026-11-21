@@ -29,12 +29,7 @@ struct ArchiveBoardHorizontalScroll: NSViewRepresentable {
     }
 }
 
-@MainActor
-protocol ArchiveBoardDocumentSizing: AnyObject {
-    func setDocumentWidth(_ width: CGFloat)
-}
-
-final class ArchiveBoardHorizontalScrollView: NSScrollView, ArchiveBoardDocumentSizing {
+final class ArchiveBoardHorizontalScrollView: NSScrollView {
     private let boardDocument = ArchiveBoardLaneDocument()
     private var controller: ArchiveBoardScrollController
     private var lanes: [String: ArchiveBoardNativeColumn] = [:]
@@ -159,7 +154,7 @@ final class ArchiveBoardScrollController {
 
     private func updateDocumentWidth() {
         let width = ArchiveBoardLaneLayout.documentWidth(columnIDs: columnIDs, compactIDs: compactIDs)
-        (scrollView as? any ArchiveBoardDocumentSizing)?.setDocumentWidth(width)
+        (scrollView as? ArchiveBoardHorizontalScrollView)?.setDocumentWidth(width)
     }
 
     /// A lane must not consume lateral deltas or rubber-band independently.

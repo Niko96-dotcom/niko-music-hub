@@ -720,7 +720,7 @@ struct SongDetailView: View {
         // its summary has not arrived. No-project stays on the quiet empty line
         // instead of a perpetual loading state; a finished empty read is also
         // not loading. Refresh is requested on expand (see `onChange` above),
-        // matching `ArchiveCPRPluginCoordinator.refresh` (no-op without a CPR
+        // matching `ArchiveSongAnalysisModel.refreshPluginSummary` (no-op without a CPR
         // or with a cached summary), so this never claims loading when no job
         // can run.
         let isLoading = liveSong.effectiveLatestCPR != nil && summary == nil

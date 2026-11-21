@@ -191,7 +191,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
         let first = fixture.songs[0]
         let second = fixture.songs[1]
         XCTAssertNotEqual(first.id, second.id)
-        XCTAssertNotEqual(ArchiveMixdownAnalysisCoordinator.cacheKey(for: first), ArchiveMixdownAnalysisCoordinator.cacheKey(for: second))
+        XCTAssertNotEqual(ArchiveSongAnalysisModel.mixdownCacheKey(for: first), ArchiveSongAnalysisModel.mixdownCacheKey(for: second))
         ArchivePreviewPlayer.clearMetadataCaches()
         defer { ArchivePreviewPlayer.clearMetadataCaches() }
         let revision = Date.distantPast

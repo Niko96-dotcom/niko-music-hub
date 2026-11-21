@@ -170,39 +170,13 @@ final class WAVRecorderWriterTests: XCTestCase {
     }
 
     func testFilenameOverride() throws {
-        let useCase = RecordSystemAudioUseCase(capturePort: MockAudioCapturePort())
-        let filename = useCase.generateOutputFilename(override: "My Recording.wav")
+        let filename = RecordingOutputFile.generateOutputFilename(override: "My Recording.wav")
         XCTAssertEqual(filename, "My Recording.wav")
     }
 
     func testFilenameAutoTimestamp() throws {
-        let useCase = RecordSystemAudioUseCase(capturePort: MockAudioCapturePort())
-        let filename = useCase.generateOutputFilename(override: nil)
+        let filename = RecordingOutputFile.generateOutputFilename(override: nil)
         XCTAssertTrue(filename.hasPrefix("Recording "))
         XCTAssertTrue(filename.hasSuffix(".wav"))
-    }
-}
-
-private final class MockAudioCapturePort: AudioCapturePort, @unchecked Sendable {
-    var recording: Bool = false
-
-    func checkPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
-    func requestPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
-    func isCompatibleMacOS() -> Bool {
-        true
-    }
-
-    func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        AsyncStream { _ in }
-    }
-
-    func stopRecording() async throws -> RecorderResult {
-        RecorderResult(outputURL: URL(fileURLWithPath: "/tmp/test.wav"), duration: 0, sampleRate: 44100, bitDepth: 24, channelCount: 2)
     }
 }

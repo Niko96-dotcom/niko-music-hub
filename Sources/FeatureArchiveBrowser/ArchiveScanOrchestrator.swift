@@ -9,31 +9,10 @@ extension [URL] {
     }
 }
 
-/// Unified full and incremental archive scan lifecycle. Owned by ``ArchiveLibraryStore``.
-@MainActor
-protocol ArchiveScanHost: AnyObject {
-    var roots: [URL] { get }
-    /// Scanner-owned baseline. This intentionally excludes opt-in Project Vault
-    /// archive projections which can appear in the visible `songs` catalog.
-    var scannedSongs: [Song] { get }
-    var collaborators: [Collaborator] { get }
-    var scanDiagnostics: ArchiveScanDiagnostics? { get }
-    var rootGeneration: UInt64 { get }
-    var isScanning: Bool { get set }
-    var catalog: ArchiveCatalogCoordinator { get }
-    var diagnostics: Diagnostics { get }
-    var archiveRootWatcher: (any ArchiveRootWatching)? { get }
-    var scanOverride: (([URL]) async throws -> ScanResult)? { get }
-    /// Test seam: awaited after an incremental rescan has claimed `isScanning` and
-    /// before it reads the filesystem, so a test can hold the scan in flight.
-    var incrementalRescanHold: (() async -> Void)? { get }
-
-    func setStatusMessage(_ message: String?)
-    func setBackgroundStatusMessage(_ message: String?)
-    func applyCatalogScanUpdate(_ update: ArchiveCatalogCoordinator.CatalogScanApplyResult, roots: [URL])
-    func applyScanFailure(_ error: Error)
-}
-
+/// Unified full and incremental archive scan lifecycle. Owned by ``ArchiveLibraryStore``,
+/// its host (held weakly): it reads the roots, scanned songs, catalog, watcher and test
+/// seams there, and hands results back through `applyCatalogScanUpdate(_:roots:)` and
+/// `applyScanFailure(_:)`.
 @MainActor
 final class ArchiveScanOrchestrator {
     private static let maximumPendingIncrementalPathCount = 1_024
@@ -49,7 +28,7 @@ final class ArchiveScanOrchestrator {
         let generation: UInt64
     }
 
-    private weak var host: (any ArchiveScanHost)?
+    private weak var host: ArchiveLibraryStore?
     private var activeScanGeneration: UInt64?
     /// Owns the async full-scan request rather than only its generation marker, so
     /// a root replacement can stop the underlying detached filesystem traversal.
@@ -78,7 +57,7 @@ final class ArchiveScanOrchestrator {
     /// a newer batch (larger id) started afterwards is unaffected.
     private var canceledIncrementalThrough: UInt64 = 0
 
-    init(host: any ArchiveScanHost) {
+    init(host: ArchiveLibraryStore) {
         self.host = host
     }
 

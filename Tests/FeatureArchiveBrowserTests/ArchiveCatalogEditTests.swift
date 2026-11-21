@@ -32,7 +32,7 @@ final class ArchiveCatalogEditTests: XCTestCase {
 
     /// Seeds a mixdown result and a plugin summary for `song`; returns their keys.
     private func seedPerSongCaches(for song: Song, in model: ArchiveLibraryStore) throws -> (mixdown: String, plugins: String) {
-        let mixdownKey = try XCTUnwrap(ArchiveMixdownAnalysisCoordinator.cacheKey(for: song))
+        let mixdownKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: song))
         let pluginsKey = try XCTUnwrap(song.effectiveLatestCPR).filePath.standardizedFileURL.path
         model.songAnalysis.storeMixdownEstimates(cacheKey: mixdownKey, bpm: MixdownBPMEstimate(bpm: 120, confidence: "low"), key: nil)
         model.songAnalysis.storePluginSummary(CPRPluginSummary(pluginNames: ["EQ"], source: "fixture"), forCPRPath: pluginsKey)

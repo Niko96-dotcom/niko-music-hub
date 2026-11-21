@@ -1,4 +1,5 @@
 import AppCore
+import CoreTestSupport
 @testable import FeatureArchiveBrowser
 import Foundation
 import NikoMusicCore
@@ -44,6 +45,45 @@ final class ArchiveLibraryStoreRulesTests: XCTestCase {
 
         library.roots = [URL(fileURLWithPath: "/tmp/library/A/", isDirectory: true)]
         XCTAssertEqual(library.rootGeneration, generation &+ 1, "the same folder spelled again is no change")
+    }
+
+    func testTheSameRootSpelledAgainKeepsARunningScan() async throws {
+        let root = URL(fileURLWithPath: "/tmp/library/A", isDirectory: true)
+        let song = Song(
+            folderPath: root.appendingPathComponent("Held Song", isDirectory: true),
+            originalFolderName: "Held Song",
+            displayTitle: "Held Song"
+        )
+        let gate = TestGate()
+        defer { gate.open() }
+        let store = try makeStore()
+        let library = ArchiveLibraryStore(
+            context: TestToolContext.make(settingsStore: store),
+            runtime: MusicHubRuntimeEnvironment(environment: [
+                MusicHubRuntimeEnvironment.settingsSuiteKey: "ArchiveLibraryStoreRulesTests",
+            ]),
+            scanOverride: { _ in
+                await gate.enterAndWait()
+                return ScanResult(songs: [song])
+            }
+        )
+        library.roots = [root]
+        let generation = library.rootGeneration
+        let scan = Task { await library.scan() }
+        try await gate.waitForEntry("the scan to park in its override")
+        XCTAssertTrue(library.isScanning)
+
+        let sameRootSpelledAgain = URL(fileURLWithPath: "/tmp/library/B/../A", isDirectory: true)
+        XCTAssertNotEqual(sameRootSpelledAgain, root, "a different spelling of the same folder")
+        library.roots = [sameRootSpelledAgain]
+        XCTAssertEqual(library.rootGeneration, generation, "the same folder spelled again is no change")
+        XCTAssertTrue(library.isScanning, "the held scan still runs")
+
+        gate.open()
+        await scan.value
+
+        XCTAssertFalse(library.isScanning)
+        XCTAssertEqual(library.scannedSongs.map(\.id), [song.id], "the held scan publishes its result")
     }
 
     func testANewScanDismissesTheScanError() throws {

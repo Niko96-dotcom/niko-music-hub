@@ -198,10 +198,10 @@ final class ArchivePageModel: ObservableObject {
         _ history: HubNavigationHistory,
         restore: @escaping @MainActor (_ route: String?) -> Void
     ) {
-        history.registerRestorer(for: .archiveBrowser) { route in
+        history.registerArchiveRestorer { route in
             restore(route)
         }
-        history.noteRoute(toolID: .archiveBrowser, route: navigationRoute)
+        history.noteArchiveRoute(navigationRoute)
         // @Published emits on willSet, so build the route from the emitted values
         // (not `self`) and stay synchronous so restore-time suppression applies.
         navigationCancellable = Publishers.CombineLatest($viewMode, $selectedSong.map { $0?.id })

@@ -114,7 +114,7 @@ through `ExternalProcessRunning` in their own process groups. The layers differ 
 | WAV Converter | own `Task` + extra source `converter` | `BatchAudioConversionUseCase`, from its run snapshot | `BatchAudioConversionUseCase` |
 | Downloader | `JobRunner` job (+ extra source `downloadStart` for the title lookup) | `DownloaderViewModel` (`ToolOutputDestination.load`) | `DownloaderViewModel`, after it observes the job |
 | Stem Separation | `JobRunner` job | `StemSeparationViewModel` loads it into the request; `StemSeparationService` admits the run folder | `StemSeparationService` |
-| Audio Recorder | own `Task` + extra source `audioRecorder` | `ToolOutputDestination.load` / `RecordSystemAudioUseCase` | `AudioRecorderViewModel.finalizeRecording` |
+| Audio Recorder | own `Task` + extra source `audioRecorder` | `ToolOutputDestination.load` / `RecordingOutputFile` | `AudioRecorderViewModel.finalizeRecording` |
 
 A new tool runs as a `JobRunner` job. The converter, the recorder take and the download's title lookup are named
 exceptions with their reasons ([architecture.md § How a tool runs its work](architecture.md#how-a-tool-runs-its-work)).

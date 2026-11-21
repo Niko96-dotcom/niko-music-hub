@@ -113,7 +113,6 @@ public final class AudioRecorderViewModel: ObservableObject {
 
     private var recordingTask: Task<Void, Never>?
     private let capturePort: AudioCapturePort
-    private let useCase: RecordSystemAudioUseCase
     private let now: @Sendable () -> Date
     private let destinationProvider: @MainActor () throws -> ToolOutputDestination
     private let jobStatusCenter: ShellJobStatusCenter?
@@ -122,7 +121,6 @@ public final class AudioRecorderViewModel: ObservableObject {
 
     public convenience init(
         capturePort: AudioCapturePort,
-        useCase: RecordSystemAudioUseCase,
         destination: ToolOutputDestination,
         outputInbox: OutputInboxModel,
         initialMaxDurationMinutes: Int = 30,
@@ -132,7 +130,6 @@ public final class AudioRecorderViewModel: ObservableObject {
     ) {
         self.init(
             capturePort: capturePort,
-            useCase: useCase,
             destinationProvider: { destination },
             outputInbox: outputInbox,
             initialMaxDurationMinutes: initialMaxDurationMinutes,
@@ -144,7 +141,6 @@ public final class AudioRecorderViewModel: ObservableObject {
 
     public init(
         capturePort: AudioCapturePort,
-        useCase: RecordSystemAudioUseCase,
         destinationProvider: @escaping @MainActor () throws -> ToolOutputDestination,
         outputInbox: OutputInboxModel,
         initialMaxDurationMinutes: Int = 30,
@@ -153,7 +149,6 @@ public final class AudioRecorderViewModel: ObservableObject {
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.capturePort = capturePort
-        self.useCase = useCase
         self.now = now
         self.destinationProvider = destinationProvider
         self.outputInbox = outputInbox
@@ -219,7 +214,7 @@ public final class AudioRecorderViewModel: ObservableObject {
             return
         }
 
-        let config = RecordSystemAudioUseCase.Config(
+        let config = RecordingOutputFile.Config(
             outputURL: destination.folder,
             preset: .cubaseDefault,
             maxDuration: maxDuration,
@@ -228,7 +223,7 @@ public final class AudioRecorderViewModel: ObservableObject {
         )
         let fileURL: URL
         do {
-            fileURL = try useCase.prepareOutputURL(config: config)
+            fileURL = try RecordingOutputFile.prepareOutputURL(config: config)
         } catch let recorderError as RecorderError {
             presentFailure(recorderError)
             return
@@ -499,7 +494,7 @@ public final class AudioRecorderViewModel: ObservableObject {
     /// re-rendering a live `Date()` on every view evaluate.
     public func refreshProposedFilename() {
         let frozen = now()
-        proposedFilename = useCase.generateOutputFilename(override: nil, now: { frozen })
+        proposedFilename = RecordingOutputFile.generateOutputFilename(override: nil, now: { frozen })
     }
 
     public func onAppear() {
@@ -520,7 +515,6 @@ public extension AudioRecorderViewModel {
         let settings = context.appSettings.settings
         return AudioRecorderViewModel(
             capturePort: capturePort,
-            useCase: RecordSystemAudioUseCase(capturePort: capturePort),
             destinationProvider: { try ToolOutputDestination.load(from: context.settingsStore) },
             outputInbox: context.outputInbox,
             initialMaxDurationMinutes: RecordingDurationOptions.normalized(settings.maxRecordingDurationMinutes),

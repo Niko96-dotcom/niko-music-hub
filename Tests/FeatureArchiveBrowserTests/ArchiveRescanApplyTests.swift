@@ -60,8 +60,8 @@ final class ArchiveRescanApplyTests: XCTestCase {
     func testChangedSongReplacesTheCatalogReprojectsAndInvalidatesOnlyItsPreviewAnalysis() throws {
         let songs = (0..<50).map { makeSong($0) }
         let model = makeModel(songs)
-        let changedKey = try XCTUnwrap(ArchiveMixdownAnalysisCoordinator.cacheKey(for: songs[7]))
-        let untouchedKey = try XCTUnwrap(ArchiveMixdownAnalysisCoordinator.cacheKey(for: songs[8]))
+        let changedKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: songs[7]))
+        let untouchedKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: songs[8]))
         model.songAnalysis.storeMixdownEstimates(cacheKey: changedKey, bpm: MixdownBPMEstimate(bpm: 120, confidence: "high"), key: nil)
         model.songAnalysis.storeMixdownEstimates(cacheKey: untouchedKey, bpm: MixdownBPMEstimate(bpm: 90, confidence: "high"), key: nil)
 
@@ -98,8 +98,8 @@ final class ArchiveRescanApplyTests: XCTestCase {
     func testRemovedSongIsPrunedFromTheAnalysisCaches() throws {
         let songs = (0..<10).map { makeSong($0) }
         let model = makeModel(songs)
-        let goneKey = try XCTUnwrap(ArchiveMixdownAnalysisCoordinator.cacheKey(for: songs[2]))
-        let keptKey = try XCTUnwrap(ArchiveMixdownAnalysisCoordinator.cacheKey(for: songs[3]))
+        let goneKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: songs[2]))
+        let keptKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: songs[3]))
         model.songAnalysis.storeMixdownEstimates(cacheKey: goneKey, bpm: MixdownBPMEstimate(bpm: 100, confidence: "low"), key: nil)
         model.songAnalysis.storeMixdownEstimates(cacheKey: keptKey, bpm: MixdownBPMEstimate(bpm: 110, confidence: "low"), key: nil)
 

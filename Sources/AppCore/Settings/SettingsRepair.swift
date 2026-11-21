@@ -9,24 +9,8 @@ import NikoMusicCore
 /// repair here is the only writer allowed to touch a corrupt blob, and only on
 /// an explicit click: it backs up the raw bytes, keeps every field that still
 /// decodes (Project Vault sub-fields individually), defaults only the broken
-/// ones, and saves.
-public protocol SettingsRepairing: Sendable {
-    /// True when stored settings exist but no longer decode.
-    func storedSettingsNeedRepair() -> Bool
-    /// Backs up the raw stored blob into `backupDirectory`, then saves the
-    /// salvaged settings. Returns nil (and writes nothing) when the stored
-    /// settings are missing or already decode. Throws
-    /// `SettingsRepairError.backupFailed` before changing anything when the
-    /// backup cannot be written and read back.
-    func repairStoredSettings(backupDirectory: URL, now: Date) throws -> SettingsRepairOutcome?
-}
-
-public extension SettingsRepairing {
-    func repairStoredSettings(backupDirectory: URL) throws -> SettingsRepairOutcome? {
-        try repairStoredSettings(backupDirectory: backupDirectory, now: Date())
-    }
-}
-
+/// ones, and saves. The repairing store is `UserDefaultsSettingsStore`
+/// (`storedSettingsNeedRepair()`, `repairStoredSettings(backupDirectory:now:)`).
 public enum SettingsRepairError: Error, Equatable, Sendable {
     case backupFailed
 }
@@ -345,13 +329,13 @@ public final class SettingsRepairModel: ObservableObject, @unchecked Sendable {
     @Published public private(set) var errorMessage: String?
     @Published public private(set) var repairGeneration: Int = 0
 
-    private let repairer: (any SettingsRepairing)?
+    private let repairer: UserDefaultsSettingsStore?
     private let backupDirectory: URL?
     private let diagnostics: (any Diagnostics)?
     private var repairHandlers: [@MainActor (AppSettings) -> Void] = []
 
     public init(store: any SettingsStore, backupDirectory: URL?, diagnostics: (any Diagnostics)? = nil) {
-        let repairer = store as? any SettingsRepairing
+        let repairer = store as? UserDefaultsSettingsStore
         self.repairer = repairer
         self.backupDirectory = backupDirectory
         self.diagnostics = diagnostics

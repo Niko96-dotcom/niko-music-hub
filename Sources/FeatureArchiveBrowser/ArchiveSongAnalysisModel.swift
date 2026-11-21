@@ -5,7 +5,7 @@ import NikoMusicCore
 
 /// What the archive learns about a song beyond the scan: the BPM and key of its
 /// main preview and the plug-ins of its latest project. Owns the three result
-/// caches, the two loaders, and the rules that keep the caches true to the
+/// caches, the two loads (BPM/key and plug-ins), and the rules that keep the caches true to the
 /// catalog:
 ///
 /// - A result lands only while its song is still the selected one (and, for
@@ -20,74 +20,125 @@ import NikoMusicCore
 /// `pluginSummary(for:)`.
 @MainActor
 final class ArchiveSongAnalysisModel: ObservableObject {
+    typealias BPMEstimator = @Sendable (URL) async -> MixdownBPMEstimate?
+    typealias KeyEstimator = @Sendable (URL) async -> MixdownKeyEstimate?
+
     @Published private(set) var mixdownBPMBySongID: [String: MixdownBPMEstimate] = [:]
     @Published private(set) var mixdownKeyBySongID: [String: MixdownKeyEstimate] = [:]
     @Published private(set) var cprPluginSummaryByCPRPath: [String: CPRPluginSummary] = [:]
 
-    private let mixdown: ArchiveMixdownAnalysisCoordinator
-    private let plugins: ArchiveCPRPluginCoordinator
+    /// The running BPM/key analysis. Readable so a test can await a cancelled analysis to its end.
+    private(set) var mixdownTask: Task<Void, Never>?
+    private var pluginTask: Task<Void, Never>?
+    private let bpmEstimator: BPMEstimator
+    private let keyEstimator: KeyEstimator
+    private let processRunner: any ExternalProcessRunning
     /// The song the person has selected now. A result for any other song is dropped.
     private let selectedSong: @MainActor () -> Song?
 
     init(
-        mixdown: ArchiveMixdownAnalysisCoordinator = ArchiveMixdownAnalysisCoordinator(),
-        plugins: ArchiveCPRPluginCoordinator,
+        processRunner: any ExternalProcessRunning,
+        bpmEstimator: @escaping BPMEstimator = { await MixdownAnalysisWorker.estimateBPM(url: $0) },
+        keyEstimator: @escaping KeyEstimator = { await MixdownAnalysisWorker.estimateKey(url: $0) },
         selectedSong: @escaping @MainActor () -> Song?
     ) {
-        self.mixdown = mixdown
-        self.plugins = plugins
+        self.processRunner = processRunner
+        self.bpmEstimator = bpmEstimator
+        self.keyEstimator = keyEstimator
         self.selectedSong = selectedSong
     }
 
     // MARK: - Reads
 
     func bpmEstimate(for song: Song) -> MixdownBPMEstimate? {
-        mixdown.bpmEstimate(for: song, in: mixdownBPMBySongID)
+        guard let key = Self.mixdownCacheKey(for: song) else { return nil }
+        return mixdownBPMBySongID[key]
     }
 
     func keyEstimate(for song: Song) -> MixdownKeyEstimate? {
-        mixdown.keyEstimate(for: song, in: mixdownKeyBySongID)
+        guard let key = Self.mixdownCacheKey(for: song) else { return nil }
+        return mixdownKeyBySongID[key]
     }
 
     func pluginSummary(for song: Song) -> CPRPluginSummary? {
-        plugins.summary(for: song, in: cprPluginSummaryByCPRPath)
+        guard let cpr = song.effectiveLatestCPR else { return nil }
+        return cprPluginSummaryByCPRPath[cpr.filePath.standardizedFileURL.path]
     }
 
     /// BPM/key must key off the active preview file, not just song folder id.
     static func mixdownCacheKey(for song: Song) -> String? {
-        ArchiveMixdownAnalysisCoordinator.cacheKey(for: song)
+        guard let previewID = song.mainPreviewCandidateID else { return nil }
+        return "\(song.id)|\(previewID)"
     }
 
     // MARK: - Loads
 
     func refreshMixdown(for song: Song) {
-        mixdown.refresh(
-            for: song,
-            bpmCache: mixdownBPMBySongID,
-            keyCache: mixdownKeyBySongID,
-            isStillSelected: { [weak self] songID, cacheKey in
-                guard let self, let current = self.selectedSong(),
-                      current.id == songID,
-                      Self.mixdownCacheKey(for: current) == cacheKey else { return false }
-                return true
-            },
-            apply: { [weak self] cacheKey, bpm, key in
-                self?.storeMixdownEstimates(cacheKey: cacheKey, bpm: bpm, key: key)
+        cancelMixdown()
+        guard let cacheKey = Self.mixdownCacheKey(for: song) else { return }
+        let needsBPM = mixdownBPMBySongID[cacheKey] == nil
+        let needsKey = mixdownKeyBySongID[cacheKey] == nil
+        guard needsBPM || needsKey else { return }
+        let songID = song.id
+        let url = song.previewCandidates.first(where: { $0.id == song.mainPreviewCandidateID })?.filePath
+        guard let url else { return }
+        let bpmEstimator = bpmEstimator
+        let keyEstimator = keyEstimator
+        mixdownTask = Task { [weak self] in
+            let bpmEstimate: MixdownBPMEstimate?
+            let keyEstimate: MixdownKeyEstimate?
+            if needsBPM, needsKey {
+                async let bpm = bpmEstimator(url)
+                async let key = keyEstimator(url)
+                bpmEstimate = await bpm
+                keyEstimate = await key
+            } else if needsBPM {
+                bpmEstimate = await bpmEstimator(url)
+                keyEstimate = nil
+            } else {
+                bpmEstimate = nil
+                keyEstimate = await keyEstimator(url)
             }
-        )
+            guard !Task.isCancelled, let self, let current = self.selectedSong(),
+                  current.id == songID,
+                  Self.mixdownCacheKey(for: current) == cacheKey else { return }
+            self.storeMixdownEstimates(
+                cacheKey: cacheKey,
+                bpm: needsBPM ? bpmEstimate : nil,
+                key: needsKey ? keyEstimate : nil
+            )
+        }
     }
 
     func refreshPluginSummary(for song: Song) {
-        plugins.refresh(
-            for: song,
-            cache: cprPluginSummaryByCPRPath,
-            isStillSelected: { [weak self] songID in
-                self?.selectedSong()?.id == songID
-            },
-            apply: { [weak self] path, summary in
-                self?.storePluginSummary(summary, forCPRPath: path)
-            }
-        )
+        cancelPluginSummary()
+        guard let cpr = song.effectiveLatestCPR else { return }
+        let path = cpr.filePath.standardizedFileURL.path
+        guard cprPluginSummaryByCPRPath[path] == nil else { return }
+        let songID = song.id
+        let processRunner = processRunner
+        pluginTask = Task { [weak self] in
+            let summary = await CPRPluginSummaryService.loadPlugins(
+                cprURL: cpr.filePath,
+                subprocessRunner: { cprURL in
+                    do {
+                        let result = try await processRunner.run(
+                            ExternalProcessRequest(
+                                executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+                                arguments: ["cubase-project-plugins", cprURL.path],
+                                timeoutSeconds: 5
+                            )
+                        )
+                        guard result.exitCode == 0 else { return nil }
+                        return CPRPluginSummaryService.parsePluginListOutput(result.standardOutput)
+                    } catch {
+                        return nil
+                    }
+                }
+            )
+            guard !Task.isCancelled, let self, self.selectedSong()?.id == songID else { return }
+            self.storePluginSummary(summary, forCPRPath: path)
+        }
     }
 
     /// The write path of a finished BPM/key load. An entry already there stays.
@@ -108,24 +159,31 @@ final class ArchiveSongAnalysisModel: ObservableObject {
     // MARK: - Invalidation
 
     func invalidateMixdown(for songID: String) {
-        mixdown.cancel()
-        ArchiveMixdownAnalysisCoordinator.invalidate(
-            for: songID,
-            bpmCache: &mixdownBPMBySongID,
-            keyCache: &mixdownKeyBySongID
-        )
+        cancelMixdown()
+        mixdownBPMBySongID = mixdownBPMBySongID.filter { !$0.key.hasPrefix("\(songID)|") }
+        mixdownKeyBySongID = mixdownKeyBySongID.filter { !$0.key.hasPrefix("\(songID)|") }
     }
 
     func invalidatePluginSummary(forCPRPath path: String) {
-        plugins.cancel()
-        ArchiveCPRPluginCoordinator.invalidate(path: path, cache: &cprPluginSummaryByCPRPath)
+        cancelPluginSummary()
+        cprPluginSummaryByCPRPath.removeValue(forKey: path)
     }
 
     /// A root change: both loads stop. The catalog's `.clear` edit that follows
     /// drops every cached result through `follow(_:remainingSongIDs:pluginsSectionExpanded:)`.
     func clearForRootChange() {
-        mixdown.cancel()
-        plugins.cancel()
+        cancelMixdown()
+        cancelPluginSummary()
+    }
+
+    private func cancelMixdown() {
+        mixdownTask?.cancel()
+        mixdownTask = nil
+    }
+
+    private func cancelPluginSummary() {
+        pluginTask?.cancel()
+        pluginTask = nil
     }
 
     /// The caches follow a catalog change. A changed main preview drops the
@@ -178,11 +236,11 @@ final class ArchiveSongAnalysisModel: ObservableObject {
         }
         if !change.removed.isEmpty {
             let remaining = remainingSongIDs()
-            ArchiveMixdownAnalysisCoordinator.prune(
-                remainingSongIDs: remaining,
-                bpmCache: &mixdownBPMBySongID,
-                keyCache: &mixdownKeyBySongID
-            )
+            let isRemaining: (String) -> Bool = { key in
+                remaining.contains(where: { key.hasPrefix("\($0)|") })
+            }
+            mixdownBPMBySongID = mixdownBPMBySongID.filter { isRemaining($0.key) }
+            mixdownKeyBySongID = mixdownKeyBySongID.filter { isRemaining($0.key) }
             prunePluginSummaries(of: change.removed, catalogIsEmpty: remaining.isEmpty)
         }
     }
@@ -212,5 +270,19 @@ final class ArchiveSongAnalysisModel: ObservableObject {
     private static func effectiveCPRIdentity(for song: Song) -> (path: String, modifiedAt: Date)? {
         guard let cpr = song.effectiveLatestCPR else { return nil }
         return (cpr.filePath.standardizedFileURL.path, cpr.modifiedAt)
+    }
+}
+
+private enum MixdownAnalysisWorker {
+    static func estimateBPM(url: URL) async -> MixdownBPMEstimate? {
+        await Task.yield()
+        guard !Task.isCancelled else { return nil }
+        return MixdownBPMEstimator.estimate(url: url)
+    }
+
+    static func estimateKey(url: URL) async -> MixdownKeyEstimate? {
+        await Task.yield()
+        guard !Task.isCancelled else { return nil }
+        return MixdownKeyEstimator.estimate(url: url)
     }
 }

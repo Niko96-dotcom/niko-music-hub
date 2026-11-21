@@ -357,7 +357,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         let inbox = RecordingInboxStore()
         let viewModel = AudioRecorderViewModel(
             capturePort: adapter,
-            useCase: RecordSystemAudioUseCase(capturePort: adapter),
             destination: .noProtectedRoots(at: directory),
             outputInbox: OutputInboxModel(store: inbox)
         )
@@ -849,7 +848,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         let inbox = RecordingInboxStore()
         let viewModel = AudioRecorderViewModel(
             capturePort: adapter,
-            useCase: RecordSystemAudioUseCase(capturePort: adapter),
             destination: .noProtectedRoots(at: directory),
             outputInbox: OutputInboxModel(store: inbox)
         )

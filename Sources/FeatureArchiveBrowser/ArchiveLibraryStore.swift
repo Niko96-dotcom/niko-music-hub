@@ -48,6 +48,8 @@ public final class ArchiveLibraryStore: ObservableObject {
     let archiveRootWatcher: (any ArchiveRootWatching)?
     let runtime: MusicHubRuntimeEnvironment
     let scanOverride: (([URL]) async throws -> ScanResult)?
+    /// Test seam: awaited after an incremental rescan has claimed `isScanning` and
+    /// before it reads the filesystem, so a test can hold the scan in flight.
     let incrementalRescanHold: (() async -> Void)?
     let bookmarkProvider: any SecurityScopedBookmarkProviding
     private let projectVaultRuntime: (any ProjectVaultOperating)?
@@ -126,7 +128,7 @@ public final class ArchiveLibraryStore: ObservableObject {
     /// BPM/key of the main preview and the project's plug-ins, with the rules
     /// that keep those caches true to the catalog. Reads only the selection.
     private(set) lazy var songAnalysis = ArchiveSongAnalysisModel(
-        plugins: ArchiveCPRPluginCoordinator(processRunner: processRunner),
+        processRunner: processRunner,
         selectedSong: { [weak self] in self?.page.selectedSong }
     )
     /// The collaborator address book and a removal waiting for confirmation.
@@ -1059,10 +1061,9 @@ extension ArchiveLibraryStore {
     }
 }
 
-// MARK: - Scan host
+// MARK: - Scan host (results from `ArchiveScanOrchestrator`)
 
-extension ArchiveLibraryStore: ArchiveScanHost {
-
+extension ArchiveLibraryStore {
     func applyCatalogScanUpdate(_ update: ArchiveCatalogCoordinator.CatalogScanApplyResult, roots: [URL]) {
         // Skipped entries feed the browse list (skipped search matches), so a scan that
         // changes only them still recomputes it.
