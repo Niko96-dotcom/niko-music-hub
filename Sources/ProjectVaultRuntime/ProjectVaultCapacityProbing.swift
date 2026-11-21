@@ -23,11 +23,6 @@ public protocol ProjectVaultCapacityProbing: Sendable {
     func conservativeProjectedBytes(minimumBytes: Int64, targetRootURL: URL) throws -> Int64
     func conservativeProjectedBytes(sourceURL: URL, targetRootURL: URL) throws -> Int64
     func conservativeProjectedBytes(manifest: VaultManifest, targetRootURL: URL) throws -> Int64
-    func conservativeProjectedBytes(
-        manifest: VaultManifest,
-        projectionSupplement: VaultProjectionSupplement?,
-        targetRootURL: URL
-    ) throws -> Int64
 }
 
 public struct ProjectVaultWriteCapacitySnapshot: Equatable, Sendable {
@@ -60,21 +55,9 @@ public extension ProjectVaultCapacityProbing {
             targetRootURL: targetRootURL
         )
     }
-
-    func conservativeProjectedBytes(
-        manifest: VaultManifest,
-        projectionSupplement: VaultProjectionSupplement?,
-        targetRootURL: URL
-    ) throws -> Int64 {
-        guard projectionSupplement == nil else {
-            throw ProjectVaultCapacityProbeError.projectionEvidenceUnavailable
-        }
-        return try conservativeProjectedBytes(manifest: manifest, targetRootURL: targetRootURL)
-    }
 }
 
 public enum ProjectVaultCapacityProbeError: Error, Equatable, Sendable {
     case unavailable
     case invalidSize
-    case projectionEvidenceUnavailable
 }

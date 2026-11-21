@@ -1265,7 +1265,7 @@ private final class RestoreCrashFixture {
             activeRootID: activeRootID,
             resolver: store,
             store: store,
-            projectionStore: store,
+            transferStore: store,
             provider: LocalFolderArchiveStorage(root: archive, fileManager: VaultMutationRecordingFileManager(log: files)),
             catalog: catalog,
             projectOpener: SafeVaultProjectOpener(workspace: workspace),

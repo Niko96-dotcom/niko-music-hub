@@ -20,7 +20,6 @@ public struct VaultTransferRecord: Codable, Equatable, Sendable, Identifiable {
     public var destinationURL: URL
     public var manifestID: UUID?
     public var manifest: VaultManifest?
-    public var projectionSupplement: VaultProjectionSupplement?
     /// Changes only through `apply(_:)`, which `ProjectVaultStateMachine`
     /// checks. A new record starts in `activeLocal`; a decoded one carries the
     /// state its journal row holds.
@@ -54,7 +53,6 @@ public struct VaultTransferRecord: Codable, Equatable, Sendable, Identifiable {
         self.destinationURL = destinationURL
         self.manifestID = nil
         self.manifest = nil
-        self.projectionSupplement = nil
         self.state = .activeLocal
         self.completedBytes = 0
         self.totalBytes = 0
@@ -83,7 +81,7 @@ public struct VaultTransferRecord: Codable, Equatable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, sourceURL, stagingURL, destinationURL
-        case manifestID, manifest, projectionSupplement, state, completedBytes, totalBytes, retryCount
+        case manifestID, manifest, state, completedBytes, totalBytes, retryCount
         case nextRetryAt, createdAt, updatedAt, error, durability, supersededBy, preservedActiveCopies, preservedArchiveCopies
     }
 
@@ -96,10 +94,6 @@ public struct VaultTransferRecord: Codable, Equatable, Sendable, Identifiable {
         destinationURL = try values.decode(URL.self, forKey: .destinationURL)
         manifestID = try values.decodeIfPresent(UUID.self, forKey: .manifestID)
         manifest = try values.decodeIfPresent(VaultManifest.self, forKey: .manifest)
-        projectionSupplement = try values.decodeIfPresent(
-            VaultProjectionSupplement.self,
-            forKey: .projectionSupplement
-        )
         state = try values.decode(VaultTransferState.self, forKey: .state)
         completedBytes = try values.decode(Int64.self, forKey: .completedBytes)
         totalBytes = try values.decode(Int64.self, forKey: .totalBytes)
@@ -212,18 +206,6 @@ public protocol VaultTransferStoring: Sendable {
     /// Failure must block destructive admission while leaving read-only
     /// catalog/recovery access available.
     func proveRecoveryPersistence() throws
-}
-
-public protocol VaultProjectionSupplementStoring: Sendable {
-    func record(id: UUID) throws -> VaultTransferRecord?
-
-    func compareAndSetProjectionSupplement(
-        _ supplement: VaultProjectionSupplement,
-        transferID: UUID,
-        expectedManifest: VaultManifest,
-        expectedDestinationURL: URL,
-        expectedState: VaultTransferState
-    ) throws -> VaultTransferRecord
 }
 
 public extension VaultTransferStoring {

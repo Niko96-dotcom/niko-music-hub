@@ -112,7 +112,7 @@ public enum VaultWriteTarget: Equatable, Sendable {
 
 public enum VaultWriteProjection: Equatable, Sendable {
     case liveSource(URL)
-    case persistedManifest(VaultManifest, VaultProjectionSupplement?)
+    case persistedManifest(VaultManifest)
     case minimum
 }
 
@@ -138,7 +138,7 @@ public struct VaultWriteAdmissionRequest: Equatable, Sendable {
         self.minimumProjectedBytes = minimumProjectedBytes
         self.manifest = manifest
         self.projection = projection
-            ?? manifest.map { .persistedManifest($0, nil) }
+            ?? manifest.map(VaultWriteProjection.persistedManifest)
             ?? sourceURL.map(VaultWriteProjection.liveSource)
             ?? .minimum
     }
@@ -352,18 +352,6 @@ public actor LocalVaultTransferEngine {
                 results.append(record)
                 continue
             }
-            if needsLegacyMetadataMigration(record) {
-                guard !holdsByteWork else {
-                    results.append(record)
-                    continue
-                }
-                do {
-                    try migrateLegacyMetadataFiles(&record)
-                } catch {
-                    results.append(record)
-                    continue
-                }
-            }
             if record.state == .failedRecoverable {
                 guard let origin = record.error?.origin,
                       VaultTransferRetryPolicy.permitsNondestructiveArchiveOrigin(origin) else {
@@ -535,7 +523,6 @@ public actor LocalVaultTransferEngine {
             }
         }
         record.durability = nil
-        record.projectionSupplement = nil
         return true
     }
 
@@ -1054,66 +1041,6 @@ public actor LocalVaultTransferEngine {
         record.totalBytes = manifest.totalBytes
         record.completedBytes = manifest.totalBytes
         try crash(.copiedBeforeManifestSave, record)
-        try persist(&record)
-    }
-
-    private func needsLegacyMetadataMigration(_ record: VaultTransferRecord) -> Bool {
-        let resumesAtDurability = record.state == .awaitingProviderDurability
-            || (record.state == .failedRecoverable
-                && record.error?.origin == .awaitingProviderDurability)
-        guard resumesAtDurability, let manifest = record.manifest else { return false }
-        return manifest.entries.contains { entry in
-            entry.type == .regularFile
-                && VaultArchiveContentPolicy.ignoresRegularFile(
-                    relativePath: entry.relativePath
-                )
-        }
-    }
-
-    /// Transfers created before exact `.DS_Store` exclusion persisted those
-    /// Finder metadata files as archive content. Verify every substantive byte
-    /// against that legacy manifest before removing only the metadata files,
-    /// then persist a fresh manifest before any provider or promotion step.
-    private func migrateLegacyMetadataFiles(_ record: inout VaultTransferRecord) throws {
-        try validatePaths(record)
-        guard let legacyManifest = record.manifest,
-              fileManager.fileExists(atPath: record.stagingURL.path) else {
-            throw VaultManifestError.missingRoot
-        }
-        let substantiveManifest = VaultManifest(
-            id: legacyManifest.id,
-            createdAt: legacyManifest.createdAt,
-            entries: legacyManifest.entries.filter { entry in
-                entry.type != .regularFile
-                    || !VaultArchiveContentPolicy.ignoresRegularFile(
-                        relativePath: entry.relativePath
-                    )
-            },
-            rootAllocatedByteCount: legacyManifest.rootAllocatedByteCount,
-            rootExtendedAttributeBytes: legacyManifest.rootExtendedAttributeBytes
-        )
-        try substantiveManifest.validatePersistedContentEnvelope()
-        try manifestBuilder.verify(substantiveManifest, at: record.stagingURL)
-        try Self.removeIgnoredMetadataFiles(
-            below: record.stagingURL,
-            fileManager: fileManager
-        )
-        let migratedManifest = try manifestBuilder.build(
-            at: record.stagingURL,
-            createdAt: now()
-        )
-        guard substantiveManifest.hasSameImmutableContent(as: migratedManifest) else {
-            throw VaultManifestError.mismatch
-        }
-        try manifestBuilder.verify(migratedManifest, at: record.stagingURL)
-        record.manifestID = migratedManifest.id
-        record.manifest = migratedManifest
-        record.projectionSupplement = nil
-        record.totalBytes = migratedManifest.totalBytes
-        record.completedBytes = migratedManifest.totalBytes
-        record.durability = nil
-        record.retryCount = 0
-        record.nextRetryAt = nil
         try persist(&record)
     }
 

@@ -43,7 +43,43 @@ final class VaultTransferRecordCodingTests: XCTestCase {
         XCTAssertEqual(decoded.durability, .syncedToProvider)
         XCTAssertEqual(decoded.preservedArchiveCopies, [URL(fileURLWithPath: "/fixture/Archive/Kept")])
         XCTAssertNil(decoded.manifest)
-        XCTAssertNil(decoded.projectionSupplement)
+    }
+
+    /// A 1.9.1 build saved allocation evidence beside an older manifest under
+    /// `projectionSupplement`. The key is gone; a row that carries it must
+    /// still decode, as the same transfer or restore.
+    func testRowsThatCarryTheRemovedProjectionSupplementStillDecode() throws {
+        let supplement = #""projectionSupplement":{"entries":[{"allocatedByteCount":4096,"extendedAttributeBytes":0,"relativePath":"Song.cpr"}],"rootAllocatedByteCount":0,"rootExtendedAttributeBytes":0},"#
+        let transferJSON = Self.fullJSON.replacingOccurrences(of: #""retryCount":2,"#, with: supplement + #""retryCount":2,"#)
+        XCTAssertTrue(transferJSON.contains("projectionSupplement"))
+
+        let transfer = try JSONDecoder().decode(VaultTransferRecord.self, from: Data(transferJSON.utf8))
+
+        XCTAssertEqual(transfer, try JSONDecoder().decode(VaultTransferRecord.self, from: Data(Self.fullJSON.utf8)))
+        XCTAssertFalse(try encodedJSON(transfer).contains("projectionSupplement"))
+
+        var restore = VaultRestoreRecord(
+            projectID: transfer.projectID,
+            archiveGenerationURL: transfer.destinationURL,
+            stagingURL: URL(fileURLWithPath: "/fixture/Active/.niko-staging/restore"),
+            destinationURL: transfer.sourceURL,
+            manifest: VaultManifest(entries: [
+                .init(relativePath: "Song.cpr", type: .regularFile, byteCount: 3, modifiedAt: .distantPast, sha256: "abc"),
+            ]),
+            archiveTransferID: transfer.id,
+            archiveTransferState: .archiveVerified
+        )
+        restore.failureReason = .legacyProjectionEvidenceUnavailable
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let restoreJSON = try XCTUnwrap(String(data: encoder.encode(restore), encoding: .utf8))
+            .replacingOccurrences(of: #""projectID":"#, with: supplement + #""projectID":"#)
+        XCTAssertTrue(restoreJSON.contains("projectionSupplement"))
+
+        let decodedRestore = try JSONDecoder().decode(VaultRestoreRecord.self, from: Data(restoreJSON.utf8))
+
+        XCTAssertEqual(decodedRestore, restore)
+        XCTAssertEqual(decodedRestore.failureReason, .legacyProjectionEvidenceUnavailable)
     }
 
     private func minimalRecord() -> VaultTransferRecord {

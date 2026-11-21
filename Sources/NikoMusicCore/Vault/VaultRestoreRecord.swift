@@ -54,7 +54,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
     public let archiveTransferID: UUID?
     public let archiveTransferState: VaultTransferState?
     public let requiresArchiveMaterialization: Bool
-    public var projectionSupplement: VaultProjectionSupplement?
     /// Changes only through `changePhase(to:)`, which the phase table checks.
     /// A new record starts in `materializingArchive`; a decoded one carries the
     /// phase its journal row holds.
@@ -91,7 +90,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         archiveTransferID: UUID? = nil,
         archiveTransferState: VaultTransferState? = nil,
         requiresArchiveMaterialization: Bool = true,
-        projectionSupplement: VaultProjectionSupplement? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -104,7 +102,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         self.archiveTransferID = archiveTransferID
         self.archiveTransferState = archiveTransferState
         self.requiresArchiveMaterialization = requiresArchiveMaterialization
-        self.projectionSupplement = projectionSupplement
         self.phase = .materializingArchive
         self.catalogLocationPersisted = false
         self.completedAt = nil
@@ -122,7 +119,7 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         /// Never decoded: a row of the removed linked-archive restore carries it.
         case linkedArchiveLocation
         case manifest, archiveTransferID, archiveTransferState, requiresArchiveMaterialization
-        case projectionSupplement, phase, catalogLocationPersisted
+        case phase, catalogLocationPersisted
         case completedAt, createdAt, updatedAt, error, failureReason, supersededBy, stoppedAt
     }
 
@@ -152,10 +149,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
             Bool.self,
             forKey: .requiresArchiveMaterialization
         ) ?? true
-        projectionSupplement = try values.decodeIfPresent(
-            VaultProjectionSupplement.self,
-            forKey: .projectionSupplement
-        )
         phase = try values.decode(VaultRestorePhase.self, forKey: .phase)
         catalogLocationPersisted = try values.decode(Bool.self, forKey: .catalogLocationPersisted)
         completedAt = try values.decodeIfPresent(Date.self, forKey: .completedAt)
@@ -182,7 +175,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         try values.encodeIfPresent(archiveTransferID, forKey: .archiveTransferID)
         try values.encodeIfPresent(archiveTransferState, forKey: .archiveTransferState)
         try values.encode(requiresArchiveMaterialization, forKey: .requiresArchiveMaterialization)
-        try values.encodeIfPresent(projectionSupplement, forKey: .projectionSupplement)
         try values.encode(phase, forKey: .phase)
         try values.encode(catalogLocationPersisted, forKey: .catalogLocationPersisted)
         try values.encodeIfPresent(completedAt, forKey: .completedAt)

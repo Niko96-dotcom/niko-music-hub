@@ -836,7 +836,11 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(projected, 64 * 1_024 * 1_024 + 1_001 * 4_096)
     }
 
-    func testFoundationManifestProjectionFailsClosedForLegacyMissingAllocationMetadata() throws {
+    // A manifest saved before allocation and extended-attribute sizes were
+    // recorded has those fields `nil`. Its projection counts every entry on its
+    // own in whole blocks; the logical total is never rounded once.
+
+    func testFoundationManifestProjectionCountsEveryLegacyTinyFileAsOneBlock() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("vault-manifest-legacy-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -845,49 +849,104 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             capacityLookup: { _ in 1_000_000_000 },
             blockSizeLookup: { _ in 4_096 }
         )
-        let legacy = VaultManifest(entries: [
-            .init(relativePath: "project.cpr", type: .regularFile, byteCount: 1, modifiedAt: .distantPast, sha256: "a"),
-        ])
+        let legacy = VaultManifest(entries: (0..<1_000).map { index in
+            .init(relativePath: "tiny-\(index)", type: .regularFile, byteCount: 1, modifiedAt: .distantPast, sha256: "\(index)")
+        })
+        let reserve: Int64 = 64 * 1_024 * 1_024
 
-        XCTAssertThrowsError(
-            try probe.conservativeProjectedBytes(manifest: legacy, targetRootURL: root)
-        ) { error in
-            XCTAssertEqual(error as? ProjectVaultCapacityProbeError, .invalidSize)
-        }
+        let projected = try probe.conservativeProjectedBytes(manifest: legacy, targetRootURL: root)
+
+        XCTAssertEqual(try legacy.validatedTotalBytes(), 1_000)
+        XCTAssertEqual(projected, 1_000 * 4_096 + 4_096 + reserve)
+        XCTAssertGreaterThan(
+            projected,
+            try probe.conservativeProjectedBytes(minimumBytes: 1_000, targetRootURL: root),
+            "rounding the logical total once would count one block for 1,000 files"
+        )
     }
 
-    func testNoLegacyPathUsesLogicalSizeFallback() throws {
+    func testFoundationManifestProjectionCountsLegacyEmptyFilesAndFoldersAsOneBlockEach() throws {
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vault-no-legacy-logical-fallback-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("vault-manifest-legacy-empty-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let probe = FoundationProjectVaultCapacityProbe(
             capacityLookup: { _ in 1_000_000_000 },
             blockSizeLookup: { _ in 4_096 }
         )
+        let reserve: Int64 = 64 * 1_024 * 1_024
+        let rootOnly = try probe.conservativeProjectedBytes(manifest: VaultManifest(entries: []), targetRootURL: root)
         let legacy = VaultManifest(entries: [
-            .init(
-                relativePath: "project.cpr",
-                type: .regularFile,
-                byteCount: 42,
-                modifiedAt: .distantPast,
-                sha256: "legacy"
-            ),
+            .init(relativePath: "Audio", type: .directory, byteCount: 0, modifiedAt: .distantPast, sha256: nil),
+            .init(relativePath: "Audio/empty.wav", type: .regularFile, byteCount: 0, modifiedAt: .distantPast, sha256: "a"),
+            .init(relativePath: "Audio/exact.wav", type: .regularFile, byteCount: 4_096, modifiedAt: .distantPast, sha256: "b"),
+            .init(relativePath: "Audio/over.wav", type: .regularFile, byteCount: 4_097, modifiedAt: .distantPast, sha256: "c"),
         ])
 
-        XCTAssertGreaterThan(try legacy.validatedTotalBytes(), 0)
-        XCTAssertThrowsError(
-            try probe.conservativeProjectedBytes(
-                manifest: legacy,
-                projectionSupplement: nil,
-                targetRootURL: root
-            )
-        ) { error in
-            XCTAssertEqual(
-                error as? ProjectVaultCapacityProbeError,
-                .projectionEvidenceUnavailable,
-                "logical byteCount must never substitute for allocation/xattr evidence"
-            )
+        let projected = try probe.conservativeProjectedBytes(manifest: legacy, targetRootURL: root)
+
+        XCTAssertEqual(rootOnly, 4_096 + reserve)
+        XCTAssertEqual(projected, rootOnly + 4_096 + 4_096 + 4_096 + 8_192)
+    }
+
+    func testFoundationManifestProjectionMixesPersistedAndMissingAllocationFieldsPerEntry() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vault-manifest-mixed-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let probe = FoundationProjectVaultCapacityProbe(
+            capacityLookup: { _ in 1_000_000_000 },
+            blockSizeLookup: { _ in 4_096 }
+        )
+        let reserve: Int64 = 64 * 1_024 * 1_024
+        let mixed = VaultManifest(entries: [
+            // Persisted evidence: max(1, 8_192) + 65_536 xattr bytes = 73_728.
+            .init(relativePath: "a.wav", type: .regularFile, byteCount: 1, modifiedAt: .distantPast, sha256: "a", allocatedByteCount: 8_192, extendedAttributeBytes: 65_536),
+            // No evidence: the logical size in whole blocks = 8_192.
+            .init(relativePath: "b.wav", type: .regularFile, byteCount: 4_097, modifiedAt: .distantPast, sha256: "b"),
+            // Allocation only: max(1, 12_288) = 12_288.
+            .init(relativePath: "c.wav", type: .regularFile, byteCount: 1, modifiedAt: .distantPast, sha256: "c", allocatedByteCount: 12_288),
+            // Extended attributes only: 1 + 4_096 rounds up to 8_192.
+            .init(relativePath: "d.wav", type: .regularFile, byteCount: 1, modifiedAt: .distantPast, sha256: "d", extendedAttributeBytes: 4_096),
+            // No evidence, empty: one block.
+            .init(relativePath: "e.wav", type: .regularFile, byteCount: 0, modifiedAt: .distantPast, sha256: "e"),
+        ], rootAllocatedByteCount: 8_192)
+
+        let projected = try probe.conservativeProjectedBytes(manifest: mixed, targetRootURL: root)
+
+        let rootAndEntries: Int64 = 8_192 + 73_728 + 8_192 + 12_288 + 8_192 + 4_096
+        XCTAssertEqual(projected, reserve + rootAndEntries)
+    }
+
+    func testFoundationManifestProjectionRefusesNegativeSizes() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vault-manifest-negative-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let probe = FoundationProjectVaultCapacityProbe(
+            capacityLookup: { _ in 1_000_000_000 },
+            blockSizeLookup: { _ in 4_096 }
+        )
+        let manifests = [
+            VaultManifest(entries: [
+                .init(relativePath: "a.wav", type: .regularFile, byteCount: -1, modifiedAt: .distantPast, sha256: "a"),
+            ]),
+            VaultManifest(entries: [
+                .init(relativePath: "a.wav", type: .regularFile, byteCount: 1, modifiedAt: .distantPast, sha256: "a", allocatedByteCount: -1),
+            ]),
+            VaultManifest(entries: [
+                .init(relativePath: "a.wav", type: .regularFile, byteCount: 1, modifiedAt: .distantPast, sha256: "a", extendedAttributeBytes: -1),
+            ]),
+            VaultManifest(entries: [], rootAllocatedByteCount: -1),
+            VaultManifest(entries: [], rootExtendedAttributeBytes: -1),
+        ]
+
+        for manifest in manifests {
+            XCTAssertThrowsError(
+                try probe.conservativeProjectedBytes(manifest: manifest, targetRootURL: root)
+            ) { error in
+                XCTAssertEqual(error as? ProjectVaultCapacityProbeError, .invalidSize)
+            }
         }
     }
 
@@ -2199,7 +2258,7 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
-    func testRetryRestoreResumesExactPersistedLegacyRowAndClearsBlockerOnlyAfterUpgrade() async throws {
+    func testRetryRestoreResumesExactPersistedLegacyRowAndClearsBlockerAfterVerification() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
@@ -2266,7 +2325,7 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(completed.id, restoreID)
         XCTAssertNotNil(completed.completedAt)
         XCTAssertNil(completed.failureReason)
-        XCTAssertNotNil(try store.record(id: transferID)?.projectionSupplement)
+        XCTAssertEqual(try store.record(id: transferID), transfer, "a restore never rewrites the verified transfer")
         let persisted = try XCTUnwrap(store.restoreRecord(id: restoreID))
         XCTAssertEqual(persisted.id, restoreID)
         XCTAssertNotNil(persisted.completedAt)
@@ -2274,7 +2333,9 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertTrue(try store.recoverableRestoreRecords().isEmpty)
     }
 
-    func testRetryRestoreWithExistingSupplementClearsBlockerAndCompletesSamePersistedRow() async throws {
+    /// A 1.9.1 build saved allocation evidence under `projectionSupplement` in
+    /// both journals. The key is gone: such rows resume as the same restore.
+    func testRetryRestoreOfRowsThatCarryTheRemovedSupplementCompletesSamePersistedRow() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
@@ -2312,17 +2373,24 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         transfer.manifest = legacyManifest
         transfer.durability = .verifiedLocal
         try store.save(transfer)
-        let supplement = try VaultProjectionSupplementBuilder().build(
-            at: generation,
-            verifiedAgainst: legacyManifest
-        )
-        _ = try store.compareAndSetProjectionSupplement(
-            supplement,
-            transferID: transferID,
-            expectedManifest: legacyManifest,
-            expectedDestinationURL: generation,
-            expectedState: .archiveVerified
-        )
+        let supplement: [String: Any] = [
+            "rootAllocatedByteCount": liveManifest.rootAllocatedByteCount ?? 0,
+            "rootExtendedAttributeBytes": liveManifest.rootExtendedAttributeBytes ?? 0,
+            "entries": liveManifest.entries.map { entry -> [String: Any] in
+                [
+                    "relativePath": entry.relativePath,
+                    "allocatedByteCount": entry.allocatedByteCount ?? 0,
+                    "extendedAttributeBytes": entry.extendedAttributeBytes ?? 0,
+                ]
+            },
+        ]
+        func blobWithSupplement<Record: Encodable>(_ record: Record) throws -> String {
+            var row = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+            row["projectionSupplement"] = supplement
+            return try JSONSerialization.data(withJSONObject: row).map { String(format: "%02X", $0) }.joined()
+        }
+        try fixture.exec("UPDATE vault_transfers SET record=X'\(try blobWithSupplement(transfer))' WHERE id='\(transferID.uuidString)';")
+        XCTAssertEqual(try store.record(id: transferID), transfer)
         try fixture.saveCatalogEntry(projectID: projectID)
         try FileManager.default.removeItem(at: fixture.project)
         var restore = VaultRestoreRecord(
@@ -2334,11 +2402,12 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             manifest: legacyManifest,
             archiveTransferID: transferID,
             archiveTransferState: .archiveVerified,
-            requiresArchiveMaterialization: false,
-            projectionSupplement: supplement
+            requiresArchiveMaterialization: false
         )
         restore.failureReason = .legacyProjectionEvidenceUnavailable
         try store.saveRestore(restore)
+        try fixture.exec("UPDATE vault_restores SET record=X'\(try blobWithSupplement(restore))' WHERE id='\(restoreID.uuidString)';")
+        XCTAssertEqual(try store.restoreRecord(id: restoreID), restore)
         let runtime = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener())
 
         let completed = try await runtime.retryRestore(id: restoreID)
@@ -2448,7 +2517,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         let projectionProbe = XattrLiveCapacityProbe(availableCapacityBytes: .max)
         let staleProjection = try projectionProbe.conservativeProjectedBytes(
             manifest: manifest,
-            projectionSupplement: transfer.projectionSupplement,
             targetRootURL: fixture.active
         )
         let liveProjection = try projectionProbe.conservativeProjectedBytes(
@@ -4311,16 +4379,8 @@ private struct XattrLiveCapacityProbe: ProjectVaultCapacityProbing {
         try foundation.conservativeProjectedBytes(sourceURL: sourceURL, targetRootURL: targetRootURL)
     }
 
-    func conservativeProjectedBytes(
-        manifest: VaultManifest,
-        projectionSupplement: VaultProjectionSupplement?,
-        targetRootURL: URL
-    ) throws -> Int64 {
-        try foundation.conservativeProjectedBytes(
-            manifest: manifest,
-            projectionSupplement: projectionSupplement,
-            targetRootURL: targetRootURL
-        )
+    func conservativeProjectedBytes(manifest: VaultManifest, targetRootURL: URL) throws -> Int64 {
+        try foundation.conservativeProjectedBytes(manifest: manifest, targetRootURL: targetRootURL)
     }
 }
 

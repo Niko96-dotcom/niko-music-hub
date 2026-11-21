@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenerationResolving, VaultRestoreStoring, VaultProjectionSupplementStoring, Sendable {
+public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenerationResolving, VaultRestoreStoring, Sendable {
     private let database: SQLiteArchiveDatabase
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -133,52 +133,6 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
 
     public func allTransferRecordsReport() throws -> VaultJournalReadReport<VaultTransferRecord> {
         try queryReport("SELECT record,id,state FROM vault_transfers ORDER BY updated_at DESC;", bind: { _ in }, reportingUnreadable: true)
-    }
-
-    public func compareAndSetProjectionSupplement(
-        _ supplement: VaultProjectionSupplement,
-        transferID: UUID,
-        expectedManifest: VaultManifest,
-        expectedDestinationURL: URL,
-        expectedState: VaultTransferState
-    ) throws -> VaultTransferRecord {
-        try database.withConnection { db in
-            try Self.execute("BEGIN IMMEDIATE;", on: db)
-            var committed = false
-            defer {
-                if !committed { _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil) }
-            }
-            guard var record = try transferRecords(on: db).first(where: { $0.id == transferID }),
-                  record.manifestID == expectedManifest.id,
-                  record.state == expectedState,
-                  Self.canonicalPath(record.destinationURL) == Self.canonicalPath(expectedDestinationURL),
-                  let manifest = record.manifest,
-                  manifest.id == expectedManifest.id,
-                  manifest.archiveLayout == expectedManifest.archiveLayout,
-                  manifest.hasSameImmutableContent(as: expectedManifest) else {
-                throw VaultProjectionSupplementError.conflict
-            }
-            try supplement.validate(against: manifest)
-            if let existing = record.projectionSupplement {
-                guard existing == supplement else {
-                    throw VaultProjectionSupplementError.conflict
-                }
-                try Self.execute("COMMIT;", on: db)
-                committed = true
-                return record
-            }
-
-            record.projectionSupplement = supplement
-            let data = try encoded(record)
-            try updateTransferBlobPreservingMetadata(
-                id: transferID,
-                data: data,
-                on: db
-            )
-            try Self.execute("COMMIT;", on: db)
-            committed = true
-            return record
-        }
     }
 
     public func saveRestore(_ record: VaultRestoreRecord) throws {
@@ -436,37 +390,6 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenera
             sqlite3_bind_blob(statement, 4, bytes.baseAddress, Int32(bytes.count), SQLiteStatement.transient)
         }
         guard sqlite3_step(statement) == SQLITE_DONE else {
-            throw SQLiteArchiveDatabase.StoreError.step(SQLiteStatement.errorMessage(db))
-        }
-    }
-
-    private func updateTransferBlobPreservingMetadata(
-        id: UUID,
-        data: Data,
-        on db: OpaquePointer
-    ) throws {
-        var statement: OpaquePointer?
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_prepare_v2(
-            db,
-            "UPDATE vault_transfers SET record=? WHERE id=?;",
-            -1,
-            &statement,
-            nil
-        ) == SQLITE_OK else {
-            throw SQLiteArchiveDatabase.StoreError.prepare(SQLiteStatement.errorMessage(db))
-        }
-        _ = data.withUnsafeBytes { bytes in
-            sqlite3_bind_blob(
-                statement,
-                1,
-                bytes.baseAddress,
-                Int32(bytes.count),
-                SQLiteStatement.transient
-            )
-        }
-        sqlite3_bind_text(statement, 2, id.uuidString, -1, SQLiteStatement.transient)
-        guard sqlite3_step(statement) == SQLITE_DONE, sqlite3_changes(db) == 1 else {
             throw SQLiteArchiveDatabase.StoreError.step(SQLiteStatement.errorMessage(db))
         }
     }

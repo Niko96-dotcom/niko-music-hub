@@ -359,9 +359,12 @@ not listed as gaps.
    catalog/recovery access stays available. The default `VaultTransferStoring`
    implementation is fail-closed (`VaultTransferPersistenceProofError.unproven`);
    fixture fakes must opt into explicit deterministic success/failure, and
-   production SQLite enforces the real barrier error. `needsLegacyMetadataMigration`
-   staging resurrections clear durability (`nil`) and re-enter the normal
-   barrier/promotion path, so they cannot inherit a stale proof.
+   production SQLite enforces the real barrier error. A copy from a build
+   before 1.5.0 whose manifest lists Finder's `.DS_Store` files is not
+   migrated: every check leaves those files out, so the copy never matches
+   its manifest, is never verified and never authorizes removal
+   (`testLaunchRecoveryNeverVerifiesAnOldLayoutCopyThatListsDSStore`,
+   `testRemovalRefusesAVerifiedOldLayoutCopyThatListsDSStore`).
 3. **Survivor retirement safety.** `freshSurvivorDurabilityForRetirement` plus
    `survivorRetirementBindingHolds` never delete, never replay a copy, and
    never materialize. Each survivor that could retire an older record must

@@ -132,7 +132,8 @@ public actor LocalVaultRestoreEngine {
     private let activeRootID: UUID
     private let resolver: any VaultArchiveGenerationResolving
     private let store: any VaultRestoreStoring
-    private let projectionStore: (any VaultProjectionSupplementStoring)?
+    /// Reads the verified transfer a resumed restore is tied to.
+    private let transferStore: (any VaultTransferStoring)?
     private let provider: any ArchiveStorageProvider
     private let catalog: any ActiveProjectLocationPersisting
     private let projectOpener: any VaultProjectOpening
@@ -150,7 +151,7 @@ public actor LocalVaultRestoreEngine {
         activeRootID: UUID,
         resolver: any VaultArchiveGenerationResolving,
         store: any VaultRestoreStoring,
-        projectionStore: (any VaultProjectionSupplementStoring)? = nil,
+        transferStore: (any VaultTransferStoring)? = nil,
         provider: any ArchiveStorageProvider,
         catalog: any ActiveProjectLocationPersisting,
         projectOpener: any VaultProjectOpening,
@@ -169,7 +170,7 @@ public actor LocalVaultRestoreEngine {
         self.activeRootID = activeRootID
         self.resolver = resolver
         self.store = store
-        self.projectionStore = projectionStore
+        self.transferStore = transferStore
         self.provider = provider
         self.catalog = catalog
         self.projectOpener = projectOpener
@@ -208,7 +209,6 @@ public actor LocalVaultRestoreEngine {
             archiveTransferID: archive.id,
             archiveTransferState: archive.state,
             requiresArchiveMaterialization: archive.state == .archivedOnlineOnly,
-            projectionSupplement: archive.projectionSupplement,
             createdAt: now()
         )
         record.updatedAt = now()
@@ -263,10 +263,9 @@ public actor LocalVaultRestoreEngine {
               record.supersededBy == nil else {
             throw LocalVaultRestoreError.archiveGenerationNotFound
         }
-        // Keep a persisted legacy-evidence blocker until exact local verification
-        // and the identity-preserving supplement CAS have both succeeded. A
-        // failed manual retry must remain actionable without pretending that the
-        // missing projection evidence was repaired.
+        // Keep a persisted legacy-manifest blocker until exact local verification
+        // has succeeded. A failed manual retry must remain actionable without
+        // pretending that the older Vault copy was checked.
         return try await execute(record, requiresArchiveTransferBinding: true)
     }
 
@@ -294,7 +293,7 @@ public actor LocalVaultRestoreEngine {
                     let provider = self.provider
                     let archiveURL = record.archiveGenerationURL
                     let manifest = record.manifest
-                    let needsLegacySupplement = Self.requiresProjectionSupplement(manifest)
+                    let isLegacyManifest = Self.lacksAllocationEvidence(manifest)
                     let locality: ArchiveStorageLocality
                     do {
                         locality = try await provider.currentLocality(
@@ -302,12 +301,12 @@ public actor LocalVaultRestoreEngine {
                             manifest: manifest
                         )
                     } catch {
-                        if needsLegacySupplement {
+                        if isLegacyManifest {
                             try markLegacyProjectionReview(&record)
                         }
                         throw LocalVaultRestoreError.fromLocalityFailure(error)
                     }
-                    if needsLegacySupplement, locality != .fullyLocalCurrent {
+                    if isLegacyManifest, locality != .fullyLocalCurrent {
                         try markLegacyProjectionReview(&record)
                         throw LocalVaultRestoreError.archiveLocalityUnavailable
                     }
@@ -360,13 +359,13 @@ public actor LocalVaultRestoreEngine {
                             manifest: manifest
                         )
                     } catch {
-                        if needsLegacySupplement {
+                        if isLegacyManifest {
                             try markLegacyProjectionReview(&record)
                         }
                         throw LocalVaultRestoreError.fromLocalityFailure(error)
                     }
                     guard postPrepareLocality == .fullyLocalCurrent else {
-                        if needsLegacySupplement {
+                        if isLegacyManifest {
                             try markLegacyProjectionReview(&record)
                         }
                         throw LocalVaultRestoreError.archiveLocalityUnavailable
@@ -375,36 +374,14 @@ public actor LocalVaultRestoreEngine {
                         try requireArchiveTransferBinding(&record)
                     }
                     try validateArchiveGeneration(record.archiveGenerationURL)
-                    if needsLegacySupplement, record.projectionSupplement == nil {
-                        guard let projectionStore,
-                              let archiveTransferID = record.archiveTransferID,
-                              let archiveTransferState = record.archiveTransferState else {
-                            try markLegacyProjectionReview(&record)
-                            throw LocalVaultRestoreError.archiveLocalityUnavailable
-                        }
-                        let supplement: VaultProjectionSupplement
-                        do {
-                            supplement = try VaultProjectionSupplementBuilder(
-                                fileManager: fileManager
-                            ).build(at: record.archiveGenerationURL, verifiedAgainst: manifest)
-                        } catch VaultProjectionSupplementError.identityMismatch {
-                            try markLegacyProjectionIdentityMismatchReview(&record)
-                            throw LocalVaultRestoreError.legacyProjectionIdentityMismatch
-                        }
-                        _ = try projectionStore.compareAndSetProjectionSupplement(
-                            supplement,
-                            transferID: archiveTransferID,
-                            expectedManifest: manifest,
-                            expectedDestinationURL: record.archiveGenerationURL,
-                            expectedState: archiveTransferState
-                        )
-                        record.projectionSupplement = supplement
-                        try persist(&record)
+                    do {
+                        try manifestBuilder.verifyArchive(manifest, at: record.archiveGenerationURL)
+                    } catch VaultManifestError.mismatch where isLegacyManifest {
+                        // An older Vault copy that no longer matches its
+                        // manifest waits for review; launch does not retry it.
+                        try markLegacyProjectionIdentityMismatchReview(&record)
+                        throw LocalVaultRestoreError.legacyProjectionIdentityMismatch
                     }
-                    if let supplement = record.projectionSupplement {
-                        try supplement.validate(against: manifest)
-                    }
-                    try manifestBuilder.verifyArchive(manifest, at: record.archiveGenerationURL)
                     if record.failureReason != nil || record.error != nil {
                         record.failureReason = nil
                         record.error = nil
@@ -424,11 +401,8 @@ public actor LocalVaultRestoreEngine {
                             throw LocalVaultRestoreError.fromLocalityFailure(error)
                         }
                         guard locality == .fullyLocalCurrent else {
-                            if Self.requiresProjectionSupplement(record.manifest),
-                               record.projectionSupplement == nil {
-                                try markLegacyProjectionReview(&record)
-                                throw LocalVaultRestoreError.archiveLocalityUnavailable
-                            }
+                            // `materializingArchive` holds a legacy manifest
+                            // for review there instead of downloading it.
                             try checkAndSave(&record, to: .materializingArchive)
                             continue
                         }
@@ -718,7 +692,11 @@ public actor LocalVaultRestoreEngine {
         return destination
     }
 
-    private static func requiresProjectionSupplement(_ manifest: VaultManifest) -> Bool {
+    /// A manifest saved before allocation and extended-attribute sizes were
+    /// recorded. Its Vault copy is restored only from files already on this
+    /// Mac: the engine never downloads it, the person does (review), and a
+    /// copy that no longer matches the manifest waits for review as well.
+    private static func lacksAllocationEvidence(_ manifest: VaultManifest) -> Bool {
         manifest.rootAllocatedByteCount == nil
             || manifest.rootExtendedAttributeBytes == nil
             || manifest.entries.contains {
@@ -745,53 +723,29 @@ public actor LocalVaultRestoreEngine {
         // Store read and persist errors are transient: rethrow them without a
         // failure reason so retry and launch recovery can pick the record up.
         let loadedTransfer: VaultTransferRecord?
-        if let projectionStore, let archiveTransferID = record.archiveTransferID {
-            loadedTransfer = try projectionStore.record(id: archiveTransferID)
+        if let transferStore, let archiveTransferID = record.archiveTransferID {
+            loadedTransfer = try transferStore.record(id: archiveTransferID)
         } else {
             loadedTransfer = nil
         }
-        let adoptedSupplement: VaultProjectionSupplement?
-        do {
-            guard projectionStore != nil,
-                  let archiveTransferID = record.archiveTransferID,
-                  let recordedState = record.archiveTransferState,
-                  verifiedTerminalStates.contains(recordedState),
-                  let archiveTransfer = loadedTransfer,
-                  archiveTransfer.id == archiveTransferID,
-                  archiveTransfer.projectID == record.projectID,
-                  verifiedTerminalStates.contains(archiveTransfer.state),
-                  Self.canonicalPath(archiveTransfer.destinationURL)
-                    == Self.canonicalPath(record.archiveGenerationURL),
-                  archiveTransfer.manifestID == record.manifest.id,
-                  let archiveManifest = archiveTransfer.manifest,
-                  archiveManifest.id == record.manifest.id,
-                  archiveManifest.archiveLayout == record.manifest.archiveLayout,
-                  archiveManifest.hasSameImmutableContent(as: record.manifest) else {
-                throw LocalVaultRestoreError.archiveTransferBindingUnavailable
-            }
-
-            switch (record.projectionSupplement, archiveTransfer.projectionSupplement) {
-            case (nil, nil):
-                adoptedSupplement = nil
-            case (nil, let authoritativeSupplement?):
-                try authoritativeSupplement.validate(against: record.manifest)
-                try authoritativeSupplement.validate(against: archiveManifest)
-                adoptedSupplement = authoritativeSupplement
-            case (let supplement?, let authoritativeSupplement?) where supplement == authoritativeSupplement:
-                try supplement.validate(against: record.manifest)
-                try supplement.validate(against: archiveManifest)
-                adoptedSupplement = nil
-            default:
-                throw LocalVaultRestoreError.archiveTransferBindingUnavailable
-            }
-        } catch {
+        guard transferStore != nil,
+              let archiveTransferID = record.archiveTransferID,
+              let recordedState = record.archiveTransferState,
+              verifiedTerminalStates.contains(recordedState),
+              let archiveTransfer = loadedTransfer,
+              archiveTransfer.id == archiveTransferID,
+              archiveTransfer.projectID == record.projectID,
+              verifiedTerminalStates.contains(archiveTransfer.state),
+              Self.canonicalPath(archiveTransfer.destinationURL)
+                == Self.canonicalPath(record.archiveGenerationURL),
+              archiveTransfer.manifestID == record.manifest.id,
+              let archiveManifest = archiveTransfer.manifest,
+              archiveManifest.id == record.manifest.id,
+              archiveManifest.archiveLayout == record.manifest.archiveLayout,
+              archiveManifest.hasSameImmutableContent(as: record.manifest) else {
             record.failureReason = .archiveTransferBindingUnavailable
             try persist(&record)
             throw LocalVaultRestoreError.archiveTransferBindingUnavailable
-        }
-        if let adoptedSupplement {
-            record.projectionSupplement = adoptedSupplement
-            try persist(&record)
         }
     }
 
