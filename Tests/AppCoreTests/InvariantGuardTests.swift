@@ -173,6 +173,28 @@ final class InvariantGuardTests: XCTestCase {
                 XCTFail("Invariant #4: \(emitter.path) \(problem). Fix: write SUVerifyUpdateBeforeExtraction and SURequireSignedFeed as <true/> beside SUPublicEDKey, and leave the keys out (updates disabled) when SPARKLE_PUBLIC_ED_KEY is empty")
             }
         }
+        let resolvers = Repo.files("script", "sh", atLeast: 5).filter { !Repo.hits(Self.resolveUpdateConfiguration, in: $0.text).isEmpty }
+        XCTAssertEqual(resolvers.count, 1, "Invariant #4: expected exactly one script under script/ that defines nmh_resolve_update_configuration(), found \(resolvers.map(\.path))")
+        for resolver in resolvers {
+            for problem in Self.debugGateProblems(resolver.text) {
+                XCTFail("Invariant #4: \(resolver.path) \(problem). Fix: in nmh_resolve_update_configuration, before the keys, `if [[ \"$NMH_BUILD_CONFIGURATION\" != \"release\" && -z \"${NMH_UPDATE_FEED_URL:-}\" ]]; then NMH_UPDATE_STATE=\"disabled: …\"; return 0; fi`")
+            }
+        }
+    }
+
+    func testTheFeedValidatorVerifiesTheEnclosureAndTheSignedFeedWithTheBundleKey() {
+        let validators = Repo.files("script", "py", atLeast: 1).filter { $0.text.contains("sparkle-signatures") }
+        XCTAssertEqual(validators.count, 1, "Invariant #4: expected exactly one .py under script/ that reads the appcast's sparkle-signatures trailer, found \(validators.map(\.path))")
+        for validator in validators {
+            for problem in Self.feedValidatorProblems(validator.text) {
+                XCTFail("Invariant #4: \(validator.path) \(problem). Fix: verify the enclosure signature over the artifact and the feed's sparkle-signatures trailer over its signed prefix, both with the SUPublicEDKey read from the candidate bundle, and raise on a missing or invalid one")
+            }
+            let name = NSRegularExpression.escapedPattern(for: validator.name)
+            let run = Self.command + #"["']?(?:\$\{?\w+\}?/)?(?:[\w.-]+/)*\#(name)["']?(?=[\s;)&|]|$)"#
+            let runs = Repo.files("script", "sh", atLeast: 5).flatMap { Repo.logicalLines($0.text) }
+                .filter { !Repo.hits(run, in: $0.text).isEmpty && $0.text.contains("--appcast") && $0.text.contains("--app ") }
+            XCTAssertFalse(runs.isEmpty, "Invariant #4: no script under script/ runs \(validator.name) with --appcast and --app, so the release publishes an unchecked feed")
+        }
     }
 
     // MARK: #5 Zero warnings
@@ -209,8 +231,8 @@ final class InvariantGuardTests: XCTestCase {
     static let realDefaults = #"\bUserDefaults\s*\.\s*standard\b|\bUserDefaults\s*=\s*\.standard\b"#
     static let movingLink = #"https://[^"\s]*(?:latest/download|redirect/latest)[^"\s]*"#
     /// Attributes (`@testable`, `@_implementationOnly`, `@preconcurrency`, `@_spi(X)`) and access
-    /// modifiers may stand before `import`.
-    static let sparkleImport = #"^\s*(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private|open)\s+)?(?:@\w+(?:\([^)\n]*\))?\s+)*import\s+(?:(?:struct|class|enum|protocol|typealias|func|var|let)\s+)?Sparkle\b"#
+    /// modifiers may stand before `import`; a statement starts a line or follows a `;`.
+    static let sparkleImport = #"(?:^|;)\s*(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private|open)\s+)?(?:@\w+(?:\([^)\n]*\))?\s+)*import\s+(?:(?:struct|class|enum|protocol|typealias|func|var|let)\s+)?Sparkle\b"#
     static let targetFactory = #"\.(?:target|executableTarget|testTarget|macro|plugin|systemLibrary|binaryTarget)\s*\("#
 
     static func isCLICarveOut(_ file: SourceFile) -> Bool {
@@ -358,18 +380,31 @@ final class InvariantGuardTests: XCTestCase {
         (#"(?i)tell\s+application\s+(?:id\s+)?\\?["'](?:niko ?music ?hub|[\w.-]*nikomusichub)"#, "drives the app through AppleScript, which launches it through LaunchServices"),
     ]
 
+    /// A command word that is the bundle's executable path (`"$APP/Contents/MacOS/NikoMusicHub"`, any prefix,
+    /// quoted or not): group 1 the word. A `NAME=…` word is an assignment, not a launch.
+    static let bundleExecutableLaunch = command
+        + #"(?![A-Za-z_]\w*=)((?:"[^"\n]*"|'[^'\n]*'|[^\s"';|&()<>])*?(?:"[^"\n]*?/Contents/MacOS/NikoMusicHub"|'[^'\n]*?/Contents/MacOS/NikoMusicHub'|/Contents/MacOS/NikoMusicHub))(?=[\s;)&|<>]|$)"#
+
     struct Launch {
         let index: Int // in the logical lines
         let line: Int
         let text: String
-        let variable: String
+        let variable: String // for a bundle path, the prefix variable; "" when the prefix is not one variable
         let hasFallback: Bool
+        var isBundlePath = false
     }
 
     static func directLaunches(in shell: String) -> [Launch] {
-        Repo.logicalLines(shell).enumerated().compactMap { index, entry in
-            guard let groups = Repo.groups(binaryLaunch, in: entry.text).first else { return nil }
-            return Launch(index: index, line: entry.line, text: entry.text, variable: groups[1] ?? "", hasFallback: groups[2] != nil)
+        Repo.logicalLines(shell).enumerated().flatMap { index, entry in
+            Repo.groups(binaryLaunch, in: entry.text).map {
+                Launch(index: index, line: entry.line, text: entry.text, variable: $0[1] ?? "", hasFallback: $0[2] != nil)
+            } + Repo.groups(bundleExecutableLaunch, in: entry.text).map { groups in
+                let word = (groups[1] ?? "").replacingOccurrences(of: #"["']"#, with: "", options: .regularExpression)
+                let prefix = String(word.dropLast("/Contents/MacOS/NikoMusicHub".count))
+                let variable = Repo.groups(#"\A\$(?:\{(\w+)(:-[^}]*)?\}|(\w+))\z"#, in: prefix).first
+                return Launch(index: index, line: entry.line, text: entry.text, variable: variable.flatMap { $0[1] ?? $0[3] } ?? "",
+                              hasFallback: variable?[2] != nil, isBundlePath: true)
+            }
         }
     }
 
@@ -394,14 +429,16 @@ final class InvariantGuardTests: XCTestCase {
         return nil
     }
 
-    /// The launched variable is `$NMH_ISOLATED_APP_BINARY`, or was last set to exactly that.
+    /// The launched variable is `$NMH_ISOLATED_APP_BINARY`, or was last set to exactly that; a bundle path
+    /// launch's prefix is `$NMH_ISOLATED_APP_BUNDLE`, or a variable last set to exactly that.
     static func launchesIsolatedBinary(_ launch: Launch, in lines: [(line: Int, text: String)]) -> Bool {
-        if launch.hasFallback { return false }
-        if launch.variable == "NMH_ISOLATED_APP_BINARY" { return true }
+        if launch.hasFallback || launch.variable.isEmpty { return false }
+        let isolated = launch.isBundlePath ? "NMH_ISOLATED_APP_BUNDLE" : "NMH_ISOLATED_APP_BINARY"
+        if launch.variable == isolated { return true }
         let assignment = #"(?:^|[\s;&|(])(?:(?:local|export|readonly|declare(?:\s+-\w+)*)\s+)?\#(launch.variable)"# + assignedValue
         for j in stride(from: launch.index - 1, through: 0, by: -1) {
             if let value = Repo.groups(assignment, in: lines[j].text).last?[1] {
-                return !Repo.hits(#"\A"\$\{?NMH_ISOLATED_APP_BINARY\}?"\z"#, in: value).isEmpty
+                return !Repo.hits(#"\A"\$\{?\#(isolated)\}?"\z"#, in: value).isEmpty
             }
         }
         return false
@@ -420,7 +457,9 @@ final class InvariantGuardTests: XCTestCase {
             var why: [String] = []
             if !isExpansion(suite(of: launch, in: lines)) { why.append("without a non-empty NIKO_MUSIC_HUB_SETTINGS_SUITE=\"$SUITE\"") }
             if !launchesIsolatedBinary(launch, in: lines) && !isRefusalProbe(launch, in: lines) {
-                why.append("from $\(launch.variable), which is not last set to \"$NMH_ISOLATED_APP_BINARY\"")
+                why.append(launch.isBundlePath
+                    ? "from a bundle path whose prefix is not \"$NMH_ISOLATED_APP_BUNDLE\" or a variable last set to exactly that"
+                    : "from $\(launch.variable), which is not last set to \"$NMH_ISOLATED_APP_BINARY\"")
             }
             return why.isEmpty ? nil : (launch.line, launch.text, why.joined(separator: " and "))
         }
@@ -515,12 +554,120 @@ final class InvariantGuardTests: XCTestCase {
             return (j, name)
         }.first
         guard let warnings = collected else { return problems + ["does not collect the `grep 'warning: '` lines of $\(log) into a variable"] }
+        problems += warningPipelineProblems(lines, warnings.index, name: warnings.name, log: log)
         let test = #"\[\[\s*(?:-n\s+"\$\{?\#(warnings.name)\}?"|"\$\{?\#(warnings.name)\}?"(?:\s*!=\s*"")?)\s*\]\]"#
         guard let tested = lines.indices.first(where: { $0 > warnings.index && !Repo.hits(test, in: lines[$0].text).isEmpty }) else {
             return problems + ["never tests $\(warnings.name) with `[[ -n \"$\(warnings.name)\" ]]`, so warnings pass"]
         }
+        let changed = #"(?:^|[\s;&|(])(?:(?:export|local|readonly|declare|typeset)(?:\s+-\w+)*\s+)?\#(warnings.name)\+?=|\b(?:unset|read|mapfile|readarray)\b[^;&|\n]*\b\#(warnings.name)\b|\bprintf\s+-v\s*\#(warnings.name)\b"#
+        if lines[(warnings.index + 1)..<tested].contains(where: { !Repo.hits(changed, in: $0.text).isEmpty }) {
+            problems.append("changes $\(warnings.name) between collecting the warnings and testing it")
+        }
         if exitingBranch(lines, tested, condition: test) == nil {
             problems.append("does not `exit` non-zero inside the `[[ -n \"$\(warnings.name)\" ]]` branch")
+        }
+        return problems
+    }
+
+    /// The stages of the `NAME="$( … )"` pipeline on `text`, split at unquoted `|`; what follows a top-level
+    /// `||`, `&&` or `;` (the `|| true` fallback) is not part of it. Knows `'…'`, `"…"` and `$'…'`.
+    static func pipelineStages(assignedTo name: String, in text: String) -> [String]? {
+        guard let open = Repo.hits(#"(?:^|[\s;(])(?:local\s+)?\#(name)="?\$\("#, in: text).first else { return nil }
+        let c = Array((text as NSString).substring(from: open.offset + open.length))
+        var stages: [String] = [], current = "", depth = 0, quote: Character? = nil, escapes = false, i = 0
+        scan: while i < c.count {
+            let ch = c[i], next: Character? = i + 1 < c.count ? c[i + 1] : nil
+            if let q = quote {
+                current.append(ch)
+                if ch == "\\" && escapes, let next { current.append(next); i += 2; continue }
+                if ch == q { quote = nil }
+                i += 1; continue
+            }
+            switch ch {
+            case "'", "\"": quote = ch; escapes = ch == "\""
+            case "$" where next == "'": current.append(contentsOf: "$'"); i += 2; quote = "'"; escapes = true; continue
+            case "\\": if let next { current.append(ch); current.append(next); i += 2; continue }
+            case "(": depth += 1
+            case ")": if depth == 0 { break scan }; depth -= 1
+            case "|" where depth == 0: if next == "|" { break scan }; stages.append(current); current = ""; i += 1; continue
+            case "&" where depth == 0 && next == "&", ";" where depth == 0, "\n": break scan
+            default: break
+            }
+            current.append(ch); i += 1
+        }
+        return (stages + [current]).map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// A shell word with its quotes removed (the content of `'…'`, `"…"` and `$'…'` kept as written).
+    static func unquoted(_ word: String) -> String {
+        word.replacingOccurrences(of: #"\$'((?:[^'\\]|\\.)*)'|'([^']*)'|"((?:[^"\\]|\\.)*)""#, with: "$1$2$3", options: .regularExpression)
+    }
+
+    /// The warning pipeline drops nothing but SwiftPM's pinned-dependency notices: its stages are a color
+    /// strip (`sed $'s/\033\\[[0-9;]*m//g'`), `cat`, the `grep 'warning: '` itself, and `grep -Ev "$NOTICE"`
+    /// with NOTICE set once to `"^warning: '($(… Package.resolved identities …))': "`. Any other stage, a
+    /// later stage that reads a file, and a redirection can drop warnings. Only the first stage reads $log.
+    static func warningPipelineProblems(_ lines: [(line: Int, text: String)], _ w: Int, name: String, log: String) -> [String] {
+        guard let stages = pipelineStages(assignedTo: name, in: lines[w].text), let first = stages.first else {
+            return ["collects the warnings outside one `\(name)=\"$( … )\"` pipeline"]
+        }
+        var problems: [String] = [], notices: Set<String> = []
+        if Repo.hits(#"\$\{?\#(log)\}?\b"#, in: first).isEmpty { problems.append("does not read $\(log) in the warning pipeline's first stage") }
+        for (index, stage) in stages.enumerated() {
+            let words = Repo.hits(#"(?:"(?:[^"\\]|\\.)*"|\$'(?:[^'\\]|\\.)*'|'[^']*'|\\.|[^\s"'\\])+"#, in: stage).map(\.text)
+            let plain = words.map(unquoted), tool = plain.first ?? ""
+            var options = [String](), operands = [String](), scripts = [String](), redirected = false, k = 1
+            while k < words.count {
+                if words[k] == "2>&1" { k += 1; continue }
+                if Repo.maskingQuotes(words[k]).contains("<") || Repo.maskingQuotes(words[k]).contains(">") {
+                    redirected = true
+                } else if plain[k] == "-e", k + 1 < words.count {
+                    scripts.append(plain[k + 1]); k += 1
+                } else if plain[k].hasPrefix("-") && words[k] == plain[k] {
+                    options.append(plain[k])
+                } else {
+                    operands.append(words[k])
+                }
+                k += 1
+            }
+            let pattern = scripts.isEmpty ? operands.first : scripts.first
+            let files = scripts.isEmpty ? Array(operands.dropFirst()) : operands
+            var why: String? = nil
+            switch tool {
+            case "grep" where options.contains(where: { $0 == "--invert-match" || (!$0.hasPrefix("--") && $0.contains("v")) }):
+                if let variable = Repo.groups(#"\A"\$\{?(\w+)\}?"\z"#, in: pattern ?? "").first?[1], scripts.isEmpty, files.isEmpty,
+                   options.allSatisfy({ !Repo.hits(#"\A-[Ev]+\z"#, in: $0).isEmpty }) {
+                    notices.insert(variable)
+                } else {
+                    why = "excludes lines other than with `grep -Ev \"$NOTICE\"`, the pinned-dependency notice filter"
+                }
+            case "grep":
+                if pattern.map(unquoted) != "warning: " || scripts.count > 1 || !options.allSatisfy({ !Repo.hits(#"\A-[EFHhIinsa]+\z"#, in: $0).isEmpty }) {
+                    why = "filters the warnings with another grep than `grep 'warning: '`"
+                }
+            case "sed":
+                let colorStrip = #"\As/(?:\\033|\\x1[bB]|\\e)(?:\\\\|\\)?\[\[0-9;\]\*m//g\z"#
+                let all = scripts.isEmpty ? [unquoted(pattern ?? "")] : scripts
+                if !options.allSatisfy({ ["-E", "-r"].contains($0) }) || all.contains(where: { Repo.hits(colorStrip, in: $0).isEmpty }) {
+                    why = "rewrites the warnings with sed beyond stripping colors (`s/\\033\\[[0-9;]*m//g`), which can blank them"
+                }
+            case "cat": if !options.isEmpty { why = "passes options to cat in the warning pipeline" }
+            default: why = "pipes the warnings through `\(tool)`, which can drop them"
+            }
+            if redirected { why = "redirects a stage of the warning pipeline, so its warnings can be lost" }
+            if why == nil && index > 0 && !(tool == "cat" ? operands : files).isEmpty { why = "reads a file in a later stage, which replaces the warnings" }
+            if let why { problems.append("\(why): `\(stage)`") }
+        }
+        for notice in notices.sorted() {
+            let assignment = #"(?:^|[\s;&|(])(?:(?:export|local|readonly|declare|typeset)(?:\s+-\w+)*\s+)?\#(notice)\+?="#
+            let other = #"\b(?:unset|read|mapfile|readarray)\b[^;&|\n]*\b\#(notice)\b|\bprintf\s+-v\s*\#(notice)\b"#
+            let definition = #"(?:^|[\s;(])\#(notice)="\^warning: '\(\$\(\s*sed\s+-n\s+'s/\.\*"identity"\s*:\s*"\\\(\[\^"\]\*\\\)"\.\*/\\1/p'\s+Package\.resolved\s*\|\s*paste\s+-sd'\|'\s+-\s*\)\)': "(?=[\s;]|$)"#
+            let sets = lines.indices.filter { !Repo.hits(assignment, in: lines[$0].text).isEmpty }
+            if sets.count != 1 || lines.contains(where: { !Repo.hits(other, in: $0.text).isEmpty }) {
+                problems.append("does not set $\(notice) exactly once, so the notice filter can exclude any warning")
+            } else if let set = sets.first, set > w || Repo.hits(definition, in: lines[set].text).isEmpty {
+                problems.append("does not set $\(notice) before the pipeline to `\"^warning: '($(sed -n 's/.*\"identity\" : …/\\1/p' Package.resolved | paste -sd'|' -))': \"`, the pinned-dependency notices only")
+            }
         }
         return problems
     }
@@ -588,6 +735,46 @@ final class InvariantGuardTests: XCTestCase {
         return problems
     }
 
+    static let resolveUpdateConfiguration = #"(?:^|[\s;])(?:function\s+)?nmh_resolve_update_configuration\s*\(\s*\)\s*\{"#
+
+    /// `nmh_resolve_update_configuration` leaves a non-release build without an explicit NMH_UPDATE_FEED_URL
+    /// with updates disabled, even when a key exists, before it writes the update keys.
+    static func debugGateProblems(_ shell: String) -> [String] {
+        let definitions = Repo.hits(resolveUpdateConfiguration, in: shell)
+        guard definitions.count == 1, let definition = definitions.first else { return ["does not define nmh_resolve_update_configuration() exactly once"] }
+        let rest = (shell as NSString).substring(from: definition.offset + definition.length)
+        let body = Repo.groups(#"\A([\s\S]*?)^\}[ \t]*$"#, in: rest).first?[1] ?? rest
+        guard let keys = body.range(of: "<key>SUPublicEDKey</key>") else { return ["does not write the update keys inside nmh_resolve_update_configuration"] }
+        let before = Repo.logicalLines(String(body[..<keys.lowerBound]))
+        let gate = #"\[\[\s*"\$\{?NMH_BUILD_CONFIGURATION\}?"\s*!=\s*"?release"?\s*&&\s*-z\s+"\$\{?NMH_UPDATE_FEED_URL(?::-)?\}?"\s*\]\]"#
+        let gated = before.indices.contains { i in
+            guard let branch = guardedBranch(before, i, condition: gate) else { return false }
+            return branch.body.contains("disabled") && !Repo.hits(#"\b(?:return|exit)\b"#, in: branch.body).isEmpty
+        }
+        return gated ? [] : ["does not leave with \"disabled\" on `[[ \"$NMH_BUILD_CONFIGURATION\" != \"release\" && -z \"${NMH_UPDATE_FEED_URL:-}\" ]]` before writing the keys, so a debug build with a key ships a live feed"]
+    }
+
+    /// The feed validator: the old packaging test's fragments, both signature checks against the bundle's
+    /// key, and a refusal of a missing trailer, an invalid signature and a missing crypto backend.
+    static func feedValidatorProblems(_ python: String) -> [String] {
+        var problems = ["SUPublicEDKey", "sparkle:edSignature", "sparkle-signatures", "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction", "unverified feed"]
+            .filter { !python.contains($0) }.map { "no longer mentions `\($0)`" }
+        for (pattern, problem) in [
+            (#"\bre\.compile\(\s*[rbRB]{0,2}"[^"\n]*sparkle-signatures:[^"\n]*edSignature[^"\n]*length"#, "no longer parses the sparkle-signatures trailer (edSignature and length)"),
+            (#"\bfrom_public_bytes\("#, "no longer builds the Ed25519 key from the bundle's SUPublicEDKey"),
+            (#"\bexcept\s+InvalidSignature\b[^\n]*:\s*\n\s*raise\b"#, "no longer rejects a signature that does not verify"),
+            (#"\bexcept\s+ImportError\b[^\n]*:\s*\n\s*raise\b"#, "no longer fails when the crypto backend is missing"),
+            (#"\b\w+\(\s*\w+\s*,\s*\w+\s*,\s*"enclosure"\s*\)"#, "no longer verifies the enclosure signature over the artifact"),
+            (#"\b\w+\(\s*\w+\.group\(1\)[^\n]*,\s*\w+\[:\s*\w+\]\s*,\s*"[^"\n]*feed"\s*\)"#, "no longer verifies the feed's sparkle-signatures trailer over its signed prefix"),
+        ] where Repo.hits(pattern, in: python).isEmpty {
+            problems.append(problem)
+        }
+        if !Repo.hits(#"\braise\s+\w+\(\s*(?:[rbfRBF]*"[^"\n]*"\s*)+"#, in: python).contains(where: { $0.text.contains("sparkle-signatures") }) {
+            problems.append("no longer rejects a feed without the sparkle-signatures trailer")
+        }
+        return problems
+    }
+
     // MARK: Detector self-tests: each detector flags a planted violation and passes allowed code
 
     func testSwiftDetectorsFlagPlantedViolations() {
@@ -642,7 +829,9 @@ final class InvariantGuardTests: XCTestCase {
         for planted in ["@preconcurrency import Sparkle", "internal import Sparkle", "public import Sparkle", "@_implementationOnly import Sparkle",
                         "@testable import Sparkle", "@_spi(Private) public import Sparkle", "import class Sparkle.SPUUpdater"] {
             XCTAssertTrue(flags(Self.sparkleImport, "import Foundation\n\(planted)\n"), planted)
+            XCTAssertTrue(flags(Self.sparkleImport, "import Foundation; \(planted)\n"), "after `;`: \(planted)")
         }
+        XCTAssertTrue(flags(Self.sparkleImport, "import Foundation;import Sparkle"), "a second statement on the line")
         XCTAssertFalse(flags(Self.sparkleImport, "import SparkleKit\n// import Sparkle\n/* import Sparkle */\nlet s = \"import Sparkle\"\n"))
     }
 
@@ -711,6 +900,35 @@ final class InvariantGuardTests: XCTestCase {
                                 (goodCI + "\nswift \\\n  build -c release\n", "a second, ungated build")] {
             XCTAssertEqual(Self.ciWarningGateProblems(planted).count, 1, what)
         }
+        // The warning pipeline excludes nothing but the pinned-dependency notices.
+        let noticeCI = #"""
+        CLEAN="$(mktemp -d -t ci.XXXX)"
+        swift build --build-tests --scratch-path "$CLEAN" 2>&1 | tee "$LOG"
+        N="^warning: '($(sed -n 's/.*"identity" : "\([^"]*\)".*/\1/p' Package.resolved | paste -sd'|' -))': "
+        W="$(sed $'s/\033\\[[0-9;]*m//g' "$LOG" | grep 'warning: ' | grep -Ev "$N" || true)"
+        if [[ -n "$W" ]]; then
+          exit 1
+        fi
+        """#
+        XCTAssertEqual(Self.ciWarningGateProblems(noticeCI), [])
+        XCTAssertEqual(Self.pipelineStages(assignedTo: "W", in: noticeCI.components(separatedBy: "\n")[3])?.count, 3)
+        let filter = #"| grep -Ev "$N" ||"#, definition = #"paste -sd'|' -))': ""#
+        for (from, to, what) in [(filter, #"| grep -Ev 'warning: ' ||"#, "an exclusion of every warning"),
+                                 (filter, #"| grep -Ev "$N" | grep -v . ||"#, "a second exclusion"),
+                                 (filter, #"| grep -Ev "$N" "$LOG" ||"#, "a later stage that reads the log again"),
+                                 (filter, #"| grep -Ev "$N" >/dev/null ||"#, "a redirected stage"),
+                                 (filter, #"| grep -Ev "$N" | sed 's/.*//' ||"#, "a sed that blanks every line"),
+                                 (filter, #"| grep -Ev "$N" | awk '!/x/' ||"#, "an awk stage"),
+                                 (filter, #"| grep -Ev "$N" | head -n 0 ||"#, "a head stage"),
+                                 (filter, #"| grep -x 'warning: ' ||"#, "a whole-line grep"),
+                                 (definition, definition + "\nN='.*'", "a redefined notice"),
+                                 (#"N="^warning: '($(sed"#, #"N="^warning: '(.*|$(sed"#, "a widened notice"),
+                                 (#"$N""#, #"$M""#, "a filter by another variable"),
+                                 ("|| true)\"", "|| true)\"\nW=\"\"", "the variable emptied before the test")] {
+            let planted = noticeCI.replacingOccurrences(of: from, with: to)
+            XCTAssertNotEqual(planted, noticeCI, what)
+            XCTAssertEqual(Self.ciWarningGateProblems(planted).count, 1, what)
+        }
 
         let goodSmoke = """
         real_preferences_digest() {
@@ -762,6 +980,22 @@ final class InvariantGuardTests: XCTestCase {
             XCTAssertEqual(Self.scriptLaunchProblems(Repo.shellCode(planted)).count, 1, planted)
             XCTAssertTrue(Self.launchesTheApp(Repo.shellCode(planted)), planted)
         }
+        // A launch by the bundle's executable path follows the same rules as "$APP_BINARY".
+        let prepared = "nmh_prepare_isolated_app \"$S\"\n"
+        for planted in ["\"$APP_PATH/Contents/MacOS/NikoMusicHub\" &", "NIKO_MUSIC_HUB_SETTINGS_SUITE=\"$S\" \"$APP_PATH/Contents/MacOS/NikoMusicHub\" &",
+                        "exec env NIKO_MUSIC_HUB_SETTINGS_SUITE=\"$S\" /Applications/NikoMusicHub.app/Contents/MacOS/NikoMusicHub",
+                        "NIKO_MUSIC_HUB_SETTINGS_SUITE=\"$S\" '/Applications/Niko Music Hub.app/Contents/MacOS/NikoMusicHub' --x",
+                        "NIKO_MUSIC_HUB_SETTINGS_SUITE=\"$S\" \"${NMH_ISOLATED_APP_BUNDLE:-$APP}/Contents/MacOS/NikoMusicHub\" &",
+                        "B=\"$NMH_ISOLATED_APP_BUNDLE\"\n\"$B\"/Contents/MacOS/NikoMusicHub &",
+                        "B=\"$APP_PATH\"\nNIKO_MUSIC_HUB_SETTINGS_SUITE=\"$S\" \"$B/Contents/MacOS/NikoMusicHub\" >\"$L\" 2>&1 &"] {
+            XCTAssertEqual(Self.scriptLaunchProblems(Repo.shellCode(prepared + planted)).count, 1, planted)
+        }
+        XCTAssertEqual(Self.scriptLaunchProblems("\"$APP_PATH/Contents/MacOS/NikoMusicHub\" &").count, 2, "no suite, not isolated, no isolated copy")
+        for allowed in ["NIKO_MUSIC_HUB_SETTINGS_SUITE=\"$S\" \"$NMH_ISOLATED_APP_BUNDLE/Contents/MacOS/NikoMusicHub\" &",
+                        "B=\"$NMH_ISOLATED_APP_BUNDLE\"\nNIKO_MUSIC_HUB_SETTINGS_SUITE=\"$S\" \"$B\"/Contents/MacOS/NikoMusicHub &"] {
+            XCTAssertEqual(Self.scriptLaunchProblems(prepared + allowed), [], allowed)
+            XCTAssertEqual(Self.directLaunches(in: prepared + allowed).count, 1, allowed)
+        }
         let quiet = """
         with path.open("rb") as handle:
         capture_inbox_state open "$label"
@@ -773,6 +1007,12 @@ final class InvariantGuardTests: XCTestCase {
         echo "Done (rebuild .app with ./script/build_and_run.sh)"
         [[ "$tool" == "launch" ]] && extra=(--scenarios open --runs 1)
         "$binary" --archive "$archive" >"$out"
+        APP_BINARY="$APP_PATH/Contents/MacOS/NikoMusicHub"
+        local B="$X/Contents/MacOS/NikoMusicHub"
+        printf 'x' >"$APP/Contents/MacOS/NikoMusicHub"
+        chmod +x "$APP/Contents/MacOS/NikoMusicHub"
+        [[ -x "$APP/Contents/MacOS/NikoMusicHub" ]] || exit 1
+        lipo -archs "$APP/Contents/MacOS/NikoMusicHubHelper"
         """
         XCTAssertEqual(Self.scriptLaunchProblems(Repo.shellCode(quiet)), [])
         XCTAssertFalse(Self.launchesTheApp(Repo.shellCode(quiet)))
@@ -807,6 +1047,57 @@ final class InvariantGuardTests: XCTestCase {
                                 (emitter.replacingOccurrences(of: "-z \"$key\"", with: "-n \"$key\""), "the key test inverted")] {
             XCTAssertEqual(Self.updateKeyProblems(planted).count, 1, what)
         }
+
+        let gateBranch = "  if [[ \"$NMH_BUILD_CONFIGURATION\" != \"release\" && -z \"${NMH_UPDATE_FEED_URL:-}\" ]]; then\n    STATE=\"disabled: debug\"\n    return 0\n  fi\n"
+        let resolver = emitter.replacingOccurrences(of: "resolve() {", with: "nmh_resolve_update_configuration() {")
+            .replacingOccurrences(of: "  fi\n  FRAGMENT", with: "  fi\n" + gateBranch + "  FRAGMENT")
+        XCTAssertEqual(Self.debugGateProblems(resolver), [])
+        XCTAssertEqual(Self.updateKeyProblems(resolver), [])
+        for (planted, what) in [(emitter, "no nmh_resolve_update_configuration"),
+                                (resolver.replacingOccurrences(of: gateBranch, with: ""), "no debug gate"),
+                                (resolver.replacingOccurrences(of: "debug\"\n    return 0\n", with: "debug\"\n"), "a debug gate that does not leave"),
+                                (resolver.replacingOccurrences(of: "!= \"release\"", with: "== \"release\""), "the debug gate inverted"),
+                                (resolver.replacingOccurrences(of: gateBranch, with: "").replacingOccurrences(of: "KEYS\n)\"\n", with: "KEYS\n)\"\n" + gateBranch), "the gate after the keys")] {
+            XCTAssertNotEqual(planted, resolver, what)
+            XCTAssertEqual(Self.debugGateProblems(planted).count, 1, what)
+        }
+
+        let validator = #"""
+        FEED_SIGNATURE_PATTERN = re.compile(
+            rb"<!--\s*sparkle-signatures:\s*\nedSignature:\s*(\S+)\s*\nlength:\s*(\d+)\s*\n-->\s*\Z"
+        )
+        def load_verifier(public_key_base64):
+            try:
+                from cryptography.exceptions import InvalidSignature
+            except ImportError as error:
+                raise FeedValidationError("Refusing to publish an unverified feed.") from error
+            key = ed25519.Ed25519PublicKey.from_public_bytes(raw)
+            def verify(signature_base64, payload, what):
+                try:
+                    key.verify(signature, payload)
+                except InvalidSignature as error:
+                    raise FeedValidationError(f"{what} signature does not verify") from error
+        keys = ("SUPublicEDKey", "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction")
+        if not enclosure_signature:
+            raise FeedValidationError("appcast enclosure has no sparkle:edSignature")
+        verify(enclosure_signature, artifact_bytes, "enclosure")
+        if match is None:
+            raise FeedValidationError(
+                "candidate bundle sets SURequireSignedFeed but the appcast carries no "
+                "sparkle-signatures trailer; every update check would be rejected"
+            )
+        verify(match.group(1).decode("ascii"), raw_feed[:signed_length], "appcast feed")
+        """#
+        XCTAssertEqual(Self.feedValidatorProblems(validator), [])
+        for (from, to, what) in [(#"verify(match.group(1).decode("ascii"), raw_feed[:signed_length], "appcast feed")"#, "pass", "no feed signature check"),
+                                 (#"verify(enclosure_signature, artifact_bytes, "enclosure")"#, "pass", "no enclosure signature check"),
+                                 ("            raise FeedValidationError(f\"{what}", "            print(f\"{what}", "an invalid signature passes"),
+                                 ("    raise FeedValidationError(\n        \"candidate", "    print(\n        \"candidate", "a missing trailer passes")] {
+            let planted = validator.replacingOccurrences(of: from, with: to)
+            XCTAssertNotEqual(planted, validator, what)
+            XCTAssertEqual(Self.feedValidatorProblems(planted).count, 1, what)
+        }
+        XCTAssertGreaterThanOrEqual(Self.feedValidatorProblems(validator.replacingOccurrences(of: "\"sparkle-signatures trailer; ", with: "\"trailer; ")).count, 1)
     }
 
     // MARK: File walker
