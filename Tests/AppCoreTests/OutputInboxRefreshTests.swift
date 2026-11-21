@@ -4,7 +4,7 @@ import XCTest
 
 /// Refresh-correction proofs for the Output Inbox.
 ///
-/// The production path is `OutputInboxModel.requestRefresh()` (main
+/// The production path is `OutputInboxModel.requestRefresh(.panel)` (main
 /// thread only enqueues) driving `JSONOutputInboxStore.loadRefreshedItems()`
 /// (single load/scan/save/sort pass) on a background task. These tests prove:
 /// main-thread responsiveness with a blocked store, burst coalescing without
@@ -28,7 +28,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         let store = GatedInboxStore(items: items, blockFirstPass: true)
         let model = OutputInboxModel(store: store)
 
-        model.requestRefresh()
+        model.requestRefresh(.panel)
         XCTAssertTrue(model.isRefreshing, "request must be accepted without blocking")
 
         // The main actor must stay responsive while the store pass is blocked.
@@ -64,7 +64,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         let store = GatedInboxStore(items: [first], blockFirstPass: true)
         let model = OutputInboxModel(store: store)
 
-        model.requestRefresh()
+        model.requestRefresh(.panel)
         try await store.passEntered.wait("the first pass entering the store")
         XCTAssertEqual(store.loadCalls, 1)
 
@@ -77,8 +77,8 @@ final class OutputInboxRefreshTests: XCTestCase {
             status: .available
         )
         store.setItems([first, second])
-        model.requestRefresh()
-        model.requestRefresh()
+        model.requestRefresh(.panel)
+        model.requestRefresh(.panel)
 
         store.releaseFirstPass()
         await model.waitForIdle()
@@ -203,7 +203,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         XCTAssertEqual(combined, sequential, "single pass must equal refresh + list exactly")
     }
 
-    func testLoadRefreshedItemsNotifiesOnlyWhenStatusesChange() throws {
+    func testLoadRefreshedItemsSavesAStatusFlipWithoutAnEcho() throws {
         let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
         let changes = TestEvent()
         let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
@@ -214,13 +214,16 @@ final class OutputInboxRefreshTests: XCTestCase {
         ))
 
         // The store calls back on the calling thread before it returns, so each count is final.
-        var before = changes.count
-        _ = try store.loadRefreshedItems()
-        XCTAssertEqual(changes.count - before, 1, "a status flip is a change")
-
-        before = changes.count
-        _ = try store.loadRefreshedItems()
-        XCTAssertEqual(changes.count - before, 0, "an unchanged refresh must not notify")
+        // The panel pass publishes its own snapshot: an echo would start a second pass that
+        // clears the recovery notice the first one showed.
+        let before = changes.count
+        XCTAssertEqual(try store.loadRefreshedItems().map(\.status), [.available])
+        XCTAssertEqual(
+            try JSONDecoder().decode([OutputInboxItem].self, from: Data(contentsOf: storeURL)).map(\.status),
+            [.available],
+            "the status flip is saved"
+        )
+        XCTAssertEqual(changes.count - before, 0, "the pass must not report its own save to its model")
     }
 
     func testCorruptInboxJSONIsQuarantinedInSameCall() throws {
@@ -279,7 +282,7 @@ final class OutputInboxRefreshTests: XCTestCase {
 
         // Auto-recovery needs no manual fix: empty snapshot plus a visible
         // one-time warning through the existing error channel.
-        model.requestRefresh()
+        model.requestRefresh(.panel)
         await model.waitForIdle()
         XCTAssertTrue(model.items.isEmpty)
         let warning = try XCTUnwrap(model.lastError)
@@ -288,7 +291,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: quarantineURL), badBytes)
 
         // The next clean pass clears the warning; no restart required.
-        model.requestRefresh()
+        model.requestRefresh(.panel)
         await model.waitForIdle()
         XCTAssertNil(model.lastError)
         XCTAssertTrue(model.items.isEmpty)
@@ -303,7 +306,7 @@ final class OutputInboxRefreshTests: XCTestCase {
             status: .pending
         ))
 
-        model.requestRefresh()
+        model.requestRefresh(.panel)
         await model.waitForIdle()
         XCTAssertNil(model.lastError)
         XCTAssertEqual(model.items.count, 1)

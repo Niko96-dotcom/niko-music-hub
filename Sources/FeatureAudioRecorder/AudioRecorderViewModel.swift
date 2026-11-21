@@ -504,7 +504,7 @@ public final class AudioRecorderViewModel: ObservableObject {
 
     public func onAppear() {
         refreshProposedFilename()
-        outputInbox.requestRefresh()
+        outputInbox.requestRefresh(.snapshot)
     }
 
     private static func handoffWarningMessage(for error: Error) -> String {

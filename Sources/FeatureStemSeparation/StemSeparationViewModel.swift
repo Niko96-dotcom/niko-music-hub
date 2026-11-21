@@ -275,7 +275,7 @@ public final class StemSeparationViewModel: ObservableObject {
     }
 
     public func onAppear() {
-        context.outputInbox.requestRefresh()
+        context.outputInbox.requestRefresh(.snapshot)
         // The owner probes once and again after an install or a saved path;
         // its answers arrive here.
         context.helperHealth.check(.demucsMlx)

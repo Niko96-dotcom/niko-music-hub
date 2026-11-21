@@ -727,10 +727,17 @@ view model.
 - A write on the main thread starts the refresh before the write returns; a write off it (the converter, Stem
   Separation and Downloader jobs) hops to the main actor once. A tool page therefore does not refresh after its own
   handoff; it only asks for a refresh on appear.
-- A pass runs `loadRefreshedItems()` off the main actor and sorts newest first. Requests during a pass coalesce into
-  exactly one follow-up pass, so the last write is never lost and a burst never queues more.
-- The store quarantines a corrupt file; its one-time warning reaches `lastError`, and the next clean pass clears it.
-  A failed pass keeps the last `items`.
+- Two kinds of pass run off the main actor and sort newest first. A tool page (on appear) and each store change ask
+  for a `.snapshot`: `listItems()`, which writes nothing, trims nothing and leaves the corruption warning pending, so
+  a page lists readable history even when the support folder cannot be written. Only the Output Inbox panel asks for
+  a `.panel` pass: `loadRefreshedItems()` rewrites availability and trims missing rows past the bound. The panel asks
+  on appear, and while it is shown (`panelDidAppear()` … `panelDidDisappear()`) each store change asks for a `.panel`
+  pass instead. `loadRefreshedItems()` does not report its own save: the pass publishes the result itself.
+- Requests during a pass coalesce into exactly one follow-up pass, so the last write is never lost and a burst never
+  queues more. The follow-up is a `.panel` pass when any request it stands for asked for one.
+- The store quarantines a corrupt file. Its one-time warning stays in the store until a `.panel` pass takes it into
+  `lastError`; the next clean `.panel` pass clears it. Only a `.panel` pass sets or clears `lastError`. A failed pass
+  keeps the last `items`.
 
 ## How a tool runs its work
 

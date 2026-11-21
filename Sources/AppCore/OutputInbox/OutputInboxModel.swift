@@ -5,21 +5,40 @@ import Foundation
 /// tool page reads its own rows (`items(from:limit:)`). Built once in `AppComposition` and
 /// held on `ToolContext`; writers use its `store`.
 ///
+/// - Two kinds of pass (`Pass`). A tool page and every store change ask for a `.snapshot`:
+///   `listItems()`, which writes nothing, trims nothing and leaves the corruption warning
+///   pending. Only the Output Inbox panel asks for a `.panel` pass: `loadRefreshedItems()`
+///   (rewrites availability, trims missing rows) and then the warning. While the panel is
+///   shown (`panelDidAppear()` … `panelDidDisappear()`), a store change asks for a `.panel`
+///   pass, as the panel used to on each change.
 /// - The store reports each change through the callback it was built with
 ///   (`init(makeStore:)`), so a write refreshes this model and no other: two stores never
 ///   refresh each other's model. A change reported on the main thread starts the refresh
 ///   at once; one reported off it hops to the main actor first.
-/// - A pass runs the blocking `loadRefreshedItems()` off the main actor
-///   (`Task.detached`, `.utility`); `requestRefresh()` itself never blocks.
+/// - A pass runs its blocking store call off the main actor (`Task.detached`, `.utility`);
+///   `requestRefresh(_:)` itself never blocks.
 /// - Requests coalesce: a request while a pass runs forces exactly one follow-up pass, so
-///   the last write is never lost and a burst never queues more passes.
-/// - Corruption is quarantined by the store, never masked or deleted: the store's one-time
-///   warning surfaces through `lastError`, and the next clean pass clears it. A failed
-///   pass keeps the last `items`.
+///   the last write is never lost and a burst never queues more passes. The follow-up is a
+///   `.panel` pass when any of the requests it stands for asked for one.
+/// - Corruption is quarantined by the store, never masked or deleted. Its one-time warning
+///   stays in the store until a `.panel` pass takes it into `lastError`; the next clean
+///   `.panel` pass clears it. Only a `.panel` pass sets or clears `lastError`. A failed pass
+///   keeps the last `items`.
 @MainActor
 public final class OutputInboxModel: ObservableObject {
+    /// What a pass does.
+    public enum Pass: Sendable {
+        /// Lists the rows (`listItems()`). Writes nothing and leaves `lastError` alone, so
+        /// a tool page can list readable history even when nothing can be written.
+        case snapshot
+        /// The Output Inbox panel's pass: `loadRefreshedItems()`, then the store's
+        /// corruption warning into `lastError`.
+        case panel
+    }
+
     /// Every row, newest first (`createdAt`).
     @Published public private(set) var items: [OutputInboxItem] = []
+    /// The last `.panel` pass's load error or the store's recovery notice.
     @Published public private(set) var lastError: String?
     @Published public private(set) var isRefreshing = false
 
@@ -27,7 +46,9 @@ public final class OutputInboxModel: ObservableObject {
     public nonisolated let store: any OutputInboxStore
 
     private var refreshTask: Task<Void, Never>?
-    private var needsAnotherPass = false
+    /// The follow-up a request during a pass asked for; `.panel` wins over `.snapshot`.
+    private var pendingPass: Pass?
+    private var panelIsShown = false
 
     /// `makeStore` gets the callback the store must call after each change it writes.
     public init(makeStore: (_ onDidChange: @escaping @Sendable () -> Void) -> any OutputInboxStore) {
@@ -37,7 +58,7 @@ public final class OutputInboxModel: ObservableObject {
     }
 
     /// A model over a store that reports no changes (a test fake): the caller refreshes
-    /// with `requestRefresh()`.
+    /// with `requestRefresh(_:)`.
     public convenience init(store: any OutputInboxStore) {
         self.init(makeStore: { _ in store })
     }
@@ -48,15 +69,28 @@ public final class OutputInboxModel: ObservableObject {
         return limit.map { Array(rows.prefix($0)) } ?? rows
     }
 
+    /// The Output Inbox panel is on screen: run its pass now and on each store change
+    /// until `panelDidDisappear()`.
+    public func panelDidAppear() {
+        panelIsShown = true
+        requestRefresh(.panel)
+    }
+
+    public func panelDidDisappear() {
+        panelIsShown = false
+    }
+
     /// Starts a pass, or marks one follow-up pass while one runs, and returns at once.
-    public func requestRefresh() {
+    public func requestRefresh(_ pass: Pass) {
         if refreshTask != nil {
-            needsAnotherPass = true
+            if pendingPass != .panel {
+                pendingPass = pass
+            }
             return
         }
         isRefreshing = true
         refreshTask = Task { [weak self] in
-            await self?.runRefreshLoop()
+            await self?.runRefreshLoop(first: pass)
         }
     }
 
@@ -67,28 +101,40 @@ public final class OutputInboxModel: ObservableObject {
         }
     }
 
-    private func runRefreshLoop() async {
-        repeat {
-            needsAnotherPass = false
-            let outcome = await runOnePass()
+    fileprivate func storeDidChange() {
+        requestRefresh(panelIsShown ? .panel : .snapshot)
+    }
+
+    private func runRefreshLoop(first: Pass) async {
+        var pass = first
+        while true {
+            let outcome = await runOnePass(pass)
             guard !Task.isCancelled else { break }
             switch outcome {
             case .success(let snapshot):
                 if snapshot != items {
                     items = snapshot
                 }
-                // The store may have quarantined a corrupt inbox during this pass.
-                if let store = store as? JSONOutputInboxStore,
-                   let warning = store.takeCorruptionWarning()
-                {
-                    lastError = warning
-                } else if lastError != nil {
-                    lastError = nil
+                if pass == .panel {
+                    // The store may have quarantined a corrupt inbox during this pass or an
+                    // earlier `.snapshot` pass.
+                    if let store = store as? JSONOutputInboxStore,
+                       let warning = store.takeCorruptionWarning()
+                    {
+                        lastError = warning
+                    } else if lastError != nil {
+                        lastError = nil
+                    }
                 }
             case .failure(let message):
-                lastError = message
+                if pass == .panel {
+                    lastError = message
+                }
             }
-        } while needsAnotherPass && !Task.isCancelled
+            guard let next = pendingPass, !Task.isCancelled else { break }
+            pendingPass = nil
+            pass = next
+        }
         refreshTask = nil
         isRefreshing = false
     }
@@ -99,12 +145,16 @@ public final class OutputInboxModel: ObservableObject {
         case failure(String)
     }
 
-    private func runOnePass() async -> RefreshOutcome {
+    private func runOnePass(_ pass: Pass) async -> RefreshOutcome {
         let store = store
         return await Task.detached(priority: .utility) { () -> RefreshOutcome in
             do {
+                let rows = switch pass {
+                case .snapshot: try store.listItems()
+                case .panel: try store.loadRefreshedItems()
+                }
                 // Stable sort: a fake store's insertion order breaks ties.
-                return .success(try store.loadRefreshedItems().sorted { $0.createdAt > $1.createdAt })
+                return .success(rows.sorted { $0.createdAt > $1.createdAt })
             } catch {
                 return .failure(error.localizedDescription)
             }
@@ -120,9 +170,9 @@ private final class ChangeLink {
 
     nonisolated func storeDidChange() {
         if Thread.isMainThread {
-            MainActor.assumeIsolated { model?.requestRefresh() }
+            MainActor.assumeIsolated { model?.storeDidChange() }
         } else {
-            Task { @MainActor [self] in model?.requestRefresh() }
+            Task { @MainActor [self] in model?.storeDidChange() }
         }
     }
 }

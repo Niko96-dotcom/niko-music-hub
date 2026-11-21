@@ -6,7 +6,8 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     @SendableFileManager private var fileManager: FileManager
     private let lock = NSLock()
     private let recovery = RecoveryBox()
-    /// Called after each change this store writes, on the writing thread, outside the lock.
+    /// Called after each change this store writes (but `loadRefreshedItems()`'s), on the
+    /// writing thread, outside the lock.
     private let onDidChange: @Sendable () -> Void
 
     /// Refresh bounds retained missing rows to this many (newest by
@@ -18,8 +19,8 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     public static let maxRetainedMissingCount = 1000
 
     /// One-shot corruption notice: non-nil when the store has quarantined
-    /// unreadable JSON since the last take. `OutputInboxModel` drains
-    /// this after a successful pass to surface a one-time warning.
+    /// unreadable JSON since the last take. Only `OutputInboxModel`'s `.panel` pass
+    /// takes it, to show a one-time warning in the Output Inbox panel.
     public func takeCorruptionWarning() -> String? {
         recovery.lock.withLock {
             let warning = recovery.pendingWarning
@@ -57,8 +58,8 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     public func listItems() throws -> [OutputInboxItem] {
         try lock.withLock {
             // Read-only: on decode failure this quarantines the bad bytes and
-            // reports an empty inbox; the pending warning is drained by the
-            // refresh model. Real I/O failures still throw.
+            // reports an empty inbox; the warning stays pending for the
+            // model's next `.panel` pass. Real I/O failures still throw.
             let (items, _) = try loadItemsOrRecover()
             return sortedNewestFirst(items)
         }
@@ -70,20 +71,19 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     /// one sort — all under a single lock hold so an `addItem`/`updateItem`
     /// racing this call is serialized before or after it, never overwritten.
     /// Must be called off the main actor (see `OutputInboxModel`).
+    ///
+    /// The one write that does not call `onDidChange`: its caller is the model's
+    /// `.panel` pass, which publishes the returned snapshot itself. An echo would start
+    /// a second `.panel` pass that clears the recovery notice the first one just showed.
     public func loadRefreshedItems() throws -> [OutputInboxItem] {
-        let (snapshot, changed) = try lock.withLock {
+        try lock.withLock {
             let (items, recovered) = try loadItemsOrRecover()
             let refreshed = applyingAvailability(to: items)
-            let changed = recovered || refreshed != items
-            if changed {
+            if recovered || refreshed != items {
                 try save(refreshed)
             }
-            return (sortedNewestFirst(refreshed), changed)
+            return sortedNewestFirst(refreshed)
         }
-        if changed {
-            onDidChange()
-        }
-        return snapshot
     }
 
     public func addItem(_ item: OutputInboxItem) throws {

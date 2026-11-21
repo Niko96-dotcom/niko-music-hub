@@ -7,7 +7,8 @@ struct OutputInboxInspectorView: View {
     let context: ToolContext
 
     /// The app's one Output Inbox (`ToolContext.outputInbox`). Refresh I/O runs
-    /// off the main actor inside it; the store's change signal refreshes it.
+    /// off the main actor inside it; while this panel is shown, it runs the panel
+    /// pass on appear and on each store change.
     @ObservedObject private var outputInbox: OutputInboxModel
     @State private var outputFolder: URL = AppSettings.default.outputFolder.url
     @State private var hoveredItemID: OutputInboxItem.ID?
@@ -54,7 +55,10 @@ struct OutputInboxInspectorView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
             refreshSettings()
-            outputInbox.requestRefresh()
+            outputInbox.panelDidAppear()
+        }
+        .onDisappear {
+            outputInbox.panelDidDisappear()
         }
         .onChange(of: outputInbox.items) { _, _ in
             refreshSettings()

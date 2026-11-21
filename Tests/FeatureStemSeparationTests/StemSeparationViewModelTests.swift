@@ -333,7 +333,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         try inbox.addItem(otherItem)
 
         let vm = makeViewModel(outputInbox: OutputInboxModel(store: inbox))
-        vm.outputInbox.requestRefresh()
+        vm.outputInbox.requestRefresh(.snapshot)
         await vm.outputInbox.waitForIdle()
 
         XCTAssertEqual(vm.recentOutputs.count, 1)
@@ -356,7 +356,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         try inbox.addItem(newer)
 
         let vm = makeViewModel(outputInbox: OutputInboxModel(store: inbox))
-        vm.outputInbox.requestRefresh()
+        vm.outputInbox.requestRefresh(.snapshot)
         await vm.outputInbox.waitForIdle()
 
         XCTAssertEqual(vm.recentOutputs.first?.id, newer.id)
