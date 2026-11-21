@@ -56,11 +56,6 @@ public struct ProjectVaultRestoreProgress: Equatable, Sendable {
         [.materializingArchive, .copyingToActiveStaging, .verifyingActiveStaging,
          .promotingActiveCopy, .persistingActiveLocation, .openingInCubase]
     }
-
-    /// Position of `phase` within `checklistPhases`, or nil for `.superseded`.
-    public var checklistIndex: Int? {
-        Self.checklistPhases.firstIndex(of: phase)
-    }
 }
 
 extension ShellJobStatusCopy {

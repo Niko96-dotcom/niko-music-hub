@@ -8,7 +8,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
 
         let task = Task.detached { () throws -> ScanResult in
             withUnsafeCurrentTask { $0?.cancel() }
-            return try CubaseArchiveScanner().scan(roots: [root])
+            return try MusicArchiveScanner().scan(roots: [root])
         }
 
         do {
@@ -21,7 +21,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
 
     func testScansOneSongPerImmediateChildFolder() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
 
         let titles = Set(result.songs.map(\.displayTitle))
@@ -37,7 +37,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
     /// `script/fixtures/generate_cubase_archive_fixtures.sh`, deliberately not computed by the scanner.
     func testFixtureArchiveExpectations() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         // 8 CPR song folders + "Broken Folder Example" (notes only).
         XCTAssertEqual(result.songs.count, 9)
         XCTAssertEqual(Set(result.skippedEntries.map(\.label)), ["LOOSE_FILE.txt", "README.md"])
@@ -58,7 +58,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
 
     func testBrokenFolderHasWarningAndNoCPR() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let broken = try XCTUnwrap(result.songs.first { $0.displayTitle == "Broken Folder Example" })
         XCTAssertTrue(broken.projectVersions.isEmpty)
@@ -67,7 +67,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
 
     func testBrokenFolderLoadsSidecarNotesText() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let broken = try XCTUnwrap(result.songs.first { $0.displayTitle == "Broken Folder Example" })
         XCTAssertEqual(broken.sidecarNotes, "notes only")
@@ -75,7 +75,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
 
     func testSongsWithoutSidecarNotesAreNil() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
         XCTAssertNil(neon.sidecarNotes)
@@ -83,7 +83,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
 
     func testSkipsNonFolderEntriesAtRoot() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         XCTAssertTrue(
             result.skippedEntries.contains {
@@ -118,7 +118,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
             contents: Data("fixture".utf8)
         )
 
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [root])
 
         XCTAssertEqual(result.songs.map(\.displayTitle), ["Real Song"])
@@ -137,7 +137,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
         let looseAudio = root.appendingPathComponent("loose.wav")
         FileManager.default.createFile(atPath: looseAudio.path, contents: Data("fixture".utf8))
 
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [root])
 
         let song = try XCTUnwrap(result.songs.first { $0.displayTitle == "Loose Project" })
@@ -159,7 +159,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
             contents: Data("fixture".utf8)
         )
 
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [root])
 
         let song = try XCTUnwrap(result.songs.first { $0.displayTitle == "Loose Project" })
@@ -169,7 +169,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
 
     func testNeonHookHasMultipleCPRFiles() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
         XCTAssertGreaterThanOrEqual(neon.projectVersions.count, 1)
@@ -186,7 +186,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
         FileManager.default.createFile(atPath: cpr.path, contents: Data("fixture".utf8))
         defer { try? FileManager.default.removeItem(at: extraRoot) }
 
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot, extraRoot])
 
         let titles = Set(result.songs.map(\.displayTitle))
@@ -212,7 +212,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
             contents: Data("fixture".utf8)
         )
 
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let full = try scanner.scan(roots: [root])
         XCTAssertEqual(full.songs.count, 2)
         XCTAssertTrue(full.songs.allSatisfy { $0.previewCandidates.isEmpty })
@@ -250,7 +250,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
             contents: Data("fixture".utf8)
         )
 
-        let result = try CubaseArchiveScanner().scan(roots: [root])
+        let result = try MusicArchiveScanner().scan(roots: [root])
         let song = try XCTUnwrap(result.songs.first { $0.originalFolderName == "S2 Seoul" })
         let main = try XCTUnwrap(song.previewCandidates.first)
         let vocals = try XCTUnwrap(song.previewCandidates.first { $0.fileName == vocalsName })
@@ -276,7 +276,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: unreadable.path) }
 
-        let result = try CubaseArchiveScanner().scan(roots: [root])
+        let result = try MusicArchiveScanner().scan(roots: [root])
 
         XCTAssertEqual(result.songs.map(\.displayTitle), ["Good Song"])
         let skipped = try XCTUnwrap(result.skippedEntries.first { $0.label == "Unreadable Song" })
@@ -306,7 +306,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: unlistable.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: unlistable.path) }
 
-        let result = try CubaseArchiveScanner().scan(roots: [root])
+        let result = try MusicArchiveScanner().scan(roots: [root])
 
         XCTAssertEqual(result.songs.map(\.displayTitle), ["Good Song"])
         XCTAssertFalse(result.songs.contains { $0.scanWarnings.contains("No project files (.cpr or .als) found") })
@@ -335,7 +335,7 @@ final class CubaseArchiveScannerTests: XCTestCase {
         )
         let expectedID = flakySong.standardizedFileURL.path
 
-        let scanner = CubaseArchiveScanner(fileManager: EIOAtSongBaseFileManager(target: flakySong))
+        let scanner = MusicArchiveScanner(fileManager: EIOAtSongBaseFileManager(target: flakySong))
         let full = try scanner.scan(roots: [root])
         XCTAssertEqual(full.songs.map(\.displayTitle), ["Good Song"])
         let fullSkipped = try XCTUnwrap(full.skippedEntries.first { $0.label == "Flaky Song" })

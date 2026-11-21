@@ -9,7 +9,7 @@ final class PreviewConfidenceRankerTests: XCTestCase {
 
     func testNeonHookPrefersFullMixOverInstrumental() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
         let main = try XCTUnwrap(neon.previewCandidates.first)
@@ -20,7 +20,7 @@ final class PreviewConfidenceRankerTests: XCTestCase {
 
     func testSecondSongPrefersMixdownOverInstr() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let second = try XCTUnwrap(result.songs.first { $0.displayTitle == "Second Song" })
         let main = try XCTUnwrap(second.previewCandidates.first)
@@ -29,7 +29,7 @@ final class PreviewConfidenceRankerTests: XCTestCase {
 
     func testPreviewRankingLabFixtureScenarios() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
         let main = try XCTUnwrap(lab.previewCandidates.first)
@@ -83,7 +83,7 @@ final class PreviewConfidenceRankerTests: XCTestCase {
 
     func testEqualScoreVersionTiebreakLabFixtureUsesVersionTiebreakCallout() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Version Tiebreak" })
         let main = try XCTUnwrap(lab.previewCandidates.first)
@@ -98,7 +98,7 @@ final class PreviewConfidenceRankerTests: XCTestCase {
 
     func testEqualScoreExtensionTiebreakLabFixtureUsesExtensionTiebreakCallout() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Extension Tiebreak" })
         let main = try XCTUnwrap(lab.previewCandidates.first)
@@ -113,7 +113,7 @@ final class PreviewConfidenceRankerTests: XCTestCase {
 
     func testEqualScoreTiebreakLabFixtureUsesDurationTiebreakCallout() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Duration Tiebreak" })
         let main = try XCTUnwrap(lab.previewCandidates.first)

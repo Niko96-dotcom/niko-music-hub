@@ -38,7 +38,6 @@ final class HubSemanticTokenTests: XCTestCase {
         // Motion durations locked per CONTEXT.md
         XCTAssertEqual(HubDesignSystem.Motion.short, 0.15)
         XCTAssertEqual(HubDesignSystem.Motion.medium, 0.25)
-        XCTAssertEqual(HubDesignSystem.Motion.long, 0.40)
 
         // Radius / Spacing / Typography accessible
         _ = HubDesignSystem.Radius.shell
@@ -180,7 +179,6 @@ final class HubSemanticTokenTests: XCTestCase {
             "Sources/AppCore/Components/HubCard.swift",
             "Sources/AppCore/Components/HubSurface.swift",
             "Sources/AppCore/Components/HubGlassChrome.swift",
-            "Sources/AppCore/Components/HubMediaSurfaces.swift",
             "Sources/AppCore/Components/HubIconButton.swift",
             "Sources/AppCore/Components/HubLabeledButton.swift",
             "Sources/AppCore/Components/ToolHeaderBlock.swift",

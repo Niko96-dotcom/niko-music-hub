@@ -11,16 +11,13 @@ import SwiftUI
 public struct HubCard: ViewModifier {
     private let cornerRadius: CGFloat
     private let state: HubDesignSystem.ControlState
-    private let interactive: Bool
 
     public init(
         cornerRadius: CGFloat = HubDesignSystem.Radius.card,
-        state: HubDesignSystem.ControlState = .normal,
-        interactive: Bool = false
+        state: HubDesignSystem.ControlState = .normal
     ) {
         self.cornerRadius = cornerRadius
         self.state = state
-        self.interactive = interactive
     }
 
     public func body(content: Content) -> some View {
@@ -28,7 +25,7 @@ public struct HubCard: ViewModifier {
         // light-catching edge + elevation all live in one place now, so every consumer of
         // `hubCard()` (and the deprecated `hubLiquid*`/`hubGlass*` adapters that delegate here)
         // inherits the same premium depth.
-        content.hubSurface(.card, state: state, cornerRadius: cornerRadius, interactive: interactive)
+        content.hubSurface(.card, state: state, cornerRadius: cornerRadius)
     }
 }
 
@@ -39,9 +36,8 @@ public extension View {
     /// warning, compact job/result group). The default section is unboxed.
     func hubCard(
         cornerRadius: CGFloat = HubDesignSystem.Radius.card,
-        state: HubDesignSystem.ControlState = .normal,
-        interactive: Bool = false
+        state: HubDesignSystem.ControlState = .normal
     ) -> some View {
-        modifier(HubCard(cornerRadius: cornerRadius, state: state, interactive: interactive))
+        modifier(HubCard(cornerRadius: cornerRadius, state: state))
     }
 }

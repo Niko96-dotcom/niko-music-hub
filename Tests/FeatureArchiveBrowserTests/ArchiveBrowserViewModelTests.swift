@@ -3924,18 +3924,6 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             settings.archiveOnboardingCompleted = true
         }
 
-        let watcher = TestArchiveRootWatcher()
-        let diagnostics = SignallingDiagnostics()
-        let viewModel = ArchiveBrowserViewModel(
-            context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
-            archiveRootWatcher: watcher,
-            scanOverride: nil
-        )
-
-        try await waitUntil("launch scan applied", on: viewModel) {
-            Set(viewModel.songs.map(\.displayTitle)) == ["Song A"] && !viewModel.isScanning
-        }
-
         // Park the first batch inside the actual catalog filesystem operation
         // (after the pre-scan hold window). Later batches pass through so a
         // newer scan can complete while the canceled one is still held.
@@ -3945,7 +3933,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let observedCancellation = TestEvent()
         let claimLock = NSLock()
         var didClaimHold = false
-        viewModel.catalog.incrementalTestProbe.hold = {
+        let operationClosure: () async -> Void = {
             let isFirst = claimLock.withLock {
                 if didClaimHold { return false }
                 didClaimHold = true
@@ -3955,6 +3943,19 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             await operationHold.hold()
             firstObservedCancelled = Task.isCancelled
             observedCancellation.signal()
+        }
+
+        let watcher = TestArchiveRootWatcher()
+        let diagnostics = SignallingDiagnostics()
+        let viewModel = ArchiveBrowserViewModel(
+            context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
+            archiveRootWatcher: watcher,
+            scanOverride: nil,
+            incrementalOperationHold: operationClosure
+        )
+
+        try await waitUntil("launch scan applied", on: viewModel) {
+            Set(viewModel.songs.map(\.displayTitle)) == ["Song A"] && !viewModel.isScanning
         }
 
         let songB = root.appendingPathComponent("Song B", isDirectory: true)
@@ -4034,25 +4035,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             settings.archiveOnboardingCompleted = true
         }
 
-        let watcher = TestArchiveRootWatcher()
-        let diagnostics = SignallingDiagnostics()
-        let viewModel = ArchiveBrowserViewModel(
-            context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
-            archiveRootWatcher: watcher,
-            scanOverride: nil
-        )
-
-        try await waitUntil("launch scan applied", on: viewModel) {
-            Set(viewModel.songs.map(\.displayTitle)) == ["Song A"] && !viewModel.isScanning
-        }
-
         let operationHold = FirstIncrementalHoldGate()
         defer { operationHold.release() }
         var firstObservedCancelled: Bool?
         let observedCancellation = TestEvent()
         let claimLock = NSLock()
         var didClaimHold = false
-        viewModel.catalog.incrementalTestProbe.hold = {
+        let operationClosure: () async -> Void = {
             let isFirst = claimLock.withLock {
                 if didClaimHold { return false }
                 didClaimHold = true
@@ -4062,6 +4051,19 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             await operationHold.hold()
             firstObservedCancelled = Task.isCancelled
             observedCancellation.signal()
+        }
+
+        let watcher = TestArchiveRootWatcher()
+        let diagnostics = SignallingDiagnostics()
+        let viewModel = ArchiveBrowserViewModel(
+            context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
+            archiveRootWatcher: watcher,
+            scanOverride: nil,
+            incrementalOperationHold: operationClosure
+        )
+
+        try await waitUntil("launch scan applied", on: viewModel) {
+            Set(viewModel.songs.map(\.displayTitle)) == ["Song A"] && !viewModel.isScanning
         }
 
         let songB = rootA.appendingPathComponent("Song B", isDirectory: true)

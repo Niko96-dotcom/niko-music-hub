@@ -33,23 +33,6 @@ public enum ProjectWorkflowStatus: String, CaseIterable, Codable, Hashable, Send
         }
     }
 
-    public var isIdea: Bool {
-        self == .songstarterBeat
-    }
-
-    public var isTodo: Bool {
-        switch self {
-        case .song, .sessionProd, .prod, .feedbackTodo:
-            return true
-        case .songstarterBeat, .waitingFeedback, .done:
-            return false
-        }
-    }
-
-    public var isWaitingOnOthers: Bool {
-        self == .waitingFeedback
-    }
-
     /// 1-based position in the production pipeline (Songstarter → … → Done).
     public var stagePosition: Int {
         (Self.allCases.firstIndex(of: self) ?? 0) + 1
@@ -57,11 +40,6 @@ public enum ProjectWorkflowStatus: String, CaseIterable, Codable, Hashable, Send
 
     public static var stageCount: Int {
         allCases.count
-    }
-
-    /// Fraction of the pipeline completed at this stage (Done = 1.0).
-    public var pipelineProgress: Double {
-        Double(stagePosition) / Double(Self.stageCount)
     }
 
     public var searchableText: String {

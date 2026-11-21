@@ -34,7 +34,7 @@ private actor StubFileProviderArchiveService: FileProviderArchiveServicing {
     func inspect(root: URL) throws {
         inspectedRoots.append(root)
         if behavior == .inspectionUnavailable {
-            throw FileProviderArchiveStorageError.managerUnavailable
+            throw FileProviderArchiveStorageError.lookupUnavailable
         }
     }
 
@@ -54,7 +54,7 @@ private actor StubFileProviderArchiveService: FileProviderArchiveServicing {
         if behavior == .uploadTimeout { throw FileProviderArchiveStorageError.operationTimedOut }
         if behavior == .cancelled { throw CancellationError() }
         if behavior == .durabilityUnavailable {
-            throw FileProviderArchiveStorageError.domainDisconnected
+            throw FileProviderArchiveStorageError.lookupUnavailable
         }
     }
 
@@ -69,7 +69,7 @@ private actor StubFileProviderArchiveService: FileProviderArchiveServicing {
     func evict(root: URL) throws {
         evictedRoots.append(root)
         if behavior == .evictionUnavailable {
-            throw FileProviderArchiveStorageError.managerUnavailable
+            throw FileProviderArchiveStorageError.lookupUnavailable
         }
     }
 }
@@ -164,7 +164,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
             _ = try await storage.capabilities()
             XCTFail("unavailable manager must not advertise provider capabilities")
         } catch {
-            XCTAssertEqual(error as? FileProviderArchiveStorageError, .managerUnavailable)
+            XCTAssertEqual(error as? FileProviderArchiveStorageError, .lookupUnavailable)
         }
     }
 

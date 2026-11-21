@@ -90,7 +90,7 @@ final class ArchiveDiagnosticsSkippedSearchPanelContextTests: XCTestCase {
 
     func testFixtureFuzzyLooseFileSkippedSearchPanelMatchesExporter() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let matches = SkippedEntrySearchMatcher.search("lse fle", in: result.skippedEntries)
         XCTAssertEqual(matches.count, 1)
         XCTAssertEqual(matches.first?.entry.label, "LOOSE_FILE.txt")
@@ -131,7 +131,7 @@ final class ArchiveDiagnosticsSkippedSearchPanelContextTests: XCTestCase {
 
     func testFixtureLooseFileSkippedSearchPanelMatchesExporter() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let matches = SkippedEntrySearchMatcher.search("LOOSE_FILE.txt", in: result.skippedEntries)
         XCTAssertEqual(matches.count, 1)
 

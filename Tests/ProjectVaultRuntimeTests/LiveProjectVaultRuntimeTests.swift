@@ -1434,7 +1434,7 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
-    func testLaunchRecoveryWithUndecodableJournalRowPublishesHealthWarning() async throws {
+    func testLaunchRecoveryWithUndecodableJournalRowStaysFailClosed() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
@@ -1459,17 +1459,7 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         await runtime.recoverAtLaunch()
 
         XCTAssertEqual(try fixture.transferStore().record(id: interrupted.id)?.state, .recoveryRequired)
-        let rows = await runtime.unreadableJournalRows()
-        XCTAssertEqual(rows.map(\.journal), [.transfers, .restores])
-        XCTAssertEqual(rows.map(\.id), [unreadableTransferID.uuidString, unreadableRestoreID.uuidString])
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-
-        // The warning describes the latest recovery read, so it clears once the
-        // journal reads cleanly again.
-        try fixture.exec("DELETE FROM vault_transfers WHERE id='\(unreadableTransferID.uuidString)'; DELETE FROM vault_restores WHERE id='\(unreadableRestoreID.uuidString)';")
-        await runtime.recoverAtLaunch()
-        let cleared = await runtime.unreadableJournalRows()
-        XCTAssertTrue(cleared.isEmpty)
     }
 
     func testEmergencyStopPreventsPersistedArchiveRecovery() async throws {
@@ -3909,14 +3899,6 @@ private final class BlockingProjectionCapacityProbe: ProjectVaultCapacityProbing
 
     func snapshot(sourceURL: URL, archiveRootURL: URL) throws -> ProjectVaultCapacitySnapshot {
         snapshotValue
-    }
-
-    func writeSnapshot(sourceURL: URL, targetRootURL: URL) throws -> ProjectVaultWriteCapacitySnapshot {
-        waitAtProjectionBoundaryIfNeeded()
-        return ProjectVaultWriteCapacitySnapshot(
-            availableCapacityBytes: snapshotValue.archiveAvailableCapacityBytes,
-            projectedCopyBytes: snapshotValue.projectedArchiveBytes
-        )
     }
 
     func conservativeProjectedBytes(sourceURL: URL, targetRootURL: URL) throws -> Int64 {

@@ -3,10 +3,6 @@ import Foundation
 /// Fail-closed failures while communicating with a File Provider-backed item.
 public enum FileProviderArchiveStorageError: Error, Equatable, Sendable {
     case lookupUnavailable
-    case domainUnavailable
-    case domainDisabled
-    case domainDisconnected
-    case managerUnavailable
     case locationOutsideRoot
     case expectedItemMismatch
     case expectedFileSizeMismatch(URL, expected: Int64, actual: Int64)

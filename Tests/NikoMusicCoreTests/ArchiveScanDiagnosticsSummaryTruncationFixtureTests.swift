@@ -4,7 +4,7 @@ import XCTest
 final class ArchiveScanDiagnosticsSummaryTruncationFixtureTests: XCTestCase {
     func testSummaryTruncationFixtureProducesTruncatedSummaryLine() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.summaryTruncationRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.summaryTruncationRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(result: result, roots: [CubaseFixtures.summaryTruncationRoot])
 
         XCTAssertEqual(diagnostics.songCount, 8)

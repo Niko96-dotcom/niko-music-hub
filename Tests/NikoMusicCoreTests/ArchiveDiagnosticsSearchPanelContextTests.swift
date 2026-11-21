@@ -90,7 +90,7 @@ final class ArchiveDiagnosticsSearchPanelContextTests: XCTestCase {
 
     func testFixtureScanWarningSearchPanelMatchesExporter() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
         let searchResults = index.searchResults("project")
         XCTAssertEqual(searchResults.count, 1)
@@ -133,7 +133,7 @@ final class ArchiveDiagnosticsSearchPanelContextTests: XCTestCase {
 
     func testFixtureFuzzyScanWarningSearchPanelMatchesExporter() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
         let searchResults = index.searchResults("prjct fnd")
         XCTAssertEqual(searchResults.count, 1)
@@ -176,7 +176,7 @@ final class ArchiveDiagnosticsSearchPanelContextTests: XCTestCase {
 
     func testFixtureNeonSearchPanelMatchesExporter() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
         let searchResults = index.searchResults("neon hk")
         XCTAssertEqual(searchResults.count, 1)

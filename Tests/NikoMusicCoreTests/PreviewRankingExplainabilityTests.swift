@@ -33,7 +33,7 @@ final class PreviewRankingExplainabilityTests: XCTestCase {
 
     func testMainPreviewSummaryForRankingLabFixture() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
         let summary = try XCTUnwrap(PreviewRankingExplainability.mainPreviewSummary(for: lab))

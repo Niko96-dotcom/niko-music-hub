@@ -46,7 +46,7 @@ private final class LogCollector: @unchecked Sendable {
 final class MusicItemOpenerTests: XCTestCase {
     func testDryRunDoesNotCallWorkspace() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
 
@@ -66,7 +66,7 @@ final class MusicItemOpenerTests: XCTestCase {
 
     func testNonDryRunUsesWorkspace() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
 
@@ -85,7 +85,7 @@ final class MusicItemOpenerTests: XCTestCase {
         defer { try? fm.removeItem(at: base) }
         try fm.createSymbolicLink(at: link, withDestinationURL: CubaseFixtures.archiveRoot)
 
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
 
@@ -97,7 +97,7 @@ final class MusicItemOpenerTests: XCTestCase {
 
     func testOpenRejectsCPROutsideAllowedRoots() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
 
@@ -121,7 +121,7 @@ final class MusicItemOpenerTests: XCTestCase {
 
     func testOpenRejectsWhenAllowedRootsEmpty() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
 

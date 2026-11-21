@@ -513,6 +513,7 @@ public final class ArchiveBrowserViewModel: ObservableObject {
         bookmarkProvider: any SecurityScopedBookmarkProviding = FoundationSecurityScopedBookmarks(),
         scanOverride: (([URL]) async throws -> ScanResult)?,
         incrementalRescanHold: (() async -> Void)? = nil,
+        incrementalOperationHold: (() async -> Void)? = nil,
         workspaceOpener: (any WorkspaceOpening)? = nil
     ) {
         self.settingsStore = context.settingsStore
@@ -538,7 +539,8 @@ public final class ArchiveBrowserViewModel: ObservableObject {
             songMetadataStorageUnavailable: songMetadataStorageUnavailable,
             collaboratorStore: collaboratorStore,
             diagnostics: context.diagnostics,
-            settingsStore: context.settingsStore
+            settingsStore: context.settingsStore,
+            beforeIncrementalScan: incrementalOperationHold
         )
         self.browseRefreshDriver = ArchiveBrowseRefreshDriver(debounceNanoseconds: browseSearchDebounceNanoseconds)
         let dryRunOnly = runtime.dryRunOpen

@@ -57,13 +57,11 @@ public struct HubSurface: ViewModifier {
     public init(
         _ level: HubSurfaceLevel,
         state: HubDesignSystem.ControlState = .normal,
-        cornerRadius: CGFloat? = nil,
-        interactive: Bool = false
+        cornerRadius: CGFloat? = nil
     ) {
         self.level = level
         self.state = state
         self.radiusOverride = cornerRadius
-        _ = interactive
     }
 
     public func body(content: Content) -> some View {
@@ -216,9 +214,8 @@ public extension View {
     func hubSurface(
         _ level: HubSurfaceLevel,
         state: HubDesignSystem.ControlState = .normal,
-        cornerRadius: CGFloat? = nil,
-        interactive: Bool = false
+        cornerRadius: CGFloat? = nil
     ) -> some View {
-        modifier(HubSurface(level, state: state, cornerRadius: cornerRadius, interactive: interactive))
+        modifier(HubSurface(level, state: state, cornerRadius: cornerRadius))
     }
 }

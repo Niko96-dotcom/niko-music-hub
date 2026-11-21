@@ -290,6 +290,3 @@ public struct ProjectVersionDetector: Sendable {
         return result
     }
 }
-
-/// Source compatibility for existing clients; both CPR and ALS are supported.
-public typealias CPRVersionDetector = ProjectVersionDetector

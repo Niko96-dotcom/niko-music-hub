@@ -52,7 +52,7 @@ final class ArchiveDiagnosticsSelectedSongPanelContextTests: XCTestCase {
 
     func testFixtureBrokenFolderPanelMatchesExporter() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let broken = try XCTUnwrap(result.songs.first { $0.displayTitle == "Broken Folder Example" })
         let context = ArchiveDiagnosticsSelectedSongContext.from(song: broken)
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(

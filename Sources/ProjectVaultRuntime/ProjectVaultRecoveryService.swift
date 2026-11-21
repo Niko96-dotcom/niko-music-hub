@@ -257,7 +257,7 @@ public struct ProjectVaultRecoveryService: Sendable {
             // directory is removed only while still empty.
             throw error
         }
-        var ownedFiles: [URL] = [staged.databaseURL, staged.settingsURL]
+        var ownedFiles: [URL] = [staged.databaseURL]
         var completed = false
         defer {
             if !completed {

@@ -243,13 +243,6 @@ struct AppComposition {
             quickAccessRouter.openConverter(with: [url])
         }
 
-        // Developer tools exist only in debug builds, and show only with NIKO_MUSIC_HUB_SHOW_DEV_TOOL=1.
-        #if DEBUG
-        let developerFeatures: [any ToolFeature] =
-            runtime.showsDevTool ? [DevToolFeature(), DesignSystemPreviewFeature()] : []
-        #else
-        let developerFeatures: [any ToolFeature] = []
-        #endif
         let features: [any ToolFeature] = [
             ArchiveBrowserFeature(viewModel: archiveViewModel),
             BPMTapperFeature(),
@@ -258,7 +251,7 @@ struct AppComposition {
             DownloaderFeature(),
             StemSeparationFeature(),
             SettingsFeature()
-        ] + developerFeatures
+        ]
         let registry: ToolRegistry
         do {
             registry = try ToolRegistry(features: features)

@@ -4,7 +4,7 @@ import XCTest
 final class ArchiveDiagnosticsPanelContextTests: XCTestCase {
     func testFixtureScanSupportSummaryMatchesExportSummaryLine() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let roots = [CubaseFixtures.archiveRoot]
         let result = try scanner.scan(roots: roots)
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
@@ -27,7 +27,7 @@ final class ArchiveDiagnosticsPanelContextTests: XCTestCase {
 
     func testRootHealthBadgeShowsSongWarningsAndSkippedOnFixtureScan() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let roots = [CubaseFixtures.archiveRoot]
         let result = try scanner.scan(roots: roots)
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
@@ -122,7 +122,7 @@ final class ArchiveDiagnosticsPanelContextTests: XCTestCase {
     func testSupportSummaryTruncationFootnoteOnSummaryTruncationFixture() throws {
         try CubaseFixtures.ensureGenerated()
         let roots = [CubaseFixtures.summaryTruncationRoot]
-        let result = try CubaseArchiveScanner().scan(roots: roots)
+        let result = try MusicArchiveScanner().scan(roots: roots)
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(result: result, roots: roots)
 
         let panel = ArchiveDiagnosticsPanelContext.from(diagnostics)
@@ -136,7 +136,7 @@ final class ArchiveDiagnosticsPanelContextTests: XCTestCase {
     func testSupportSummaryTruncationFootnoteNilOnHealthyFixture() throws {
         try CubaseFixtures.ensureGenerated()
         let roots = [CubaseFixtures.archiveRoot]
-        let result = try CubaseArchiveScanner().scan(roots: roots)
+        let result = try MusicArchiveScanner().scan(roots: roots)
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(result: result, roots: roots)
 
         let panel = ArchiveDiagnosticsPanelContext.from(diagnostics)

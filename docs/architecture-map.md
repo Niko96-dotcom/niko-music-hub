@@ -313,9 +313,9 @@ These rules are documented and, where named, enforced. The full table is in
    model keeps the song catalog writer, the footer, the root reset (one call per owner, in a documented order) and
    the intents that cross owners, in 10 files (it was 22).
 7. Closed on 2026-10-27: no test harness or developer code ships in release builds. `ArchiveUserFlowSmoke*.swift`
-   (FeatureArchiveBrowser), the smoke commands in `Sources/NikoMusicHub/`, `DevToolFeature` and
-   `DesignSystemPreviewFeature` are `#if DEBUG`; a debug build shows the two developer tools only with
-   `NIKO_MUSIC_HUB_SHOW_DEV_TOOL=1`.
+   (FeatureArchiveBrowser) and the smoke commands in `Sources/NikoMusicHub/` are `#if DEBUG`. The developer tool
+   pages (`DevToolFeature`, `DesignSystemPreviewFeature`) and `NIKO_MUSIC_HUB_SHOW_DEV_TOOL` were removed in the
+   2026-11-21 simplification cut.
 8. Closed on 2026-10-24: the "Archive automatically" switch, its steppers, the Vault login-item row and
    the unused background-scheduling code are gone. The only automatic archiving is the copy-only Done
    copy (main flow step 7; [architecture.md § Project Vault bound authorization](architecture.md#project-vault-bound-authorization)).

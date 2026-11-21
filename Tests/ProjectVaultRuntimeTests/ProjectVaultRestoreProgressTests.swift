@@ -41,9 +41,6 @@ final class ProjectVaultRestoreProgressTests: XCTestCase {
         let phases = ProjectVaultRestoreProgress.checklistPhases
         XCTAssertFalse(phases.contains(.superseded))
         XCTAssertEqual(phases.count, VaultRestorePhase.allCases.count - 1)
-        XCTAssertEqual(
-            ProjectVaultRestoreProgress(phase: .verifyingActiveStaging).checklistIndex, 2)
-        XCTAssertNil(ProjectVaultRestoreProgress(phase: .superseded).checklistIndex)
     }
 
     func testVaultTransferStatusCarriesFraction() {

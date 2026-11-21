@@ -1293,11 +1293,7 @@ public actor LocalVaultTransferEngine {
         case LocalFolderStorageError.unreadable, LocalFolderStorageError.unwritable: return .permissionLost
         case FileProviderArchiveStorageError.durabilityUnavailable: return .providerUnsynced
         case FileProviderArchiveStorageError.operationTimedOut: return .slowProviderSync
-        case FileProviderArchiveStorageError.lookupUnavailable,
-             FileProviderArchiveStorageError.domainUnavailable,
-             FileProviderArchiveStorageError.domainDisabled,
-             FileProviderArchiveStorageError.domainDisconnected,
-             FileProviderArchiveStorageError.managerUnavailable: return .providerOffline
+        case FileProviderArchiveStorageError.lookupUnavailable: return .providerOffline
         case let barrier as LocalVaultDurabilityBarrierError:
             switch barrier {
             case .fileFlushFailed(_, let errno),

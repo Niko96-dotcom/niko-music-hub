@@ -10,7 +10,7 @@ final class ArchiveDiagnosticsExporterTests: XCTestCase {
         // real home directory. Standardized like the roots the diagnostics record.
         let home = archiveRoot.deletingLastPathComponent().deletingLastPathComponent()
             .standardizedFileURL.path
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [archiveRoot],
@@ -104,7 +104,7 @@ final class ArchiveDiagnosticsExporterTests: XCTestCase {
     func testFormattedTextIncludesScanHealthBadgeForFixtureScan() throws {
         try CubaseFixtures.ensureGenerated()
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [archiveRoot],
@@ -177,7 +177,7 @@ final class ArchiveDiagnosticsExporterTests: XCTestCase {
     func testFormattedTextIncludesActiveSearchContext() throws {
         try CubaseFixtures.ensureGenerated()
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [archiveRoot],
@@ -208,7 +208,7 @@ final class ArchiveDiagnosticsExporterTests: XCTestCase {
     func testFormattedTextIncludesPreviewRankingPanelContext() throws {
         try CubaseFixtures.ensureGenerated()
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [archiveRoot],
@@ -242,7 +242,7 @@ final class ArchiveDiagnosticsExporterTests: XCTestCase {
     func testFormattedTextIncludesEqualScoreVersionTiebreakExport() throws {
         try CubaseFixtures.ensureGenerated()
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Version Tiebreak" })
         let selectedContext = ArchiveDiagnosticsSelectedSongContext.from(song: lab)
 
@@ -264,7 +264,7 @@ final class ArchiveDiagnosticsExporterTests: XCTestCase {
     func testFormattedTextIncludesEqualScoreExtensionTiebreakExport() throws {
         try CubaseFixtures.ensureGenerated()
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Extension Tiebreak" })
         let selectedContext = ArchiveDiagnosticsSelectedSongContext.from(song: lab)
 
@@ -286,7 +286,7 @@ final class ArchiveDiagnosticsExporterTests: XCTestCase {
     func testFormattedTextIncludesEqualScoreTiebreakExportForTiebreakLab() throws {
         try CubaseFixtures.ensureGenerated()
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Duration Tiebreak" })
         let selectedContext = ArchiveDiagnosticsSelectedSongContext.from(song: lab)
 
@@ -308,7 +308,7 @@ final class ArchiveDiagnosticsExporterTests: XCTestCase {
     func testFormattedTextIncludesSelectedSongPreviewRanking() throws {
         try CubaseFixtures.ensureGenerated()
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [archiveRoot],
@@ -334,7 +334,7 @@ final class ArchiveDiagnosticsExporterTests: XCTestCase {
     func testFormattedTextIncludesSelectedSongCPRAndWarnings() throws {
         try CubaseFixtures.ensureGenerated()
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [archiveRoot],

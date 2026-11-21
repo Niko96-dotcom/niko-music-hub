@@ -4,7 +4,7 @@ import XCTest
 final class ArchiveDiagnosticsSelectedSongExplainabilityTests: XCTestCase {
     func testCprSummaryForNeonHook() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
         XCTAssertEqual(
             ArchiveDiagnosticsSelectedSongExplainability.cprSummary(for: neon),
@@ -14,7 +14,7 @@ final class ArchiveDiagnosticsSelectedSongExplainabilityTests: XCTestCase {
 
     func testCprSummaryForBrokenFolder() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let broken = try XCTUnwrap(result.songs.first { $0.displayTitle == "Broken Folder Example" })
         XCTAssertEqual(
             ArchiveDiagnosticsSelectedSongExplainability.cprSummary(for: broken),

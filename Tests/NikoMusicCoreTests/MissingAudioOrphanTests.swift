@@ -17,7 +17,7 @@ final class MissingAudioOrphanTests: XCTestCase {
         )
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let result = try CubaseArchiveScanner().scan(roots: [root])
+        let result = try MusicArchiveScanner().scan(roots: [root])
         let song = try XCTUnwrap(result.songs.first)
         let report = ArchiveIntelligence.missingAudioReport(songs: result.songs)
         let orphans = try XCTUnwrap(report.orphanAudioBySongID[song.id])

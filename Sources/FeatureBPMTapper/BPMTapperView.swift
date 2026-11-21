@@ -112,8 +112,7 @@ public struct BPMTapperView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .hubCard(
                 cornerRadius: HubDesignSystem.Radius.card,
-                state: tapSurfacePressed ? .pressed : .normal,
-                interactive: true
+                state: tapSurfacePressed ? .pressed : .normal
             )
             .scaleEffect(tapSurfacePressed ? 0.98 : 1)
             .contentShape(Rectangle())

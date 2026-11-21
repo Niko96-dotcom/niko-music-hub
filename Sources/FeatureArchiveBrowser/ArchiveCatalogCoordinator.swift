@@ -147,15 +147,6 @@ struct SongMetadataRepairResult {
     var failedSongIDs: [String] = []
 }
 
-/// Minimal internal seam for the incremental-cancel regression: awaited at the
-/// start of the actual filesystem operation (after the orchestrator pre-scan
-/// hold) so a test can park the batch while its I/O is in flight. Production
-/// leaves `hold` nil. Reference type so the value-type coordinator can expose
-/// it through a `let` catalog.
-final class ArchiveIncrementalTestProbe {
-    var hold: (() async -> Void)?
-}
-
 /// Scan, cache, and metadata merge/persist for the archive catalog. Owned by ``ArchiveBrowserViewModel``;
 /// browse/UI orchestration stays in the view model.
 @MainActor
@@ -172,8 +163,10 @@ struct ArchiveCatalogCoordinator {
     let diagnostics: Diagnostics
     private let settingsStore: SettingsStore?
     private let integrity: SongMetadataIntegrityState
-    /// Narrow internal test seam (see `ArchiveIncrementalTestProbe`).
-    let incrementalTestProbe = ArchiveIncrementalTestProbe()
+    /// Awaited at the start of the actual filesystem operation of an incremental update (after the
+    /// orchestrator's pre-scan hold), so a test can park a batch while its I/O is in flight.
+    /// Production leaves it nil.
+    private let beforeIncrementalScan: (() async -> Void)?
 
     init(
         archiveIndexStore: (any ArchiveIndexStoring)?,
@@ -182,8 +175,10 @@ struct ArchiveCatalogCoordinator {
         collaboratorStore: (any CollaboratorStoring)?,
         diagnostics: Diagnostics,
         settingsStore: SettingsStore? = nil,
-        integrity: SongMetadataIntegrityState = SongMetadataIntegrityState()
+        integrity: SongMetadataIntegrityState = SongMetadataIntegrityState(),
+        beforeIncrementalScan: (() async -> Void)? = nil
     ) {
+        self.beforeIncrementalScan = beforeIncrementalScan
         self.archiveIndexStore = archiveIndexStore
         self.songMetadataStore = songMetadataStore
         self.songMetadataStorageUnavailable = songMetadataStorageUnavailable
@@ -327,7 +322,7 @@ struct ArchiveCatalogCoordinator {
         priorDiagnostics: ArchiveScanDiagnostics?
     ) async throws -> IncrementalFilesystemApplyResult? {
         let scannedAt = Date()
-        if let hold = incrementalTestProbe.hold {
+        if let hold = beforeIncrementalScan {
             await hold()
         }
         let incremental = try await performIncrementalScanDetached(

@@ -45,18 +45,6 @@ public struct MusicItemOpener: Sendable {
         return OpenResult(path: path, dryRun: false)
     }
 
-    public func revealLatestCPR(for song: Song, dryRun: Bool, allowedRoots: [URL]) throws -> OpenResult? {
-        guard let latest = song.effectiveLatestProject else { return nil }
-        let resolved = try resolveCPRPath(latest.filePath, allowedRoots: allowedRoots)
-        let path = resolved.path
-        if dryRun {
-            log("[dry-run] reveal \(latest.fileTypeLabel): \(path)")
-            return OpenResult(path: path, dryRun: true)
-        }
-        workspace?.revealInFinder(resolved)
-        return OpenResult(path: path, dryRun: false)
-    }
-
     private func resolveCPRPath(_ url: URL, allowedRoots: [URL]) throws -> URL {
         guard !allowedRoots.isEmpty else {
             throw MusicItemOpenerError.pathOutsideAllowedRoots(url.standardizedFileURL)

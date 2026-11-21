@@ -264,13 +264,6 @@ extension LiveProjectVaultRuntime {
         { _ in throw ProjectVaultAuthorizationError.authorizationRequired }
     }
 
-    /// Compatibility trap: the trigger alone never authorizes manual deletion.
-    /// Retained for signature stability; always denies. Use
-    /// `makeBoundRemovalAdmission(authorization:song:trigger:)` for bound work.
-    func makeRemovalAdmission(song _: Song, trigger _: ProjectVaultArchiveTrigger) -> LocalVaultTransferEngine.RemovalAdmission {
-        makeCopyOnlyRemovalAdmission()
-    }
-
     /// Bound removal admission for authorized execution. Validates the
     /// confirmation-time authorization against live state before the volatile
     /// probes, then revalidates everything after the final await, immediately
@@ -328,9 +321,9 @@ extension LiveProjectVaultRuntime {
                     guard record.projectID == expectedProjectID else {
                         throw ProjectVaultAuthorizationError.catalogMismatch
                     }
-                    try Self.validateCurrentCatalogAssignment(
+                    try Self.validateBoundCatalogAssignment(
                         expectedProjectID,
-                        recordSourceURL: record.sourceURL,
+                        sourceURL: record.sourceURL,
                         activeRootID: roots.activeID,
                         activeRootPath: roots.activePath,
                         catalogStore: catalogStore
@@ -397,29 +390,6 @@ extension LiveProjectVaultRuntime {
             // replacement, and the full authorization binding.
             try validateBindingAndStableGates()
         }
-    }
-
-    /// Rechecks the current catalog assignment for the bound source. The
-    /// transfer record's project ID is compared against the old authorization
-    /// at the call site; this additionally resolves which catalog entry
-    /// claims the source folder right now and fails closed when that
-    /// assignment changed, disappeared, or is ambiguous from duplicate
-    /// claims. A previously bound catalog identity must never execute under
-    /// a stale approval simply because no entry currently claims the folder.
-    static func validateCurrentCatalogAssignment(
-        _ expectedProjectID: ProjectID,
-        recordSourceURL: URL,
-        activeRootID: UUID,
-        activeRootPath: String,
-        catalogStore: SQLiteProjectCatalogStore
-    ) throws {
-        try validateBoundCatalogAssignment(
-            expectedProjectID,
-            sourceURL: recordSourceURL,
-            activeRootID: activeRootID,
-            activeRootPath: activeRootPath,
-            catalogStore: catalogStore
-        )
     }
 
     /// Refuses while a DAW or another program holds the project. An uncertain

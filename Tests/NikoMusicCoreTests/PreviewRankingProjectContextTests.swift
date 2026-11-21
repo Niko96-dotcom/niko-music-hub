@@ -18,7 +18,7 @@ final class PreviewRankingProjectContextTests: XCTestCase {
     }
 
     func testAnchorRetainsExplicitV3OverDateSuffix() {
-        let detected = CPRVersionDetector.parseVersionNumber(from: "Song v3 2024.cpr")
+        let detected = ProjectVersionDetector.parseVersionNumber(from: "Song v3 2024.cpr")
         XCTAssertEqual(detected, 3)
         let versions = [
             ProjectVersion(
@@ -32,7 +32,7 @@ final class PreviewRankingProjectContextTests: XCTestCase {
     }
 
     func testAnchorNilForPlainYearAndValueForSmallBare() {
-        let plainYear = CPRVersionDetector.parseVersionNumber(from: "Song 2024.cpr")
+        let plainYear = ProjectVersionDetector.parseVersionNumber(from: "Song 2024.cpr")
         XCTAssertNil(plainYear)
         let plainVersions = [
             ProjectVersion(
@@ -44,7 +44,7 @@ final class PreviewRankingProjectContextTests: XCTestCase {
         ]
         XCTAssertNil(PreviewRankingProjectContext.from(projectVersions: plainVersions).anchorCPRVersion)
 
-        let bare = CPRVersionDetector.parseVersionNumber(from: "Song 3.cpr")
+        let bare = ProjectVersionDetector.parseVersionNumber(from: "Song 3.cpr")
         XCTAssertEqual(bare, 3)
         let bareVersions = [
             ProjectVersion(

@@ -10,6 +10,7 @@ final class ProjectVaultConfirmationTests: XCTestCase {
         XCTAssertEqual(
             ProjectVaultConfirmationCopy.archiveNowMessage(
                 songTitle: title,
+                willRemoveActiveCopy: true,
                 independentBackupConfirmed: true
             ),
             "Niko Music Hub will create or reuse a copy of “Test Song” in Project Vault and verify it. It will then permanently delete this song’s folder in Active Projects. Deleted files do not go to the Trash. You can later use Restore & Open to copy a verified generation back into Active Projects. Settings currently records that you protect the Archive with an independent backup."
@@ -17,6 +18,7 @@ final class ProjectVaultConfirmationTests: XCTestCase {
         XCTAssertEqual(
             ProjectVaultConfirmationCopy.archiveNowMessage(
                 songTitle: title,
+                willRemoveActiveCopy: false,
                 independentBackupConfirmed: false
             ),
             "Niko Music Hub will create or reuse a copy of “Test Song” in Project Vault and verify it. Removing the Active Projects folder also requires the independent-backup setting. If that setting is off, the copy is kept and the Active folder stays. If that folder ever goes missing, Restore & Open brings it back."
@@ -26,6 +28,7 @@ final class ProjectVaultConfirmationTests: XCTestCase {
     func testArchiveNowMessageMentionsIndependentBackupWhenConfirmed() {
         let message = ProjectVaultConfirmationCopy.archiveNowMessage(
             songTitle: "Test Song",
+            willRemoveActiveCopy: true,
             independentBackupConfirmed: true
         )
         XCTAssertTrue(
@@ -99,45 +102,7 @@ final class ProjectVaultConfirmationTests: XCTestCase {
         )
     }
 
-    func testWorkflowDoneCopyStatesRemovalAndBackup() {
-        XCTAssertEqual(
-            ProjectVaultConfirmationCopy.workflowDoneTitle(willRemoveActiveCopy: false),
-            "Archive this project?"
-        )
-        XCTAssertEqual(
-            ProjectVaultConfirmationCopy.workflowDoneTitle(willRemoveActiveCopy: true),
-            "Archive and remove the Active copy?"
-        )
-        XCTAssertEqual(
-            ProjectVaultConfirmationCopy.workflowDoneMessage(
-                songTitle: "Test Song",
-                willRemoveActiveCopy: false
-            ),
-            "Moving “Test Song” to Done starts a Project Vault archive. The Active Projects folder stays in place. You can change the workflow status later from the card menu or with Edit → Undo."
-        )
-        XCTAssertEqual(
-            ProjectVaultConfirmationCopy.workflowDoneMessage(
-                songTitle: "Test Song",
-                willRemoveActiveCopy: true
-            ),
-            "Moving “Test Song” to Done starts a Project Vault archive. After a verified copy, Niko Music Hub permanently deletes this song’s folder in Active Projects because you chose Remove from this Mac and Settings records an independent backup. Deleted files do not go to the Trash. Recovery is Restore & Open."
-        )
-        XCTAssertEqual(ProjectVaultConfirmationCopy.workflowDoneCancelTitle, "Cancel")
-        XCTAssertEqual(
-            ProjectVaultConfirmationCopy.workflowDoneConfirmTitle(willRemoveActiveCopy: false),
-            "Archive and Mark Done"
-        )
-        XCTAssertEqual(
-            ProjectVaultConfirmationCopy.workflowDoneConfirmTitle(willRemoveActiveCopy: true),
-            "Archive"
-        )
-    }
-
     func testDoneCopyExplainsIntentInsteadOfRolloutModes() {
-        let removal = ProjectVaultConfirmationCopy.workflowDoneMessage(songTitle: "Test Song", willRemoveActiveCopy: true)
-        XCTAssertTrue(removal.contains("Remove from this Mac"))
-        XCTAssertFalse(removal.contains("friends rollout"))
-        XCTAssertFalse(removal.contains("Private beta"))
         XCTAssertEqual(
             ProjectVaultConfirmationCopy.vaultEnabledSuccessMessage.contains("Private beta"),
             false

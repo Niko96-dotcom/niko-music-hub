@@ -5,7 +5,7 @@ final class ArchiveDiagnosticsSkippedSearchContextTests: XCTestCase {
     func testFormattedTextIncludesActiveSkippedSearchContext() throws {
         try CubaseFixtures.ensureGenerated()
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [archiveRoot],

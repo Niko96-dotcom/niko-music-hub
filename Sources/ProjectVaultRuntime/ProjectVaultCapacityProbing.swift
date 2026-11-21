@@ -19,7 +19,6 @@ public struct ProjectVaultCapacitySnapshot: Equatable, Sendable {
 
 public protocol ProjectVaultCapacityProbing: Sendable {
     func snapshot(sourceURL: URL, archiveRootURL: URL) throws -> ProjectVaultCapacitySnapshot
-    func writeSnapshot(sourceURL: URL, targetRootURL: URL) throws -> ProjectVaultWriteCapacitySnapshot
     func availableCapacityBytes(at targetRootURL: URL) throws -> Int64
     func conservativeProjectedBytes(minimumBytes: Int64, targetRootURL: URL) throws -> Int64
     func conservativeProjectedBytes(sourceURL: URL, targetRootURL: URL) throws -> Int64
@@ -42,14 +41,6 @@ public struct ProjectVaultWriteCapacitySnapshot: Equatable, Sendable {
 }
 
 public extension ProjectVaultCapacityProbing {
-    func writeSnapshot(sourceURL: URL, targetRootURL: URL) throws -> ProjectVaultWriteCapacitySnapshot {
-        let snapshot = try snapshot(sourceURL: sourceURL, archiveRootURL: targetRootURL)
-        return ProjectVaultWriteCapacitySnapshot(
-            availableCapacityBytes: snapshot.archiveAvailableCapacityBytes,
-            projectedCopyBytes: snapshot.projectedArchiveBytes
-        )
-    }
-
     func availableCapacityBytes(at targetRootURL: URL) throws -> Int64 {
         try snapshot(sourceURL: targetRootURL, archiveRootURL: targetRootURL)
             .archiveAvailableCapacityBytes
@@ -60,7 +51,7 @@ public extension ProjectVaultCapacityProbing {
     }
 
     func conservativeProjectedBytes(sourceURL: URL, targetRootURL: URL) throws -> Int64 {
-        try writeSnapshot(sourceURL: sourceURL, targetRootURL: targetRootURL).projectedCopyBytes
+        try snapshot(sourceURL: sourceURL, archiveRootURL: targetRootURL).projectedArchiveBytes
     }
 
     func conservativeProjectedBytes(manifest: VaultManifest, targetRootURL: URL) throws -> Int64 {

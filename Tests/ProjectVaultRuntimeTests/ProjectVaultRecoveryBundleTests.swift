@@ -69,11 +69,6 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
             try SQLiteSongUserMetadataStore(database: stagedDatabase).loadAll()["/tmp/Roundtrip"]?.workflowStatus,
             .prod
         )
-        // Staged recovered-settings file decodes to the returned value.
-        let stagedData = try Data(contentsOf: result.settingsURL)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        XCTAssertEqual(try decoder.decode(AppSettings.self, from: stagedData), result.settings)
     }
 
     func testImportedSettingsDisableAutomationEvenWhenSourceWasFullyEnabled() throws {
@@ -147,8 +142,12 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         XCTAssertEqual(result.settings.vault.keepPreviousGenerationDays, 21)
         XCTAssertEqual(result.settings.vault.activeRootID, settings.vault.activeRootID)
         XCTAssertEqual(result.settings.vault.keepLocalPins.storedForm, ["keep-1"])
+        let recoveredObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(result.settings)) as? [String: Any]
+        )
+        let recoveredVault = try XCTUnwrap(recoveredObject["vault"] as? [String: Any])
         for key in removedKeys {
-            XCTAssertNil(try vaultObject(result.settingsURL)[key], key)
+            XCTAssertNil(recoveredVault[key], key)
         }
     }
 
@@ -408,11 +407,6 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
             1_700_000_001.654321,
             accuracy: 0.001
         )
-        // Staged file decodes from the same hashed bytes to the same value.
-        let stagedData = try Data(contentsOf: result.settingsURL)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        XCTAssertEqual(try decoder.decode(AppSettings.self, from: stagedData), result.settings)
     }
 
     // MARK: - Helpers

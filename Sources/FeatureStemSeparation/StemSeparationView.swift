@@ -91,7 +91,7 @@ public struct StemSeparationView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(HubDesignSystem.Spacing.cardPadding)
-        .hubCard(cornerRadius: HubDesignSystem.Radius.card, state: isTargeted ? .selected : .normal, interactive: true)
+        .hubCard(cornerRadius: HubDesignSystem.Radius.card, state: isTargeted ? .selected : .normal)
         .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
             // HAND-03: explicit fileURL intake via NSItemProvider.loadItem + handleDrop.
             Task { @MainActor in

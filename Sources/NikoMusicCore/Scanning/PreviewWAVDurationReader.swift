@@ -9,7 +9,7 @@ enum PreviewWAVDurationReader {
     }
 
     static func canonicalPath(of fileURL: URL) -> String {
-        PathResolutionProbe.resolvingSymlinks(fileURL).standardizedFileURL.path
+        fileURL.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     static func durationSeconds(for fileURL: URL) -> Double? {

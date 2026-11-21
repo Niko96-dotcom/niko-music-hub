@@ -26,7 +26,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testFindsNeonHookByTitleAndMixdownFilename() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         var index = MusicSearchIndex()
         index.rebuild(from: result.songs)
@@ -37,7 +37,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testTokenizedQueryMatchesWordsInAnyOrder() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
 
@@ -47,7 +47,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testPunctuationInsensitiveQuery() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
 
@@ -115,7 +115,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testFindsSongByScanWarningToken() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
 
@@ -125,7 +125,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testFindsSongByFuzzyScanWarningToken() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
 
@@ -137,7 +137,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testFindsSongBySidecarNotesToken() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
 
@@ -146,7 +146,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testFindsSongByFuzzySidecarNotesToken() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
 
@@ -157,7 +157,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testFindsSongByFuzzyFolderNameToken() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
 
@@ -169,7 +169,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testFindsSongByFuzzyCPRFileNameToken() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
 
@@ -181,7 +181,7 @@ final class MusicSearchIndexTests: XCTestCase {
 
     func testFindsSongByFuzzyPreviewFileNameTokens() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
         let index = MusicSearchIndex(songs: result.songs)
 

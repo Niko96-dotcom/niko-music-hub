@@ -20,19 +20,16 @@ public enum ProjectVaultRecoveryBundle {
     public static let databaseFileName = "archive-database.sqlite"
     public static let settingsFileName = "app-settings.json"
     public static let manifestFileName = "recovery-manifest.json"
-    public static let recoveredSettingsFileName = "app-settings.recovered.json"
 
     static let scopeNote = "METADATA backup only. Vault file content must be backed up separately; not a replacement-Mac proof. Re-point paths and re-grant sandbox bookmarks on restore. Contains no deletion authorization. Recovered settings disable automation (isEnabled=false, automationEmergencyStop=true)."
 
     public struct RecoveryImportResult: Equatable, Sendable {
         public let databaseURL: URL
-        public let settingsURL: URL
         public let settings: AppSettings
         public let bundleVersion: Int
 
-        public init(databaseURL: URL, settingsURL: URL, settings: AppSettings, bundleVersion: Int) {
+        public init(databaseURL: URL, settings: AppSettings, bundleVersion: Int) {
             self.databaseURL = databaseURL
-            self.settingsURL = settingsURL
             self.settings = settings
             self.bundleVersion = bundleVersion
         }
@@ -349,7 +346,6 @@ public enum ProjectVaultRecoveryBundle {
         }
 
         let stagedDatabaseURL = recoveryDestination.appendingPathComponent(databaseFileName, isDirectory: false)
-        let stagedSettingsURL = recoveryDestination.appendingPathComponent(recoveredSettingsFileName, isDirectory: false)
         // Stage via private temp names, then no-replace link promotion so a
         // raced destination file is never overwritten.
         let tempDatabaseURL = recoveryDestination.appendingPathComponent(
@@ -389,32 +385,9 @@ public enum ProjectVaultRecoveryBundle {
         var recovered = decodedSettings
         recovered.vault.isEnabled = false
         recovered.vault.automationEmergencyStop = true
-        let recoveredEncoder = JSONEncoder()
-        recoveredEncoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        recoveredEncoder.dateEncodingStrategy = .secondsSince1970
-        let tempSettingsURL = recoveryDestination.appendingPathComponent(
-            ".staging-\(UUID().uuidString).json", isDirectory: false
-        )
-        do {
-            if FileManager.default.fileExists(atPath: stagedSettingsURL.path) || isSymlink(at: stagedSettingsURL) {
-                throw BundleError.recoveryDestinationOccupied(stagedSettingsURL.path)
-            }
-            let recoveredData = try recoveredEncoder.encode(recovered)
-            try recoveredData.write(to: tempSettingsURL, options: [.atomic])
-            try exclusiveLink(from: tempSettingsURL, to: stagedSettingsURL)
-            Self.removeOwnedTempFile(at: tempSettingsURL)
-            stagedFiles.append(stagedSettingsURL)
-        } catch let error as BundleError {
-            Self.removeOwnedTempFile(at: tempSettingsURL)
-            throw error
-        } catch {
-            Self.removeOwnedTempFile(at: tempSettingsURL)
-            throw BundleError.ioFailed("cannot stage recovered settings: \(error)")
-        }
         succeeded = true
         return RecoveryImportResult(
             databaseURL: stagedDatabaseURL,
-            settingsURL: stagedSettingsURL,
             settings: recovered,
             bundleVersion: manifest.version
         )

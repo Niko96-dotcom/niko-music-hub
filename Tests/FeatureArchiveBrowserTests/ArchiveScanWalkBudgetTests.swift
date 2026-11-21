@@ -24,23 +24,19 @@ final class ArchiveScanWalkBudgetTests: XCTestCase {
 
     func testFullScanWalksEachSongFolderOnce() throws {
         let fileManager = CountingFileManager()
-        let resolutions = PathResolutionProbe.Counter()
         let start = Date()
-        let result = try PathResolutionProbe.$counter.withValue(resolutions) {
-            try MusicArchiveScanner(fileManager: fileManager).scan(roots: [archive.root])
-        }
+        let result = try MusicArchiveScanner(fileManager: fileManager).scan(roots: [archive.root])
         let elapsed = Date().timeIntervalSince(start)
         let counts = fileManager.snapshot()
         let folderSongs = archive.songFolders.count
 
-        report("full scan", songs: folderSongs, elapsed: elapsed, counts: counts, resolutions: resolutions.count)
+        report("full scan", songs: folderSongs, elapsed: elapsed, counts: counts)
         XCTAssertEqual(result.songs.filter { $0.previewCandidates.isEmpty == false }.count, folderSongs)
         // One recursive walk per song folder feeds both project and preview detection.
         XCTAssertEqual(counts.enumerators, folderSongs)
-        // Symlink containment is settled once per folder, not by a stat and a path resolution
-        // per candidate file (about 18 and 24 per song before). Only actual links pay per file.
+        // Symlink containment is settled once per folder, not by a stat per candidate file
+        // (about 18 per song before). Only actual links pay per file.
         XCTAssertLessThanOrEqual(counts.fileExists, folderSongs * 3 / 2, "stats per candidate file are back")
-        XCTAssertLessThanOrEqual(resolutions.count, folderSongs * 3 / 2, "path resolutions per candidate file are back")
     }
 
     @MainActor
@@ -108,16 +104,14 @@ final class ArchiveScanWalkBudgetTests: XCTestCase {
         _ label: String,
         songs: Int,
         elapsed: TimeInterval,
-        counts: CountingFileManager.Counts,
-        resolutions: Int? = nil
+        counts: CountingFileManager.Counts
     ) {
         let perSong = Double(counts.enumeratedEntries) / Double(max(songs, 1))
         print(String(
             format: "[scan-budget] %@: songs=%d wall=%.3fs enumerators=%d entries=%d (%.1f/song) "
-                + "contentsOfDirectory=%d fileExists=%d isReadableFile=%d symlinkResolutions=%@",
+                + "contentsOfDirectory=%d fileExists=%d isReadableFile=%d",
             label, songs, elapsed, counts.enumerators, counts.enumeratedEntries, perSong,
-            counts.contentsOfDirectory, counts.fileExists, counts.isReadableFile,
-            resolutions.map(String.init) ?? "-"
+            counts.contentsOfDirectory, counts.fileExists, counts.isReadableFile
         ))
     }
 }

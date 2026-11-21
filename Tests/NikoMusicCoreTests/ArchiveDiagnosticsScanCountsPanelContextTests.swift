@@ -14,7 +14,7 @@ final class ArchiveDiagnosticsScanCountsPanelContextTests: XCTestCase {
         try CubaseFixtures.ensureGenerated()
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let archiveRoot = CubaseFixtures.archiveRoot
-        let result = try CubaseArchiveScanner().scan(roots: [archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [archiveRoot],

@@ -19,10 +19,6 @@ final class HubSurfaceTests: XCTestCase {
 
     // DEPTH-02: Highlight (light-catching) tokens are exposed.
     func testHighlightTokensExposed() {
-        _ = HubDesignSystem.Highlight.rim
-        _ = HubDesignSystem.Highlight.rimStrong
-        _ = HubDesignSystem.Highlight.sheen
-        _ = HubDesignSystem.Highlight.underside
         _ = HubDesignSystem.Highlight.hairline
     }
 
@@ -47,7 +43,6 @@ final class HubSurfaceTests: XCTestCase {
             cardSource.contains("hubSurface(.card"),
             "HubCard must delegate to the unified HubSurface primitive (DEPTH-03)."
         )
-        XCTAssertTrue(cardSource.contains("interactive: interactive"))
 
         let surfaceSource = try String(
             contentsOfFile: "Sources/AppCore/Components/HubSurface.swift",
@@ -114,7 +109,6 @@ final class HubSurfaceTests: XCTestCase {
         )
         XCTAssertFalse(systemSource.contains("var glassInnerHighlight"))
         XCTAssertFalse(systemSource.contains("var glassStroke"))
-        XCTAssertTrue(systemSource.contains("selectedRowFill"))
         // Standard opaque window; behind-window vibrancy needs no transparency.
         let chromeSource = try String(
             contentsOfFile: "Sources/NikoMusicHub/AppShell/HubWindowChromeConfigurator.swift",

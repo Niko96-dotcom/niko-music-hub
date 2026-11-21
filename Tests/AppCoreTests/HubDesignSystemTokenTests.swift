@@ -117,17 +117,6 @@ final class HubDesignSystemTokenTests: XCTestCase {
         }
     }
 
-    func testSelectedRowTokensUseAccentNotSystemAccent() {
-        XCTAssertEqual(
-            rgbaComponents(HubDesignSystem.selectedRowFill)?.red,
-            rgbaComponents(HubDesignSystem.Colors.accentTint)?.red
-        )
-        XCTAssertEqual(
-            rgbaComponents(HubDesignSystem.selectedRowStroke)?.red,
-            rgbaComponents(HubDesignSystem.Colors.selectedStroke)?.red
-        )
-    }
-
     /// DS-02: all 14 semantic color roles exposed and named by purpose.
     /// Compile-time presence check — fails to compile if any role is missing.
     func testSemanticPaletteExposesAllRoles() {
@@ -151,7 +140,6 @@ final class HubDesignSystemTokenTests: XCTestCase {
     func testMotionDurationsMatchLockedSpec() {
         XCTAssertEqual(HubDesignSystem.Motion.short, 0.15)
         XCTAssertEqual(HubDesignSystem.Motion.medium, 0.25)
-        XCTAssertEqual(HubDesignSystem.Motion.long, 0.40)
         XCTAssertEqual(HubDesignSystem.Motion.duration(.short, reduceMotion: true), 0)
         XCTAssertEqual(HubDesignSystem.Motion.duration(.short, reduceMotion: false), 0.15)
     }

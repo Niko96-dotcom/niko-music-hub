@@ -7,7 +7,6 @@ final class MusicHubRuntimeEnvironmentTests: XCTestCase {
             MusicHubRuntimeEnvironment.dryRunOpenKey: "1",
             MusicHubRuntimeEnvironment.fixtureRootKey: "/tmp/nmh-fixture",
             MusicHubRuntimeEnvironment.settingsSuiteKey: "nmh-test",
-            MusicHubRuntimeEnvironment.showDevToolKey: "1",
             MusicHubRuntimeEnvironment.disableArchiveWatcherKey: "1",
             MusicHubRuntimeEnvironment.e2eSmokeKey: "1",
         ])
@@ -17,7 +16,6 @@ final class MusicHubRuntimeEnvironmentTests: XCTestCase {
         XCTAssertTrue(runtime.usesFixtureRoot)
         XCTAssertEqual(runtime.settingsSuiteName, "nmh-test")
         XCTAssertTrue(runtime.usesIsolatedSettingsSuite)
-        XCTAssertTrue(runtime.showsDevTool)
         XCTAssertTrue(runtime.disableArchiveWatcher)
         XCTAssertTrue(runtime.e2eSmoke)
     }

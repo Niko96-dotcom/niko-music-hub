@@ -4,7 +4,7 @@ import XCTest
 final class ArchiveScanDiagnosticsBuilderTests: XCTestCase {
     func testBuildAggregatesCountsWarningsAndSkipped() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let roots = [CubaseFixtures.archiveRoot]
         let result = try scanner.scan(roots: roots)
         let scannedAt = Date(timeIntervalSince1970: 1_700_000_000)

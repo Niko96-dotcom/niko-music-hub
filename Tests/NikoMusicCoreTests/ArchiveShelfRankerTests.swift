@@ -39,14 +39,9 @@ final class ArchiveShelfRankerTests: XCTestCase {
         XCTAssertEqual(viaFilter.map(\.originalFolderName), ["Stale"])
     }
 
-    func testWorkflowStageProgressSpansPipeline() {
+    func testWorkflowStagePositionSpansPipeline() {
         XCTAssertEqual(ProjectWorkflowStatus.songstarterBeat.stagePosition, 1)
         XCTAssertEqual(ProjectWorkflowStatus.done.stagePosition, ProjectWorkflowStatus.stageCount)
-        XCTAssertEqual(ProjectWorkflowStatus.done.pipelineProgress, 1.0)
-        for status in ProjectWorkflowStatus.allCases {
-            XCTAssertGreaterThan(status.pipelineProgress, 0)
-            XCTAssertLessThanOrEqual(status.pipelineProgress, 1.0)
-        }
     }
 
     private func makeSong(

@@ -79,22 +79,6 @@ public enum ProjectVaultConfirmationCopy: Sendable {
         return "Niko Music Hub will create or reuse a copy of “\(songTitle)” in Project Vault and verify it. The Active Projects folder stays in place. If that folder ever goes missing, Restore & Open brings it back."
     }
 
-    /// Compatibility overload. Preserved so existing call sites compile;
-    /// it restates the legacy mapping where the backup flag stood in for the
-    /// ceiling. Bound UI must call the
-    /// `archiveNowMessage(songTitle:willRemoveActiveCopy:independentBackupConfirmed:)`
-    /// overload with `pending.willRemoveActiveCopy` instead.
-    public static func archiveNowMessage(
-        songTitle: String,
-        independentBackupConfirmed: Bool
-    ) -> String {
-        archiveNowMessage(
-            songTitle: songTitle,
-            willRemoveActiveCopy: independentBackupConfirmed,
-            independentBackupConfirmed: independentBackupConfirmed
-        )
-    }
-
     public static let workflowDoneCancelTitle = "Cancel"
 
     /// Done storage choices, shown only when the bound token allows a removal:
@@ -108,24 +92,6 @@ public enum ProjectVaultConfirmationCopy: Sendable {
 
     /// Footer line for a Done whose song Keep Local pins: no backup runs.
     public static let doneKeepLocalMessage = "Marked Done. Keep Local is on for this song, so it gets no backup."
-
-    public static func workflowDoneConfirmTitle(willRemoveActiveCopy: Bool) -> String {
-        willRemoveActiveCopy ? "Archive" : "Archive and Mark Done"
-    }
-
-    public static func workflowDoneTitle(willRemoveActiveCopy: Bool) -> String {
-        willRemoveActiveCopy ? "Archive and remove the Active copy?" : "Archive this project?"
-    }
-
-    public static func workflowDoneMessage(
-        songTitle: String,
-        willRemoveActiveCopy: Bool
-    ) -> String {
-        if willRemoveActiveCopy {
-            return "Moving “\(songTitle)” to Done starts a Project Vault archive. After a verified copy, Niko Music Hub permanently deletes this song’s folder in Active Projects because you chose Remove from this Mac and Settings records an independent backup. Deleted files do not go to the Trash. Recovery is Restore & Open."
-        }
-        return "Moving “\(songTitle)” to Done starts a Project Vault archive. The Active Projects folder stays in place. You can change the workflow status later from the card menu or with Edit → Undo."
-    }
 
     public static func workflowDoneChoiceTitle(willRemoveActiveCopy: Bool) -> String {
         willRemoveActiveCopy ? "Move to Done?" : "Move to Done?"
@@ -171,15 +137,6 @@ public enum ProjectVaultConfirmationCopy: Sendable {
 
     public static let vaultEnabledSuccessMessage =
         "Project Vault is on. A backup keeps the folder on this Mac. Remove from this Mac deletes it only after you confirm, and only when independent backup is recorded and the other safety checks pass."
-
-    /// Automatic-Done destructive-consent contract (V3). Marking a project
-    /// Done without a bound per-operation authorization only ever creates a
-    /// verified copy: neither the Done status, a relaunch, nor permissive
-    /// settings imply approval to remove the Active copy. Removal requires an
-    /// explicit Archive confirmation captured for that operation; undoing Done
-    /// revokes the queued automation instead of deleting.
-    public static let automaticDoneCopyOnlyContract =
-        "Marking Done without an explicit Archive confirmation creates a verified copy only. The Active copy stays until you confirm its removal, and undoing Done revokes the queued archive."
 
     /// Archive Now notice while a Keep Local review is pending. Removal is
     /// paused because pins may be missing; the dialog offers a verified copy

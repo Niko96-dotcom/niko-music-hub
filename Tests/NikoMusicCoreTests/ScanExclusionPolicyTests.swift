@@ -19,7 +19,7 @@ final class ScanExclusionPolicyTests: XCTestCase {
         )
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let scanner = CubaseArchiveScanner(exclusionTerms: ["backup"])
+        let scanner = MusicArchiveScanner(exclusionTerms: ["backup"])
         let result = try scanner.scan(roots: [root])
 
         XCTAssertEqual(result.songs.map(\.displayTitle), ["Included Song"])
@@ -43,7 +43,7 @@ final class ScanExclusionPolicyTests: XCTestCase {
         )
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let scanner = CubaseArchiveScanner(exclusionTerms: ["backup"])
+        let scanner = MusicArchiveScanner(exclusionTerms: ["backup"])
         let result = try scanner.scanIncremental(
             resolution: ArchiveSongFolderResolver.Resolution(songFolders: [included, backup]),
             roots: [root]

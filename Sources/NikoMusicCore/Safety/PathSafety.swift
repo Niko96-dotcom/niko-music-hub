@@ -22,7 +22,7 @@ public struct PathSafety: Sendable {
             throw PathSafetyError.pathDoesNotExist(standardized)
         }
 
-        let resolved = PathResolutionProbe.resolvingSymlinks(standardized)
+        let resolved = standardized.resolvingSymlinksInPath()
         guard isResolvedContained(resolved, in: allowedRoots) else {
             throw PathSafetyError.pathOutsideAllowedRoots(resolved)
         }
@@ -69,7 +69,7 @@ public struct PathSafety: Sendable {
     /// Existing child components must be real filesystem nodes rather than
     /// symlinks; a missing tail is allowed only below the verified ancestor.
     public func isResolvedContainedWithoutNestedSymlinks(_ path: URL, in root: URL) -> Bool {
-        let canonicalRoot = PathResolutionProbe.resolvingSymlinks(root.standardizedFileURL)
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
         let candidate = path.standardizedFileURL
         guard isContained(candidate, in: [canonicalRoot]),
               isResolvedContained(candidate, in: [canonicalRoot]) else { return false }
@@ -150,12 +150,12 @@ public struct PathSafety: Sendable {
             if destination.hasPrefix("/") {
                 target = URL(fileURLWithPath: destination)
             } else {
-                let linkParent = PathResolutionProbe.resolvingSymlinks(existingAncestor.deletingLastPathComponent())
+                let linkParent = existingAncestor.deletingLastPathComponent().resolvingSymlinksInPath()
                 target = linkParent.appendingPathComponent(destination)
             }
             resolved = resolvedURLAllowingMissingTail(target, symlinkHops: symlinkHops + 1)
         } else {
-            resolved = PathResolutionProbe.resolvingSymlinks(existingAncestor)
+            resolved = existingAncestor.resolvingSymlinksInPath()
         }
         for component in missingComponents.reversed() {
             resolved.appendPathComponent(component, isDirectory: false)

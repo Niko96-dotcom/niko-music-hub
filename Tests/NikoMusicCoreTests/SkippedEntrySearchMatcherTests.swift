@@ -40,7 +40,7 @@ final class SkippedEntrySearchMatcherTests: XCTestCase {
 
     func testFindsLooseFileByLabelToken() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
 
         let matches = SkippedEntrySearchMatcher.search("LOOSE_FILE.txt", in: result.skippedEntries)
@@ -51,7 +51,7 @@ final class SkippedEntrySearchMatcherTests: XCTestCase {
 
     func testFindsLooseFileByNormalizedLabelQuery() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
 
         let matches = SkippedEntrySearchMatcher.search("loose file", in: result.skippedEntries)
@@ -60,7 +60,7 @@ final class SkippedEntrySearchMatcherTests: XCTestCase {
 
     func testFindsLooseFileByFuzzyLabelSubsequence() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
 
         let matches = SkippedEntrySearchMatcher.search("lse fle", in: result.skippedEntries)
         XCTAssertEqual(matches.map(\.entry.label), ["LOOSE_FILE.txt"])
@@ -79,7 +79,7 @@ final class SkippedEntrySearchMatcherTests: XCTestCase {
 
     func testGenericFileTokenDoesNotMatchUnrelatedSkippedReadme() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
 
         let matches = SkippedEntrySearchMatcher.search("file", in: result.skippedEntries)
@@ -88,7 +88,7 @@ final class SkippedEntrySearchMatcherTests: XCTestCase {
 
     func testGenericFolderTokenDoesNotMatchAllRootSkippedEntries() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = CubaseArchiveScanner()
+        let scanner = MusicArchiveScanner()
         let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
 
         XCTAssertTrue(SkippedEntrySearchMatcher.search("folder", in: result.skippedEntries).isEmpty)

@@ -5,7 +5,7 @@ import XCTest
 final class WaveAPreviewAndTitleTests: XCTestCase {
     func test90sRavePrefersMasterOverSessionBounce() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let song = try XCTUnwrap(result.songs.first { $0.originalFolderName == "90s Rave" })
         let main = try XCTUnwrap(song.previewCandidates.first)
 
@@ -16,7 +16,7 @@ final class WaveAPreviewAndTitleTests: XCTestCase {
 
     func testAnneMonstersPrefersFullMixOverDrums() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let song = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Amber Moth" })
         let main = try XCTUnwrap(song.previewCandidates.first)
 
@@ -27,7 +27,7 @@ final class WaveAPreviewAndTitleTests: XCTestCase {
 
     func testPreviewRankingLabUsesDeliveryTitle() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let song = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
         XCTAssertEqual(song.displayTitle, "Lab Song")
     }

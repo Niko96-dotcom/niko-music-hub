@@ -12,7 +12,7 @@ final class ArchiveDiagnosticsPreviewRankingPanelContextTests: XCTestCase {
 
     func testTiebreakLegendMatchesExporterLine() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [CubaseFixtures.archiveRoot]
@@ -28,7 +28,7 @@ final class ArchiveDiagnosticsPreviewRankingPanelContextTests: XCTestCase {
 
     func testScanSummaryCountsTooShortNonMainPreviewsInFixtures() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let context = ArchiveDiagnosticsPreviewRankingPanelContext.from(songs: result.songs)
 
         XCTAssertGreaterThanOrEqual(context.tooShortNonMainPreviewCount, 1)
@@ -39,7 +39,7 @@ final class ArchiveDiagnosticsPreviewRankingPanelContextTests: XCTestCase {
 
     func testScanHeaderCalloutMatchesExporterLine() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [CubaseFixtures.archiveRoot]
@@ -54,7 +54,7 @@ final class ArchiveDiagnosticsPreviewRankingPanelContextTests: XCTestCase {
 
     func testSelectedSongHeaderForRankingLab() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
         let header = ArchiveDiagnosticsPreviewRankingPanelContext.selectedSongHeader(for: lab)
 
@@ -69,7 +69,7 @@ final class ArchiveDiagnosticsPreviewRankingPanelContextTests: XCTestCase {
 
     func testPerSongTooShortBreakdownForRankingLabFixture() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let context = ArchiveDiagnosticsPreviewRankingPanelContext.from(songs: result.songs)
 
         let labBreakdown = try XCTUnwrap(
@@ -81,7 +81,7 @@ final class ArchiveDiagnosticsPreviewRankingPanelContextTests: XCTestCase {
 
     func testDurationTiebreakFixtureExposesSelectedSongPreviewTiebreakCallout() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Duration Tiebreak" })
         let callout = try XCTUnwrap(
             ArchiveDiagnosticsPreviewRankingPanelContext.selectedSongPreviewTiebreakCallout(for: lab)
@@ -103,7 +103,7 @@ final class ArchiveDiagnosticsPreviewRankingPanelContextTests: XCTestCase {
 
     func testRankingLabMainPreviewSummaryMatchesExport() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
         let summary = try XCTUnwrap(
             ArchiveDiagnosticsPreviewRankingPanelContext.selectedSongMainPreviewSummary(for: lab)
@@ -128,7 +128,7 @@ final class ArchiveDiagnosticsPreviewRankingPanelContextTests: XCTestCase {
 
     func testRankingLabRankedPreviewLinesMatchExport() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
         let lines = ArchiveDiagnosticsPreviewRankingPanelContext.selectedSongRankedPreviewLines(for: lab)
         XCTAssertGreaterThan(lines.count, 1)
@@ -152,7 +152,7 @@ final class ArchiveDiagnosticsPreviewRankingPanelContextTests: XCTestCase {
 
     func testRankingLabTooShortBreakdownPanelMatchesExport() throws {
         try CubaseFixtures.ensureGenerated()
-        let result = try CubaseArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
+        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
         let diagnostics = ArchiveScanDiagnosticsBuilder.build(
             result: result,
             roots: [CubaseFixtures.archiveRoot]

@@ -128,7 +128,6 @@ public enum HubDesignSystem {
         public static let card: CGFloat = 8
         public static let row: CGFloat = 8
         public static let chip: CGFloat = 7
-        public static let pill: CGFloat = .infinity
         public static let button: CGFloat = 7
         /// Floating overlays — popovers, sheets, feature callouts.
         public static let popover: CGFloat = 12
@@ -140,15 +139,10 @@ public enum HubDesignSystem {
         public static let shell: CGFloat = 16
         public static let panel: CGFloat = 14
         public static let section: CGFloat = 12
-        public static let cardGap: CGFloat = 12
         public static let controlGap: CGFloat = 10
         public static let inlineGap: CGFloat = 6
         /// Comfortable interior padding for a bounded card (references breathe — not cramped).
         public static let cardPadding: CGFloat = 16
-        /// Gap between stacked list rows/cards.
-        public static let rowGap: CGFloat = 10
-        /// Interior padding for a scrollable content column.
-        public static let columnPadding: CGFloat = 20
         /// Vertical breathing room above a section header (references: ~20px before a new group).
         public static let sectionHeaderTop: CGFloat = 0
         /// Caption line + bottom padding in a section header band (pairs with `sectionHeaderTop`).
@@ -157,8 +151,6 @@ public enum HubDesignSystem {
         /// 2026-09-18); 30pt rows + 2pt gap give a 32pt pitch, mirrored by the
         /// inspector controls.
         public static let navRowHeight: CGFloat = 30
-        /// Tall page-title header band (references: ~52-56px).
-        public static let headerBandHeight: CGFloat = 52
     }
 
     // MARK: - Sizes
@@ -169,10 +161,6 @@ public enum HubDesignSystem {
         public static let iconButtonSize: CGFloat = 30
         public static let chipHeight: CGFloat = 28
         public static let statusDot: CGFloat = 10
-        public static let sidebarWidth: ClosedRange<CGFloat> = 190 ... 250
-        public static let inboxWidth: ClosedRange<CGFloat> = 220 ... 300
-        /// Icon-rail width (collapsed nav mode).
-        public static let railWidth: CGFloat = 64
         /// Labeled navigation sidebar width (references: ~230-260px web ≈ 224pt native).
         /// One width for every chrome rail flanking the content: tools sidebar,
         /// tool inspector, Output Inbox. 240 fits nav labels and 2-column
@@ -229,16 +217,6 @@ public enum HubDesignSystem {
     // light uses a dark (black) highlight so the rim stays visible on a light fill.
 
     public enum Highlight {
-        /// Bright top rim on a raised surface (the edge that catches light).
-        /// Dark: white 0.04; light: black 0.06.
-        public static let rim = Color(HubDynamicColor(light: Color.black.opacity(0.06), dark: Color.white.opacity(0.04)))
-        /// Stronger rim for selected / emphasized surfaces.
-        public static let rimStrong = Color(HubDynamicColor(light: Color.black.opacity(0.10), dark: Color.white.opacity(0.07)))
-        /// Soft vertical body sheen (top a touch brighter than the fill in dark, a touch
-        /// darker than the fill in light).
-        public static let sheen = Color(HubDynamicColor(light: Color.black.opacity(0.03), dark: Color.white.opacity(0.015)))
-        /// Darker underside edge, opposite the rim.
-        public static let underside = Color.black.opacity(0.05)
         /// Subtle neutral hairline (dividers, quiet strokes). Dark: white 0.045; light: black.
         public static let hairline = Color(HubDynamicColor(light: Color.black.opacity(0.07), dark: Color.white.opacity(0.045)))
     }
@@ -373,8 +351,6 @@ public enum HubDesignSystem {
         public static let indicator = Palette.indicator
         /// Pressed/hover depth for the warm indicator (test run).
         public static let indicatorDeep = Palette.indicatorDeep
-        /// Neutral hover tint (historical name; NOT accent — DS-13 compliant since it's neutral).
-        public static let accentTint = Color.primary.opacity(0.06)
         /// Deeper azure. Delegates to `Palette.accentDeep`.
         public static let accentDeep = Palette.accentDeep
         /// Status success. Delegates to `Palette.success`.
@@ -385,8 +361,6 @@ public enum HubDesignSystem {
         public static let danger = Palette.danger
         /// Separator. Delegates to `Palette.separator`.
         public static let separator = Palette.separator
-        /// Card stroke — kept as-is this plan (Plan 02 may update).
-        public static let cardStroke = Color.primary.opacity(0.05)
         /// Selected stroke — kept as-is this plan (Plan 02 may update).
         public static let selectedStroke = Color.primary.opacity(0.12)
     }
@@ -396,10 +370,6 @@ public enum HubDesignSystem {
     // not a system material. The chrome material lives only in
     // HubMaterial.HubGlassBackdrop (.sidebar vibrancy + flat veil). Kept tokens below
     // are the neutral selection fills pinned by HubDesignSystemTokenTests.)
-
-    public static var selectedRowFill: Color { Color.primary.opacity(0.06) }
-
-    public static var selectedRowStroke: Color { Color.primary.opacity(0.10) }
 
     // MARK: - Typography
     //
@@ -459,7 +429,6 @@ public enum HubDesignSystem {
     public enum Motion {
         public static let short: Double = 0.15
         public static let medium: Double = 0.25
-        public static let long: Double = 0.40
 
         public enum DurationTier: Double, Sendable {
             case short = 0.15

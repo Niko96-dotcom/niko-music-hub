@@ -118,8 +118,7 @@ public struct AudioConverterView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hubCard(
             cornerRadius: HubDesignSystem.Radius.card,
-            state: dropTargeted ? .selected : .normal,
-            interactive: true
+            state: dropTargeted ? .selected : .normal
         )
         .onDrop(
             of: [UTType.fileURL.identifier],

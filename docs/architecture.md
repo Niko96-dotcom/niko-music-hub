@@ -51,7 +51,7 @@ justifies the migration; duplicating the downloader would create two safety path
 Archive domain and safety. No SwiftUI/AppKit.
 
 - Domain: `Song`, `ProjectVersion`, `PreviewCandidate`, `StoredMusicRoot`, `ScanResult`.
-- Scanning: `CubaseArchiveScanner`, `CPRVersionDetector`, `PreviewCandidateDetector`, `SongTitleResolver`.
+- Scanning: `MusicArchiveScanner`, `ProjectVersionDetector`, `PreviewCandidateDetector`, `SongTitleResolver`.
 - Search: `MusicSearchIndex`; ranking: `PreviewConfidenceRanker`.
 - Opening: `MusicItemOpener` with dry-run support for tests.
 - Safety: `PathSafety`, `ReadOnlyArchivePolicy`.
@@ -850,10 +850,10 @@ Prospective paths are gated with
 let resolved = try PathSafety().resolve(userPath, allowedRoots: settings.roots)
 ```
 
-[`MusicItemOpener.openLatestCPR(for:dryRun:allowedRoots:)` / `revealLatestCPR(for:dryRun:allowedRoots:)`](../Sources/NikoMusicCore/Opening/MusicItemOpener.swift):
+[`MusicItemOpener.openLatestCPR(for:dryRun:allowedRoots:)`](../Sources/NikoMusicCore/Opening/MusicItemOpener.swift):
 
 - `dryRun == true`: writes a `[dry-run]` line to the injected log and opens nothing (E2E uses this).
-- `dryRun == false`: calls the injected `WorkspaceOpening` (`open` or `revealInFinder`). Core never imports AppKit;
+- `dryRun == false`: calls the injected `WorkspaceOpening` (`open`). Core never imports AppKit;
   the app and feature targets supply the `NSWorkspace`-backed opener.
 
 Vault destinations are restore/review handles, never generic filesystem authority; authorization checks, path safety, and actual file operations live in the runtime/engine and are unchanged by UI refactors.

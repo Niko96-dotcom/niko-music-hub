@@ -226,10 +226,9 @@ public struct AudioRecorderView: View {
     }
 
     private var meterSection: some View {
-        HubWaveformSurface(
+        RecorderLevelMeterView(
             peaks: meterPeaks,
             progress: Double(viewModel.currentLevel?.peak ?? 0),
-            variant: .meter,
             isEnabled: viewModel.isRecording
         )
         .frame(maxWidth: .infinity)
@@ -614,12 +613,17 @@ public struct AudioRecorderView: View {
         }
     }
 
+    private static let meterShape: [Double] = [
+        0.10, 0.24, 0.52, 0.80, 0.58, 0.36, 0.62, 0.90,
+        0.76, 0.48, 0.28, 0.18,
+    ]
+
     private var meterPeaks: [Double] {
         let peak = Double(viewModel.currentLevel?.peak ?? 0)
         guard peak > 0 else {
-            return HubMediaSurfaceFixtures.meterPeaks.map { $0 * 0.08 }
+            return Self.meterShape.map { $0 * 0.08 }
         }
-        return HubMediaSurfaceFixtures.meterPeaks.enumerated().map { index, value in
+        return Self.meterShape.enumerated().map { index, value in
             let pulse = 0.62 + (Double(index % 4) * 0.11)
             return min(max(value * peak * pulse, 0.03), 1)
         }
@@ -651,5 +655,92 @@ public struct AudioRecorderView: View {
         guard viewModel.maxDurationMinutes != normalized else { return }
         viewModel.maxDurationMinutes = normalized
         lastPersistedMaxDurationMinutes = normalized
+    }
+}
+
+/// The recording level meter: a peak-bar strip with a progress line, on a card.
+private struct RecorderLevelMeterView: View {
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    let peaks: [Double]
+    let progress: Double
+    let isEnabled: Bool
+
+    var body: some View {
+        meter
+            .padding(6)
+            .hubCard(
+                cornerRadius: HubDesignSystem.Radius.row,
+                state: isEnabled ? .normal : .disabled
+            )
+    }
+
+    private var meter: some View {
+        GeometryReader { geometry in
+            Group {
+                if normalizedPeaks.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "waveform.slash")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("No waveform")
+                            .font(HubDesignSystem.Typography.caption())
+                    }
+                    .foregroundStyle(HubDesignSystem.Palette.textTertiary)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                } else {
+                    ZStack(alignment: .leading) {
+                        Canvas { context, size in
+                            drawPeaks(context: &context, size: size)
+                        }
+
+                        if clampedProgress > 0 {
+                            let x = clampedProgress * geometry.size.width
+                            Rectangle()
+                                .fill(HubDesignSystem.Palette.accent.opacity(0.9))
+                                .frame(width: 2)
+                                .offset(x: layoutDirection == .rightToLeft ? geometry.size.width - x : x)
+                        }
+                    }
+                    // Canvas and offset(x:) use physical origin; keep leading as left.
+                    .flipsForRightToLeftLayoutDirection(false)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .frame(height: 44)
+    }
+
+    private var normalizedPeaks: [Double] {
+        peaks.map { min(max($0.isFinite ? $0 : 0, 0), 1) }
+    }
+
+    private var clampedProgress: CGFloat {
+        CGFloat(min(max(progress.isFinite ? progress : 0, 0), 1))
+    }
+
+    private func drawPeaks(context: inout GraphicsContext, size: CGSize) {
+        let values = normalizedPeaks
+        guard !values.isEmpty else { return }
+
+        let barWidth = size.width / CGFloat(values.count)
+        let midY = size.height / 2
+        for (index, peak) in values.enumerated() {
+            let height = CGFloat(peak) * size.height * 0.78
+            let x = layoutDirection == .rightToLeft
+                ? size.width - (CGFloat(index) + 1) * barWidth
+                : CGFloat(index) * barWidth
+            let rect = CGRect(
+                x: x + barWidth * 0.15,
+                y: midY - height / 2,
+                width: max(barWidth * 0.7, 1),
+                height: max(height, 1)
+            )
+            // A bar counts as played only once its end edge is reached, so progress 0 lights no bars.
+            let played = Double(index + 1) <= Double(clampedProgress) * Double(values.count)
+            context.fill(
+                Path(roundedRect: rect, cornerSize: CGSize(width: 1.5, height: 1.5)),
+                with: .color(played ? HubDesignSystem.Palette.accent : HubDesignSystem.Palette.accent.opacity(0.62))
+            )
+        }
     }
 }

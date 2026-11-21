@@ -611,6 +611,3 @@ public struct MusicArchiveScanner: Sendable {
         }
     }
 }
-
-/// Source compatibility for clients of the original Cubase archive browser.
-public typealias CubaseArchiveScanner = MusicArchiveScanner
