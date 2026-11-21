@@ -80,7 +80,7 @@ public struct ShellJobStatus: Equatable, Identifiable, Sendable {
 
 /// Work that runs outside `JobRunner` and registers with `ShellJobStatusCenter.setExtraJob` by
 /// hand. Each one is a named exception with its reason (docs/architecture.md § How a tool runs its
-/// work, `ToolWorkSourceTests`); a new tool enqueues a job instead. A closed enum, so
+/// work); a new tool enqueues a job instead. A closed enum, so
 /// `setExtraJob(sourceID:)` takes nothing else. The raw value is the jobs-strip row's id.
 public enum ShellJobExtraSourceID: String, CaseIterable, Sendable {
     case converter = "wav-conversion"

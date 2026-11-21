@@ -1,6 +1,6 @@
 import Foundation
 
-/// The built-in tools' IDs, each defined once (`ToolIDSourceTests`). Each feature's
+/// The built-in tools' IDs, each defined once. Each feature's
 /// metadata uses its own; the shell names a tool only for a curated list (the menu
 /// bar menu), a cross-tool request (Search Archive…, a converter hand-off) or a
 /// stored item's rule (`OutputHandoff`). An ID is stored (the shell's selection,

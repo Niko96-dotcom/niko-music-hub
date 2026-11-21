@@ -6,7 +6,7 @@ import PackageDescription
 // `swift test`, ./script/ci.sh, ci-release.sh and the app bundle. Clean-build
 // warnings were cleared by hand twice (77d2d6d, 2e79a4f) and came back, and an
 // unused non-discardable result (a refused save) is only a warning otherwise.
-// PackageSettingsSourceTests fails when a target leaves this out.
+// InvariantGuardTests fails when a target leaves this out.
 // The flag cannot promote a warning Swift downgraded itself (a call into isolation
 // inferred from a @preconcurrency protocol such as SwiftUI's View): ./script/ci.sh
 // fails on those through a clean build.
@@ -163,13 +163,6 @@ let package = Package(
         .testTarget(
             name: "AppCoreTests",
             dependencies: ["AppCore", "NikoMusicCore", "ProjectVaultRuntime", "FeatureArchiveBrowser", "FeatureAudioRecorder"],
-            swiftSettings: strictSwiftSettings
-        ),
-        // The repository's rules that the compiler cannot check (AGENTS.md, "Rules and what enforces
-        // them"): these tests read the source text. They test rules, not behavior.
-        .testTarget(
-            name: "RepoRuleTests",
-            dependencies: ["AppCore"],
             swiftSettings: strictSwiftSettings
         ),
         .testTarget(

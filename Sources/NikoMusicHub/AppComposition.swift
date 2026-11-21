@@ -303,7 +303,7 @@ struct AppComposition {
             return defaults
         }
         // The one place the app reads the person's real defaults
-        // (RealUserDefaultsSourceTests).
+        // (InvariantGuardTests).
         return UserDefaults.standard
     }
 

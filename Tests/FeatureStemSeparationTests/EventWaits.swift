@@ -11,7 +11,6 @@ import XCTest
 // Testing form of the XCTest targets' `EventWaits.swift`: the same names and meaning, with
 // `sourceLocation` instead of `file`/`line` and `Issue.record` instead of `XCTFail`.
 // `EventWaitsTests` proves the bound here. Put this target's own waits under "This target".
-// `AsyncTestWaitSourceTests` (RepoRuleTests) fails on a sleep under Tests/ outside its list.
 
 /// The bound on every wait in this file. It is a failure deadline, not a pace: the event
 /// ends the wait at once, so the bound only decides how long a broken test takes to fail.

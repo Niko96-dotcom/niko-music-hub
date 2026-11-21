@@ -8,7 +8,6 @@ import XCTest
 // event it needs, never for time. SwiftPM test targets share no code, so every XCTest
 // target has a copy of this file, as with `VaultOffOutputFixture.swift`; keep the copies
 // alike and put a target's own waits under "This target" at the end.
-// `AsyncTestWaitSourceTests` (RepoRuleTests) fails on a sleep under Tests/ outside its list.
 
 /// The bound on every wait in this file. It is a failure deadline, not a pace: the event
 /// ends the wait at once, so the bound only decides how long a broken test takes to fail.

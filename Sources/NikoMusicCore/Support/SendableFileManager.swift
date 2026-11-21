@@ -17,8 +17,6 @@ import Foundation
 ///
 /// An actor that keeps a plain `FileManager` wraps it as `SendableFileManager(fileManager)` to hand it to a
 /// `@Sendable` closure or a detached task, and reads it back through `value`.
-///
-/// `UncheckedSendableSourceTests` (RepoRuleTests) lists every `@unchecked Sendable` that stays, with its reason.
 @propertyWrapper
 public struct SendableFileManager: @unchecked Sendable {
     public let value: FileManager
