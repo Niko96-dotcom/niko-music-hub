@@ -119,7 +119,7 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, projectID, archiveGenerationURL, stagingURL, destinationURL
         case selectedProjectRelativePath
-        /// Read only: rows of the removed linked-archive restore carry it.
+        /// Never decoded: a row of the removed linked-archive restore carries it.
         case linkedArchiveLocation
         case manifest, archiveTransferID, archiveTransferState, requiresArchiveMaterialization
         case projectionSupplement, phase, catalogLocationPersisted
@@ -128,6 +128,13 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        // A row of the removed linked-archive restore is unreadable on purpose:
+        // the store reports it, never rewrites it, and fences its project, so
+        // nothing resumes, retries, supersedes or cleans up its folders.
+        if values.contains(.linkedArchiveLocation), try !values.decodeNil(forKey: .linkedArchiveLocation) {
+            throw DecodingError.dataCorruptedError(forKey: .linkedArchiveLocation, in: values,
+                debugDescription: "legacy linked-archive restore row; held for review")
+        }
         id = try values.decode(UUID.self, forKey: .id)
         projectID = try values.decode(ProjectID.self, forKey: .projectID)
         archiveGenerationURL = try values.decode(URL.self, forKey: .archiveGenerationURL)
@@ -160,12 +167,6 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
         )
         supersededBy = try values.decodeIfPresent(UUID.self, forKey: .supersededBy)
         stoppedAt = try values.decodeIfPresent(Date.self, forKey: .stoppedAt)
-        // A row of the removed linked-archive restore is held for review: launch
-        // recovery skips a restore with a failure reason, the card offers no
-        // retry, and its archive and staging folders stay as they are.
-        if values.contains(.linkedArchiveLocation), try !values.decodeNil(forKey: .linkedArchiveLocation) {
-            failureReason = .archiveTransferBindingUnavailable
-        }
     }
 
     public func encode(to encoder: Encoder) throws {

@@ -211,8 +211,11 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
     // MARK: - Rows of the removed linked-archive restore
 
     /// A journal row the removed linked-archive restore wrote, mid-copy.
-    private static func legacyLinkedRestoreJSON(linkedArchiveLocation: String?) -> Data {
+    private static func legacyLinkedRestoreJSON(linkedArchiveLocation: String?, managedBinding: Bool = false) -> Data {
         let linked = linkedArchiveLocation.map { #""linkedArchiveLocation":\#($0),"# } ?? ""
+        let binding = managedBinding
+            ? #""archiveTransferID":"C3D4E5F6-A7B8-4C9D-8E0F-112233445566","archiveTransferState":"archiveVerified","#
+            : ""
         return Data(#"""
         {"id":"6F1D6B8E-2C1A-4E43-9D0A-5B6F0E1C2A31",\#
         "projectID":{"rawValue":"0B4C2D7E-8F90-4A1B-B2C3-D4E5F6A7B8C9"},\#
@@ -220,32 +223,37 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         "stagingURL":"file:///Vault/Active/.niko-staging/0b4c2d7e-8f90-4a1b-b2c3-d4e5f6a7b8c9/6f1d6b8e-2c1a-4e43-9d0a-5b6f0e1c2a31/",\#
         "destinationURL":"file:///Vault/Active/Historical/",\#
         "manifest":{"id":"A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF","createdAt":100,"entries":[]},\#
-        \#(linked)\#
+        \#(linked)\#(binding)\#
         "requiresArchiveMaterialization":true,"phase":"copyingToActiveStaging",\#
         "catalogLocationPersisted":false,"createdAt":100,"updatedAt":200}
         """#.utf8)
     }
 
-    func testLegacyLinkedArchiveRestoreRowDecodesHeldForReviewWithPathsIntact() throws {
-        let json = Self.legacyLinkedRestoreJSON(linkedArchiveLocation: #"""
+    /// A row of the removed linked-archive restore is unreadable: a valid link,
+    /// a malformed one, or a link beside a valid managed binding. The store
+    /// reports such a row and never rewrites it, so nothing can act on it.
+    func testLegacyLinkedArchiveRestoreRowIsUnreadable() throws {
+        let link = #"""
             {"rootID":"11111111-2222-4333-8444-555555555555","relativePath":"Historical",\#
             "kind":"archive","availability":"local","lastSeenAt":100}
-            """#)
-
-        let record = try JSONDecoder().decode(VaultRestoreRecord.self, from: json)
-
-        XCTAssertEqual(record.failureReason, .archiveTransferBindingUnavailable)
-        XCTAssertEqual(record.phase, .copyingToActiveStaging)
-        XCTAssertEqual(record.archiveGenerationURL, URL(string: "file:///Vault/Archive/Historical/"))
-        XCTAssertEqual(record.stagingURL, URL(string: "file:///Vault/Active/.niko-staging/0b4c2d7e-8f90-4a1b-b2c3-d4e5f6a7b8c9/6f1d6b8e-2c1a-4e43-9d0a-5b6f0e1c2a31/"))
-        XCTAssertEqual(record.destinationURL, URL(string: "file:///Vault/Active/Historical/"))
-        XCTAssertNil(record.archiveTransferID)
-        XCTAssertNil(record.completedAt)
-        XCTAssertNil(record.stoppedAt)
-        // A rewrite keeps the hold: the reason is saved, the removed key is not.
-        let rewritten = try JSONEncoder().encode(record)
-        XCTAssertFalse(String(decoding: rewritten, as: UTF8.self).contains("linkedArchiveLocation"))
-        XCTAssertEqual(try JSONDecoder().decode(VaultRestoreRecord.self, from: rewritten), record)
+            """#
+        let rows = [
+            "golden": Self.legacyLinkedRestoreJSON(linkedArchiveLocation: link),
+            "malformed": Self.legacyLinkedRestoreJSON(linkedArchiveLocation: "{}"),
+            "with managed binding": Self.legacyLinkedRestoreJSON(linkedArchiveLocation: link, managedBinding: true),
+        ]
+        // Without the link the managed-binding row is an ordinary record.
+        XCTAssertNoThrow(try JSONDecoder().decode(
+            VaultRestoreRecord.self, from: Self.legacyLinkedRestoreJSON(linkedArchiveLocation: nil, managedBinding: true)
+        ))
+        for (name, json) in rows {
+            XCTAssertThrowsError(try JSONDecoder().decode(VaultRestoreRecord.self, from: json), name) { error in
+                guard case DecodingError.dataCorrupted(let context) = error else {
+                    return XCTFail("\(name): expected dataCorrupted, got \(error)")
+                }
+                XCTAssertEqual(context.debugDescription, "legacy linked-archive restore row; held for review", name)
+            }
+        }
     }
 
     func testRestoreRowWithoutALinkedArchiveDecodesAsBefore() throws {
@@ -269,23 +277,30 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(VaultRestoreRecord.self, from: JSONEncoder().encode(absent)), absent)
     }
 
-    /// Launch recovery and a retry of a held linked-archive row touch no file:
-    /// the archive folder, the partial staging copy and Active stay byte for
-    /// byte, no provider call runs and nothing opens.
-    func testLaunchRecoveryAndRetryLeaveALegacyLinkedArchiveRestoreUntouched() async throws {
+    /// A legacy linked-archive row interrupted after promotion, with a valid
+    /// managed binding and a newer restore of the same project beside it:
+    /// launch recovery reports the row and holds its project (the newer
+    /// restore is neither resumed nor allowed to supersede it), a retry cannot
+    /// load it, and a new restore claim is refused. The row's bytes, the
+    /// archive, the partial staging copy and the promoted Active folder stay
+    /// as they were; no provider call runs and nothing opens.
+    func testLaunchRecoveryRetryAndNewRestoreLeaveALegacyLinkedArchiveRowUntouched() async throws {
         let fixture = try VaultRestoreFixture()
         defer { fixture.remove() }
-        let linked = fixture.archive.appendingPathComponent("Historical")
-        try FileManager.default.moveItem(at: fixture.generation, to: linked)
+        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+        try store.save(fixture.archiveRecord)
         let id = UUID()
         let staging = VaultFolders.staging(in: fixture.active, projectID: fixture.projectID, operationID: id)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         try Data("partial".utf8).write(to: staging.appendingPathComponent("Synthetic Song.cpr"))
-        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+        let destination = fixture.active.appendingPathComponent("Restored", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try Data("promoted".utf8).write(to: destination.appendingPathComponent("Synthetic Song.cpr"))
         let legacy = VaultRestoreRecord(
-            id: id, projectID: fixture.projectID, archiveGenerationURL: linked, stagingURL: staging,
-            destinationURL: fixture.active.appendingPathComponent("Restored", isDirectory: true),
-            manifest: fixture.manifest, phase: .copyingToActiveStaging
+            id: id, projectID: fixture.projectID, archiveGenerationURL: fixture.generation, stagingURL: staging,
+            destinationURL: destination, manifest: fixture.manifest,
+            archiveTransferID: fixture.archiveRecord.id, archiveTransferState: fixture.archiveRecord.state,
+            phase: .persistingActiveLocation
         )
         var row = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
         row["linkedArchiveLocation"] = [
@@ -296,15 +311,24 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             id: id, projectID: fixture.projectID, phase: legacy.phase.rawValue,
             record: JSONSerialization.data(withJSONObject: row), databaseURL: fixture.databaseURL
         )
-        let held = try XCTUnwrap(store.restoreRecord(id: id))
-        XCTAssertEqual(held.failureReason, .archiveTransferBindingUnavailable)
+        let heldRow = try XCTUnwrap(UndecodableVaultJournalRow.restoreRow(id: id, databaseURL: fixture.databaseURL))
+        let newerID = UUID()
+        var newer = VaultRestoreRecord(
+            id: newerID, projectID: fixture.projectID, archiveGenerationURL: fixture.generation,
+            stagingURL: VaultFolders.staging(in: fixture.active, projectID: fixture.projectID, operationID: newerID),
+            destinationURL: fixture.active.appendingPathComponent("Newer", isDirectory: true), manifest: fixture.manifest,
+            archiveTransferID: fixture.archiveRecord.id, archiveTransferState: fixture.archiveRecord.state,
+            createdAt: Date(timeIntervalSince1970: 400)
+        )
+        newer.updatedAt = Date(timeIntervalSince1970: 400)
+        try store.saveRestore(newer)
         let filesBefore = try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent())
         let events = VaultRestoreEventLog()
         let provider = VaultRestoreProviderSpy(events: events)
         let catalog = VaultRestoreCatalogSpy(events: events)
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
+            activeRootID: fixture.activeRootID, resolver: store,
             store: store, projectionStore: store, provider: provider,
             catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: { _, _ in XCTFail("No write may be admitted for a held restore") })
@@ -312,18 +336,31 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let reportResult = await engine.recoverAtLaunchReport()
         let report = try XCTUnwrap(reportResult)
 
-        XCTAssertTrue(report.records.isEmpty, "a held restore is not resumed")
-        XCTAssertTrue(report.unreadableRows.isEmpty)
-        XCTAssertEqual(try store.restoreRecord(id: id), held, "recovery leaves the held row as saved")
-        XCTAssertEqual(try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent()), filesBefore)
+        XCTAssertTrue(report.records.isEmpty, "the held project's restores are not resumed")
+        XCTAssertEqual(report.unreadableRows.map(\.id), [id.uuidString])
+        let unreadable = try XCTUnwrap(report.unreadableRows.first)
+        XCTAssertEqual(unreadable.journal, .restores)
+        XCTAssertEqual(unreadable.projectID, fixture.projectID.description)
+        XCTAssertEqual(unreadable.state, VaultRestorePhase.persistingActiveLocation.rawValue)
+        XCTAssertTrue(unreadable.reason.contains("legacy linked-archive restore row; held for review"), unreadable.reason)
+        XCTAssertEqual(try store.restoreRecord(id: newerID), newer, "the newer restore neither ran nor superseded the held row")
 
         do {
             _ = try await engine.retryRestore(id: id)
-            XCTFail("A held linked-archive restore must not run")
-        } catch {
-            XCTAssertEqual(error as? LocalVaultRestoreError, .unsafeArchiveGenerationPath)
+            XCTFail("A held linked-archive restore must not load")
+        } catch let error as SQLiteArchiveDatabase.StoreError {
+            guard case .decode = error else { return XCTFail("expected a decode refusal, got \(error)") }
         }
-        XCTAssertEqual(try store.restoreRecord(id: id)?.failureReason, .archiveTransferBindingUnavailable)
+        do {
+            _ = try await engine.restoreAndOpen(projectID: fixture.projectID, destinationRelativePath: "Again")
+            XCTFail("A new restore claim must be refused while a row is unreadable")
+        } catch let error as SQLiteArchiveDatabase.StoreError {
+            guard case .decode = error else { return XCTFail("expected a decode refusal, got \(error)") }
+        }
+
+        XCTAssertEqual(try UndecodableVaultJournalRow.restoreRow(id: id, databaseURL: fixture.databaseURL), heldRow,
+            "the held row is never rewritten")
+        XCTAssertEqual(try store.restoreRecord(id: newerID), newer)
         XCTAssertEqual(try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent()), filesBefore)
         XCTAssertEqual(provider.localityCheckCount, 0)
         XCTAssertEqual(provider.prepareReadCount, 0)

@@ -1464,6 +1464,57 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
+    /// A row of the removed linked-archive restore is an unreadable journal
+    /// row: a retry stops before any Keep Local pin is written or the engine
+    /// runs, the snapshot read reports unreadable records, and launch recovery
+    /// keeps the row's bytes and the Active folder as they are.
+    func testLegacyLinkedArchiveRestoreRowIsHeldBeforeAnyPin() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
+        let runtime = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener())
+        let projectID = ProjectID()
+        let legacy = VaultRestoreRecord(
+            projectID: projectID,
+            archiveGenerationURL: fixture.archive.appendingPathComponent("Historical", isDirectory: true),
+            stagingURL: VaultFolders.staging(in: fixture.active, projectID: projectID, operationID: UUID()),
+            destinationURL: fixture.project,
+            manifest: try VaultManifestBuilder().build(at: fixture.project),
+            phase: .persistingActiveLocation
+        )
+        var row = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
+        row["linkedArchiveLocation"] = ["rootID": UUID().uuidString, "relativePath": "Historical",
+            "kind": "archive", "availability": "local", "lastSeenAt": 0]
+        let blob = try JSONSerialization.data(withJSONObject: row).map { String(format: "%02X", $0) }.joined()
+        try fixture.exec("""
+            INSERT INTO vault_restores(id,project_id,phase,updated_at,record)
+                VALUES('\(legacy.id.uuidString)','\(projectID.description)','persistingActiveLocation',300,X'\(blob)');
+            """)
+        let pinsBefore = try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm
+        let projectBefore = try VaultManifestBuilder().build(at: fixture.project)
+
+        do {
+            _ = try await runtime.retryRestore(id: legacy.id)
+            XCTFail("a held linked-archive restore must not load")
+        } catch let error as SQLiteArchiveDatabase.StoreError {
+            guard case .decode = error else { return XCTFail("expected a decode refusal, got \(error)") }
+        }
+        XCTAssertEqual(try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm, pinsBefore,
+            "the refusal comes before any pin")
+        do {
+            _ = try await runtime.snapshots()
+            XCTFail("snapshots must stay fail-closed on the held row")
+        } catch ProjectVaultRuntimeError.journalRecordsUnreadable {}
+
+        await runtime.recoverAtLaunch()
+
+        XCTAssertThrowsError(try fixture.transferStore().restoreRecord(id: legacy.id), "the row is still unreadable")
+        XCTAssertEqual(try fixture.transferStore().reconcileRestoreRecordsForRecoveryReport().unreadableRows.map(\.id),
+            [legacy.id.uuidString])
+        try VaultManifestBuilder().verify(projectBefore, at: fixture.project)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.stagingURL.path))
+    }
+
     func testEmergencyStopPreventsPersistedArchiveRecovery() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }

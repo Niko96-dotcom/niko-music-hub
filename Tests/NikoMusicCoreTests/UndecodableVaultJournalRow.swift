@@ -36,6 +36,34 @@ enum UndecodableVaultJournalRow {
         )
     }
 
+    /// A restore row's stored columns and blob, byte for byte, to prove a row was never rewritten.
+    struct StoredRow: Equatable {
+        var projectID: String
+        var phase: String
+        var updatedAt: Double
+        var record: Data
+    }
+
+    static func restoreRow(id: UUID, databaseURL: URL) throws -> StoredRow? {
+        let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
+        return try database.withConnection { db in
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            let sql = "SELECT project_id,phase,updated_at,record FROM vault_restores WHERE id='\(id.uuidString)';"
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+                throw FixtureError.exec(String(cString: sqlite3_errmsg(db)))
+            }
+            guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+            let bytes = sqlite3_column_blob(statement, 3)
+            return StoredRow(
+                projectID: String(cString: sqlite3_column_text(statement, 0)),
+                phase: String(cString: sqlite3_column_text(statement, 1)),
+                updatedAt: sqlite3_column_double(statement, 2),
+                record: bytes.map { Data(bytes: $0, count: Int(sqlite3_column_bytes(statement, 3))) } ?? Data()
+            )
+        }
+    }
+
     private static func exec(_ sql: String, databaseURL: URL) throws {
         let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
         try database.withConnection { db in
