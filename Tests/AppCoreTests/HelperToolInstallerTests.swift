@@ -1,4 +1,5 @@
 import AppCore
+import CoreTestSupport
 import CryptoKit
 import Foundation
 import XCTest

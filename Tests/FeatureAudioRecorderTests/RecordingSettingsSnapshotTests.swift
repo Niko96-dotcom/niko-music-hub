@@ -1,5 +1,7 @@
 import AppCore
+import CoreTestSupport
 import Foundation
+import HubTestSupport
 import NikoMusicCore
 import XCTest
 @testable import FeatureAudioRecorder

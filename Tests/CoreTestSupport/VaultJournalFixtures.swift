@@ -5,7 +5,7 @@ import NikoMusicCore
 /// `apply(_:)` and its phase only through `changePhase(to:)`, which check the tables; a fixture that
 /// starts elsewhere is planted the way the store reads a row, through the decoding initializer.
 extension VaultTransferRecord {
-    init(
+    package init(
         id: UUID = UUID(),
         projectID: ProjectID,
         sourceURL: URL,
@@ -25,13 +25,13 @@ extension VaultTransferRecord {
         plantJournalState(state)
     }
 
-    mutating func plantJournalState(_ state: VaultTransferState) {
+    package mutating func plantJournalState(_ state: VaultTransferState) {
         self = VaultJournalRow.decoded(self, setting: "state", to: state.rawValue)
     }
 }
 
 extension VaultRestoreRecord {
-    init(
+    package init(
         id: UUID = UUID(),
         projectID: ProjectID,
         archiveGenerationURL: URL,
@@ -65,7 +65,7 @@ extension VaultRestoreRecord {
         plantJournalPhase(phase)
     }
 
-    mutating func plantJournalPhase(_ phase: VaultRestorePhase) {
+    package mutating func plantJournalPhase(_ phase: VaultRestorePhase) {
         self = VaultJournalRow.decoded(self, setting: "phase", to: phase.rawValue)
     }
 }

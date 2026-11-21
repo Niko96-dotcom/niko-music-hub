@@ -1,4 +1,5 @@
 import AppCore
+import CoreTestSupport
 @testable import FeatureArchiveBrowser
 import Combine
 import Foundation

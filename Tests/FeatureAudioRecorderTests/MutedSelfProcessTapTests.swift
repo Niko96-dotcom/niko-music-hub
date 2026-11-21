@@ -1,4 +1,5 @@
 import CoreAudio
+import CoreTestSupport
 import XCTest
 @testable import FeatureAudioRecorder
 

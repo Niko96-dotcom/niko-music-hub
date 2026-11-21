@@ -1,17 +1,17 @@
 import Foundation
 import XCTest
 
-enum CubaseFixtures {
+package enum CubaseFixtures {
     /// `FIXTURE_EPOCH` in script/fixtures/generate_cubase_archive_fixtures.sh: every fixture
     /// mtime is this or a few hundred seconds after it, never "now".
-    static let fixtureEpoch: TimeInterval = 1_700_000_000
+    package static let fixtureEpoch: TimeInterval = 1_700_000_000
     private static let latestFixtureOffset: TimeInterval = 750
 
-    static var archiveRoot: URL {
+    package static var archiveRoot: URL {
         packageRoot.appendingPathComponent("Fixtures/CubaseArchive", isDirectory: true)
     }
 
-    static var summaryTruncationRoot: URL {
+    package static var summaryTruncationRoot: URL {
         packageRoot.appendingPathComponent("Fixtures/CubaseArchiveSummaryTruncation", isDirectory: true)
     }
 
@@ -20,7 +20,7 @@ enum CubaseFixtures {
         return testsDir.deletingLastPathComponent().deletingLastPathComponent()
     }
 
-    static func ensureGenerated() throws {
+    package static func ensureGenerated() throws {
         let neonHook = archiveRoot.appendingPathComponent("Neon Hook/Neon Hook.cpr")
         let rankingLab = archiveRoot.appendingPathComponent("Preview Ranking Lab/Mixdown/Lab Song v3 mix.wav")
         let truncationSong = summaryTruncationRoot.appendingPathComponent("Summary Warning 08/notes.txt")
@@ -64,5 +64,34 @@ enum CubaseFixtures {
         try process.run()
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0, "fixture generation failed")
+    }
+}
+
+/// What an archive tree looks like to the read-only checks: every file with its size and mtime.
+/// Two equal snapshots mean a flow wrote, renamed, touched and deleted nothing.
+package enum ArchiveTreeSnapshot {
+    package static func take(at root: URL) throws -> [String] {
+        let rootPrefix = root.standardizedFileURL.path + "/"
+        guard let enumerator = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey], options: [.skipsHiddenFiles]
+        ) else { return [] }
+        var lines: [String] = []
+        while let url = enumerator.nextObject() as? URL {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            lines.append("\(String(url.path.dropFirst(rootPrefix.count)))|\(values.fileSize ?? 0)|\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)")
+        }
+        return lines.sorted()
+    }
+
+    /// A disposable copy of the generated fixture archive; the checked-in fixtures are never the test's archive.
+    package static func copyOfFixtureArchive() throws -> (base: URL, root: URL) {
+        try CubaseFixtures.ensureGenerated()
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nmh-flow-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("CubaseArchive", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: CubaseFixtures.archiveRoot, to: root)
+        return (base, root)
     }
 }

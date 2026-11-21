@@ -1,4 +1,5 @@
 import AppCore
+import HubTestSupport
 import SwiftUI
 import XCTest
 

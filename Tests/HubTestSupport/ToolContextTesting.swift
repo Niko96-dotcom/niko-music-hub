@@ -3,9 +3,9 @@ import Foundation
 
 extension ToolContext {
     /// A context for one test, as `AppComposition` builds one: `ToolContext.init` takes the shared
-    /// collaborators explicitly (architecture map gap 2), and this one factory per test target builds
+    /// collaborators explicitly (architecture map gap 2), and this one factory, shared by the test targets, builds
     /// fresh ones for each collaborator a test leaves out.
-    static func testing(
+    package static func testing(
         settingsStore: any SettingsStore,
         preferences: any PreferenceStore,
         outputInboxStore: any OutputInboxStore,

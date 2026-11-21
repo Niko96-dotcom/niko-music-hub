@@ -3,19 +3,18 @@ import Foundation
 import os
 import XCTest
 
-// This target's one place for waits (AGENTS.md row "Async tests"): a test waits for the
-// event it needs, never for time. SwiftPM test targets share no code, so every XCTest
-// target has a copy of this file, as with `VaultOffOutputFixture.swift`; keep the copies
-// alike and put a target's own waits under "This target" at the end.
+// The one place for waits (AGENTS.md row "Async tests"): a test waits for the event it
+// needs, never for time. Every test target imports this file from `CoreTestSupport`; waits
+// that need a hub type (a job of `JobRunner`) are in `HubTestSupport/JobWaits.swift`.
 
 /// The bound on every wait in this file. It is a failure deadline, not a pace: the event
 /// ends the wait at once, so the bound only decides how long a broken test takes to fail.
-let eventWaitTimeout: TimeInterval = 10
+package let eventWaitTimeout: TimeInterval = 10
 
 /// Thrown after a wait timed out and recorded its failure, so the test stops there.
-struct EventWaitTimedOut: Error, CustomStringConvertible {
-    let what: String
-    var description: String { "timed out waiting for \(what)" }
+package struct EventWaitTimedOut: Error, CustomStringConvertible {
+    package let what: String
+    package var description: String { "timed out waiting for \(what)" }
 }
 
 // MARK: - A model's change
@@ -24,7 +23,7 @@ struct EventWaitTimedOut: Error, CustomStringConvertible {
 /// that `object` or one of `others` announces. `objectWillChange` fires before the new
 /// value is stored, so each check runs one main-queue turn after the announcement.
 @MainActor
-func waitUntil(
+package func waitUntil(
     _ what: String,
     on object: any ObservableObject,
     _ others: any ObservableObject...,
@@ -41,7 +40,7 @@ func waitUntil(
 /// Returns once `condition` holds, read now and again after each value `publisher` sends
 /// (one main-queue turn later, as above).
 @MainActor
-func waitUntil<Changes: Publisher>(
+package func waitUntil<Changes: Publisher>(
     _ what: String,
     onEachOf publisher: Changes,
     timeout: TimeInterval = eventWaitTimeout,
@@ -67,7 +66,7 @@ func waitUntil<Changes: Publisher>(
 /// (for example `JobRunner.allUpdates()`). Make the sequence before the event can happen:
 /// an `AsyncStream` subscribes when it is made, not when it is read.
 @MainActor
-func waitUntil<Update>(
+package func waitUntil<Update>(
     _ what: String,
     onEachOf updates: AsyncStream<Update>,
     timeout: TimeInterval = eventWaitTimeout,
@@ -96,7 +95,7 @@ private func announcedChanges<Object: ObservableObject>(of object: Object) -> An
 /// Something the code under test does that a test waits for: the fake, hook or job calls
 /// `signal()`; the test awaits `wait(_:times:)`. It counts, so a test can wait for the
 /// third call. A fake can also park on it (`parkUntilSignaled()`) as a gate the test opens.
-final class TestEvent: Sendable {
+package final class TestEvent: Sendable {
     private struct Waiter: Sendable {
         let times: Int
         let expectation: XCTestExpectation?
@@ -110,13 +109,13 @@ final class TestEvent: Sendable {
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init() {}
+    package init() {}
 
     /// How often the event has happened so far.
-    var count: Int { state.withLock { $0.count } }
-    var hasHappened: Bool { count > 0 }
+    package var count: Int { state.withLock { $0.count } }
+    package var hasHappened: Bool { count > 0 }
 
-    func signal() {
+    package func signal() {
         let due = state.withLock { state -> [Waiter] in
             state.count += 1
             let count = state.count
@@ -132,7 +131,7 @@ final class TestEvent: Sendable {
 
     /// The test's side: returns once the event has happened `times` times in all, or
     /// records a failure after the timeout.
-    func wait(
+    package func wait(
         _ what: String,
         times: Int = 1,
         timeout: TimeInterval = eventWaitTimeout,
@@ -151,7 +150,7 @@ final class TestEvent: Sendable {
 
     /// A fake's side: parks until the event has happened `times` times in all. It has no
     /// bound of its own; the test that signals it bounds the wait.
-    func parkUntilSignaled(times: Int = 1) async {
+    package func parkUntilSignaled(times: Int = 1) async {
         await withCheckedContinuation { continuation in
             let alreadyHappened = state.withLock { state -> Bool in
                 guard state.count < times else { return true }
@@ -166,7 +165,7 @@ final class TestEvent: Sendable {
 /// A fake's long-running work: suspends until its task is cancelled, then throws
 /// `CancellationError`, as `Task.sleep` does when cancelled. Use it where a fake job or
 /// helper runs until the test cancels it.
-func runUntilCancelled() async throws {
+package func runUntilCancelled() async throws {
     let cancelled = TestEvent()
     await withTaskCancellationHandler {
         await cancelled.parkUntilSignaled()
@@ -181,7 +180,7 @@ func runUntilCancelled() async throws {
 /// Awaits `task` to its end, or records a failure after the bound: a task under test that
 /// parks forever fails with a name instead of hanging the run.
 @discardableResult
-func waitFor<Value: Sendable>(
+package func waitFor<Value: Sendable>(
     _ what: String,
     _ task: Task<Value, Never>,
     timeout: TimeInterval = eventWaitTimeout,
@@ -201,7 +200,7 @@ func waitFor<Value: Sendable>(
 /// Awaits a throwing `task` to its end and returns its value or rethrows its error, or records
 /// a failure after the bound.
 @discardableResult
-func waitFor<Value: Sendable>(
+package func waitFor<Value: Sendable>(
     _ what: String,
     _ task: Task<Value, any Error>,
     timeout: TimeInterval = eventWaitTimeout,
@@ -227,4 +226,148 @@ private func waitForExpectation(
     }
 }
 
-// MARK: - This target
+// MARK: - More waits (each used by some targets)
+
+/// Returns once `condition` holds, read now and again after each signal of `event`, for a
+/// fake that records its calls and signals each one: the test waits for the call it needs.
+@MainActor
+package func waitUntil(
+    _ what: String,
+    onEachOf event: TestEvent,
+    timeout: TimeInterval = eventWaitTimeout,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    _ condition: @MainActor () -> Bool
+) async throws {
+    var signals = event.count
+    while !condition() {
+        signals += 1
+        try await event.wait(what, times: signals, timeout: timeout, file: file, line: line)
+    }
+}
+
+/// Returns once `condition` holds, read now and again each time the kernel reports that
+/// the entries of `directory` changed (a file created, removed or renamed in it). The
+/// directory must exist before the call.
+@MainActor
+package func waitUntil(
+    _ what: String,
+    onEntryChangesIn directory: URL,
+    timeout: TimeInterval = eventWaitTimeout,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    _ condition: @escaping @MainActor () -> Bool
+) async throws {
+    let descriptor = open(directory.path, O_EVTONLY)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let (changes, announce) = AsyncStream<Void>.makeStream()
+    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+    source.setEventHandler { announce.yield() }
+    source.setCancelHandler { close(descriptor) }
+    source.resume()
+    defer { source.cancel() }
+    try await waitUntil(what, onEachOf: changes, timeout: timeout, file: file, line: line, condition)
+}
+
+/// Returns once a file exists at `url`, for a real process that marks a step by creating a
+/// file. The kernel announces each change of the file's folder (an entry made in it), and
+/// the check reruns then; a file that is already there ends the wait at once.
+package func waitUntilFileExists(
+    _ what: String,
+    at url: URL,
+    timeout: TimeInterval = eventWaitTimeout,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) async throws {
+    let folder = open(url.deletingLastPathComponent().path, O_EVTONLY)
+    guard folder >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let appeared = TestEvent()
+    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: folder, eventMask: .write, queue: .global())
+    source.setEventHandler {
+        if FileManager.default.fileExists(atPath: url.path) { appeared.signal() }
+    }
+    source.setCancelHandler { close(folder) }
+    source.resume()
+    defer { source.cancel() }
+    if FileManager.default.fileExists(atPath: url.path) { return }
+    try await appeared.wait(what, timeout: timeout, file: file, line: line)
+}
+
+/// A step of a fake that the test holds: each arrival signals `entered` and parks until
+/// the test calls `open()`; once open, later arrivals pass at once.
+package final class TestGate: Sendable {
+    package let entered = TestEvent()
+    private let opened = TestEvent()
+
+    package init() {}
+
+    package func enterAndWait() async {
+        entered.signal()
+        await opened.parkUntilSignaled()
+    }
+
+    package func open() {
+        opened.signal()
+    }
+
+    /// Waits until `times` arrivals have entered. On a timeout it opens the gate, so a
+    /// failed test does not leave a fake parked forever.
+    package func waitForEntry(
+        _ what: String,
+        times: Int = 1,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        do {
+            try await entered.wait(what, times: times, file: file, line: line)
+        } catch {
+            open()
+            throw error
+        }
+    }
+}
+
+/// Returns after `turns` passes of the main queue: each pass runs after the work the main
+/// queue already holds, and so after the next hop of a reaction that went there before it.
+/// A settings save reaches the archive in two hops (store to `appSettings`, then
+/// `appSettings` to the archive, each `receive(on: DispatchQueue.main)`), so two turns
+/// after a save the archive has followed it.
+@MainActor
+package func passMainQueueTurns(_ turns: Int) async {
+    for _ in 0..<turns {
+        await withCheckedContinuation { (passed: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { passed.resume() }
+        }
+    }
+}
+
+/// Returns after every block and main-actor job queued on the main queue before this
+/// call has run: the main queue is serial and runs them in order. A barrier for "this
+/// queued work would have happened by now".
+@MainActor
+package func drainMainQueue() async {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.main.async { continuation.resume() }
+    }
+}
+
+/// Blocks the calling thread, without running its run loop or queue, until `event` has
+/// happened `times` times in all, or records a failure after the timeout. For a test that
+/// must hold the main thread while work off main happens.
+package func blockUntil(
+    _ event: TestEvent,
+    times: Int = 1,
+    _ what: String,
+    timeout: TimeInterval = eventWaitTimeout,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) {
+    let happened = DispatchSemaphore(value: 0)
+    Task.detached {
+        await event.parkUntilSignaled(times: times)
+        happened.signal()
+    }
+    if happened.wait(timeout: .now() + timeout) == .timedOut {
+        XCTFail("timed out waiting for \(what)", file: file, line: line)
+    }
+}

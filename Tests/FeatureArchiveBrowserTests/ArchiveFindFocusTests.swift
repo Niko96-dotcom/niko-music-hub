@@ -1,5 +1,6 @@
 import AppCore
 import AppKit
+import CoreTestSupport
 import NikoMusicCore
 import SwiftUI
 import XCTest

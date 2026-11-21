@@ -1,4 +1,5 @@
 import AppCore
+import CoreTestSupport
 import Darwin
 @testable import FeatureDownloader
 import XCTest

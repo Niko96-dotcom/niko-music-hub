@@ -1,12 +1,12 @@
 import AppCore
+import CoreTestSupport
 import FeatureStemSeparation
 import Foundation
-import Testing
+import XCTest
 
-struct DemucsMLXBackendTests {
+final class DemucsMLXBackendTests: XCTestCase {
 
-    @Test
-    func separate_success_publishesProgressAndReturnsStems() async throws {
+    func testSeparate_success_publishesProgressAndReturnsStems() async throws {
         let outputFolder = makeOutputFolder()
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
@@ -36,23 +36,22 @@ struct DemucsMLXBackendTests {
         let progressValues = progressCollector.values
 
         guard case .success(let folder, let stems) = result else {
-            Issue.record("Expected success, got \(result)")
+            XCTFail("Expected success, got \(result)")
             return
         }
-        #expect(folder == outputFolder)
-        #expect(stems.count == 4)
+        XCTAssertEqual(folder, outputFolder)
+        XCTAssertEqual(stems.count, 4)
         // The fake replays all stdout before stderr, so stderr's 25% arrives after
         // 100%; progress never moves backwards, so it must not appear.
-        #expect(!progressValues.contains(0.25))
-        #expect(progressValues == progressValues.sorted())
-        #expect(!messages.messages.contains { $0.contains("stderr:") || $0.contains("track/s") || $0.contains("chatter") })
-        #expect(progressValues.contains(0.1))
-        #expect(progressValues.contains(0.5))
-        #expect(progressValues.contains(1.0))
+        XCTAssertFalse(progressValues.contains(0.25))
+        XCTAssertEqual(progressValues, progressValues.sorted())
+        XCTAssertFalse(messages.messages.contains { $0.contains("stderr:") || $0.contains("track/s") || $0.contains("chatter") })
+        XCTAssertTrue(progressValues.contains(0.1))
+        XCTAssertTrue(progressValues.contains(0.5))
+        XCTAssertTrue(progressValues.contains(1.0))
     }
 
-    @Test
-    func separate_success_scansCurrentDemucsNestedOutputLayout() async throws {
+    func testSeparate_success_scansCurrentDemucsNestedOutputLayout() async throws {
         let outputFolder = makeOutputFolder()
         let inputURL = URL(fileURLWithPath: "/Users/music/input.wav")
         let nestedFolder = outputFolder.appendingPathComponent("input", isDirectory: true)
@@ -78,15 +77,14 @@ struct DemucsMLXBackendTests {
         let result = await backend.separate(request: request) { _, _ in }
 
         guard case .success(let folder, let stems) = result else {
-            Issue.record("Expected success, got \(result)")
+            XCTFail("Expected success, got \(result)")
             return
         }
-        #expect(folder == nestedFolder)
-        #expect(stems.count == 4)
+        XCTAssertEqual(folder, nestedFolder)
+        XCTAssertEqual(stems.count, 4)
     }
 
-    @Test
-    func separate_canceled_returnsCanceledAndDoesNotPublishStems() async throws {
+    func testSeparate_canceled_returnsCanceledAndDoesNotPublishStems() async throws {
         let outputFolder = makeOutputFolder()
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
@@ -120,13 +118,12 @@ struct DemucsMLXBackendTests {
         }
         let result = await task.value
 
-        #expect(result == .canceled)
+        XCTAssertEqual(result, .canceled)
         let contents = (try? FileManager.default.contentsOfDirectory(atPath: outputFolder.path)) ?? []
-        #expect(contents.isEmpty)
+        XCTAssertTrue(contents.isEmpty)
     }
 
-    @Test
-    func separate_rejectsSecondOperationWhileFirstProcessIsActive() async throws {
+    func testSeparate_rejectsSecondOperationWhileFirstProcessIsActive() async throws {
         let firstOutput = makeOutputFolder()
         let secondOutput = makeOutputFolder()
         let settings = HelperToolSettings(demucsMlx: URL(fileURLWithPath: "/usr/local/bin/demucs-mlx"))
@@ -147,7 +144,7 @@ struct DemucsMLXBackendTests {
             await backend.separate(request: firstRequest) { _, _ in }
         }
         try await runner.invoked.wait("the first demucs process")
-        #expect(runner.invocationCount == 1)
+        XCTAssertEqual(runner.invocationCount, 1)
 
         let secondReturned = TestEvent()
         let secondTask = Task {
@@ -165,8 +162,8 @@ struct DemucsMLXBackendTests {
         }
 
         let capturedSecondResult = await secondTask.value
-        #expect(runner.invocationCount == 1)
-        #expect(capturedSecondResult == .failed(message: "A stem separation is already running."))
+        XCTAssertEqual(runner.invocationCount, 1)
+        XCTAssertEqual(capturedSecondResult, .failed(message: "A stem separation is already running."))
 
         // Release every call even if a regression started a second process, so the test
         // leaves no intentionally blocked task behind before recording its failure.
@@ -175,8 +172,7 @@ struct DemucsMLXBackendTests {
         _ = await secondTask.value
     }
 
-    @Test
-    func separate_missingExecutable_returnsFailed() async {
+    func testSeparate_missingExecutable_returnsFailed() async {
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
             outputFolderURL: makeOutputFolder(),
@@ -197,14 +193,13 @@ struct DemucsMLXBackendTests {
         let result = await backend.separate(request: request) { _, _ in }
 
         guard case let .failed(message, _) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(message == StemSeparationHelperCopy.missingBody)
+        XCTAssertEqual(message, StemSeparationHelperCopy.missingBody)
     }
 
-    @Test
-    func separate_missingExecutable_returnsHelperUnavailableReason() async {
+    func testSeparate_missingExecutable_returnsHelperUnavailableReason() async {
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
             outputFolderURL: makeOutputFolder(),
@@ -225,14 +220,13 @@ struct DemucsMLXBackendTests {
         let result = await backend.separate(request: request) { _, _ in }
 
         guard case let .failed(_, reason) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(reason == .helperUnavailable)
+        XCTAssertEqual(reason, .helperUnavailable)
     }
 
-    @Test
-    func separate_unreadableSettings_refusesInsteadOfUsingDefaultHelperPaths() async {
+    func testSeparate_unreadableSettings_refusesInsteadOfUsingDefaultHelperPaths() async {
         struct Unreadable: Error {}
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
@@ -250,12 +244,11 @@ struct DemucsMLXBackendTests {
 
         let result = await backend.separate(request: request) { _, _ in }
 
-        #expect(result == .failed(message: StemSeparationHelperCopy.settingsUnreadable))
-        #expect(backend.configuredDemucsURL == nil)
+        XCTAssertEqual(result, .failed(message: StemSeparationHelperCopy.settingsUnreadable))
+        XCTAssertNil(backend.configuredDemucsURL)
     }
 
-    @Test
-    func separate_nonzeroExit_returnsFailedWithStderr() async {
+    func testSeparate_nonzeroExit_returnsFailedWithStderr() async {
         let outputFolder = makeOutputFolder()
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
@@ -273,14 +266,13 @@ struct DemucsMLXBackendTests {
         let result = await backend.separate(request: request) { _, _ in }
 
         guard case let .failed(message, _) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(message.contains("could not fetch weights"))
+        XCTAssertTrue(message.contains("could not fetch weights"))
     }
 
-    @Test
-    func separate_nonzeroExit_showsPlainSentenceWithLastCauseLineOnly() async {
+    func testSeparate_nonzeroExit_showsPlainSentenceWithLastCauseLineOnly() async {
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
             outputFolderURL: makeOutputFolder(),
@@ -303,13 +295,12 @@ struct DemucsMLXBackendTests {
 
         let result = await backend.separate(request: request) { _, _ in }
 
-        #expect(result == .failed(
+        XCTAssertEqual(result, .failed(
             message: "Stem separation failed (demucs-mlx exit code 1): ModelDownloadError: could not fetch weights"
         ))
     }
 
-    @Test
-    func separate_nonzeroExit_keepsExceptionLineThatMentionsAPhaseWord() async {
+    func testSeparate_nonzeroExit_keepsExceptionLineThatMentionsAPhaseWord() async {
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
             outputFolderURL: makeOutputFolder(),
@@ -329,14 +320,13 @@ struct DemucsMLXBackendTests {
 
         let result = await backend.separate(request: request) { _, _ in }
 
-        #expect(result == .failed(
+        XCTAssertEqual(result, .failed(
             message: "Stem separation failed (demucs-mlx exit code 1): "
                 + "RuntimeError: error loading model weights from ~/.cache/htdemucs"
         ))
     }
 
-    @Test
-    func separate_nonzeroExitWithOnlyProgressOutput_showsPlainSentence() async {
+    func testSeparate_nonzeroExitWithOnlyProgressOutput_showsPlainSentence() async {
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
             outputFolderURL: makeOutputFolder(),
@@ -348,11 +338,10 @@ struct DemucsMLXBackendTests {
 
         let result = await backend.separate(request: request) { _, _ in }
 
-        #expect(result == .failed(message: "Stem separation failed (demucs-mlx exit code 2)."))
+        XCTAssertEqual(result, .failed(message: "Stem separation failed (demucs-mlx exit code 2)."))
     }
 
-    @Test
-    func separate_unexpectedOutputLayout_returnsFailed() async {
+    func testSeparate_unexpectedOutputLayout_returnsFailed() async {
         let outputFolder = makeOutputFolder()
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
@@ -371,14 +360,13 @@ struct DemucsMLXBackendTests {
         let result = await backend.separate(request: request) { _, _ in }
 
         guard case let .failed(message, _) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(message.contains("Missing stems"))
+        XCTAssertTrue(message.contains("Missing stems"))
     }
 
-    @Test
-    func separate_elapsedTimeInMessages() async {
+    func testSeparate_elapsedTimeInMessages() async {
         let outputFolder = makeOutputFolder()
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
@@ -405,11 +393,10 @@ struct DemucsMLXBackendTests {
         }
         let messages = messageCollector.messages
 
-        #expect(messages.contains { $0.contains("elapsed") })
+        XCTAssertTrue(messages.contains { $0.contains("elapsed") })
     }
 
-    @Test
-    func separate_modelDownloadIsOwnPhaseAndPathPercentIsNotProgress() async {
+    func testSeparate_modelDownloadIsOwnPhaseAndPathPercentIsNotProgress() async {
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
             outputFolderURL: makeOutputFolder(),
@@ -438,9 +425,9 @@ struct DemucsMLXBackendTests {
             messages.add(message ?? "")
         }
 
-        #expect(progressCollector.values == [0, 0, 0.25, 1.0, 0, 0, 0.5])
+        XCTAssertEqual(progressCollector.values, [0, 0, 0.25, 1.0, 0, 0, 0.5])
         let phases = messages.messages.map { $0.components(separatedBy: " | ").first ?? "" }
-        #expect(phases == [
+        XCTAssertEqual(phases, [
             "Loading model…",
             "Downloading model…",
             "Downloading model…",
@@ -451,8 +438,7 @@ struct DemucsMLXBackendTests {
         ])
     }
 
-    @Test
-    func separate_chunkWithCarriageReturns_reportsEachUpdateWithoutRegression() async throws {
+    func testSeparate_chunkWithCarriageReturns_reportsEachUpdateWithoutRegression() async throws {
         let outputFolder = makeOutputFolder()
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
@@ -477,20 +463,20 @@ struct DemucsMLXBackendTests {
             progressCollector.add(progress)
         }
         guard case .success = result else {
-            Issue.record("Expected success, got \(result)")
+            XCTFail("Expected success, got \(result)")
             return
         }
         let values = progressCollector.values
-        #expect(!values.contains { $0 < 0 })
-        #expect(values.contains(0.1))
-        #expect(values.contains(0.4))
+        XCTAssertFalse(values.contains { $0 < 0 })
+        XCTAssertTrue(values.contains(0.1))
+        XCTAssertTrue(values.contains(0.4))
         // The "Writing" phase carries no percentage; it must repeat the last
         // known fraction instead of jumping back to 0 or -1.
-        #expect(values.count >= 3)
-        #expect(values.last == 0.4)
+        XCTAssertTrue(values.count >= 3)
+        XCTAssertEqual(values.last, 0.4)
         var maxSoFar = 0.0
         for value in values {
-            #expect(value >= maxSoFar - 1e-9)
+            XCTAssertTrue(value >= maxSoFar - 1e-9)
             maxSoFar = max(maxSoFar, value)
         }
     }

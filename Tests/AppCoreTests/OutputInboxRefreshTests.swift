@@ -1,4 +1,5 @@
 import AppCore
+import CoreTestSupport
 import XCTest
 
 /// Refresh-correction proofs for the Output Inbox.

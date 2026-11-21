@@ -1,6 +1,8 @@
 @testable import AppCore
+import CoreTestSupport
 import Darwin
 @testable import FeatureDownloader
+import HubTestSupport
 import XCTest
 
 @MainActor

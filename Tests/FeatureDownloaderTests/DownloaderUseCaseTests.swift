@@ -1,5 +1,7 @@
 @testable import AppCore
+import CoreTestSupport
 @testable import FeatureDownloader
+import HubTestSupport
 import XCTest
 
 final class DownloaderUseCaseTests: XCTestCase {

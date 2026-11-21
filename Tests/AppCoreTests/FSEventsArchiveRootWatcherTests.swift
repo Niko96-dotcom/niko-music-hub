@@ -1,5 +1,6 @@
 @testable import AppCore
 import CoreServices
+import CoreTestSupport
 import Foundation
 import XCTest
 

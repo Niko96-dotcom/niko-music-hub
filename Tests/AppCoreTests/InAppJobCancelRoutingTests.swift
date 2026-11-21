@@ -1,4 +1,5 @@
 @testable import AppCore
+import CoreTestSupport
 import FeatureArchiveBrowser
 import XCTest
 

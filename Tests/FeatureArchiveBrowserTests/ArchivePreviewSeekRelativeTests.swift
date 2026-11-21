@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreTestSupport
 import XCTest
 @testable import FeatureArchiveBrowser
 

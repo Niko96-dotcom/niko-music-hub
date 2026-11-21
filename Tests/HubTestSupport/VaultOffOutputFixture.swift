@@ -2,36 +2,37 @@ import AppCore
 import Foundation
 import NikoMusicCore
 
-final class VaultOffCallCounter: @unchecked Sendable {
+package final class VaultOffCallCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
-    var value: Int { lock.withLock { count } }
-    func increment() { lock.withLock { count += 1 } }
+    package var value: Int { lock.withLock { count } }
+    package init() {}
+    package func increment() { lock.withLock { count += 1 } }
 }
 
 /// B-002 fixture: Vault configured (Active + Archive roots) but switched OFF, plus a
 /// retained generation with a fixture file whose bytes must never change.
-struct VaultOffOutputFixture {
-    struct Destination {
-        let label: String
-        let url: URL
+package struct VaultOffOutputFixture {
+    package struct Destination {
+        package let label: String
+        package let url: URL
     }
 
-    struct ArchiveSnapshot: Equatable {
-        let entries: [String]
-        let fixtureBytes: Data
+    package struct ArchiveSnapshot: Equatable {
+        package let entries: [String]
+        package let fixtureBytes: Data
     }
 
-    let base: URL
-    let active: URL
-    let archive: URL
-    let generation: URL
-    let archiveAlias: URL
-    let ordinaryOutput: URL
-    let input: URL
-    let fixtureFile: URL
+    package let base: URL
+    package let active: URL
+    package let archive: URL
+    package let generation: URL
+    package let archiveAlias: URL
+    package let ordinaryOutput: URL
+    package let input: URL
+    package let fixtureFile: URL
 
-    init() throws {
+    package init() throws {
         let fileManager = FileManager.default
         base = fileManager.temporaryDirectory
             .appendingPathComponent("vault-off-output-\(UUID().uuidString)", isDirectory: true)
@@ -51,7 +52,7 @@ struct VaultOffOutputFixture {
         try fileManager.createSymbolicLink(at: archiveAlias, withDestinationURL: archive)
     }
 
-    var refusedDestinations: [Destination] {
+    package var refusedDestinations: [Destination] {
         [
             Destination(label: "archive root", url: archive),
             Destination(label: "folder inside archive", url: generation),
@@ -67,7 +68,7 @@ struct VaultOffOutputFixture {
         ]
     }
 
-    func settings(outputFolder: URL) -> AppSettings {
+    package func settings(outputFolder: URL) -> AppSettings {
         let activeRoot = StoredMusicRoot(role: .active, url: active)
         let archiveRoot = StoredMusicRoot(role: .archive, url: archive)
         var settings = AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))
@@ -79,12 +80,12 @@ struct VaultOffOutputFixture {
     }
 
     /// Recursive listing of the archive plus the fixture file's bytes.
-    func archiveSnapshot() throws -> ArchiveSnapshot {
+    package func archiveSnapshot() throws -> ArchiveSnapshot {
         let entries = (FileManager.default.enumerator(atPath: archive.path)?.allObjects as? [String] ?? []).sorted()
         return ArchiveSnapshot(entries: entries, fixtureBytes: try Data(contentsOf: fixtureFile))
     }
 
-    func cleanUp() {
+    package func cleanUp() {
         try? FileManager.default.removeItem(at: base)
     }
 }

@@ -1,3 +1,4 @@
+import CoreTestSupport
 import Foundation
 @testable import FeatureArchiveBrowser
 import XCTest

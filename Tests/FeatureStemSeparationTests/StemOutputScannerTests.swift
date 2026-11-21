@@ -1,47 +1,43 @@
 import FeatureStemSeparation
 import Foundation
-import Testing
+import XCTest
 
-struct StemOutputScannerTests {
+final class StemOutputScannerTests: XCTestCase {
 
     private let scanner = StemOutputScanner()
 
-    @Test
-    func scan_normalizesFourStemOutputs() throws {
+    func testScan_normalizesFourStemOutputs() throws {
         let folder = try createTempFolder(withFiles: ["vocals.wav", "drums.wav", "bass.wav", "other.wav"])
         let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
         guard case .success(let stems) = result else {
-            Issue.record("Expected success, got \(result)")
+            XCTFail("Expected success, got \(result)")
             return
         }
-        #expect(stems.map(\.role) == [.bass, .drums, .other, .vocals])
+        XCTAssertEqual(stems.map(\.role), [.bass, .drums, .other, .vocals])
     }
 
-    @Test
-    func scan_reportsMissingStems() throws {
+    func testScan_reportsMissingStems() throws {
         let folder = try createTempFolder(withFiles: ["vocals.wav", "drums.wav", "bass.wav"])
         let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
         guard case .failed(let message) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(message.contains("Missing stems"))
-        #expect(message.contains("Other"))
+        XCTAssertTrue(message.contains("Missing stems"))
+        XCTAssertTrue(message.contains("Other"))
     }
 
-    @Test
-    func scan_reportsDuplicateRole() throws {
+    func testScan_reportsDuplicateRole() throws {
         let folder = try createTempFolder(withFiles: ["vocals.wav", "vocals_2.wav"])
         let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
         guard case .failed(let message) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(message.contains("Duplicate output"))
+        XCTAssertTrue(message.contains("Duplicate output"))
     }
 
-    @Test
-    func scan_rejectsFilesEscapingFolder() throws {
+    func testScan_rejectsFilesEscapingFolder() throws {
         let folder = try createTempFolder(withFiles: ["vocals.wav"])
         let symlinkURL = folder.appendingPathComponent("escape.wav")
         try? FileManager.default.removeItem(at: symlinkURL)
@@ -49,14 +45,13 @@ struct StemOutputScannerTests {
 
         let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
         guard case .failed(let message) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(message.contains("escapes"))
+        XCTAssertTrue(message.contains("escapes"))
     }
 
-    @Test
-    func scan_rejectsSymlinkIntoSiblingFolderSharingThePrefix() throws {
+    func testScan_rejectsSymlinkIntoSiblingFolderSharingThePrefix() throws {
         // "/x/job-other/vocals.wav" starts with "/x/job" but is outside "/x/job".
         let folder = try createTempFolder(withFiles: ["drums.wav", "bass.wav", "other.wav"])
         let sibling = URL(fileURLWithPath: folder.path + "-other", isDirectory: true)
@@ -71,72 +66,69 @@ struct StemOutputScannerTests {
 
         let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
         guard case .failed(let message) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(message.contains("escapes"))
+        XCTAssertTrue(message.contains("escapes"))
     }
 
-    @Test
-    func scan_ignoresSubdirectoriesAndUnrelatedFiles() throws {
+    func testScan_ignoresSubdirectoriesAndUnrelatedFiles() throws {
         let folder = try createTempFolder(withFiles: ["vocals.wav", "drums.wav", "bass.wav", "other.wav", "readme.txt"])
         let subFolder = folder.appendingPathComponent("nested")
         try FileManager.default.createDirectory(at: subFolder, withIntermediateDirectories: true)
         let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
         guard case .success(let stems) = result else {
-            Issue.record("Expected success, got \(result)")
+            XCTFail("Expected success, got \(result)")
             return
         }
-        #expect(stems.count == 4)
+        XCTAssertEqual(stems.count, 4)
     }
 
-    @Test(arguments: [Data(), Data("not audio".utf8), Data("RIFF".utf8)])
-    func scan_rejectsRoleFilesThatAreNotReadableAudio(contents: Data) throws {
-        let folder = try createTempFolder(withFiles: ["drums.wav", "bass.wav", "other.wav"])
-        FileManager.default.createFile(atPath: folder.appendingPathComponent("vocals.wav").path, contents: contents)
-        let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
-        guard case .failed(let message) = result else {
-            Issue.record("Expected failure, got \(result)")
-            return
+    func testScan_rejectsRoleFilesThatAreNotReadableAudio() throws {
+        for contents in [Data(), Data("not audio".utf8), Data("RIFF".utf8)] {
+            let folder = try createTempFolder(withFiles: ["drums.wav", "bass.wav", "other.wav"])
+            FileManager.default.createFile(atPath: folder.appendingPathComponent("vocals.wav").path, contents: contents)
+            let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
+            guard case .failed(let message) = result else {
+                XCTFail("Expected failure for \(contents), got \(result)")
+                continue
+            }
+            XCTAssertTrue(message.contains("not readable audio"), "\(contents)")
+            XCTAssertTrue(message.contains("vocals.wav"), "\(contents)")
         }
-        #expect(message.contains("not readable audio"))
-        #expect(message.contains("vocals.wav"))
     }
 
-    @Test
-    func scan_doesNotCountRoleNamedNonAudioFilesAsStems() throws {
+    func testScan_doesNotCountRoleNamedNonAudioFilesAsStems() throws {
         let folder = try createTempFolder(withFiles: ["vocals.txt", "drums.txt", "bass.txt", "other.txt"])
         let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
         guard case .failed(let message) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(message.contains("Missing stems"))
+        XCTAssertTrue(message.contains("Missing stems"))
     }
 
-    @Test
-    func scan_rejectsSpecialFilesNamedLikeStems() throws {
+    func testScan_rejectsSpecialFilesNamedLikeStems() throws {
         let folder = try createTempFolder(withFiles: ["drums.wav", "bass.wav", "other.wav"])
         let fifo = folder.appendingPathComponent("vocals.wav")
-        #expect(mkfifo(fifo.path, 0o600) == 0)
+        XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
         let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
         guard case .failed(let message) = result else {
-            Issue.record("Expected failure, got \(result)")
+            XCTFail("Expected failure, got \(result)")
             return
         }
-        #expect(message.contains("not readable audio"))
+        XCTAssertTrue(message.contains("not readable audio"))
     }
 
-    @Test
-    func scan_supportsExperimentalSixStemRoles() throws {
+    func testScan_supportsExperimentalSixStemRoles() throws {
         let folder = try createTempFolder(withFiles: ["vocals.wav", "drums.wav", "bass.wav", "other.wav", "guitar.wav", "piano.wav"])
         let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.experimental6.expectedStemRoles)
         guard case .success(let stems) = result else {
-            Issue.record("Expected success, got \(result)")
+            XCTFail("Expected success, got \(result)")
             return
         }
         let roles = Set(stems.map(\.role))
-        #expect(roles == [.vocals, .drums, .bass, .other, .guitar, .piano])
+        XCTAssertEqual(roles, [.vocals, .drums, .bass, .other, .guitar, .piano])
     }
 }
 

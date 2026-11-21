@@ -1,4 +1,5 @@
 import AppCore
+import HubTestSupport
 import XCTest
 
 final class ToolContextTests: XCTestCase {

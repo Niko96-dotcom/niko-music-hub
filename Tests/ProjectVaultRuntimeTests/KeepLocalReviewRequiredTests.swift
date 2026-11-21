@@ -1,5 +1,6 @@
 @testable import AppCore
 import Foundation
+import HubTestSupport
 import NikoMusicCore
 @testable import ProjectVaultRuntime
 import XCTest

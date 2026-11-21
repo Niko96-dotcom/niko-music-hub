@@ -1,5 +1,6 @@
 import AppCore
 import AVFoundation
+import CoreTestSupport
 import Foundation
 import NikoMusicCore
 import XCTest

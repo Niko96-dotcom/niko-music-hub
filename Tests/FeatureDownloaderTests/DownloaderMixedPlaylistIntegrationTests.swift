@@ -1,6 +1,8 @@
 @testable import AppCore
+import CoreTestSupport
 @testable import FeatureDownloader
 import Foundation
+import HubTestSupport
 import XCTest
 
 /// Actual fixture chain: ExternalProcessRunning -> YtDlpDownloader ->

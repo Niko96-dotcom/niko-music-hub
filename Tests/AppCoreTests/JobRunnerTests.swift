@@ -1,5 +1,7 @@
 @testable import AppCore
+import CoreTestSupport
 import Foundation
+import HubTestSupport
 import XCTest
 
 final class JobRunnerTests: XCTestCase {

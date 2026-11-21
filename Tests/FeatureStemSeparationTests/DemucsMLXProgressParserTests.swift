@@ -1,23 +1,21 @@
 import FeatureStemSeparation
 import Foundation
-import Testing
+import XCTest
 
-struct DemucsMLXProgressParserTests {
+final class DemucsMLXProgressParserTests: XCTestCase {
 
     private let parser = DemucsMLXProgressParser()
 
-    @Test
-    func terminalOutputBecomesReadableProgress() {
+    func testTerminalOutputBecomesReadableProgress() {
         let result = parser.parse(line: "\u{001B}[32mTracks: 50%|████ | 1/2 [00:10<00:10, 0.1track/s]")
-        #expect(result?.progress == 0.5)
-        #expect(result?.message == "Separating stems…")
-        #expect(parser.parse(line: "Model htdemucs_6s version 4.0") == nil)
-        #expect(parser.parse(line: "/tmp/song2026.wav") == nil)
-        #expect(parser.parse(line: "WARNING: backend initialized") == nil)
+        XCTAssertEqual(result?.progress, 0.5)
+        XCTAssertEqual(result?.message, "Separating stems…")
+        XCTAssertNil(parser.parse(line: "Model htdemucs_6s version 4.0"))
+        XCTAssertNil(parser.parse(line: "/tmp/song2026.wav"))
+        XCTAssertNil(parser.parse(line: "WARNING: backend initialized"))
     }
 
-    @Test
-    func parse_progressLines() {
+    func testParse_progressLines() {
         let cases: [(String, Double?)] = [
             ("0%", 0.0),
             ("50%", 0.5),
@@ -30,15 +28,14 @@ struct DemucsMLXProgressParserTests {
         for (line, expected) in cases {
             let result = parser.parse(line: line)
             if let expected {
-                #expect(result?.progress == expected, "For '\(line)'")
+                XCTAssertEqual(result?.progress, expected, "For '\(line)'")
             } else {
-                #expect(result?.progress == nil, "For '\(line)'")
+                XCTAssertNil(result?.progress, "For '\(line)'")
             }
         }
     }
 
-    @Test
-    func parse_successFixture() throws {
+    func testParse_successFixture() throws {
         let url = try fixtureURL(named: "demucs-mlx-success")
         let lines = try String(contentsOf: url).components(separatedBy: .newlines)
         var progressValues: [Double] = []
@@ -53,14 +50,13 @@ struct DemucsMLXProgressParserTests {
                 }
             }
         }
-        #expect(progressValues.contains(0.0))
-        #expect(progressValues.contains(0.5))
-        #expect(progressValues.contains(1.0))
-        #expect(messages.contains("Loading model…"))
+        XCTAssertTrue(progressValues.contains(0.0))
+        XCTAssertTrue(progressValues.contains(0.5))
+        XCTAssertTrue(progressValues.contains(1.0))
+        XCTAssertTrue(messages.contains("Loading model…"))
     }
 
-    @Test
-    func parse_modelErrorFixture_capturesDownloadProgress() throws {
+    func testParse_modelErrorFixture_capturesDownloadProgress() throws {
         let url = try fixtureURL(named: "demucs-mlx-model-error")
         let lines = try String(contentsOf: url).components(separatedBy: .newlines)
         var progressValues: [Double] = []
@@ -75,9 +71,9 @@ struct DemucsMLXProgressParserTests {
                 }
             }
         }
-        #expect(messages.contains("Downloading model…"))
-        #expect(progressValues.contains(0.25))
-        #expect(progressValues.contains(0.5))
+        XCTAssertTrue(messages.contains("Downloading model…"))
+        XCTAssertTrue(progressValues.contains(0.25))
+        XCTAssertTrue(progressValues.contains(0.5))
     }
 }
 

@@ -1,9 +1,11 @@
 import AppCore
+import CoreTestSupport
 import FeatureStemSeparation
 import Foundation
-import Testing
+import HubTestSupport
+import XCTest
 
-struct StemSeparationServiceTests {
+final class StemSeparationServiceTests: XCTestCase {
 
     private func makeService(
         backend: MockStemSeparationBackend,
@@ -18,8 +20,7 @@ struct StemSeparationServiceTests {
         return (service, runner, inbox)
     }
 
-    @Test
-    func startJob_createsOutputFolderUnderConfiguredRoot() async throws {
+    func testStartJob_createsOutputFolderUnderConfiguredRoot() async throws {
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
@@ -33,12 +34,11 @@ struct StemSeparationServiceTests {
         try await waitUntilEnded(job, on: runner)
 
         let outputFolder = backend.requests.first?.outputFolderURL
-        #expect(outputFolder?.path.hasPrefix(root.path) == true)
-        #expect(outputFolder?.path.contains("Stems") == true)
+        XCTAssertEqual(outputFolder?.path.hasPrefix(root.path), true)
+        XCTAssertEqual(outputFolder?.path.contains("Stems"), true)
     }
 
-    @Test
-    func startJob_doesNotModifySourceFile() async throws {
+    func testStartJob_doesNotModifySourceFile() async throws {
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
@@ -56,11 +56,10 @@ struct StemSeparationServiceTests {
 
         let newAttributes = try FileManager.default.attributesOfItem(atPath: input.path)
         let newModificationDate = newAttributes[.modificationDate] as? Date
-        #expect(newModificationDate == modificationDate)
+        XCTAssertEqual(newModificationDate, modificationDate)
     }
 
-    @Test
-    func startJob_addsVerifiedStemsToOutputInbox() async throws {
+    func testStartJob_addsVerifiedStemsToOutputInbox() async throws {
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
@@ -74,13 +73,12 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        #expect(inbox.items.count == 4)
-        #expect(Set(inbox.items.map(\.sourceToolID.rawValue)) == ["stem-separation"])
-        #expect(inbox.items.allSatisfy { $0.status == .available })
+        XCTAssertEqual(inbox.items.count, 4)
+        XCTAssertEqual(Set(inbox.items.map(\.sourceToolID.rawValue)), ["stem-separation"])
+        XCTAssertTrue(inbox.items.allSatisfy { $0.status == .available })
     }
 
-    @Test
-    func startJob_prefixesStemFilenamesWithSourceTitle() async throws {
+    func testStartJob_prefixesStemFilenamesWithSourceTitle() async throws {
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
@@ -95,17 +93,16 @@ struct StemSeparationServiceTests {
         try await waitUntilEnded(job, on: runner)
 
         let names = Set(inbox.items.map(\.fileURL.lastPathComponent))
-        #expect(names == [
+        XCTAssertEqual(names, [
             "Neon Hook - Vocals.wav",
             "Neon Hook - Drums.wav",
             "Neon Hook - Bass.wav",
             "Neon Hook - Other.wav"
         ])
-        #expect(inbox.items.allSatisfy { FileManager.default.fileExists(atPath: $0.fileURL.path) })
+        XCTAssertTrue(inbox.items.allSatisfy { FileManager.default.fileExists(atPath: $0.fileURL.path) })
     }
 
-    @Test
-    func startJob_longMultibyteTitle_keepsFolderAndStemNamesWithinAPFSLimit() async throws {
+    func testStartJob_longMultibyteTitle_keepsFolderAndStemNamesWithinAPFSLimit() async throws {
         let backend = MockStemSeparationBackend()
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
 
@@ -123,17 +120,16 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        #expect(runner.job(id: job.id)?.state == .completed)
-        let folder = try #require(backend.requests.first?.outputFolderURL)
-        #expect(folder.lastPathComponent.utf8.count <= 255)
-        #expect(folder.lastPathComponent.hasPrefix("夜明けの歌"))
-        #expect(inbox.items.count == 6)
-        #expect(inbox.items.allSatisfy { $0.fileURL.lastPathComponent.hasPrefix("夜明けの歌") })
-        #expect(inbox.items.allSatisfy { $0.fileURL.lastPathComponent.utf8.count <= 255 })
+        XCTAssertEqual(runner.job(id: job.id)?.state, .completed)
+        let folder = try XCTUnwrap(backend.requests.first?.outputFolderURL)
+        XCTAssertTrue(folder.lastPathComponent.utf8.count <= 255)
+        XCTAssertTrue(folder.lastPathComponent.hasPrefix("夜明けの歌"))
+        XCTAssertEqual(inbox.items.count, 6)
+        XCTAssertTrue(inbox.items.allSatisfy { $0.fileURL.lastPathComponent.hasPrefix("夜明けの歌") })
+        XCTAssertTrue(inbox.items.allSatisfy { $0.fileURL.lastPathComponent.utf8.count <= 255 })
     }
 
-    @Test
-    func startJob_failedBackend_doesNotAddInboxItems() async throws {
+    func testStartJob_failedBackend_doesNotAddInboxItems() async throws {
         let backend = MockStemSeparationBackend()
         backend.requestedResult = .failed(message: "mock failure")
 
@@ -146,12 +142,11 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        #expect(inbox.items.isEmpty)
-        #expect(runner.job(id: job.id)?.state == .failed)
+        XCTAssertTrue(inbox.items.isEmpty)
+        XCTAssertEqual(runner.job(id: job.id)?.state, .failed)
     }
 
-    @Test
-    func startJob_canceledBackend_leavesNoRunFolder() async throws {
+    func testStartJob_canceledBackend_leavesNoRunFolder() async throws {
         let backend = MockStemSeparationBackend()
         backend.requestedResult = .canceled
 
@@ -163,15 +158,14 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        #expect(runner.job(id: job.id)?.state == .canceled)
-        let runFolder = try #require(backend.requests.first?.outputFolderURL)
-        #expect(!FileManager.default.fileExists(atPath: runFolder.path))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: runFolder.deletingLastPathComponent().path).isEmpty)
-        #expect(inbox.items.isEmpty)
+        XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
+        let runFolder = try XCTUnwrap(backend.requests.first?.outputFolderURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runFolder.path))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: runFolder.deletingLastPathComponent().path).isEmpty)
+        XCTAssertTrue(inbox.items.isEmpty)
     }
 
-    @Test
-    func startJob_failedBackendThatLeftOnlyEmptySubfolders_leavesNoRunFolder() async throws {
+    func testStartJob_failedBackendThatLeftOnlyEmptySubfolders_leavesNoRunFolder() async throws {
         let backend = MockStemSeparationBackend()
         backend.foldersToCreate = ["htdemucs/input"]
         backend.requestedResult = .failed(message: "mock failure")
@@ -184,13 +178,12 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        #expect(runner.job(id: job.id)?.state == .failed)
-        let runFolder = try #require(backend.requests.first?.outputFolderURL)
-        #expect(!FileManager.default.fileExists(atPath: runFolder.path))
+        XCTAssertEqual(runner.job(id: job.id)?.state, .failed)
+        let runFolder = try XCTUnwrap(backend.requests.first?.outputFolderURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runFolder.path))
     }
 
-    @Test
-    func startJob_canceledBackendAfterWritingAStem_keepsRunFolderAndStem() async throws {
+    func testStartJob_canceledBackendAfterWritingAStem_keepsRunFolderAndStem() async throws {
         let backend = MockStemSeparationBackend()
         backend.foldersToCreate = ["htdemucs/input"]
         backend.filesToWrite = [(.vocals, "vocals.wav")]
@@ -204,36 +197,36 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        #expect(runner.job(id: job.id)?.state == .canceled)
-        let runFolder = try #require(backend.requests.first?.outputFolderURL)
-        #expect(FileManager.default.fileExists(atPath: runFolder.appendingPathComponent("vocals.wav").path))
+        XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
+        let runFolder = try XCTUnwrap(backend.requests.first?.outputFolderURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: runFolder.appendingPathComponent("vocals.wav").path))
     }
 
-    @Test(arguments: [StemSeparationPreset.fast4, .experimental6])
-    func startJob_publishesCompleteSetToRealInboxInOneWrite(preset: StemSeparationPreset) async throws {
-        let backend = MockStemSeparationBackend()
-        backend.filesToWrite = preset.expectedStemRoles.map { ($0, "\($0.rawValue).wav") }
-        backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
-        let inbox = try makeRealInbox()
-        let runner = JobRunner()
-        let service = StemSeparationService(backend: backend, outputInboxStore: inbox, jobRunner: runner)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    func testStartJob_publishesCompleteSetToRealInboxInOneWrite() async throws {
+        for preset in [StemSeparationPreset.fast4, .experimental6] {
+            let backend = MockStemSeparationBackend()
+            backend.filesToWrite = preset.expectedStemRoles.map { ($0, "\($0.rawValue).wav") }
+            backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
+            let inbox = try makeRealInbox()
+            let runner = JobRunner()
+            let service = StemSeparationService(backend: backend, outputInboxStore: inbox, jobRunner: runner)
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
 
-        let job = service.startJob(request: StemSeparationRequest(
-            inputURL: makeInputFile(), destination: .noProtectedRoots(at: root), preset: preset, title: "Neon Hook"
-        ))
-        try await waitUntilEnded(job, on: runner)
+            let job = service.startJob(request: StemSeparationRequest(
+                inputURL: makeInputFile(), destination: .noProtectedRoots(at: root), preset: preset, title: "Neon Hook"
+            ))
+            try await waitUntilEnded(job, on: runner)
 
-        let finished = try #require(runner.job(id: job.id))
-        #expect(finished.state == .completed)
-        #expect(finished.outputFileURLs.count == preset.expectedStemRoles.count)
-        let rows = try inbox.listItems()
-        #expect(rows.count == preset.expectedStemRoles.count)
-        #expect(Set(rows.map { $0.metadata["role"] ?? "" }) == Set(preset.expectedStemRoles.map(\.rawValue)))
+            let finished = try XCTUnwrap(runner.job(id: job.id))
+            XCTAssertEqual(finished.state, .completed)
+            XCTAssertEqual(finished.outputFileURLs.count, preset.expectedStemRoles.count)
+            let rows = try inbox.listItems()
+            XCTAssertEqual(rows.count, preset.expectedStemRoles.count)
+            XCTAssertEqual(Set(rows.map { $0.metadata["role"] ?? "" }), Set(preset.expectedStemRoles.map(\.rawValue)))
+        }
     }
 
-    @Test
-    func startJob_failedInboxWrite_leavesNoRowsKeepsFilesAndNamesFolder_thenRetryPublishesSetOnce() async throws {
+    func testStartJob_failedInboxWrite_leavesNoRowsKeepsFilesAndNamesFolder_thenRetryPublishesSetOnce() async throws {
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
@@ -246,31 +239,30 @@ struct StemSeparationServiceTests {
         let failedJob = service.startJob(request: request)
         try await waitUntilEnded(failedJob, on: runner)
 
-        let failed = try #require(runner.job(id: failedJob.id))
-        let folder = try #require(backend.requests.first?.outputFolderURL)
-        #expect(failed.state == .failed)
-        #expect(failed.outputFileURLs.isEmpty)
-        #expect(failed.message.contains(folder.path))
-        #expect(inbox.singleAddCalls == 0)
-        #expect(try inbox.listItems().isEmpty)
+        let failed = try XCTUnwrap(runner.job(id: failedJob.id))
+        let folder = try XCTUnwrap(backend.requests.first?.outputFolderURL)
+        XCTAssertEqual(failed.state, .failed)
+        XCTAssertTrue(failed.outputFileURLs.isEmpty)
+        XCTAssertTrue(failed.message.contains(folder.path))
+        XCTAssertEqual(inbox.singleAddCalls, 0)
+        XCTAssertTrue(try inbox.listItems().isEmpty)
         let survivors = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        #expect(survivors.count == 4)
+        XCTAssertEqual(survivors.count, 4)
 
         inbox.failBatches = false
         for _ in 0..<2 {
             let job = service.startJob(request: request)
             try await waitUntilEnded(job, on: runner)
-            #expect(runner.job(id: job.id)?.state == .completed)
+            XCTAssertEqual(runner.job(id: job.id)?.state, .completed)
         }
         // Each run separates into its own folder; the failed run left no rows behind,
         // so two successful runs hold exactly one row per stem each.
         let rows = try inbox.listItems()
-        #expect(rows.count == 8)
-        #expect(Set(rows.map(\.fileURL)).count == 8)
+        XCTAssertEqual(rows.count, 8)
+        XCTAssertEqual(Set(rows.map(\.fileURL)).count, 8)
     }
 
-    @Test
-    func startJob_typedHelperFailureWithChangedWording_marksJobFailedWithReason() async throws {
+    func testStartJob_typedHelperFailureWithChangedWording_marksJobFailedWithReason() async throws {
         let backend = MockStemSeparationBackend()
         let customWording = "custom demucs helper blown up (code 9) XYZ"
         backend.requestedResult = .failed(message: customWording, reason: .helperUnavailable)
@@ -283,14 +275,13 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        let finished = try #require(runner.job(id: job.id))
-        #expect(finished.state == .failed)
-        #expect(finished.message == customWording)
-        #expect(finished.failureReason == .helperUnavailable)
+        let finished = try XCTUnwrap(runner.job(id: job.id))
+        XCTAssertEqual(finished.state, .failed)
+        XCTAssertEqual(finished.message, customWording)
+        XCTAssertEqual(finished.failureReason, .helperUnavailable)
     }
 
-    @Test
-    func startJob_untypedSameMissingBody_hasNilReason() async throws {
+    func testStartJob_untypedSameMissingBody_hasNilReason() async throws {
         let backend = MockStemSeparationBackend()
         backend.requestedResult = .failed(message: StemSeparationHelperCopy.missingBody)
 
@@ -302,14 +293,13 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        let finished = try #require(runner.job(id: job.id))
-        #expect(finished.state == .failed)
-        #expect(finished.message == StemSeparationHelperCopy.missingBody)
-        #expect(finished.failureReason == nil)
+        let finished = try XCTUnwrap(runner.job(id: job.id))
+        XCTAssertEqual(finished.state, .failed)
+        XCTAssertEqual(finished.message, StemSeparationHelperCopy.missingBody)
+        XCTAssertNil(finished.failureReason)
     }
 
-    @Test
-    func startJob_actualMissingExecutableBackend_marksJobFailedWithHelperReason() async throws {
+    func testStartJob_actualMissingExecutableBackend_marksJobFailedWithHelperReason() async throws {
         let emptyLocator = HelperToolLocator(
             managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
             systemDirectories: [],
@@ -333,14 +323,13 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        let finished = try #require(runner.job(id: job.id))
-        #expect(finished.state == .failed)
-        #expect(finished.message == StemSeparationHelperCopy.missingBody)
-        #expect(finished.failureReason == .helperUnavailable)
+        let finished = try XCTUnwrap(runner.job(id: job.id))
+        XCTAssertEqual(finished.state, .failed)
+        XCTAssertEqual(finished.message, StemSeparationHelperCopy.missingBody)
+        XCTAssertEqual(finished.failureReason, .helperUnavailable)
     }
 
-    @Test
-    func startJob_missingStems_marksJobFailed() async throws {
+    func testStartJob_missingStems_marksJobFailed() async throws {
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav")]
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
@@ -354,12 +343,11 @@ struct StemSeparationServiceTests {
         let job = service.startJob(request: request)
         try await waitUntilEnded(job, on: runner)
 
-        #expect(runner.job(id: job.id)?.state == .failed)
-        #expect(inbox.items.isEmpty)
+        XCTAssertEqual(runner.job(id: job.id)?.state, .failed)
+        XCTAssertTrue(inbox.items.isEmpty)
     }
 
-    @Test
-    func startJob_uniqueFoldersForRepeatedRuns() async throws {
+    func testStartJob_uniqueFoldersForRepeatedRuns() async throws {
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
@@ -375,11 +363,10 @@ struct StemSeparationServiceTests {
         try await waitUntilEnded(second, on: runner)
 
         let folders = backend.requests.map(\.outputFolderURL.path)
-        #expect(Set(folders).count == 2)
+        XCTAssertEqual(Set(folders).count, 2)
     }
 
-    @Test
-    func startJob_rejectsSymlinkResolvedArchiveRootBeforeCreatingDirectoryOrStartingBackend() async throws {
+    func testStartJob_rejectsSymlinkResolvedArchiveRootBeforeCreatingDirectoryOrStartingBackend() async throws {
         let fileManager = FileManager.default
         let base = fileManager.temporaryDirectory
             .appendingPathComponent("stem-output-guard-\(UUID().uuidString)", isDirectory: true)
@@ -404,15 +391,14 @@ struct StemSeparationServiceTests {
         )
         try await waitUntilEnded(job, on: runner)
 
-        #expect(runner.job(id: job.id)?.state == .failed)
-        #expect(backend.requests.isEmpty)
-        #expect(!fileManager.fileExists(atPath: archive.appendingPathComponent("Stems", isDirectory: true).path))
+        XCTAssertEqual(runner.job(id: job.id)?.state, .failed)
+        XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertFalse(fileManager.fileExists(atPath: archive.appendingPathComponent("Stems", isDirectory: true).path))
     }
 
     // B-002: every configured music root stays write-protected for stem output while the
     // Vault switch is OFF. The guard is built from those settings, as the app builds it.
-    @Test
-    func startJob_vaultOffRefusesArchiveOutputAndAliasBeforeDirectoryOrBackend() async throws {
+    func testStartJob_vaultOffRefusesArchiveOutputAndAliasBeforeDirectoryOrBackend() async throws {
         let fixture = try VaultOffOutputFixture()
         defer { fixture.cleanUp() }
         let before = try fixture.archiveSnapshot()
@@ -437,15 +423,14 @@ struct StemSeparationServiceTests {
             )
             try await waitUntilEnded(job, on: runner)
 
-            #expect(runner.job(id: job.id)?.state == .failed, "\(destination.label)")
-            #expect(backend.requests.isEmpty, "\(destination.label)")
-            #expect(inbox.items.isEmpty, "\(destination.label)")
-            #expect(try fixture.archiveSnapshot() == before, "\(destination.label)")
+            XCTAssertEqual(runner.job(id: job.id)?.state, .failed, "\(destination.label)")
+            XCTAssertTrue(backend.requests.isEmpty, "\(destination.label)")
+            XCTAssertTrue(inbox.items.isEmpty, "\(destination.label)")
+            XCTAssertEqual(try fixture.archiveSnapshot(), before, "\(destination.label)")
         }
     }
 
-    @Test
-    func startJob_vaultOffAdmitsOrdinaryOutputFolderNextToProtectedArchive() async throws {
+    func testStartJob_vaultOffAdmitsOrdinaryOutputFolderNextToProtectedArchive() async throws {
         let fixture = try VaultOffOutputFixture()
         defer { fixture.cleanUp() }
         let before = try fixture.archiveSnapshot()
@@ -469,14 +454,13 @@ struct StemSeparationServiceTests {
         )
         try await waitUntilEnded(job, on: runner)
 
-        #expect(backend.requests.count == 1)
+        XCTAssertEqual(backend.requests.count, 1)
         let outputFolder = backend.requests.first?.outputFolderURL
-        #expect(outputFolder?.standardizedFileURL.path.hasPrefix(fixture.ordinaryOutput.standardizedFileURL.path) == true)
-        #expect(try fixture.archiveSnapshot() == before)
+        XCTAssertEqual(outputFolder?.standardizedFileURL.path.hasPrefix(fixture.ordinaryOutput.standardizedFileURL.path), true)
+        XCTAssertEqual(try fixture.archiveSnapshot(), before)
     }
 
-    @Test
-    func cancelingJob_terminatesDemucsProcessRunner() async throws {
+    func testCancelingJob_terminatesDemucsProcessRunner() async throws {
         let fileManager = FileManager.default
         let outputRoot = fileManager.temporaryDirectory
             .appendingPathComponent("stem-cancel-\(UUID().uuidString)", isDirectory: true)
@@ -511,7 +495,7 @@ struct StemSeparationServiceTests {
         )
 
         try await processRunner.started.wait("the demucs process")
-        #expect(processRunner.didStart)
+        XCTAssertTrue(processRunner.didStart)
 
         runner.cancelJob(id: job.id)
 
@@ -523,17 +507,17 @@ struct StemSeparationServiceTests {
             throw error
         }
 
-        #expect(processRunner.cancellationRequested)
-        #expect(runner.job(id: job.id)?.state == .canceled)
+        XCTAssertTrue(processRunner.cancellationRequested)
+        XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
         // Esc and the page's Cancel both reach `cancelJob`, which marks the job canceled at once;
         // the run folder goes once the job's operation has returned, which the runner announces.
         try await operationReturned.wait("the canceled job's operation to return")
-        #expect(!runner.hasUnfinishedWork)
+        XCTAssertFalse(runner.hasUnfinishedWork)
         if let outputDirectory = processRunner.outputDirectory {
-            #expect(!fileManager.fileExists(atPath: outputDirectory.path))
-            #expect(try fileManager.contentsOfDirectory(atPath: outputDirectory.deletingLastPathComponent().path).isEmpty)
+            XCTAssertFalse(fileManager.fileExists(atPath: outputDirectory.path))
+            XCTAssertTrue(try fileManager.contentsOfDirectory(atPath: outputDirectory.deletingLastPathComponent().path).isEmpty)
         } else {
-            Issue.record("The process runner did not receive the demucs output directory.")
+            XCTFail("The process runner did not receive the demucs output directory.")
         }
     }
 }

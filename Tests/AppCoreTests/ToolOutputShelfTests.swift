@@ -1,6 +1,7 @@
 import AppCore
 import AppKit
 import Combine
+import CoreTestSupport
 import SwiftUI
 import XCTest
 

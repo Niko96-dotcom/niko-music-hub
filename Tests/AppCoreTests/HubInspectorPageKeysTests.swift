@@ -1,5 +1,6 @@
 @testable import AppCore
 import AppKit
+import CoreTestSupport
 import SwiftUI
 import XCTest
 

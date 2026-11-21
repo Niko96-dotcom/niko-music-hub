@@ -1,12 +1,12 @@
 import AppCore
 import FeatureStemSeparation
 import Foundation
-import Testing
+import HubTestSupport
+import XCTest
 
-struct YouTubeStemSeparationWorkflowTests {
+final class YouTubeStemSeparationWorkflowTests: XCTestCase {
 
-    @Test
-    func startJob_downloadsAudioThenSeparatesStems() async throws {
+    func testStartJob_downloadsAudioThenSeparatesStems() async throws {
         let runner = JobRunner()
         let inbox = FakeOutputInboxStore()
         let backend = MockStemSeparationBackend()
@@ -33,15 +33,14 @@ struct YouTubeStemSeparationWorkflowTests {
         )
         try await waitUntilEnded(job, on: runner)
 
-        #expect(runner.job(id: job.id)?.state == .completed)
-        #expect(downloader.requests == [sourceURL])
-        #expect(backend.requests.first?.inputURL.lastPathComponent == "downloaded.wav")
-        #expect(inbox.items.count == 4)
-        #expect(runner.job(id: job.id)?.outputFileURLs.count == 4)
+        XCTAssertEqual(runner.job(id: job.id)?.state, .completed)
+        XCTAssertEqual(downloader.requests, [sourceURL])
+        XCTAssertEqual(backend.requests.first?.inputURL.lastPathComponent, "downloaded.wav")
+        XCTAssertEqual(inbox.items.count, 4)
+        XCTAssertEqual(runner.job(id: job.id)?.outputFileURLs.count, 4)
     }
 
-    @Test
-    func startJob_typedHelperFailureWithChangedWording_marksJobFailedWithReason() async throws {
+    func testStartJob_typedHelperFailureWithChangedWording_marksJobFailedWithReason() async throws {
         let runner = JobRunner()
         let inbox = FakeOutputInboxStore()
         let backend = MockStemSeparationBackend()
@@ -67,15 +66,14 @@ struct YouTubeStemSeparationWorkflowTests {
         )
         try await waitUntilEnded(job, on: runner)
 
-        let finished = try #require(runner.job(id: job.id))
-        #expect(finished.state == .failed)
-        #expect(finished.message == customWording)
-        #expect(finished.failureReason == .helperUnavailable)
-        #expect(inbox.items.isEmpty)
+        let finished = try XCTUnwrap(runner.job(id: job.id))
+        XCTAssertEqual(finished.state, .failed)
+        XCTAssertEqual(finished.message, customWording)
+        XCTAssertEqual(finished.failureReason, .helperUnavailable)
+        XCTAssertTrue(inbox.items.isEmpty)
     }
 
-    @Test
-    func startJob_rejectsArchiveOutputBeforeCreatingDownloadDirectoryOrLaunchingDownloader() async throws {
+    func testStartJob_rejectsArchiveOutputBeforeCreatingDownloadDirectoryOrLaunchingDownloader() async throws {
         let fileManager = FileManager.default
         let base = fileManager.temporaryDirectory
             .appendingPathComponent("youtube-stem-output-guard-\(UUID().uuidString)", isDirectory: true)
@@ -108,10 +106,10 @@ struct YouTubeStemSeparationWorkflowTests {
         )
         try await waitUntilEnded(job, on: runner)
 
-        #expect(runner.job(id: job.id)?.state == .failed)
-        #expect(downloader.requests.isEmpty)
-        #expect(backend.requests.isEmpty)
-        #expect(!fileManager.fileExists(atPath: archive.appendingPathComponent("Downloads", isDirectory: true).path))
+        XCTAssertEqual(runner.job(id: job.id)?.state, .failed)
+        XCTAssertTrue(downloader.requests.isEmpty)
+        XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertFalse(fileManager.fileExists(atPath: archive.appendingPathComponent("Downloads", isDirectory: true).path))
     }
 }
 

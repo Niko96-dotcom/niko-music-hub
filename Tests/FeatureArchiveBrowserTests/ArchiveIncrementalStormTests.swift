@@ -1,4 +1,5 @@
 @testable import AppCore
+import CoreTestSupport
 import Foundation
 @testable import FeatureArchiveBrowser
 @testable import NikoMusicCore

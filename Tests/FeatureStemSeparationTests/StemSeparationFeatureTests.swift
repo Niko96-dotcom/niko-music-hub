@@ -1,22 +1,21 @@
 import AppCore
 @testable import FeatureStemSeparation
 import Foundation
-import Testing
+import HubTestSupport
+import XCTest
 
-struct StemSeparationFeatureTests {
+final class StemSeparationFeatureTests: XCTestCase {
 
-    @Test
-    func metadata_matchesExpectations() {
+    func testMetadata_matchesExpectations() {
         let feature = StemSeparationFeature()
-        #expect(feature.metadata.id == "stem-separation")
-        #expect(feature.metadata.displayName == "Stem Separation")
-        #expect(feature.metadata.shortLabel == "Stems")
-        #expect(feature.metadata.section == .production)
+        XCTAssertEqual(feature.metadata.id, "stem-separation")
+        XCTAssertEqual(feature.metadata.displayName, "Stem Separation")
+        XCTAssertEqual(feature.metadata.shortLabel, "Stems")
+        XCTAssertEqual(feature.metadata.section, .production)
     }
 
-    @Test
-    @MainActor
-    func makeView_reusesSessionViewModelAcrossCalls() {
+        @MainActor
+func testMakeView_reusesSessionViewModelAcrossCalls() {
         let feature = StemSeparationFeature()
         let context = ToolContext.testing(
             settingsStore: FeatureTestSettingsStore(),
@@ -33,8 +32,8 @@ struct StemSeparationFeatureTests {
         _ = feature.makeView(context: context)
         let second = feature.sessionViewModelForTesting
 
-        #expect(first != nil)
-        #expect(first === second)
+        XCTAssertNotNil(first)
+        XCTAssertIdentical(first, second)
     }
 }
 

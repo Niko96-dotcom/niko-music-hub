@@ -1,3 +1,4 @@
+import CoreTestSupport
 import CryptoKit
 import Foundation
 import XCTest

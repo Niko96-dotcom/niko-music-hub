@@ -1,9 +1,9 @@
 import AppCore
 import FeatureStemSeparation
 import Foundation
-import Testing
+import XCTest
 
-struct DemucsMLXCommandBuilderTests {
+final class DemucsMLXCommandBuilderTests: XCTestCase {
 
     private func locator(executables: Set<String>) -> HelperToolLocator {
         HelperToolLocator(
@@ -18,19 +18,17 @@ struct DemucsMLXCommandBuilderTests {
         return DemucsMLXCommandBuilder(locator: fixtureLocator)
     }
 
-    @Test
-    func buildRequest_usesConfiguredExecutableURL() throws {
+    func testBuildRequest_usesConfiguredExecutableURL() throws {
         let executable = URL(fileURLWithPath: "/opt/homebrew/bin/demucs-mlx")
         let settings = HelperToolSettings(demucsMlx: executable)
         let request = makeRequest(preset: .fast4)
 
         let processRequest = try builder(executables: [executable.path]).buildRequest(backendRequest: request, settings: settings)
 
-        #expect(processRequest.executableURL == executable)
+        XCTAssertEqual(processRequest.executableURL, executable)
     }
 
-    @Test
-    func buildRequest_ignoresDeletedConfiguredPathAndUsesFixture() throws {
+    func testBuildRequest_ignoresDeletedConfiguredPathAndUsesFixture() throws {
         let deleted = URL(fileURLWithPath: "/deleted/demucs-mlx")
         let fixture = URL(fileURLWithPath: "/fixture/bin/demucs-mlx")
         let settings = HelperToolSettings(demucsMlx: deleted)
@@ -38,19 +36,19 @@ struct DemucsMLXCommandBuilderTests {
 
         let processRequest = try builder(executables: [fixture.path]).buildRequest(backendRequest: request, settings: settings)
 
-        #expect(processRequest.executableURL == fixture)
+        XCTAssertEqual(processRequest.executableURL, fixture)
     }
 
-    @Test
-    func buildRequest_throwsWhenNothingResolves() {
+    func testBuildRequest_throwsWhenNothingResolves() {
         let request = makeRequest(preset: .fast4)
-        #expect(throws: DemucsMLXCommandBuilderError.missingExecutable) {
+        XCTAssertThrowsError(
             try builder(executables: []).buildRequest(backendRequest: request, settings: HelperToolSettings(demucsMlx: URL(fileURLWithPath: "/deleted/demucs-mlx")))
+        ) { error in
+            XCTAssertEqual(error as? DemucsMLXCommandBuilderError, .missingExecutable)
         }
     }
 
-    @Test
-    func buildRequest_includesModelArgumentPerPreset() throws {
+    func testBuildRequest_includesModelArgumentPerPreset() throws {
         let executable = URL(fileURLWithPath: "/usr/local/bin/demucs-mlx")
         let settings = HelperToolSettings(demucsMlx: executable)
 
@@ -59,51 +57,47 @@ struct DemucsMLXCommandBuilderTests {
             let processRequest = try builder(executables: [executable.path]).buildRequest(backendRequest: request, settings: settings)
             let args = processRequest.arguments
             if let modelIndex = args.firstIndex(of: "-n") {
-                #expect(args[modelIndex + 1] == preset.demucsModelID)
+                XCTAssertEqual(args[modelIndex + 1], preset.demucsModelID)
             } else {
-                Issue.record("Missing -n model argument for \(preset)")
+                XCTFail("Missing -n model argument for \(preset)")
             }
-            #expect(args.contains("--prefetch-tracks"))
-            #expect(args.contains("--write-workers"))
-            #expect(argsContainsSequence(args, preset.demucsQualityArguments))
+            XCTAssertTrue(args.contains("--prefetch-tracks"))
+            XCTAssertTrue(args.contains("--write-workers"))
+            XCTAssertTrue(argsContainsSequence(args, preset.demucsQualityArguments))
         }
     }
 
-    @Test
-    func buildRequest_bestPresetUsesQualityInferenceArguments() throws {
+    func testBuildRequest_bestPresetUsesQualityInferenceArguments() throws {
         let executable = URL(fileURLWithPath: "/usr/local/bin/demucs-mlx")
         let settings = HelperToolSettings(demucsMlx: executable)
         let request = makeRequest(preset: .best4)
 
         let processRequest = try builder(executables: [executable.path]).buildRequest(backendRequest: request, settings: settings)
 
-        #expect(argsContainsSequence(processRequest.arguments, ["--overlap", "0.50"]))
-        #expect(argsContainsSequence(processRequest.arguments, ["--shifts", "2"]))
+        XCTAssertTrue(argsContainsSequence(processRequest.arguments, ["--overlap", "0.50"]))
+        XCTAssertTrue(argsContainsSequence(processRequest.arguments, ["--shifts", "2"]))
     }
 
-    @Test
-    func buildRequest_autoDetectsKnownExecutableWhenUnconfigured() throws {
+    func testBuildRequest_autoDetectsKnownExecutableWhenUnconfigured() throws {
         let detectedPath = "/fixture/bin/demucs-mlx"
         let request = makeRequest(preset: .fast4)
 
         let processRequest = try builder(executables: [detectedPath]).buildRequest(backendRequest: request, settings: HelperToolSettings())
 
-        #expect(processRequest.executableURL == URL(fileURLWithPath: detectedPath))
+        XCTAssertEqual(processRequest.executableURL, URL(fileURLWithPath: detectedPath))
     }
 
-    @Test
-    func buildRequest_passesProcessEnvironment() throws {
+    func testBuildRequest_passesProcessEnvironment() throws {
         let executable = URL(fileURLWithPath: "/fixture/bin/demucs-mlx")
         let settings = HelperToolSettings(demucsMlx: executable)
         let request = makeRequest(preset: .fast4)
 
         let processRequest = try builder(executables: [executable.path]).buildRequest(backendRequest: request, settings: settings)
 
-        #expect(processRequest.environment?["PATH"]?.contains("/fixture/bin") == true)
+        XCTAssertEqual(processRequest.environment?["PATH"]?.contains("/fixture/bin"), true)
     }
 
-    @Test
-    func buildRequest_doesNotUseShellCommandString() throws {
+    func testBuildRequest_doesNotUseShellCommandString() throws {
         let executable = URL(fileURLWithPath: "/usr/local/bin/demucs-mlx")
         let settings = HelperToolSettings(demucsMlx: executable)
         let request = makeRequest(preset: .experimental6)
@@ -112,19 +106,20 @@ struct DemucsMLXCommandBuilderTests {
 
         // Each argument must be a discrete token; no spaces inside an argument.
         for arg in processRequest.arguments {
-            #expect(!arg.contains(" "), "Argument contains shell-unsafe space: \(arg)")
+            XCTAssertFalse(arg.contains(" "), "Argument contains shell-unsafe space: \(arg)")
         }
-        #expect(!processRequest.arguments.contains("&&"))
-        #expect(!processRequest.arguments.contains(";"))
-        #expect(!processRequest.arguments.contains("|"))
+        XCTAssertFalse(processRequest.arguments.contains("&&"))
+        XCTAssertFalse(processRequest.arguments.contains(";"))
+        XCTAssertFalse(processRequest.arguments.contains("|"))
     }
 
-    @Test
-    func buildRequest_throwsWhenExecutableMissing() {
+    func testBuildRequest_throwsWhenExecutableMissing() {
         let request = makeRequest(preset: .fast4)
 
-        #expect(throws: DemucsMLXCommandBuilderError.missingExecutable) {
+        XCTAssertThrowsError(
             try builder(executables: []).buildRequest(backendRequest: request, settings: HelperToolSettings())
+        ) { error in
+            XCTAssertEqual(error as? DemucsMLXCommandBuilderError, .missingExecutable)
         }
     }
 }

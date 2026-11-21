@@ -681,7 +681,7 @@ saved in `vault_restores`) each change only through one table.
 - The compiler keeps every change in the checked writer: `state` and `phase` are `private(set)` on their records, so
   an assignment outside the record's file does not compile. A new record starts in `activeLocal` or
   `materializingArchive`; only the decoder gives a record another state, as the journal row holds it. Tests plant such
-  a row the same way, through the decoder (`VaultJournalFixtures.swift` in each Vault test target).
+  a row the same way, through the decoder (`VaultJournalFixtures.swift` in `CoreTestSupport`).
   `VaultStateWriterSourceTests` keeps the setters private. In the code of the two record files (comments ignored) it
   allows three lines that assign the field, the start of a new record, the decoder and the checked writer, and fails
   on any other line that assigns `state` or `phase`, passes it `inout` (`&state`) or assigns `self` whole.
@@ -869,6 +869,6 @@ Vault destinations are restore/review handles, never generic filesystem authorit
 | User E2E | `script/e2e_user_smoke.sh` + env vars `NIKO_MUSIC_HUB_FIXTURE_ROOT`, `NIKO_MUSIC_HUB_DRY_RUN_OPEN=1` |
 
 - Fixture-backed Vault tests use `FriendsWorkflowFixture` (temporary Active/Archive roots, `LiveProjectVaultRuntime` with safe probes); no real music data.
-- Tests wait for events, not for time: deterministic entry gates and each target's `EventWaits.swift` (a model's
+- Tests wait for events, not for time: deterministic entry gates and the shared `EventWaits.swift` in `CoreTestSupport` (a model's
   announced change, a `TestEvent` a fake signals, the task under test), each wait bounded by `XCTWaiter`.
   `AsyncTestWaitSourceTests` lists the time waits that stay, each with its reason; no blanket timeout increases.

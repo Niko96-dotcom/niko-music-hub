@@ -1,6 +1,7 @@
 import AVFAudio
 import AudioToolbox
 import CoreAudio
+import CoreTestSupport
 import XCTest
 @testable import FeatureAudioRecorder
 

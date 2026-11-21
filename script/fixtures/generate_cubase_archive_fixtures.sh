@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 FIXTURE_ROOT="$ROOT/Fixtures/CubaseArchive"
 TRUNCATION_ROOT="$ROOT/Fixtures/CubaseArchiveSummaryTruncation"
-# Keep in sync with `CubaseFixtures.fixtureEpoch` in Tests/*/Fixtures.swift.
+# Keep in sync with `CubaseFixtures.fixtureEpoch` in Tests/CoreTestSupport/Fixtures.swift.
 FIXTURE_EPOCH=1700000000
 
 stamp_fixture_mtimes() {

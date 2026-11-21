@@ -1,5 +1,7 @@
 import AppCore
+import CoreTestSupport
 @testable import FeatureArchiveBrowser
+import HubTestSupport
 import NikoMusicCore
 import XCTest
 

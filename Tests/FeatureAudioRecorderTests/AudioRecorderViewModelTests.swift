@@ -1,6 +1,8 @@
 import AppCore
 import AVFAudio
 import Combine
+import CoreTestSupport
+import HubTestSupport
 import XCTest
 @testable import FeatureAudioRecorder
 

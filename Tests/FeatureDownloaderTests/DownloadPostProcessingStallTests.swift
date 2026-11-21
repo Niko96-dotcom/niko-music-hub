@@ -1,4 +1,5 @@
 import AppCore
+import CoreTestSupport
 @testable import FeatureDownloader
 import XCTest
 

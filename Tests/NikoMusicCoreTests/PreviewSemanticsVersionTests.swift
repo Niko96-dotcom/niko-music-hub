@@ -1,3 +1,4 @@
+import CoreTestSupport
 import CryptoKit
 import SQLite3
 import XCTest

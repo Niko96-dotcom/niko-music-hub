@@ -1,6 +1,8 @@
 import AVFoundation
 import AppCore
+import CoreTestSupport
 import FeatureAudioConverter
+import HubTestSupport
 import XCTest
 
 /// The shell jobs-row "Cancel" must stop the conversion now — not after the file in flight.

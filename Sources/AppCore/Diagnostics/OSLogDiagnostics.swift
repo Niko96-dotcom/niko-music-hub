@@ -35,7 +35,7 @@ public enum HubLogging {
 }
 
 /// Unified-logging `Diagnostics` for the shipped app target.
-/// Tests and CLI tools keep `ConsoleDiagnostics` / `CapturingDiagnostics`.
+/// Tests keep `ConsoleDiagnostics` or `CapturingDiagnostics` (in the HubTestSupport test target).
 public struct OSLogDiagnostics: Diagnostics {
     private let logger: Logger
     public let category: DiagnosticsCategory

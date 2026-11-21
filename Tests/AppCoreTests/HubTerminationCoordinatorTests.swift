@@ -1,4 +1,6 @@
 @testable import AppCore
+import CoreTestSupport
+import HubTestSupport
 import XCTest
 
 /// ENG-04 / ADR-019: quit reads the job center, asks when work is running, cancels
