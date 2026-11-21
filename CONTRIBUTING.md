@@ -41,10 +41,9 @@ Where the output lands:
 | `./script/ci.sh` | stdout only; redirect it (`./script/ci.sh > ci.log 2>&1`) to keep it |
 | `./script/e2e_user_smoke.sh` | `.build/e2e-smoke.log`, `.build/e2e-public-ui.{log,txt,png}` |
 | `./script/dev.sh check`, `startup` | `.build/dev-flow/` (one log per stage; `startup.XXXXXX/` holds stdout, stderr, window and accessibility dumps) |
-| `./script/capture_window_proof.sh` | `dist/window-visible-proof.png`, `dist/desktop-proof.png` |
 | `script/release-all.sh` | `dist/release/` (artifacts, manifests, notary logs) |
 
-Window proof and accessibility dumps use `script/ui_probe.swift` (CoreGraphics window matching plus
+Accessibility dumps use `script/ui_probe.swift` (CoreGraphics window matching plus
 ApplicationServices AX).
 
 ## Rule tests

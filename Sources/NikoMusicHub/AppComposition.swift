@@ -219,7 +219,6 @@ struct AppComposition {
         let runtimeAllowsAutoSetup = !runtime.e2eSmoke
             && !runtime.usesFixtureRoot
             && runtime.devArchiveRootURL == nil
-            && runtime.bookmarkProofMode == nil
         if HubFirstLaunchSetupPolicy.shouldPresentSetup(
             store: settingsStore,
             runtimeAllowsAutoSetup: runtimeAllowsAutoSetup

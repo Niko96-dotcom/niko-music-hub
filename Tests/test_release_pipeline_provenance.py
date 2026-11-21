@@ -733,7 +733,6 @@ class PipelineOrchestrationTests(unittest.TestCase):
             "Package.resolved",
             "THIRD_PARTY_NOTICES.md",
             "LICENSE",
-            "script/release-version-allowlist.txt",
             "script/release-all.sh",
             "script/release-env.sh",
             "script/release-preflight.sh",

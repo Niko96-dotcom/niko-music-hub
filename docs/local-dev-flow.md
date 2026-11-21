@@ -7,7 +7,6 @@ This is the plain-English workflow for keeping Niko Music Hub easy to run on thi
 Use one of these:
 
 - Press the Codex Run button. It runs `./script/build_and_run.sh`.
-- Double-click `Run Niko Music Hub.command` in Finder.
 - In Terminal, run `./script/dev.sh run`.
 
 Each path rebuilds `dist/NikoMusicHub.app`, stops the old running app, and opens the fresh one.
@@ -16,7 +15,6 @@ Each path rebuilds `dist/NikoMusicHub.app`, stops the old running app, and opens
 
 Use one of these:
 
-- Double-click `Check Niko Music Hub.command` in Finder.
 - In Terminal, run `./script/dev.sh check`.
 
 That runs the full local truth:
@@ -69,7 +67,6 @@ Then use the focused commands:
 | `./script/dev.sh doctor` | Find missing setup or wiring problems. |
 | `./script/dev.sh startup` | Build, verify, and close a disposable app; retain startup evidence. |
 | `./script/dev.sh logs` | Open the app and stream logs. |
-| `./script/dev.sh proof` | Save visible-window screenshots under `dist/`. |
 | `./script/dev.sh stop` | Stop any running app instance. |
 | `./script/dev.sh clean` | Delete generated build output only. |
 | `./script/dev.sh helpers` | Install or update `ffmpeg` and `yt-dlp` through Homebrew. |

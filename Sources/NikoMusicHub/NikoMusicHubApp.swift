@@ -230,9 +230,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         #if DEBUG
-        if BookmarkRelaunchProofCommands.runIfRequested() {
-            return
-        }
         _ = ArchiveSmokeCommands.runIfRequested()
         #endif
     }

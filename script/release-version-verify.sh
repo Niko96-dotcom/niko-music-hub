@@ -5,7 +5,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=release-env.sh
 source "$ROOT/script/release-env.sh"
 
-ALLOWLIST="$ROOT/script/release-version-allowlist.txt"
 BUNDLE_PATH=""
 PREVIOUS_VERSION="${NMH_PREVIOUS_VERSION:-}"
 
@@ -14,7 +13,7 @@ usage() {
 usage: script/release-version-verify.sh [--bundle path] [--previous-version x.y.z]
 
 Verifies VERSION is the canonical app release version and optionally blocks stale
-previous-version literals outside script/release-version-allowlist.txt.
+previous-version literals outside the historical paths excluded below.
 USAGE
 }
 
@@ -98,38 +97,19 @@ if [[ -n "$BUNDLE_PATH" ]]; then
 fi
 
 if [[ -n "$PREVIOUS_VERSION" ]]; then
-  if [[ ! -f "$ALLOWLIST" ]]; then
-    echo "release version violation: missing stale-version allowlist $ALLOWLIST" >&2
-    exit 1
-  fi
   # git grep exits 1 for "no match"; anything above 1 is a real error and
   # must not be read as zero violations.
   GREP_STATUS=0
-  STALE_HITS="$(git -C "$ROOT" grep -n -F "$PREVIOUS_VERSION" -- . ':!script/release-version-allowlist.txt')" || GREP_STATUS=$?
+  # Excluded: historical changelog, test and fixture strings, the settings upgrade-path note,
+  # and the accepted chrome decision record.
+  STALE_HITS="$(git -C "$ROOT" grep -n -F "$PREVIOUS_VERSION" -- . ':!CHANGELOG.md' ':!Tests' ':!Fixtures' ':!Sources/AppCore/Settings/AppSettings.swift' ':!docs/decisions/018-codex-chrome-material.md')" || GREP_STATUS=$?
   if [[ "$GREP_STATUS" -gt 1 ]]; then
     echo "release version violation: git grep for previous version $PREVIOUS_VERSION failed (exit $GREP_STATUS)" >&2
     exit 1
   fi
   VIOLATIONS=()
   while IFS= read -r hit; do
-    [[ -z "$hit" ]] && continue
-    file="${hit%%:*}"
-    allowed=false
-    while IFS= read -r rule; do
-      [[ -z "$rule" || "$rule" =~ ^[[:space:]]*# ]] && continue
-      pattern="${rule%%|*}"
-      reason="${rule#*|}"
-      pattern="${pattern%"${pattern##*[![:space:]]}"}"
-      pattern="${pattern#"${pattern%%[![:space:]]*}"}"
-      reason="${reason#"${reason%%[![:space:]]*}"}"
-      if [[ -n "$pattern" && -n "$reason" && "$file" =~ $pattern ]]; then
-        allowed=true
-        break
-      fi
-    done <"$ALLOWLIST"
-    if [[ "$allowed" != true ]]; then
-      VIOLATIONS+=("$hit")
-    fi
+    [[ -z "$hit" ]] || VIOLATIONS+=("$hit")
   done <<<"$STALE_HITS"
 
   if [[ ${#VIOLATIONS[@]} -gt 0 ]]; then

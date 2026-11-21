@@ -143,16 +143,10 @@ Most useful:
 
 Helpful when something is weird:
   ./script/dev.sh logs      Build, open, then stream app logs.
-  ./script/dev.sh proof     Save visible-window screenshots into dist/.
   ./script/dev.sh startup   Verify disposable startup and save runtime logs.
   ./script/dev.sh stop      Stop any running Niko Music Hub instance.
   ./script/dev.sh clean     Delete generated build output.
   ./script/dev.sh helpers   Install/update ffmpeg and yt-dlp with Homebrew.
-  ./script/dev.sh live-downloader  Opt-in real yt-dlp smoke (needs NIKO_MUSIC_HUB_LIVE_DOWNLOADER=1).
-
-Finder shortcuts:
-  Double-click "Run Niko Music Hub.command" to build and launch.
-  Double-click "Check Niko Music Hub.command" to run the full local check.
 HELP
 }
 
@@ -223,8 +217,6 @@ doctor() {
   check_script ./script/build_and_run.sh
   check_script ./script/ci.sh
   check_script ./script/e2e_user_smoke.sh
-  check_script ./script/downloader_live_smoke.sh
-  check_script ./script/capture_window_proof.sh
 
   if [[ -f .codex/environments/environment.toml ]] &&
     grep -Fq 'command = "./script/build_and_run.sh"' .codex/environments/environment.toml; then
@@ -314,17 +306,11 @@ case "${1:-help}" in
   startup)
     ./script/build_and_run.sh --verify-isolated
     ;;
-  live-downloader)
-    NIKO_MUSIC_HUB_LIVE_DOWNLOADER="${NIKO_MUSIC_HUB_LIVE_DOWNLOADER:-1}" ./script/downloader_live_smoke.sh
-    ;;
   logs)
     ./script/build_and_run.sh --logs
     ;;
   telemetry)
     ./script/build_and_run.sh --telemetry
-    ;;
-  proof)
-    ./script/capture_window_proof.sh
     ;;
   stop)
     stop_app
