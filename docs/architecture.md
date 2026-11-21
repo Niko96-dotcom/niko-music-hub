@@ -376,8 +376,17 @@ The outside programs the tools run (yt-dlp, FFmpeg, ffprobe, demucs-mlx) are fou
 - The Downloader shows `DownloadState.ytDlpUnavailable(status)` with one card per status and checks a failed URL again
   once yt-dlp is ready; Stem Separation and the sidebar strip show the owner's statuses. No feature module builds a
   probe or a locator (`HelperToolHealthTests` source test).
-- Set Up's Installed / Not Installed rows stay a file check (`HelperToolSetupModel`): a bundle can be installed while
-  one of its helpers is broken.
+- Set Up's rows (`HelperToolSetupModel`) start from a file check and follow `HelperToolHealth` (both statuses matched
+  to the currently resolved executable path and active probes): a bundle whose files resolve but whose helper is
+  outdated or broken is `needsUpdate` (Update, or Install Again for a broken one), and `installMissing()` installs it
+  again. Launch only runs the file check; opening the sheet forces a fresh yt-dlp probe (`refreshAndCheckYtDlp()`) and
+  shows `checking` until it answers, never probing demucs-mlx (up to 30 s). After an install, `HelperToolHealth` starts
+  one refresh per affected helper and the row stays installing until the latest probe for yt-dlp (and any helper in the
+  bundle that was outdated, broken or overridden by a saved path) answers, exiting early if the install is cancelled. A
+  saved path in Settings → Helpers that points elsewhere than the installer's managed executable path wins over the
+  Tools folder; when that saved path is outdated or broken, the row enters `blockedBySavedPath` (not installable from
+  Set Up) and asks the person to clear it in Settings → Helpers. Settings are not changed. Unrelated helper probes do
+  not overwrite an install failure on another bundle.
 - Every helper process starts through `ToolContext.processRunner`, the one `FoundationExternalProcessRunner` that
   `AppComposition` builds on the app's `LiveProcessGroupRegistry`, so quit reaches it
   ([Running work and quit](#running-work-and-quit)). No other file builds a runner or a registry

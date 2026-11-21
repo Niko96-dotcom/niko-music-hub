@@ -52,15 +52,15 @@ struct HubSetupView: View {
                 Spacer()
                 HubLabeledButton(
                     icon: "xmark",
-                    label: model.allInstalled ? "Done" : (model.isInstalling ? "Close" : "Later"),
+                    label: closeButtonLabel,
                     style: .ghost
                 ) {
                     onClose()
                 }
-                if !model.allInstalled {
+                if let bulkAction = model.bulkAction {
                     HubLabeledButton(
                         icon: "arrow.down.circle",
-                        label: "Install All",
+                        label: bulkAction == .updateAll ? "Update All" : "Install All",
                         style: .primary,
                         isEnabled: !model.isInstalling
                     ) {
@@ -71,8 +71,14 @@ struct HubSetupView: View {
         }
         .frame(width: 560)
         .padding(28)
-        .onAppear { model.refresh() }
+        .onAppear { model.refreshAndCheckYtDlp() }
         .accessibilityIdentifier("hub_setup_sheet")
+    }
+
+    private var closeButtonLabel: String {
+        if model.allInstalled { return "Done" }
+        if model.isInstalling || !model.hasActionableBundles { return "Close" }
+        return "Later"
     }
 
     private var scannedRoots: [StoredMusicRoot] {
@@ -152,6 +158,46 @@ struct HubSetupView: View {
             Label("Ready", systemImage: "checkmark.circle.fill")
                 .font(HubDesignSystem.Typography.bodySmall().weight(.medium))
                 .foregroundStyle(HubDesignSystem.Colors.success)
+        case .needsUpdate(let tool, let status):
+            let outdated = if case .outdated = status { true } else { false }
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(outdated ? "\(tool.displayName) is out of date" : "\(tool.displayName) does not run")
+                    .font(HubDesignSystem.Typography.caption())
+                    .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                HubLabeledButton(
+                    icon: outdated ? "arrow.down.circle" : "arrow.clockwise",
+                    label: outdated ? "Update" : "Install Again",
+                    style: .secondary,
+                    isEnabled: !model.isInstalling
+                ) {
+                    model.install(bundle)
+                }
+            }
+        case .blockedBySavedPath(let tool, let path, let status):
+            let problem = if case .outdated = status { "is out of date" } else { "does not run" }
+            let shownPath = (path.path as NSString).abbreviatingWithTildeInPath
+            VStack(alignment: .trailing, spacing: 4) {
+                Text("\(tool.displayName) \(problem)")
+                    .font(HubDesignSystem.Typography.caption().weight(.medium))
+                    .foregroundStyle(HubDesignSystem.Colors.danger)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(shownPath)
+                    .font(HubDesignSystem.Typography.caption())
+                    .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(path.path)
+                Text("Clear the path in Settings → Helpers.")
+                    .font(HubDesignSystem.Typography.caption())
+                    .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         case .failed(let message):
             VStack(alignment: .trailing, spacing: 6) {
                 Text(message)

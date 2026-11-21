@@ -26,7 +26,7 @@ The **Set Up Niko Music Hub** window opens once:
 - **Stem Separation** installs demucs-mlx and prepares its model (about 1 GB; takes a few minutes).
 - **Music Archive** picks your Cubase or Ableton projects folder.
 
-Click **Install All** or install each row on its own. Everything is optional; close the window with **Later** and reopen it any time from **Help → Set Up Helper Tools…**. The tools go into `~/Library/Application Support/Niko Music Hub/Tools`; nothing is installed system-wide and no password is needed. If you already have Homebrew copies, the app uses those as well.
+Click **Install All** or install each row on its own. Everything is optional; close the window with **Later** and reopen it any time from **Help → Set Up Helper Tools…**. The tools go into `~/Library/Application Support/Niko Music Hub/Tools`; nothing is installed system-wide and no password is needed. If you already have Homebrew copies, the app uses those as well. When one of them is too old or does not run (an old Homebrew yt-dlp, for example), its row shows **Update** or **Install Again** instead of **Ready**; that installs the app's own copy, which takes over automatically unless Settings → Helpers has a custom path saved for that tool. When a saved custom path points to an outdated or broken copy, Set Up shows that path and asks you to clear it in Settings → Helpers so auto-detect can find the managed copy.
 
 Niko Music Hub checks for updates on its own once a day and can install them for you. Use **Niko Music Hub ▸ Check for Updates…** to check immediately, or turn automatic checks off under **Settings ▸ Updates**. Updates are downloaded from the signed release feed and their signature is verified before anything is unpacked.
 

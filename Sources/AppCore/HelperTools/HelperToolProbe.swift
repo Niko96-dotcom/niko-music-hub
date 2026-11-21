@@ -37,9 +37,20 @@ public struct HelperToolProbe: Sendable {
     }
 
     public func status(of tool: HelperTool, settings: HelperToolSettings) async -> HelperToolStatus {
+        await statusWithResolvedURL(of: tool, settings: settings).status
+    }
+
+    /// Runs the version check and also returns the exact standardized executable
+    /// URL that was probed, so callers never pair an answer with a path resolved
+    /// at a different moment.
+    public func statusWithResolvedURL(
+        of tool: HelperTool,
+        settings: HelperToolSettings
+    ) async -> (status: HelperToolStatus, resolvedURL: URL?) {
         guard let executableURL = locator.resolve(tool, settings: settings) else {
-            return .missing
+            return (.missing, nil)
         }
+        let resolvedURL = executableURL.standardizedFileURL
         let request = ExternalProcessRequest(
             executableURL: executableURL,
             arguments: Self.versionArguments(for: tool),
@@ -48,21 +59,24 @@ public struct HelperToolProbe: Sendable {
         do {
             let result = try await runner.run(request)
             guard result.exitCode == 0 else {
-                return .broken(message: Self.diagnosticMessage(for: tool, from: result))
+                return (.broken(message: Self.diagnosticMessage(for: tool, from: result)), resolvedURL)
             }
             let version = Self.version(of: tool, from: result.standardOutput)
             if tool == .ytDlp {
                 let referenceDate = referenceDateOverride ?? Date()
                 if YtDlpVersionPolicy.isStale(version: version, referenceDate: referenceDate) {
-                    return .outdated(
-                        current: version,
-                        minimumExpected: YtDlpVersionPolicy.minimumExpectedVersion(referenceDate: referenceDate)
+                    return (
+                        .outdated(
+                            current: version,
+                            minimumExpected: YtDlpVersionPolicy.minimumExpectedVersion(referenceDate: referenceDate)
+                        ),
+                        resolvedURL
                     )
                 }
             }
-            return .ready(version: version)
+            return (.ready(version: version), resolvedURL)
         } catch {
-            return .broken(message: error.localizedDescription)
+            return (.broken(message: error.localizedDescription), resolvedURL)
         }
     }
 

@@ -65,6 +65,21 @@ final class HelperToolHealthTests: XCTestCase {
         XCTAssertEqual(status, .ready(version: "2027.01.01"))
         XCTAssertEqual(fixture.health.statuses[.ffmpeg], status)
     }
+
+    func testHelpersChangedRecheckingStartsOneProbePerAffectedTool() async throws {
+        let fixture = try HealthFixture(executables: ["/fixture/bin/yt-dlp", "/fixture/bin/ffmpeg"])
+        fixture.health.check(.ytDlp)
+        try await fixture.runner.ran.wait("initial yt-dlp probe")
+        try await waitUntil("yt-dlp ready", on: fixture.health) {
+            fixture.health.statuses[.ytDlp] != nil && !fixture.health.probing.contains(.ytDlp)
+        }
+        XCTAssertEqual(fixture.runner.count, 1)
+
+        try await fixture.health.helpersChanged(rechecking: [.ytDlp])
+
+        XCTAssertEqual(fixture.runner.count, 2, "Must start one probe for yt-dlp, not a duplicate")
+        XCTAssertFalse(fixture.health.probing.contains(.ytDlp))
+    }
 }
 
 @MainActor
