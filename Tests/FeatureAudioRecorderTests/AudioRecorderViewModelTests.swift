@@ -251,14 +251,14 @@ final class AudioRecorderViewModelTests: XCTestCase {
         for second in 1...6 {
             try inbox.addItem(OutputInboxItem(
                 fileURL: URL(fileURLWithPath: "/tmp/recorder-recent/take-\(second).wav"),
-                sourceToolID: ToolFeatureID.audioRecorder,
+                sourceToolID: HubTool.audioRecorder,
                 createdAt: Date(timeIntervalSince1970: TimeInterval(second)),
                 status: .available
             ))
         }
         try inbox.addItem(OutputInboxItem(
             fileURL: URL(fileURLWithPath: "/tmp/recorder-recent/converted.wav"),
-            sourceToolID: "wav-converter",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 100),
             status: .available
         ))

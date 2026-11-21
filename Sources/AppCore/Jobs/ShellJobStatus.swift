@@ -12,7 +12,7 @@ public struct ShellJobStatus: Equatable, Identifiable, Sendable {
     /// The tool whose job this is: Esc cancels it on that tool's pane (NMH-009).
     /// `nil` for shell work (archive scan, Vault transfer), which Esc cancels from
     /// a pane that does not handle Esc.
-    public var sourceToolID: ToolFeatureID?
+    public var sourceToolID: HubTool?
     /// What Esc and ⌘. cancel this job as (`InAppJobCancelRouting`); `nil`: only
     /// the jobs strip's Cancel reaches it.
     public var cancelTarget: InAppJobCancelTarget?
@@ -36,7 +36,7 @@ public struct ShellJobStatus: Equatable, Identifiable, Sendable {
         percent: Double? = nil,
         cancelActionID: String? = nil,
         activityVerb: String? = nil,
-        sourceToolID: ToolFeatureID? = nil,
+        sourceToolID: HubTool? = nil,
         cancelTarget: InAppJobCancelTarget? = nil,
         cancelHelp: String? = nil,
         blocksQuit: Bool = true,

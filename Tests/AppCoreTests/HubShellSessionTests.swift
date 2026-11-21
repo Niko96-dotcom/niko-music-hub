@@ -170,52 +170,46 @@ final class HubShellSessionTests: XCTestCase {
 
     func testRestoreSelectedToolID() throws {
         let store = MockPreferenceStore()
-        let registry = try ToolRegistry(features: [
-            StubRestoreFeature(id: "archive-browser"),
-            StubRestoreFeature(id: "downloader"),
-            StubRestoreFeature(id: "settings"),
-        ])
 
         let session = HubShellSession(preferences: store)
         XCTAssertNil(session.selectedToolID)
         XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), false)
 
-        session.setSelectedToolID(ToolFeatureID("downloader"))
-        XCTAssertEqual(session.selectedToolID, ToolFeatureID("downloader"))
+        session.setSelectedToolID(.downloader)
+        XCTAssertEqual(session.selectedToolID, .downloader)
         XCTAssertEqual(store.string(forKey: HubShellSession.selectedToolIDKey), "downloader")
         XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), false)
 
         let relaunch = HubShellSession(preferences: store)
-        let restored = relaunch.restoreSelectedToolID(registry: registry, environment: [:])
-        XCTAssertEqual(restored, ToolFeatureID("downloader"))
-        XCTAssertEqual(relaunch.selectedToolID, ToolFeatureID("downloader"))
+        let restored = relaunch.restoreSelectedToolID(environment: [:])
+        XCTAssertEqual(restored, .downloader)
+        XCTAssertEqual(relaunch.selectedToolID, .downloader)
 
-        session.persistSelectedToolID(ToolFeatureID("settings"))
-        XCTAssertEqual(store.string(forKey: HubShellSession.selectedToolIDKey), "settings")
-        XCTAssertEqual(session.selectedToolID, ToolFeatureID("downloader"))
+        // The old Settings sidebar row stored "settings"; it restores the Archive Browser.
+        store.set("settings", forKey: HubShellSession.selectedToolIDKey)
+        XCTAssertEqual(session.selectedToolID, .downloader)
 
         let afterSettings = HubShellSession(preferences: store)
         XCTAssertEqual(
-            afterSettings.restoreSelectedToolID(registry: registry, environment: [:]),
-            ToolFeatureID("archive-browser")
+            afterSettings.restoreSelectedToolID(environment: [:]),
+            .archiveBrowser
         )
 
-        session.setSelectedToolID(ToolFeatureID("downloader"))
+        session.setSelectedToolID(.downloader)
         let overrideSession = HubShellSession(preferences: store)
         XCTAssertEqual(
             overrideSession.restoreSelectedToolID(
-                registry: registry,
                 environment: ["NIKO_MUSIC_HUB_UI_TOOL": "archive-browser"]
             ),
-            ToolFeatureID("archive-browser")
+            .archiveBrowser
         )
         XCTAssertEqual(store.string(forKey: HubShellSession.selectedToolIDKey), "downloader")
 
         store.set("missing-tool", forKey: HubShellSession.selectedToolIDKey)
         let unknown = HubShellSession(preferences: store)
         XCTAssertEqual(
-            unknown.restoreSelectedToolID(registry: registry, environment: [:]),
-            ToolFeatureID("archive-browser")
+            unknown.restoreSelectedToolID(environment: [:]),
+            .archiveBrowser
         )
     }
 
@@ -269,25 +263,6 @@ private struct SaveFailingSettingsStore: SettingsStore {
     func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws { throw SaveFailure.paused }
 }
 
-private struct StubRestoreFeature: ToolFeature {
-    let metadata: ToolMetadata
-
-    init(id: ToolFeatureID) {
-        metadata = ToolMetadata(
-            id: id,
-            displayName: id.rawValue,
-            shortLabel: id.rawValue,
-            systemImage: "hammer",
-            section: .declared(by: id)
-        )
-    }
-
-    @MainActor
-    func makeView(context: ToolContext) -> AnyView {
-        AnyView(EmptyView())
-    }
-
-}
 
 extension HubShellSessionTests {
     func testSetupRequestIsPresentedOncePerSequence() {

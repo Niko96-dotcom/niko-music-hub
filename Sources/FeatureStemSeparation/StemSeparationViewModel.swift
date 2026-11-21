@@ -1,5 +1,6 @@
 import AppCore
 import Combine
+import FeatureDownloader
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -458,5 +459,43 @@ public final class StemSeparationViewModel: ObservableObject {
     private func diagnosticsError(_ error: Error) {
         statusMessage = error.localizedDescription
         context.diagnostics.scoped(to: .stemSeparation).log(.error, "Stem separation failed: \(error.localizedDescription)")
+    }
+}
+
+public extension StemSeparationViewModel {
+    /// Stem separation wired to the app's context: demucs-mlx for files, yt-dlp then demucs-mlx for
+    /// YouTube links (the one allowed feature edge, Stem Separation → Downloader).
+    static func make(context: ToolContext) -> StemSeparationViewModel {
+        let settingsStore = context.settingsStore
+        let helperProbe = context.helperHealth.probe
+        let backend = DemucsMLXBackend(
+            commandBuilder: DemucsMLXCommandBuilder(locator: helperProbe.locator),
+            runner: context.processRunner,
+            settingsProvider: {
+                try settingsStore.loadSettings().helperTools
+            }
+        )
+        let service = StemSeparationService(
+            backend: backend,
+            outputInboxStore: context.outputInboxStore,
+            jobRunner: context.jobRunner
+        )
+        let downloaderUseCase = DownloaderUseCase(
+            downloader: YtDlpDownloader(runner: context.processRunner),
+            helperProbe: helperProbe,
+            jobRunner: context.jobRunner,
+            settingsStore: context.settingsStore,
+            simulateRunner: context.processRunner
+        )
+        let youtubeWorkflow = YouTubeStemSeparationWorkflow(
+            downloader: YtDlpYouTubeAudioDownloader(useCase: downloaderUseCase),
+            stemService: service,
+            jobRunner: context.jobRunner
+        )
+        return StemSeparationViewModel(
+            context: context,
+            service: service,
+            youtubeWorkflow: youtubeWorkflow
+        )
     }
 }

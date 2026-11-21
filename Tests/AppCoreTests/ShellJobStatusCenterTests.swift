@@ -10,7 +10,7 @@ final class ShellJobStatusCenterTests: XCTestCase {
         let center = ShellJobStatusCenter(jobRunner: runner)
         let job = runner.enqueue(
             title: "Track Mix",
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             activityVerb: "Downloading",
             cancelTarget: .download
         ) { _ in }
@@ -23,7 +23,7 @@ final class ShellJobStatusCenterTests: XCTestCase {
         XCTAssertEqual(status.percent, 0.42)
         XCTAssertEqual(status.displayLine, "Downloading “Track Mix” · 42%")
         XCTAssertEqual(status.cancelActionID, job.id.uuidString)
-        XCTAssertEqual(status.sourceToolID, "downloader")
+        XCTAssertEqual(status.sourceToolID, .downloader)
         XCTAssertEqual(status.cancelTarget, .download)
 
         center.cancel(id: try XCTUnwrap(status.cancelActionID))
@@ -35,8 +35,8 @@ final class ShellJobStatusCenterTests: XCTestCase {
     func testMultipleJobsTitle() async throws {
         let runner = FakeJobRunner()
         let center = ShellJobStatusCenter(jobRunner: runner)
-        _ = runner.enqueue(title: "One", sourceToolID: "downloader") { _ in }
-        _ = runner.enqueue(title: "Two", sourceToolID: "stem-separation") { _ in }
+        _ = runner.enqueue(title: "One", sourceToolID: .downloader) { _ in }
+        _ = runner.enqueue(title: "Two", sourceToolID: .stemSeparation) { _ in }
 
         try await waitUntil("both jobs' rows", on: center) { center.jobs.count == 2 }
         XCTAssertEqual(center.compactCopy, "2 jobs running")
@@ -47,7 +47,7 @@ final class ShellJobStatusCenterTests: XCTestCase {
     func testRunnerJobWithoutVerbOrTargetShowsItsTitle() async throws {
         let runner = FakeJobRunner()
         let center = ShellJobStatusCenter(jobRunner: runner)
-        _ = runner.enqueue(title: "Sample Job", sourceToolID: "dev-tool") { _ in }
+        _ = runner.enqueue(title: "Sample Job", sourceToolID: .wavConverter) { _ in }
 
         try await waitUntil("the job's row", on: center) { center.jobs.count == 1 }
         XCTAssertEqual(center.jobs.first?.displayLine, "Sample Job · 42%")
@@ -84,7 +84,7 @@ final class ShellJobStatusCenterTests: XCTestCase {
 
         // Main stays blocked until the center has read the runner update off main,
         // so the publish it queues lands behind the main-thread removal of the converter row.
-        let job = runner.enqueue(title: "Track Mix", sourceToolID: "downloader") { _ in }
+        let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader) { _ in }
         blockUntil(runner.updateRequested, times: 3, "the center reading the job's update off main")
         center.setExtraJob(sourceID: ShellJobExtraSourceID.converter, status: nil)
 
@@ -98,7 +98,7 @@ final class ShellJobStatusCenterTests: XCTestCase {
         let runner = JobRunner()
         let center = ShellJobStatusCenter(jobRunner: runner)
         let release = AsyncGate()
-        let job = runner.enqueue(title: "Cancelable", sourceToolID: "downloader") { progress in
+        let job = runner.enqueue(title: "Cancelable", sourceToolID: .downloader) { progress in
             progress.update(progress: 0.2, message: "Waiting")
             await release.wait()
         }
@@ -177,7 +177,7 @@ private final class FakeJobRunner: JobRunning, @unchecked Sendable {
     @discardableResult
     func enqueue(
         title: String,
-        sourceToolID: ToolFeatureID,
+        sourceToolID: HubTool,
         activityVerb: String? = nil,
         cancelTarget: InAppJobCancelTarget? = nil,
         operation: @escaping @Sendable (JobProgress) async throws -> Void

@@ -7,7 +7,7 @@ final class OutputInboxStoreTests: XCTestCase {
         let fileURL = try makeExistingFile(named: "sample.wav")
         let item = OutputInboxItem(
             fileURL: fileURL,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .available,
             metadata: ["kind": "sample"]
         )
@@ -25,7 +25,7 @@ final class OutputInboxStoreTests: XCTestCase {
         let store = JSONOutputInboxStore(storageURL: storeURL)
         let urls = try (1...4).map { try makeExistingFile(named: "batch-\($0).wav") }
         let batch = urls.map {
-            OutputInboxItem(fileURL: $0, sourceToolID: "dev-tool", status: .available)
+            OutputInboxItem(fileURL: $0, sourceToolID: .wavConverter, status: .available)
         }
         let posted = expectOutputInboxChange(storageURL: storeURL)
         posted.assertForOverFulfill = true
@@ -44,7 +44,7 @@ final class OutputInboxStoreTests: XCTestCase {
         let newURL = try makeExistingFile(named: "new.wav")
         let original = OutputInboxItem(
             fileURL: existingURL,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 100),
             status: .pending,
             metadata: ["version": "old"]
@@ -54,12 +54,12 @@ final class OutputInboxStoreTests: XCTestCase {
         try store.addItems([
             OutputInboxItem(
                 fileURL: existingURL,
-                sourceToolID: "dev-tool",
+                sourceToolID: .wavConverter,
                 createdAt: Date(timeIntervalSince1970: 900),
                 status: .available,
                 metadata: ["version": "new"]
             ),
-            OutputInboxItem(fileURL: newURL, sourceToolID: "dev-tool", status: .available)
+            OutputInboxItem(fileURL: newURL, sourceToolID: .wavConverter, status: .available)
         ])
 
         let items = try store.listItems()
@@ -76,12 +76,12 @@ final class OutputInboxStoreTests: XCTestCase {
         let storeURL = directory.appendingPathComponent("inbox.json")
         let store = JSONOutputInboxStore(storageURL: storeURL)
         let keptURL = try makeExistingFile(named: "kept.wav")
-        try store.addItem(OutputInboxItem(fileURL: keptURL, sourceToolID: "dev-tool", status: .available))
+        try store.addItem(OutputInboxItem(fileURL: keptURL, sourceToolID: .wavConverter, status: .available))
         let before = try Data(contentsOf: storeURL)
         let batch = try (1...3).map {
             OutputInboxItem(
                 fileURL: try makeExistingFile(named: "lost-\($0).wav"),
-                sourceToolID: "dev-tool",
+                sourceToolID: .wavConverter,
                 status: .available
             )
         }
@@ -108,7 +108,7 @@ final class OutputInboxStoreTests: XCTestCase {
         let store = try makeStore()
         var item = OutputInboxItem(
             fileURL: try makeExistingFile(named: "updated.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .pending
         )
 
@@ -132,14 +132,14 @@ final class OutputInboxStoreTests: XCTestCase {
             .appendingPathComponent(fileURL.lastPathComponent)
         let first = OutputInboxItem(
             fileURL: fileURL,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 100),
             status: .pending,
             metadata: ["version": "first"]
         )
         let second = OutputInboxItem(
             fileURL: alternateURL,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 200),
             status: .available,
             metadata: ["version": "second"]
@@ -158,27 +158,27 @@ final class OutputInboxStoreTests: XCTestCase {
 
         let otherTool = OutputInboxItem(
             fileURL: alternateURL,
-            sourceToolID: "other-tool",
+            sourceToolID: .audioRecorder,
             status: .available
         )
         try store.addItem(otherTool)
 
         items = try store.listItems()
         XCTAssertEqual(items.count, 2)
-        XCTAssertEqual(Set(items.map(\.sourceToolID.rawValue)), ["dev-tool", "other-tool"])
+        XCTAssertEqual(Set(items.map(\.sourceToolID)), [.wavConverter, .audioRecorder])
     }
 
     func testNewestItemsAppearFirst() throws {
         let store = try makeStore()
         let older = OutputInboxItem(
             fileURL: try makeExistingFile(named: "older.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 100),
             status: .available
         )
         let newer = OutputInboxItem(
             fileURL: try makeExistingFile(named: "newer.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 200),
             status: .available
         )
@@ -195,7 +195,7 @@ final class OutputInboxStoreTests: XCTestCase {
         let missingURL = temporaryDirectory().appendingPathComponent("missing.wav")
         let item = OutputInboxItem(
             fileURL: missingURL,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .available
         )
 
@@ -209,13 +209,13 @@ final class OutputInboxStoreTests: XCTestCase {
         let store = try makeStore()
         let pending = OutputInboxItem(
             fileURL: try makeExistingFile(named: "single-pass.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 100),
             status: .pending
         )
         let gone = OutputInboxItem(
             fileURL: temporaryDirectory().appendingPathComponent("single-pass-missing.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 200),
             status: .available
         )
@@ -263,7 +263,7 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(try store.listItems(), [])
         try store.addItem(OutputInboxItem(
             fileURL: storeURL.deletingLastPathComponent().appendingPathComponent("take.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .available
         ))
         XCTAssertEqual(try store.listItems().count, 1)
@@ -281,7 +281,7 @@ final class OutputInboxStoreTests: XCTestCase {
 
         try store.addItem(OutputInboxItem(
             fileURL: storeURL.deletingLastPathComponent().appendingPathComponent("fresh.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .available
         ))
 
@@ -320,7 +320,7 @@ final class OutputInboxStoreTests: XCTestCase {
 
         try store.addItem(OutputInboxItem(
             fileURL: directory.appendingPathComponent("take.wav"),
-            sourceToolID: "audio-recorder",
+            sourceToolID: .audioRecorder,
             status: .available
         ))
 
@@ -336,7 +336,7 @@ final class OutputInboxStoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let item = OutputInboxItem(
             fileURL: directoryURL,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .available
         )
 
@@ -355,7 +355,7 @@ final class OutputInboxStoreTests: XCTestCase {
                 group.addTask {
                     let item = OutputInboxItem(
                         fileURL: baseDirectory.appendingPathComponent("item-\(index).wav"),
-                        sourceToolID: "stress",
+                        sourceToolID: .wavConverter,
                         status: .available,
                         metadata: ["index": "\(index)"]
                     )
@@ -378,7 +378,7 @@ final class OutputInboxStoreTests: XCTestCase {
         let store = JSONOutputInboxStore(storageURL: storeURL)
         let item = OutputInboxItem(
             fileURL: try makeExistingFile(named: "stable.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .available
         )
         try store.addItem(item)
@@ -400,7 +400,7 @@ final class OutputInboxStoreTests: XCTestCase {
         let store = JSONOutputInboxStore(storageURL: storeURL)
         let item = OutputInboxItem(
             fileURL: file,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .available,
             metadata: ["kind": "sample"]
         )
@@ -432,7 +432,7 @@ final class OutputInboxStoreTests: XCTestCase {
         try Data("audio".utf8).write(to: file)
         let storeURL = directory.appendingPathComponent("inbox.json")
         let store = JSONOutputInboxStore(storageURL: storeURL)
-        let item = OutputInboxItem(fileURL: file, sourceToolID: "dev-tool", status: .available)
+        let item = OutputInboxItem(fileURL: file, sourceToolID: .wavConverter, status: .available)
         try store.addItem(item)
 
         // Simulate a trim/refresh that dropped the row while estimating.
@@ -464,7 +464,7 @@ final class OutputInboxStoreTests: XCTestCase {
             let file = directory.appendingPathComponent("row.wav")
             try Data("audio".utf8).write(to: file)
             let store = JSONOutputInboxStore(storageURL: directory.appendingPathComponent("inbox.json"))
-            let item = OutputInboxItem(fileURL: file, sourceToolID: "dev-tool", status: status)
+            let item = OutputInboxItem(fileURL: file, sourceToolID: .wavConverter, status: status)
             try store.addItem(item)
 
             let applied = try store.patchBPMMetadata(
@@ -488,7 +488,7 @@ final class OutputInboxStoreTests: XCTestCase {
         try Data("audio".utf8).write(to: oldFile)
         try Data("audio".utf8).write(to: newFile)
         let store = JSONOutputInboxStore(storageURL: directory.appendingPathComponent("inbox.json"))
-        let item = OutputInboxItem(fileURL: oldFile, sourceToolID: "dev-tool", status: .available)
+        let item = OutputInboxItem(fileURL: oldFile, sourceToolID: .wavConverter, status: .available)
         try store.addItem(item)
 
         // The row was rebound to a different file while estimating.
@@ -515,7 +515,7 @@ final class OutputInboxStoreTests: XCTestCase {
         let file = directory.appendingPathComponent("vanished.wav")
         try Data("audio".utf8).write(to: file)
         let store = JSONOutputInboxStore(storageURL: directory.appendingPathComponent("inbox.json"))
-        let item = OutputInboxItem(fileURL: file, sourceToolID: "dev-tool", status: .available)
+        let item = OutputInboxItem(fileURL: file, sourceToolID: .wavConverter, status: .available)
         try store.addItem(item)
         try FileManager.default.removeItem(at: file)
 
@@ -539,7 +539,7 @@ final class OutputInboxStoreTests: XCTestCase {
         let store = JSONOutputInboxStore(storageURL: directory.appendingPathComponent("inbox.json"))
         let item = OutputInboxItem(
             fileURL: file,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .available,
             metadata: ["kind": "sample"]
         )

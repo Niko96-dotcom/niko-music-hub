@@ -7,7 +7,7 @@ import XCTest
 final class JobRunnerTests: XCTestCase {
     func testCompletesSuccessfulJob() async throws {
         let runner = JobRunner()
-        let queued = runner.enqueue(title: "Success", sourceToolID: "dev-tool") { progress in
+        let queued = runner.enqueue(title: "Success", sourceToolID: .wavConverter) { progress in
             progress.update(progress: 0.5, message: "Halfway")
             progress.log("Work started")
         }
@@ -24,7 +24,7 @@ final class JobRunnerTests: XCTestCase {
 
     func testFailsJobWithMessage() async throws {
         let runner = JobRunner()
-        let queued = runner.enqueue(title: "Failure", sourceToolID: "dev-tool") { _ in
+        let queued = runner.enqueue(title: "Failure", sourceToolID: .wavConverter) { _ in
             throw SampleJobError.expected
         }
 
@@ -35,7 +35,7 @@ final class JobRunnerTests: XCTestCase {
 
     func testCancelTransitionsRunningJob() async throws {
         let runner = JobRunner()
-        let queued = runner.enqueue(title: "Cancelable", sourceToolID: "dev-tool") { progress in
+        let queued = runner.enqueue(title: "Cancelable", sourceToolID: .wavConverter) { progress in
             progress.update(progress: 0.2, message: "Waiting")
             try await runUntilCancelled()
         }
@@ -50,8 +50,8 @@ final class JobRunnerTests: XCTestCase {
 
     func testCancelDoesNotRewriteCompletedOrFailedJobs() async throws {
         let runner = JobRunner()
-        let completedID = runner.enqueue(title: "Done", sourceToolID: "dev-tool") { _ in }.id
-        let failedID = runner.enqueue(title: "Failed", sourceToolID: "dev-tool") { _ in
+        let completedID = runner.enqueue(title: "Done", sourceToolID: .wavConverter) { _ in }.id
+        let failedID = runner.enqueue(title: "Failed", sourceToolID: .wavConverter) { _ in
             throw SampleJobError.expected
         }.id
 
@@ -67,7 +67,7 @@ final class JobRunnerTests: XCTestCase {
     func testImmediateCompletionRemovesTaskHandle() async throws {
         let taskFinished = TestEvent()
         let runner = JobRunner(taskFinished: { _ in taskFinished.signal() })
-        let id = runner.enqueue(title: "Immediate", sourceToolID: "dev-tool") { _ in }.id
+        let id = runner.enqueue(title: "Immediate", sourceToolID: .wavConverter) { _ in }.id
 
         _ = try await waitForJob(id, in: runner, state: .completed)
         try await taskFinished.wait("the runner finishes the job's task")
@@ -76,7 +76,7 @@ final class JobRunnerTests: XCTestCase {
 
     func testLogRetentionKeepsNewestEntries() async throws {
         let runner = JobRunner(maximumLogEntriesPerJob: 3)
-        let id = runner.enqueue(title: "Logs", sourceToolID: "dev-tool") { progress in
+        let id = runner.enqueue(title: "Logs", sourceToolID: .wavConverter) { progress in
             for index in 0..<5 {
                 progress.log("entry-\(index)")
             }
@@ -92,7 +92,7 @@ final class JobRunnerTests: XCTestCase {
             maximumLogBytesPerJob: 12,
             maximumLogEntryBytes: 12
         )
-        let id = runner.enqueue(title: "Logs", sourceToolID: "dev-tool") { progress in
+        let id = runner.enqueue(title: "Logs", sourceToolID: .wavConverter) { progress in
             progress.log("first")
             progress.log("second")
             progress.log("third")
@@ -108,7 +108,7 @@ final class JobRunnerTests: XCTestCase {
 
     func testFailureMessageIsBoundedWithoutChangingTerminalState() async throws {
         let runner = JobRunner(maximumSnapshotTextBytes: 12)
-        let id = runner.enqueue(title: "Failure", sourceToolID: "dev-tool") { _ in
+        let id = runner.enqueue(title: "Failure", sourceToolID: .wavConverter) { _ in
             throw LongFailureError()
         }.id
 
@@ -121,7 +121,7 @@ final class JobRunnerTests: XCTestCase {
     func testUpdateStreamEmitsTerminalStateAndFinishes() async throws {
         let runner = JobRunner()
         let release = AsyncGate()
-        let id = runner.enqueue(title: "Stream", sourceToolID: "dev-tool") { progress in
+        let id = runner.enqueue(title: "Stream", sourceToolID: .wavConverter) { progress in
             progress.update(progress: 0.5, message: "Halfway")
             await release.wait()
         }.id
@@ -146,7 +146,7 @@ final class JobRunnerTests: XCTestCase {
     func testSlowUpdateStreamCoalescesToLatestFailedSnapshot() async throws {
         let runner = JobRunner()
         let release = AsyncGate()
-        let id = runner.enqueue(title: "Stream", sourceToolID: "dev-tool") { progress in
+        let id = runner.enqueue(title: "Stream", sourceToolID: .wavConverter) { progress in
             await release.wait()
             for index in 0..<1_000 {
                 progress.update(progress: Double(index) / 1_000, message: "Update \(index)")
@@ -172,7 +172,7 @@ final class JobRunnerTests: XCTestCase {
         let tasksFinished = TestEvent()
         let runner = JobRunner(maximumRetainedJobs: 100, taskFinished: { _ in tasksFinished.signal() })
         for index in 0..<10_000 {
-            runner.enqueue(title: "Job \(index)", sourceToolID: "stress") { _ in }
+            runner.enqueue(title: "Job \(index)", sourceToolID: .wavConverter) { _ in }
         }
 
         try await tasksFinished.wait("the runner finishes all 10,000 tasks", times: 10_000)
@@ -184,7 +184,7 @@ final class JobRunnerTests: XCTestCase {
     func testTypedReasonSurvivesArbitraryWording() async throws {
         let runner = JobRunner()
         let wording = "helper exploded (code 7) at /tmp/custom-helper XYZ"
-        let queued = runner.enqueue(title: "Typed", sourceToolID: "dev-tool") { _ in
+        let queued = runner.enqueue(title: "Typed", sourceToolID: .wavConverter) { _ in
             throw TypedHelperUnavailableError(wording: wording)
         }
 
@@ -196,7 +196,7 @@ final class JobRunnerTests: XCTestCase {
     func testUntypedIdenticalWordingHasNilReason() async throws {
         let runner = JobRunner()
         let wording = "helper exploded (code 7) at /tmp/custom-helper XYZ"
-        let queued = runner.enqueue(title: "Untyped", sourceToolID: "dev-tool") { _ in
+        let queued = runner.enqueue(title: "Untyped", sourceToolID: .wavConverter) { _ in
             throw UntypedSameWordingError(wording: wording)
         }
 
@@ -206,7 +206,7 @@ final class JobRunnerTests: XCTestCase {
     }
 
     func testLegacyPayloadWithoutReasonDecodesAsNil() throws {
-        let job = Job(sourceToolID: "dev-tool", title: "Legacy", state: .failed, message: "old failure")
+        let job = Job(sourceToolID: .wavConverter, title: "Legacy", state: .failed, message: "old failure")
         let encoded = try JSONEncoder().encode(job)
         var payload = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] ?? [:]
         payload.removeValue(forKey: "failureReason")
@@ -219,7 +219,7 @@ final class JobRunnerTests: XCTestCase {
 
     func testTypedPayloadRoundtrips() throws {
         let job = Job(
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             title: "Typed",
             state: .failed,
             message: "helper exploded (code 7)",

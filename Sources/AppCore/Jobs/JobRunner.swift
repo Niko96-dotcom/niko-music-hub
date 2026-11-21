@@ -123,7 +123,7 @@ public final class JobRunner: JobRunning, @unchecked Sendable {
     @discardableResult
     public func enqueue(
         title: String,
-        sourceToolID: ToolFeatureID,
+        sourceToolID: HubTool,
         activityVerb: String? = nil,
         cancelTarget: InAppJobCancelTarget? = nil,
         operation: @escaping @Sendable (JobProgress) async throws -> Void

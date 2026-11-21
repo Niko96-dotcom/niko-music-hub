@@ -42,7 +42,7 @@ public final class HubShellSession: ObservableObject {
     /// Tools-menu checkmarks (NMH-013) and Esc cancel routing. Persisted as
     /// `selectedToolIDKey`. Resolved once at composition time
     /// (`restoreSelectedToolID`), before any scene exists.
-    @Published public private(set) var selectedToolID: ToolFeatureID?
+    @Published public private(set) var selectedToolID: HubTool?
     /// Helper-tool "Set Up" sheet. The session is the single owner of
     /// panel/sheet visibility; the setup model outlives the sheet so installs
     /// continue if it closes.
@@ -87,11 +87,10 @@ public final class HubShellSession: ObservableObject {
     }
 
     /// Select a main-pane tool. Publishes only on change (@Published emits even
-    /// for equal values); persistence always writes so a same-value select
-    /// overwrites a previously persisted id (e.g. Settings -> tool). Records
+    /// for equal values); persistence always writes. Records
     /// the switch in `navigationHistory` synchronously, so back/forward steps
     /// wrapped in `withoutRecording` are not re-recorded.
-    public func setSelectedToolID(_ id: ToolFeatureID?) {
+    public func setSelectedToolID(_ id: HubTool?) {
         if id != selectedToolID {
             selectedToolID = id
             if let id {
@@ -101,7 +100,7 @@ public final class HubShellSession: ObservableObject {
             }
         }
         if let id {
-            persistSelectedToolID(id)
+            preferences.set(id.rawValue, forKey: Self.selectedToolIDKey)
             navigationHistory?.record(toolID: id)
         }
     }
@@ -124,39 +123,23 @@ public final class HubShellSession: ObservableObject {
         navigationHistory.restore(entry)
     }
 
-    /// Persist a tool id without changing the live main pane (Settings opener).
-    public func persistSelectedToolID(_ id: ToolFeatureID) {
-        preferences.set(id.rawValue, forKey: Self.selectedToolIDKey)
-    }
-
-    /// Apply `-ui-tool` or the stored id and record it as the first history
-    /// entry. Does not write preferences. Idempotent: no publish when the
-    /// resolved id already matches. Called once from the composition root,
-    /// before SwiftUI builds any scene.
+    /// Apply `-ui-tool` or the stored id (`HubTool.launchTool`) and record it
+    /// as the first history entry. Does not write preferences. Idempotent: no
+    /// publish when the resolved tool already matches. Called once from the
+    /// composition root, before SwiftUI builds any scene.
     @discardableResult
     public func restoreSelectedToolID(
-        registry: ToolRegistry,
         environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> ToolFeatureID? {
-        let resolved = peekInitialToolID(registry: registry, environment: environment)
-        if resolved != selectedToolID {
-            selectedToolID = resolved
-        }
-        if let resolved {
-            navigationHistory?.record(toolID: resolved)
-        }
-        return resolved
-    }
-
-    /// Non-mutating launch resolution.
-    public func peekInitialToolID(
-        registry: ToolRegistry,
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> ToolFeatureID? {
-        registry.resolvedLaunchToolID(
+    ) -> HubTool {
+        let resolved = HubTool.launchTool(
             storedRaw: preferences.string(forKey: Self.selectedToolIDKey),
             environment: environment
         )
+        if resolved != selectedToolID {
+            selectedToolID = resolved
+        }
+        navigationHistory?.record(toolID: resolved)
+        return resolved
     }
 
     public func setToolSidebarVisible(_ visible: Bool) {

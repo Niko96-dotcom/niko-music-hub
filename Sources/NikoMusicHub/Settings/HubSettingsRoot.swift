@@ -1,10 +1,30 @@
 import AppCore
+import AppKit
 import AppUpdates
 import ProjectVaultRuntime
 import SwiftUI
 
-/// Paneled Settings window (⌘, / App menu). Shared session so pane switches
-/// do not fork immediate-apply state.
+/// The Settings scene's window, found by the identifier SwiftUI gives it
+/// (nothing in the app sets it). Should SwiftUI rename it, nothing is found
+/// and the sidebar's Settings button only opens Settings.
+enum HubSettingsWindow {
+    static let identifierRawValue = "com_apple_SwiftUI_Settings_window"
+
+    /// Closes the Settings window when it is on screen; false when there was
+    /// nothing to close.
+    @MainActor
+    static func closeIfVisible() -> Bool {
+        guard let window = NSApp.windows.first(where: {
+            $0.identifier?.rawValue == identifierRawValue && $0.isVisible
+        }) else { return false }
+        window.performClose(nil)
+        return true
+    }
+}
+
+/// Paneled Settings window (⌘, / App menu / the sidebar's Settings button), the
+/// Settings scene's root. Shared session so pane switches do not fork
+/// immediate-apply state.
 struct HubSettingsRoot: View {
     @ObservedObject var router: QuickAccessRouter
 

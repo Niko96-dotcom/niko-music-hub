@@ -29,8 +29,8 @@ listed in the [documentation index](README.md).
 | Entry point | Where | What it does |
 | --- | --- | --- |
 | App `@main` | `NikoMusicHubMain.main` in [NikoMusicHubApp.swift](../Sources/NikoMusicHub/NikoMusicHubApp.swift) | Resolves an isolated settings suite (`IsolatedAppLaunch`, exit 78 on a refused suite), then starts `NikoMusicHubApp` |
-| Composition root | `AppComposition.make()` in [AppComposition.swift](../Sources/NikoMusicHub/AppComposition.swift) | Builds every store and service, the archive view model, the feature list and the `ToolRegistry` once, before any scene |
-| Scenes | `NikoMusicHubApp.body` | Main window (`AppShellView`), Settings (`HubSettingsScene`), Help window, `MenuBarExtra`, menu command groups (`Sources/NikoMusicHub/Commands/`) |
+| Composition root | `AppComposition.make()` in [AppComposition.swift](../Sources/NikoMusicHub/AppComposition.swift) | Builds every store and service, the archive view model and `HubToolViews` (the pane switch) once, before any scene |
+| Scenes | `NikoMusicHubApp.body` | Main window (`AppShellView`), Settings (`HubSettingsRoot`), Help window, `MenuBarExtra`, menu command groups (`Sources/NikoMusicHub/Commands/`) |
 | AppKit delegate | `AppDelegate` in the same file | Quit contract ([ADR 019](decisions/019-running-work-and-quit.md)), Dock menu, Dock-icon reopen, DEBUG smoke commands |
 | Launch switches | [MusicHubRuntimeEnvironment.swift](../Sources/AppCore/Environment/MusicHubRuntimeEnvironment.swift) | The `NIKO_MUSIC_HUB_*` variables (fixture root, dry-run open, settings suite, E2E smoke, dev tool), read once at composition |
 | Gates and dev loop | `script/ci.sh`, `script/e2e_user_smoke.sh`, `script/dev.sh` | See [Tests and gates](#tests-and-gates-observed) and [local-dev-flow.md](local-dev-flow.md) |
@@ -44,9 +44,9 @@ were recounted on 2026-10-25, when the runtime moved out of `AppCore`.
 | Target | Responsibility | Start reading | Tests |
 | --- | --- | --- | --- |
 | `NikoMusicCore` (18.7k) | Archive domain: scan, preview ranking, search, browse rules, path safety, opening, SQLite stores, Project Vault engines. No UI. | `Scanning/CubaseArchiveScanner.swift` (`MusicArchiveScanner`), `Domain/Song.swift`, `Safety/PathSafety.swift`, `Persistence/SQLiteArchiveDatabase.swift` | `NikoMusicCoreTests` |
-| `AppCore` (11.8k) | Shell kit only (tool seam, `ToolContext`, settings, jobs and quit, Output Inbox, helper tools, router, design system); [ADR 022](decisions/022-appcore-scope-and-vault-runtime-target.md) says what belongs here | `Features/ToolFeature.swift`, `Services/ToolContext.swift`, `Shell/HubShellSession.swift` | `AppCoreTests` |
+| `AppCore` (11.8k) | Shell kit only (the closed tool list `HubTool`, `ToolContext`, settings, jobs and quit, Output Inbox, helper tools, router, design system); [ADR 022](decisions/022-appcore-scope-and-vault-runtime-target.md) says what belongs here | `Features/HubTool.swift`, `Services/ToolContext.swift`, `Shell/HubShellSession.swift` | `AppCoreTests` |
 | `ProjectVaultRuntime` (5.0k) | Project Vault runtime: the runtime actor, admissions, bound archive token, capacity, recovery bundle, presentation, Vault root pairing. No UI frameworks. | `LiveProjectVaultRuntime.swift`, `ProjectVaultOperating.swift`, `ProjectVaultArchiveAuthorization.swift` | `ProjectVaultRuntimeTests` |
-| `FeatureArchiveBrowser` (19.2k) | Board, list, song detail, preview player, metadata edits, Project Vault UI and queue | `ArchiveBrowserFeature.swift`, `ArchiveBrowserViewModel.swift` (the composition), its state owners and coordinators in [architecture.md](architecture.md#featurearchivebrowser-swiftui-feature) | `FeatureArchiveBrowserTests` |
+| `FeatureArchiveBrowser` (19.2k) | Board, list, song detail, preview player, metadata edits, Project Vault UI and queue | `ArchiveBrowserView.swift`, `ArchiveBrowserViewModel.swift` (the composition), its state owners and coordinators in [architecture.md](architecture.md#featurearchivebrowser-swiftui-feature) | `FeatureArchiveBrowserTests` |
 | `FeatureAudioConverter` (2.7k) | Batch WAV conversion: AVFoundation first, FFmpeg fallback | `BatchAudioConversionUseCase.swift`, `AudioConversionPipeline.swift` | `FeatureAudioConverterTests` |
 | `FeatureAudioRecorder` (4.4k) | System-audio capture to WAV | `AudioCapturePort.swift`, `CoreAudioTapAdapter.swift` | `FeatureAudioRecorderTests` |
 | `FeatureDownloader` (3.1k) | yt-dlp downloads | `DownloaderUseCase.swift`, `YtDlpDownloader.swift` | `FeatureDownloaderTests` |
@@ -66,9 +66,9 @@ AppUpdates   ──► AppCore, Sparkle 2.9.6 (pinned exactly)
 *Tests       ──► HubTestSupport ──► CoreTestSupport ──► NikoMusicCore   (test helpers, not products)
 ```
 
-A feature is a `ToolFeature` value (metadata plus `makeView(context:)`). Each feature keeps a private
-`Session` that creates its view model once, so a tab switch reuses it; `ToolPaneCache` keeps built panes
-mounted.
+A tool is a `HubTool` case (ID, title, symbol, section, Esc). The app layer builds its pane in one `switch`
+(`HubToolViews`); `HubToolSessions` creates each tool's view model once, so a tab switch or a reopened window
+reuses it; `ToolPaneCache` keeps built panes mounted.
 
 ## Main flows (observed)
 
@@ -79,9 +79,9 @@ Hops in call order. Ownership detail is in [architecture.md](architecture.md).
 1. `NikoMusicHubApp.init` applies `-ui-tool`, then calls `AppComposition.make()`.
 2. `make()` opens one `SQLiteArchiveDatabase` and five stores on it. A store that fails becomes a
    `PersistenceIssue` banner, not a crash.
-3. It builds the one `ToolContext`, then `ArchiveBrowserViewModel`, then `HubShellSession`, the feature
-   list and the `ToolRegistry`. Store and registry failures go to `AppShellView` as `persistenceIssues`.
-4. `shellSession.restoreSelectedToolID(registry:)` picks the launch tool before any scene exists.
+3. It builds the one `ToolContext`, then `ArchiveBrowserViewModel`, then `HubShellSession` and
+   `HubToolViews`. Store failures go to `AppShellView` as `persistenceIssues`.
+4. `shellSession.restoreSelectedToolID()` picks the launch tool (`HubTool.launchTool`) before any scene exists.
 5. `AppShellView` mounts the selected pane through `ToolPaneCache`.
 
 ### Find a song and open its project
@@ -193,7 +193,7 @@ comes from `VaultFolders` (Core); see [architecture.md § Vault folders](archite
 | Preview playback | `ArchivePreviewSession`, held by `ArchiveBrowserViewModel.previewSession`; views get it by initializer ([architecture.md § Archive preview playback](architecture.md#archive-preview-playback)) | memory |
 | Running work | `JobRunner`, merged with extra sources in `ShellJobStatusCenter`; each row's verb, Cancel help and cancel target come from its tool | memory |
 | A tool page's Return and Esc keys | `HubInspectorPage` (`primaryKey`, `cancelKey`, otherwise the shell's Esc from `HubShellEscape`), bound only on the visible page; the Archive Browser, no `HubInspectorPage`, owns its keys in `ArchiveBrowserView` under the same rule ([architecture.md § Tool page keys](architecture.md#tool-page-keys)) | code |
-| Tool order, the Settings row, which pane keeps Esc | each tool's `ToolMetadata` (`section`, `handlesEscape`), read through `ToolSection.sidebarOrder` and `InAppJobCancelRouting` ([architecture.md § Tool self-description](architecture.md#tool-self-description)) | code |
+| Tool order, the Settings row, which pane keeps Esc | `HubTool` (`allCases` order, `section`, `handlesEscape`), read by the shell and `InAppJobCancelRouting` ([architecture.md § Tool self-description](architecture.md#tool-self-description)) | code |
 | Output Inbox | `JSONOutputInboxStore` | `output-inbox.json` |
 | A tool page's list of its own outputs | `ToolRecentOutputs` (AppCore), held by the tool's view model | derived from `output-inbox.json` |
 | Cross-tool requests | `QuickAccessRouter` (one-shot values) | memory |
@@ -211,7 +211,6 @@ caller.
 
 | Seam | Production adapter | Replaced in tests to |
 | --- | --- | --- |
-| `ToolFeature` | the seven feature structs (their `ToolMetadata` gives the sidebar section and whether the pane keeps Esc) | register fakes in `FeatureRegistryTests` |
 | `SettingsStore`, `PreferenceStore` | `UserDefaultsSettingsStore`, `UserDefaultsPreferenceStore` | use in-memory stores |
 | `OutputInboxStore` | `JSONOutputInboxStore` | capture handoffs |
 | `JobRunning` | `JobRunner` | control job timing |
@@ -258,11 +257,11 @@ These rules are documented and, where named, enforced. The full table is in
 | Core has no UI frameworks; feature modules are independent except Stems → Downloader | [ADR 020](decisions/020-module-boundary-checks.md) | `ModuleBoundarySourceTests`, strict import check |
 | `AppCore` holds only the shell kit; a subsystem with its own state owners and rules, used only by one feature and the composition, gets its own target. `ProjectVaultRuntime` imports only `AppCore`, `NikoMusicCore` and system frameworks, and only the archive feature and the app import it | [ADR 022](decisions/022-appcore-scope-and-vault-runtime-target.md) | `ModuleBoundarySourceTests`, strict import check |
 | Archive access is read-only; writes outside a confirmed Vault transfer are refused | [architecture.md § Safety](architecture.md#safety-architecture) | `ReadOnlyArchivePolicy`, `PathSafety`, `OutputGuardSourceTests` |
-| Every feature registers through `ToolFeature`; the archive is not special | [architecture.md § Principles](architecture.md#principles) | judgment (see gap 1) |
+| Every tool is a `HubTool` case built by the same `switch`; the archive is not special | [architecture.md § Principles](architecture.md#principles) | judgment (see gap 1) |
 | One registry of running work; quit reads it | [ADR 019](decisions/019-running-work-and-quit.md) | `HubTerminationSourceTests`, `ShellJobStatusCenterTests` |
 | A tool runs work the person waits for as a `JobRunner` job; its own `Task` is view-local; work outside the runner is a named extra source | [architecture.md § How a tool runs its work](architecture.md#how-a-tool-runs-its-work) | `ToolWorkSourceTests` |
 | A tool page binds Return and Esc only through `HubInspectorPage`; a page you left takes no key | [design-contract.md §4](design-contract.md#4-tool-pages--hubinspectorpage) | `HubDesignContractSourceTests`, `HubInspectorPageKeysTests` |
-| Each built-in tool ID is defined once; shell code orders, routes and labels tools from their metadata and job rows, never by ID | [architecture.md § Tool self-description](architecture.md#tool-self-description) | `ToolIDSourceTests`, `ToolSectionTests`, `InAppJobCancelRoutingTests` |
+| Each built-in tool ID is defined once; shell code orders, routes and labels tools from their metadata and job rows, never by ID | [architecture.md § Tool self-description](architecture.md#tool-self-description) | the compiler (closed enum), `HubToolTests`, `InAppJobCancelRoutingTests` |
 | Keep Local pins are checked and written only through `KeepLocalPins`; the stored format stays | [ADR 021](decisions/021-keep-local-pin-format.md) | the compiler (the stored keys are `private` to `KeepLocalPins`), `KeepLocalPinsSourceTests` (keeps them private), `KeepLocalPinsTests` |
 | A tool run gets its output folder and guard from one `ToolOutputDestination` | [architecture.md § Tool output destination](architecture.md#tool-output-destination) | `OutputGuardSourceTests` (guard builders listed), `ToolOutputDestinationTests` |
 | Archive views state intent; only `ArchivePageModel` writes the archive page, and the song detail and the cards use the status gate the edit coordinator enforces | [architecture.md § Archive page state](architecture.md#archive-page-state) | `private(set)` setters, `ArchiveViewIntentSourceTests`; `ArchiveVaultObservationTests` (each card offers a status change exactly when the gate accepts it) |
@@ -276,7 +275,7 @@ These rules are documented and, where named, enforced. The full table is in
 ## Where the code differs from the intent (observed)
 
 1. **The archive feature is wired specially.** `AppComposition.make()` builds `ArchiveBrowserViewModel`
-   before the registry and passes it to `AppShellView` (persistent player, Set Up's Choose Folder), the
+   before `HubToolViews` and passes it to `AppShellView` (persistent player, Set Up's Choose Folder), the
    settings-repair handler and first-launch onboarding. The shell imports `FeatureArchiveBrowser` for
    `ArchivePersistentPlayerView`. The Settings scene no longer holds it (2026-10-23): Settings saves the scan
    list and the archive follows the store.

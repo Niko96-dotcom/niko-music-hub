@@ -111,9 +111,9 @@ Tests run against a synthetic archive under `Fixtures/CubaseArchive/` — empty 
 | Module | Role |
 |---|---|
 | `NikoMusicCore` | Pure Swift: scanning, indexing, search, preview ranking, project-vault engine, opening safety. No UI. |
-| `AppCore` | Shared shell: tool registry, settings, jobs, output inbox, diagnostics, design system. |
+| `AppCore` | Shared shell: the closed tool list (`HubTool`), settings, jobs, output inbox, diagnostics, design system. |
 | `FeatureArchiveBrowser` | The board, list, song detail, persistent player and Project Vault UI. |
-| `FeatureAudioConverter` · `FeatureAudioRecorder` · `FeatureDownloader` · `FeatureStemSeparation` · `FeatureBPMTapper` | Independent tools registered through the same `ToolFeature` boundary. |
+| `FeatureAudioConverter` · `FeatureAudioRecorder` · `FeatureDownloader` · `FeatureStemSeparation` · `FeatureBPMTapper` | Independent tools; the app builds each pane by one `switch` over `HubTool`. |
 | `AppUpdates` | Sparkle integration, isolated so nothing else links it. |
 | `NikoMusicHub` | The app target: composition root, shell, menus, settings. |
 

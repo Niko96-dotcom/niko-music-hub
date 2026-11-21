@@ -4,7 +4,7 @@ import SwiftUI
 /// Esc / ⌘. cancel the foremost in-app download, stem separation, conversion, vault transfer,
 /// or archive scan (NMH-009).
 /// The routing policy is `InAppJobCancelRouting` in AppCore; each job and each tool
-/// describe themselves (`ShellJobStatus.cancelTarget`, `ToolMetadata.handlesEscape`).
+/// describe themselves (`ShellJobStatus.cancelTarget`, `HubTool.handlesEscape`).
 ///
 /// State comes from `ShellJobStatusCenter` (the one observable job list —
 /// downloads, stem separations, conversions, archive scan, vault transfer) and the selected tool from the main

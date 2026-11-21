@@ -10,7 +10,7 @@ public enum OutputInboxItemStatus: String, Codable, Sendable, CaseIterable {
 public struct OutputInboxItem: Identifiable, Equatable, Codable, Sendable {
     public let id: UUID
     public var fileURL: URL
-    public var sourceToolID: ToolFeatureID
+    public var sourceToolID: HubTool
     public var createdAt: Date
     public var status: OutputInboxItemStatus
     public var metadata: [String: String]
@@ -18,7 +18,7 @@ public struct OutputInboxItem: Identifiable, Equatable, Codable, Sendable {
     public init(
         id: UUID = UUID(),
         fileURL: URL,
-        sourceToolID: ToolFeatureID,
+        sourceToolID: HubTool,
         createdAt: Date = Date(),
         status: OutputInboxItemStatus = .pending,
         metadata: [String: String] = [:]

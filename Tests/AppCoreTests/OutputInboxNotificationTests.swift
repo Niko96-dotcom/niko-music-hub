@@ -16,7 +16,7 @@ final class OutputInboxNotificationTests: XCTestCase {
         let item = OutputInboxItem(
             id: UUID(),
             fileURL: tempDir.appendingPathComponent("test.wav"),
-            sourceToolID: ToolFeatureID("test"),
+            sourceToolID: HubTool.wavConverter,
             createdAt: Date(),
             status: .available
         )
@@ -51,7 +51,7 @@ final class OutputInboxNotificationTests: XCTestCase {
         let item = OutputInboxItem(
             id: UUID(),
             fileURL: tempDir.appendingPathComponent("background.wav"),
-            sourceToolID: ToolFeatureID("test"),
+            sourceToolID: HubTool.wavConverter,
             createdAt: Date(),
             status: .available
         )

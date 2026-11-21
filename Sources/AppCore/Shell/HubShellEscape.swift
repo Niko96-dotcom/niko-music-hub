@@ -11,9 +11,9 @@ import SwiftUI
 /// page has no enabled cancel key; the menu item shows the key and answers a click.
 public struct HubShellEscape: Equatable, Sendable {
     public let jobStatusCenter: ShellJobStatusCenter
-    public let tool: ToolMetadata?
+    public let tool: HubTool?
 
-    public init(jobStatusCenter: ShellJobStatusCenter, tool: ToolMetadata?) {
+    public init(jobStatusCenter: ShellJobStatusCenter, tool: HubTool?) {
         self.jobStatusCenter = jobStatusCenter
         self.tool = tool
     }

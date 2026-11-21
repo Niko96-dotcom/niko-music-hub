@@ -73,8 +73,8 @@ private final class EscapeFixture {
     /// Signalled for each cancel of the fixture's job.
     let cancels = TestEvent()
     let center = ShellJobStatusCenter(jobRunner: JobRunner())
-    let tool = ToolMetadata(id: "escape-fixture", displayName: "Fixture", shortLabel: "Fixture",
-                            systemImage: "circle", handlesEscape: true)
+    /// A tool whose pane keeps Esc.
+    let tool = HubTool.wavConverter
 
     init() {
         let cancels = cancels
@@ -82,7 +82,7 @@ private final class EscapeFixture {
         center.setExtraJob(
             sourceID: .converter,
             status: ShellJobStatus(id: jobID, title: "Song.wav", cancelActionID: jobID,
-                                   sourceToolID: tool.id, cancelTarget: .conversion),
+                                   sourceToolID: tool, cancelTarget: .conversion),
             cancel: { cancels.signal() }
         )
     }

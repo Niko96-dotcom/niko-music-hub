@@ -12,7 +12,7 @@ import SwiftUI
 /// Song menu value equal while it shows the same state (`ArchiveSongFocusedActions`), about 2 ms
 /// (`ArchivePaneRedrawTests`). The actions are made again only when the
 /// keyboard focus or the active-tool flag changes, and they read the archive when a key comes.
-struct ArchiveBrowserView: View {
+public struct ArchiveBrowserView: View {
     private let context: ToolContext
     /// Not observed: see above. The actions read it when they run.
     private let viewModel: ArchiveBrowserViewModel
@@ -20,12 +20,12 @@ struct ArchiveBrowserView: View {
     @Environment(\.hubToolIsActive) private var isActiveTool
     @FocusState private var keyboardFocus: ArchiveKeyboardFocus?
 
-    init(context: ToolContext, viewModel: ArchiveBrowserViewModel) {
+    public init(context: ToolContext, viewModel: ArchiveBrowserViewModel) {
         self.context = context
         self.viewModel = viewModel
     }
 
-    var body: some View {
+    public var body: some View {
         ArchiveBrowserPage(context: context, viewModel: viewModel, keyboardFocus: $keyboardFocus)
             // Each key decides at once and changes the archive after the view update (design contract §4).
             .onKeyPress(.upArrow) {

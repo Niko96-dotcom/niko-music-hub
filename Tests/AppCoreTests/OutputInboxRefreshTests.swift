@@ -20,7 +20,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         let items = files.enumerated().map { index, url in
             OutputInboxItem(
                 fileURL: url,
-                sourceToolID: "dev-tool",
+                sourceToolID: .wavConverter,
                 createdAt: Date(timeIntervalSince1970: Double(100 + index)),
                 status: .pending
             )
@@ -57,7 +57,7 @@ final class OutputInboxRefreshTests: XCTestCase {
     func testNotificationBurstsCoalesceIntoOneFollowUpPass() async throws {
         let first = OutputInboxItem(
             fileURL: temporaryDirectory().appendingPathComponent("first.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 100),
             status: .available
         )
@@ -72,7 +72,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         // and the two extra requests must collapse into a single follow-up.
         let second = OutputInboxItem(
             fileURL: temporaryDirectory().appendingPathComponent("second.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 200),
             status: .available
         )
@@ -102,7 +102,7 @@ final class OutputInboxRefreshTests: XCTestCase {
             try Data("audio".utf8).write(to: url)
             try store.addItem(OutputInboxItem(
                 fileURL: url,
-                sourceToolID: "stress",
+                sourceToolID: .wavConverter,
                 status: .available,
                 metadata: ["slot": "seed-\(index)"]
             ))
@@ -119,7 +119,7 @@ final class OutputInboxRefreshTests: XCTestCase {
                     try await Task.detached(priority: .utility) {
                         try store.addItem(OutputInboxItem(
                             fileURL: base.appendingPathComponent("racy-\(index).wav"),
-                            sourceToolID: "stress",
+                            sourceToolID: .wavConverter,
                             status: .available,
                             metadata: ["slot": "racy-\(index)"]
                         ))
@@ -144,13 +144,13 @@ final class OutputInboxRefreshTests: XCTestCase {
         let missing = temporaryDirectory().appendingPathComponent("gone.wav")
         let kept = OutputInboxItem(
             fileURL: existing,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 300),
             status: .pending
         )
         let gone = OutputInboxItem(
             fileURL: missing,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 400),
             status: .available
         )
@@ -178,13 +178,13 @@ final class OutputInboxRefreshTests: XCTestCase {
             let items = [
                 OutputInboxItem(
                     fileURL: file,
-                    sourceToolID: "dev-tool",
+                    sourceToolID: .wavConverter,
                     createdAt: Date(timeIntervalSince1970: 100),
                     status: .pending
                 ),
                 OutputInboxItem(
                     fileURL: directory.appendingPathComponent("absent.wav"),
-                    sourceToolID: "dev-tool",
+                    sourceToolID: .wavConverter,
                     createdAt: Date(timeIntervalSince1970: 200),
                     status: .available
                 ),
@@ -212,7 +212,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         let store = JSONOutputInboxStore(storageURL: storeURL)
         try store.addItem(OutputInboxItem(
             fileURL: try makeExistingFile(named: "flip.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .pending
         ))
 
@@ -259,7 +259,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         // The inbox is usable immediately: new output records normally.
         try store.addItem(OutputInboxItem(
             fileURL: directory.appendingPathComponent("fresh.wav"),
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             status: .available
         ))
         XCTAssertEqual(try store.listItems().count, 1)
@@ -301,7 +301,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         try Data("audio".utf8).write(to: file)
         try store.addItem(OutputInboxItem(
             fileURL: file,
-            sourceToolID: "dev-tool",
+            sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 50),
             status: .pending
         ))
@@ -320,7 +320,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         for index in 0..<300 {
             try store.addItem(OutputInboxItem(
                 fileURL: base.appendingPathComponent("row-\(index).wav"),
-                sourceToolID: "volume",
+                sourceToolID: .wavConverter,
                 createdAt: Date(timeIntervalSince1970: Double(index)),
                 status: .pending
             ))
@@ -348,7 +348,7 @@ final class OutputInboxRefreshTests: XCTestCase {
             try Data("audio".utf8).write(to: url)
             let item = OutputInboxItem(
                 fileURL: url,
-                sourceToolID: "volume",
+                sourceToolID: .wavConverter,
                 createdAt: Date(timeIntervalSince1970: Double(index)),
                 status: .pending
             )
@@ -359,7 +359,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         for index in 0..<missingTotal {
             seeded.append(OutputInboxItem(
                 fileURL: directory.appendingPathComponent("gone-\(index).wav"),
-                sourceToolID: "volume",
+                sourceToolID: .wavConverter,
                 createdAt: Date(timeIntervalSince1970: Double(1000 + index)),
                 status: .pending
             ))
@@ -411,7 +411,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         let rows = (0..<(bound + 200)).map { index in
             OutputInboxItem(
                 fileURL: volume.appendingPathComponent("Exports/row-\(index).wav"),
-                sourceToolID: "volume",
+                sourceToolID: .wavConverter,
                 createdAt: Date(timeIntervalSince1970: Double(index)),
                 status: .available
             )
@@ -437,7 +437,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         let unreachable = (0..<(bound + 50)).map { index in
             OutputInboxItem(
                 fileURL: removedFolder.appendingPathComponent("old-\(index).wav"),
-                sourceToolID: "volume",
+                sourceToolID: .wavConverter,
                 createdAt: Date(timeIntervalSince1970: Double(index)),
                 status: .available
             )
@@ -445,7 +445,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         let gone = (0..<(bound + 20)).map { index in
             OutputInboxItem(
                 fileURL: present.appendingPathComponent("gone-\(index).wav"),
-                sourceToolID: "volume",
+                sourceToolID: .wavConverter,
                 createdAt: Date(timeIntervalSince1970: Double(10_000 + index)),
                 status: .available
             )
@@ -465,7 +465,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         let more = (0..<5).map { index in
             OutputInboxItem(
                 fileURL: present.appendingPathComponent("later-\(index).wav"),
-                sourceToolID: "volume",
+                sourceToolID: .wavConverter,
                 createdAt: Date(timeIntervalSince1970: Double(20_000 + index)),
                 status: .available
             )

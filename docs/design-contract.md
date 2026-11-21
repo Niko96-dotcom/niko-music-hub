@@ -45,7 +45,7 @@ across pages. Do not eyeball alignment — measure it (see §7).
   `AppComposition` and shared by BOTH `ToolContext`s. Tools with inner pages
   register a restorer (see `ArchivePageModel.attach`).
 - The board⇄list switch is ONE flipping icon in the title bar
-  (`ToolFeature.makeTitleBarAccessory`), never inside a page header.
+  (`HubToolViews.titleBarAccessory(for:)`), never inside a page header.
 - Output Inbox collapse threshold is derived: `540 + 2 × chromeRailWidth`.
   `toggleOutputInbox()` toggles the user's intent, not the width-derived state.
 

@@ -4,16 +4,23 @@ import SwiftUI
 /// Labeled navigation sidebar (reference pattern: every tool is an icon + NAME + pill
 /// selection row under a muted section header — functions are visible, not hidden behind
 /// tooltip-only icons). Chrome stays neutral: monochrome icons, neutral raised-pill
-/// selection (never the accent, never system blue — DS-13).
+/// selection (never the accent, never system blue — DS-13). The Settings button at
+/// the bottom is not a tool: it opens (or closes) the Settings window.
 struct ToolSidebarView: View {
+    /// A hoverable row: a tool or the Settings button.
+    private enum Row: Hashable {
+        case tool(HubTool)
+        case settings
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) private var openSettings
 
     var context: ToolContext? = nil
-    let registry: ToolRegistry
-    @Binding var selectedToolID: ToolFeatureID?
+    @Binding var selectedToolID: HubTool?
     @ObservedObject var jobStatusCenter: ShellJobStatusCenter
 
-    @State private var hoveredToolID: ToolFeatureID?
+    @State private var hoveredRow: Row?
     @State private var showHelperHealth = false
     @State private var helperHealthHovered = false
 
@@ -26,22 +33,20 @@ struct ToolSidebarView: View {
             appMark
 
             sidebarCaption("Library", first: true)
-            ForEach(registry.metadata.filter { $0.section == .library }, id: \.id) { metadata in
-                toolRow(metadata)
+            ForEach(HubTool.allCases.filter { $0.section == .library }) { tool in
+                toolRow(tool)
             }
 
             sidebarCaption("Production")
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(registry.metadata.filter { $0.section == .production }, id: \.id) { metadata in
-                    toolRow(metadata)
+                ForEach(HubTool.allCases.filter { $0.section == .production }) { tool in
+                    toolRow(tool)
                 }
             }
 
             Spacer(minLength: 8)
 
-            ForEach(registry.metadata.filter { $0.section == .settings }, id: \.id) { metadata in
-                toolRow(metadata)
-            }
+            settingsRow
 
             if context != nil {
                 sidebarCaption("Status")
@@ -58,11 +63,7 @@ struct ToolSidebarView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .frame(width: HubDesignSystem.Size.navWidth)
         .onMoveCommand { direction in
-            if let next = ToolSidebarSelection.move(
-                direction: direction,
-                metadata: ToolSidebarSelection.arrowKeyOrder(registry.metadata),
-                selectedID: selectedToolID
-            ) {
+            if let next = ToolSidebarSelection.move(direction: direction, selected: selectedToolID) {
                 selectedToolID = next
             }
         }
@@ -100,19 +101,41 @@ struct ToolSidebarView: View {
         .accessibilityLabel("Niko Music Hub \(appVersionLabel)")
     }
 
-    private func toolRow(_ metadata: ToolMetadata) -> some View {
-        Button {
-            selectedToolID = metadata.id
-        } label: {
+    private func toolRow(_ tool: HubTool) -> some View {
+        navRow(.tool(tool), title: tool.title, systemImage: tool.systemImage, isSelected: selectedToolID == tool) {
+            selectedToolID = tool
+        }
+        .accessibilityIdentifier("hub_tool_\(tool.rawValue)")
+    }
+
+    /// Opens the Settings window; pressed while it is open, closes it. Never selected.
+    /// Keeps the identifier it had as a sidebar tool row, for UI automation.
+    private var settingsRow: some View {
+        navRow(.settings, title: "Settings", systemImage: "gearshape", isSelected: false) {
+            if !HubSettingsWindow.closeIfVisible() {
+                openSettings()
+            }
+        }
+        .accessibilityIdentifier("hub_tool_settings")
+    }
+
+    private func navRow(
+        _ row: Row,
+        title: String,
+        systemImage: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
             HStack(spacing: 10) {
                 // Codex glyphs: thin outline symbols at ~16pt, one flat tone — no
                 // hierarchical fills, which read heavier than the row text.
-                Image(systemName: metadata.systemImage)
+                Image(systemName: systemImage)
                     .symbolRenderingMode(.monochrome)
                     .font(.system(size: 15, weight: .light))
                     .frame(width: HubDesignSystem.Size.sidebarIconFrame)
 
-                Text(metadata.displayName)
+                Text(title)
                     .font(HubDesignSystem.Typography.body())
                     .lineLimit(1)
 
@@ -123,20 +146,19 @@ struct ToolSidebarView: View {
             .contentShape(RoundedRectangle(cornerRadius: HubDesignSystem.Radius.row, style: .continuous))
         }
         .buttonStyle(.plain)
-        .hubSidebarNavRow(isSelected: isSelected(metadata))
+        .hubSidebarNavRow(isSelected: isSelected)
         .background {
-            if isHovered(metadata), !isSelected(metadata) {
+            if hoveredRow == row, !isSelected {
                 RoundedRectangle(cornerRadius: HubDesignSystem.Radius.row, style: .continuous)
                     .fill(HubDesignSystem.Palette.selection.opacity(0.5))
             }
         }
         .onHover { hovering in
-            updateHover(hovering, toolID: metadata.id)
+            updateHover(hovering, row: row)
         }
-        .accessibilityLabel(metadata.displayName)
-        .accessibilityValue(ToolSidebarSelection.accessibilityValue(isSelected: isSelected(metadata)))
-        .accessibilityAddTraits(ToolSidebarSelection.accessibilityTraits(isSelected: isSelected(metadata)))
-        .accessibilityIdentifier("hub_tool_\(metadata.id.rawValue)")
+        .accessibilityLabel(title)
+        .accessibilityValue(ToolSidebarSelection.accessibilityValue(isSelected: isSelected))
+        .accessibilityAddTraits(ToolSidebarSelection.accessibilityTraits(isSelected: isSelected))
     }
 
     /// Codex section caption (measured 2026-09-18): body-size regular grey text
@@ -204,21 +226,13 @@ struct ToolSidebarView: View {
         }
     }
 
-    private func isSelected(_ metadata: ToolMetadata) -> Bool {
-        selectedToolID == metadata.id
-    }
-
-    private func isHovered(_ metadata: ToolMetadata) -> Bool {
-        hoveredToolID == metadata.id
-    }
-
-    private func updateHover(_ hovering: Bool, toolID: ToolFeatureID) {
-        let nextID: ToolFeatureID? = hovering ? toolID : (hoveredToolID == toolID ? nil : hoveredToolID)
+    private func updateHover(_ hovering: Bool, row: Row) {
+        let next: Row? = hovering ? row : (hoveredRow == row ? nil : hoveredRow)
         if reduceMotion {
-            hoveredToolID = nextID
+            hoveredRow = next
         } else {
             withAnimation(.easeInOut(duration: HubDesignSystem.Motion.duration(.short, reduceMotion: reduceMotion))) {
-                hoveredToolID = nextID
+                hoveredRow = next
             }
         }
     }

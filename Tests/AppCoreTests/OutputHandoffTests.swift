@@ -7,7 +7,7 @@ final class OutputHandoffTests: XCTestCase {
         let fileURL = try makeExistingFile(named: "loop.wav")
         let item = OutputInboxItem(
             fileURL: fileURL,
-            sourceToolID: "wav-converter",
+            sourceToolID: .wavConverter,
             status: .available
         )
 
@@ -20,7 +20,7 @@ final class OutputHandoffTests: XCTestCase {
         let fileURL = temporaryDirectory().appendingPathComponent("missing.wav")
         let item = OutputInboxItem(
             fileURL: fileURL,
-            sourceToolID: "wav-converter",
+            sourceToolID: .wavConverter,
             status: .available
         )
 
@@ -33,7 +33,7 @@ final class OutputHandoffTests: XCTestCase {
         let fileURL = try makeExistingFile(named: "failed.wav")
         let item = OutputInboxItem(
             fileURL: fileURL,
-            sourceToolID: "wav-converter",
+            sourceToolID: .wavConverter,
             status: .failed
         )
 
@@ -46,7 +46,7 @@ final class OutputHandoffTests: XCTestCase {
         let fileURL = try makeExistingFile(named: "track.mp3")
         let item = OutputInboxItem(
             fileURL: fileURL,
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             status: .available
         )
 
@@ -59,7 +59,7 @@ final class OutputHandoffTests: XCTestCase {
         let fileURL = try makeExistingFile(named: "downloaded.wav")
         let item = OutputInboxItem(
             fileURL: fileURL,
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             status: .available
         )
 
@@ -74,7 +74,7 @@ final class OutputHandoffTests: XCTestCase {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let item = OutputInboxItem(
             fileURL: directoryURL,
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             status: .available
         )
 
@@ -88,7 +88,7 @@ final class OutputHandoffTests: XCTestCase {
         let fileURL = try makeExistingFile(named: "clip.webm")
         let item = OutputInboxItem(
             fileURL: fileURL,
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             status: .available
         )
 
@@ -101,7 +101,7 @@ final class OutputHandoffTests: XCTestCase {
         let fileURL = try makeExistingFile(named: "source.m4a")
         let item = OutputInboxItem(
             fileURL: fileURL,
-            sourceToolID: "wav-converter",
+            sourceToolID: .wavConverter,
             status: .available
         )
 

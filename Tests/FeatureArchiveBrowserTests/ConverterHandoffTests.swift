@@ -33,7 +33,7 @@ final class ConverterHandoffTests: XCTestCase {
         )
 
         viewModel.convertMainPreview(for: song)
-        XCTAssertEqual(router.requestedToolID, ToolFeatureID("wav-converter"))
+        XCTAssertEqual(router.pendingTool, HubTool.wavConverter)
         XCTAssertEqual(router.prefilledConverterURLs, [preview])
     }
 }

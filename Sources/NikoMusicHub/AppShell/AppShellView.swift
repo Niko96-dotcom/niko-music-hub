@@ -6,14 +6,14 @@ import SwiftUI
 struct AppShellView: View {
     private static let activeToolMinWidth: CGFloat = 540
 
-    let registry: ToolRegistry
+    let toolViews: HubToolViews
     let context: ToolContext
     @ObservedObject var router: QuickAccessRouter
     /// Single owner of the selected tool and panel visibility.
     @ObservedObject var shellSession: HubShellSession
     @ObservedObject var helperSetup: HelperToolSetupModel
     let archiveViewModel: ArchiveBrowserViewModel
-    /// Launch failures from the composition (stores, tool registry).
+    /// Launch failures from the composition (stores).
     let persistenceIssues: [PersistenceIssue]
     let persistsWindowFrame: Bool
     @ObservedObject private var history: HubNavigationHistory
@@ -22,14 +22,10 @@ struct AppShellView: View {
     @Environment(\.openSettings) private var openSettings
     /// Non-observable pane cache; the session's `selectedToolID` drives rendering.
     @State private var toolPaneCache: ToolPaneCache
-    /// Router tool requests are one-shot: remember the last one applied so a
-    /// window re-appear does not replay it.
-    @State private var appliedToolRequestSequence: UInt64 = 0
-    /// Helper setup requests are one-shot like tool requests.
 
     @MainActor
     init(
-        registry: ToolRegistry,
+        toolViews: HubToolViews,
         context: ToolContext,
         router: QuickAccessRouter,
         shellSession: HubShellSession,
@@ -38,7 +34,7 @@ struct AppShellView: View {
         persistenceIssues: [PersistenceIssue],
         persistsWindowFrame: Bool
     ) {
-        self.registry = registry
+        self.toolViews = toolViews
         self.context = context
         self.router = router
         self.shellSession = shellSession
@@ -50,10 +46,10 @@ struct AppShellView: View {
         self.settingsRepair = context.settingsRepair
         // No side effects here: the launch tool is resolved (and recorded in
         // history) once by the composition root, before any scene exists.
-        _toolPaneCache = State(initialValue: ToolPaneCache(registry: registry, context: context))
+        _toolPaneCache = State(initialValue: ToolPaneCache(toolViews: toolViews))
     }
 
-    private var selectedToolID: ToolFeatureID? { shellSession.selectedToolID }
+    private var selectedToolID: HubTool? { shellSession.selectedToolID }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -73,7 +69,6 @@ struct AppShellView: View {
                     if shellSession.showToolSidebar {
                         ToolSidebarView(
                             context: context,
-                            registry: registry,
                             selectedToolID: sidebarSelectedToolID,
                             jobStatusCenter: context.jobStatusCenter
                         )
@@ -109,7 +104,7 @@ struct AppShellView: View {
                 session: shellSession,
                 canGoBack: history.canGoBack,
                 canGoForward: history.canGoForward,
-                toolAccessory: selectedToolID.flatMap { registry.feature(for: $0)?.makeTitleBarAccessory(context: context) },
+                toolAccessory: selectedToolID.flatMap(toolViews.titleBarAccessory(for:)),
                 onGoBack: { shellSession.goBack() },
                 onGoForward: { shellSession.goForward() }
             )
@@ -121,7 +116,7 @@ struct AppShellView: View {
         // Edit-menu items only act while this window is the key scene.
         .focusedSceneValue(
             \.hubShellCancelContext,
-            HubShellCancelContext(selectedTool: selectedToolID.flatMap { registry.feature(for: $0)?.metadata })
+            HubShellCancelContext(selectedTool: selectedToolID)
         )
         .onAppear {
             HubLogging.logger(category: .windowing).info("Main window opened tool=\(selectedToolID?.rawValue ?? "none", privacy: .public)")
@@ -129,7 +124,7 @@ struct AppShellView: View {
             // (closed-window case). The menu bar action may fire router.execute() before
             // openWindow() recreates this view; onChange only fires on transitions AFTER
             // subscription, so state set before appearance would be silently dropped.
-            applyToolRequest(router.toolRequest)
+            applyPendingTool()
             if router.revealOutputInbox {
                 setOutputInboxVisible(true)
                 router.clearRevealOutputInbox()
@@ -151,8 +146,9 @@ struct AppShellView: View {
             )
             .hubAllowsApplicationQuit()
         }
-        .onChange(of: router.toolRequest) { _, request in
-            applyToolRequest(request)
+        .onChange(of: router.pendingTool) { _, tool in
+            guard tool != nil else { return }
+            applyPendingTool()
         }
         .onChange(of: router.revealOutputInbox) { _, reveal in
             if reveal {
@@ -185,7 +181,7 @@ struct AppShellView: View {
 
     /// Window menu / Mission Control title from the selected tool. Fallback when unknown.
     private var mainWindowTitle: String {
-        HubMainWindowTitle.resolved(selectedToolID: selectedToolID, registry: registry)
+        HubMainWindowTitle.resolved(selectedToolID: selectedToolID)
     }
 
     /// Title-row reservation inside each column. When the persistence banner is
@@ -245,10 +241,11 @@ struct AppShellView: View {
         shellSession.setOutputInboxVisible(visible)
     }
 
-    private func applyToolRequest(_ request: QuickAccessToolRequest?) {
-        guard let request, request.sequence > appliedToolRequestSequence else { return }
-        appliedToolRequestSequence = request.sequence
-        selectTool(request.toolID)
+    /// The router keeps a requested tool until this window takes it, so a request
+    /// made while the window was closed is shown once, when it appears.
+    private func applyPendingTool() {
+        guard let tool = router.takePendingTool() else { return }
+        selectTool(tool)
     }
 
     private func applyHelperSetupRequest(_ request: UInt64) {
@@ -260,71 +257,38 @@ struct AppShellView: View {
         archiveViewModel.addRoot(url)
     }
 
-    /// Sidebar writes go through `selectTool` so Settings opens the Settings
-    /// window instead of replacing the main pane. The Settings row toggles that
-    /// window: pressed while Settings is open, it closes it.
-    private var sidebarSelectedToolID: Binding<ToolFeatureID?> {
+    private var sidebarSelectedToolID: Binding<HubTool?> {
         Binding(
             get: { selectedToolID },
-            set: { newValue in
-                guard let newValue else {
-                    shellSession.setSelectedToolID(nil)
-                    return
-                }
-                if registry.feature(for: newValue)?.metadata.section == .settings,
-                   HubSettingsWindow.closeIfVisible() {
-                    return
-                }
-                selectTool(newValue)
-            }
+            set: { shellSession.setSelectedToolID($0) }
         )
     }
 
-    private func selectTool(_ toolID: ToolFeatureID) {
-        if registry.feature(for: toolID)?.metadata.section == .settings {
-            shellSession.persistSelectedToolID(toolID)
-            openSettings()
-            return
-        }
-        shellSession.setSelectedToolID(toolID)
+    private func selectTool(_ tool: HubTool) {
+        shellSession.setSelectedToolID(tool)
     }
 
     @ViewBuilder
     private var activeToolView: some View {
-        Group {
-            if registry.features.isEmpty {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("No tools registered")
-                        .font(HubDesignSystem.Typography.screenTitle())
-                    Text("Register a ToolFeature in the composition root.")
-                        .font(HubDesignSystem.Typography.body())
-                        .foregroundStyle(.secondary)
-                }
-                .hubToolContentColumn()
-            } else {
-                // Keep visited tools alive so switching tabs is a visibility flip, not a
-                // full view/view-model rebuild (Stem Separation / Downloader / Archive).
-                ZStack {
-                    ForEach(toolPaneCache.mountOrder(selecting: selectedToolID), id: \.self) { toolID in
-                        if let toolView = toolPaneCache.ensureMounted(toolID) {
-                            let isActive = selectedToolID == toolID
-                            toolView
-                                .opacity(isActive ? 1 : 0)
-                                .allowsHitTesting(isActive)
-                                .accessibilityHidden(!isActive)
-                                .zIndex(isActive ? 1 : 0)
-                                // Hidden panes stay mounted; tell them so app-wide
-                                // effects (menu values, key monitors) follow visibility.
-                                .environment(\.hubToolIsActive, isActive)
-                                // What Esc cancels on this pane; the visible tool page
-                                // binds it, as the Edit ▸ Cancel item cannot get a plain Esc.
-                                .environment(\.hubShellEscape, HubShellEscape(
-                                    jobStatusCenter: context.jobStatusCenter,
-                                    tool: registry.feature(for: toolID)?.metadata
-                                ))
-                        }
-                    }
-                }
+        // Keep visited tools alive so switching tabs is a visibility flip, not a
+        // full view/view-model rebuild (Stem Separation / Downloader / Archive).
+        ZStack {
+            ForEach(toolPaneCache.mountOrder(selecting: selectedToolID), id: \.self) { tool in
+                let isActive = selectedToolID == tool
+                toolPaneCache.ensureMounted(tool)
+                    .opacity(isActive ? 1 : 0)
+                    .allowsHitTesting(isActive)
+                    .accessibilityHidden(!isActive)
+                    .zIndex(isActive ? 1 : 0)
+                    // Hidden panes stay mounted; tell them so app-wide
+                    // effects (menu values, key monitors) follow visibility.
+                    .environment(\.hubToolIsActive, isActive)
+                    // What Esc cancels on this pane; the visible tool page
+                    // binds it, as the Edit ▸ Cancel item cannot get a plain Esc.
+                    .environment(\.hubShellEscape, HubShellEscape(
+                        jobStatusCenter: context.jobStatusCenter,
+                        tool: tool
+                    ))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

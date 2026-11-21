@@ -5,15 +5,11 @@ import FeatureArchiveBrowser
 import ProjectVaultRuntime
 import UniformTypeIdentifiers
 import NikoMusicCore
-import FeatureAudioConverter
-import FeatureBPMTapper
-import FeatureAudioRecorder
-import FeatureDownloader
-import FeatureStemSeparation
 import Foundation
 
 struct AppComposition {
-    let registry: ToolRegistry
+    /// Builds each tool's pane; the shell's pane cache and title bar ask it.
+    let toolViews: HubToolViews
     /// Defaults suite behind every preference; scenes pass it to `defaultAppStorage`.
     let userDefaults: UserDefaults
     let context: ToolContext
@@ -27,8 +23,7 @@ struct AppComposition {
     /// entry point, so recovery never depends on a healthy current database).
     let vaultRecoveryService: ProjectVaultRecoveryService?
     let archiveViewModel: ArchiveBrowserViewModel
-    /// Stores that failed to open and a failed tool registry; the shell's
-    /// warning banner is their only reader.
+    /// Stores that failed to open; the shell's warning banner is their only reader.
     let persistenceIssues: [PersistenceIssue]
     /// Quit reads the job center, where the Vault queue registers too (ADR-019).
     let termination: HubTerminationCoordinator
@@ -242,34 +237,17 @@ struct AppComposition {
             quickAccessRouter.openConverter(with: [url])
         }
 
-        let features: [any ToolFeature] = [
-            ArchiveBrowserFeature(viewModel: archiveViewModel),
-            BPMTapperFeature(),
-            AudioConverterFeature(router: quickAccessRouter),
-            AudioRecorderFeature(),
-            DownloaderFeature(),
-            StemSeparationFeature(),
-            SettingsFeature()
-        ]
-        let registry: ToolRegistry
-        do {
-            registry = try ToolRegistry(features: features)
-        } catch {
-            diagnostics.log(.error, "Tool registry failed: \(error)")
-            persistenceIssues.append(
-                PersistenceIssue(
-                    id: "tool-registry",
-                    title: "Tool registry failed",
-                    message: String(describing: error)
-                )
-            )
-            registry = ToolRegistry()
-        }
+        let toolViews = HubToolViews(
+            context: context,
+            archiveViewModel: archiveViewModel,
+            router: quickAccessRouter,
+            sessions: HubToolSessions()
+        )
         // Resolve the launch tool here, before SwiftUI builds any scene: the
         // shell then only reads `selectedToolID`, never mutates it during init.
-        shellSession.restoreSelectedToolID(registry: registry)
+        shellSession.restoreSelectedToolID()
         return AppComposition(
-            registry: registry,
+            toolViews: toolViews,
             userDefaults: userDefaults,
             context: context,
             router: quickAccessRouter,

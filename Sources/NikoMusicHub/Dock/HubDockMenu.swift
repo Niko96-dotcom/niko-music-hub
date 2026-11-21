@@ -5,14 +5,13 @@ import SwiftUI
 /// AppKit Dock menu: Open, Archive Browser + production tools, Output Inbox. No Settings, no Quit.
 enum HubDockMenu {
     static func make(
-        registry: ToolRegistry,
         target: AnyObject,
         openApp: Selector,
         openTool: Selector,
         revealInbox: Selector
     ) -> NSMenu {
         let menu = NSMenu()
-        for (index, entry) in MenuBarMenuModel.dockEntries(registry: registry).enumerated() {
+        for (index, entry) in MenuBarMenuModel.dockEntries.enumerated() {
             if index == 1 || (index > 1 && isInbox(entry)) {
                 menu.addItem(.separator())
             }

@@ -4,9 +4,9 @@ import SwiftUI
 /// selected tool, published as a focused *scene* value so the items act only
 /// while the main window is the key scene (not Settings or Help).
 public struct HubShellCancelContext: Equatable, Sendable {
-    public let selectedTool: ToolMetadata?
+    public let selectedTool: HubTool?
 
-    public init(selectedTool: ToolMetadata?) {
+    public init(selectedTool: HubTool?) {
         self.selectedTool = selectedTool
     }
 }

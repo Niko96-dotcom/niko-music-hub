@@ -253,7 +253,7 @@ final class StemSeparationViewModelTests: XCTestCase {
 
             // Route as Esc does on the real feature's pane: the feature says that its pane
             // keeps Esc, the job says that it is a stem separation of this tool.
-            let routed = InAppJobCancelRouting.escapeJobs(selectedTool: StemSeparationFeature().metadata, in: center.jobs)
+            let routed = InAppJobCancelRouting.escapeJobs(selectedTool: .stemSeparation, in: center.jobs)
             XCTAssertEqual(routed.map(\.id), [jobID.uuidString])
             XCTAssertTrue(routed.map(\.displayLine).allSatisfy { $0.hasPrefix("Separating “") })
             XCTAssertEqual(InAppJobCancelRouting.commandPeriodJobs(in: center.jobs).map(\.id), [jobID.uuidString])
@@ -277,13 +277,13 @@ final class StemSeparationViewModelTests: XCTestCase {
         let inbox = FakeOutputInboxStore()
         let stemItem = OutputInboxItem(
             fileURL: URL(fileURLWithPath: "/out/vocals.wav"),
-            sourceToolID: ToolFeatureID.stemSeparation,
+            sourceToolID: HubTool.stemSeparation,
             status: .available,
             metadata: ["role": "vocals"]
         )
         let otherItem = OutputInboxItem(
             fileURL: URL(fileURLWithPath: "/out/song.wav"),
-            sourceToolID: "wav-converter",
+            sourceToolID: .wavConverter,
             status: .available
         )
         try inbox.addItem(stemItem)
@@ -301,12 +301,12 @@ final class StemSeparationViewModelTests: XCTestCase {
         let inbox = FakeOutputInboxStore()
         let older = OutputInboxItem(
             fileURL: URL(fileURLWithPath: "/out/older.wav"),
-            sourceToolID: ToolFeatureID.stemSeparation,
+            sourceToolID: HubTool.stemSeparation,
             status: .available
         )
         let newer = OutputInboxItem(
             fileURL: URL(fileURLWithPath: "/out/newer.wav"),
-            sourceToolID: ToolFeatureID.stemSeparation,
+            sourceToolID: HubTool.stemSeparation,
             status: .available
         )
         try inbox.addItem(older)

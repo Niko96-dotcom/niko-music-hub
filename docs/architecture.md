@@ -9,7 +9,7 @@ seams, gates, and where the code differs from the principles below. This page ho
 
 1. **Maintain the shipped product** — extend and harden existing modules; no re-bootstrapping.
 2. **Native Swift port** — Cubase archive behavior ported from the original archive browser, never Electron/npm.
-3. **Feature symmetry** — Archive browser registers via the same `ToolFeature` protocol as BPM/converter/recorder/downloader.
+3. **Feature symmetry** — the archive browser is one `HubTool` case like BPM/converter/recorder/downloader/stems; the app layer builds every pane through one `switch` (`HubToolViews`).
 4. **Pure core** — `NikoMusicCore` has no SwiftUI/AppKit imports.
 5. **Local-first, read-only archives** — domain path safety before any open/reveal; no music-file mutation outside an explicit Vault transfer.
 
@@ -34,7 +34,7 @@ depend on `FeatureDownloader`. This is a narrow exception to feature independenc
 the YouTube input adapter in
 [`YouTubeStemSeparationWorkflow.swift`](../Sources/FeatureStemSeparation/YouTubeStemSeparationWorkflow.swift)
 uses `DownloaderUseCase` and its request types to obtain an audio file. The
-composition in `StemSeparationFeature` supplies the existing yt-dlp implementation
+composition in `StemSeparationViewModel.make(context:)` supplies the existing yt-dlp implementation
 and health checker. The separation workflow itself depends on
 `YouTubeAudioDownloading`; it does not depend on the downloader view or view model.
 
@@ -90,7 +90,7 @@ and the composition, gets its own target over `AppCore`
 ([ADR 022](decisions/022-appcore-scope-and-vault-runtime-target.md)). The stored settings model stays here, Vault
 fields and `KeepLocalPins` included, because the shell's settings repair and output guard read it too.
 
-- Shell kit: `ToolFeature` / `ToolRegistry` / `ToolContext`, `JobRunner`, the Output Inbox (`OutputInbox/`),
+- Shell kit: `HubTool` (the closed tool list) / `HubToolSessions` / `ToolContext`, `JobRunner`, the Output Inbox (`OutputInbox/`),
   `SettingsStore` (`UserDefaultsSettingsStore`), diagnostics, `HelperTools/` (helper locator, probe, status owner,
   installer, Set Up model; see [Helper tools](#helper-tools)), `Archive/` (FSEvents archive-root watcher), `Audio/` (WAV output spec and verification), `QuickAccess/`
   (router, menu bar model), `Navigation/` (`HubNavigationHistory`).
@@ -118,7 +118,7 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 
 ### `FeatureArchiveBrowser` (SwiftUI feature)
 
-- [`ArchiveBrowserFeature.swift`](../Sources/FeatureArchiveBrowser/ArchiveBrowserFeature.swift): `ToolFeature` conformance (`archive-browser`).
+- [`ArchiveBrowserView.swift`](../Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift): the pane the app layer mounts for `HubTool.archiveBrowser`; [`ArchiveLayoutToggle.swift`](../Sources/FeatureArchiveBrowser/ArchiveLayoutToggle.swift): its title-bar control.
 - [`ArchiveBrowserViewModel.swift`](../Sources/FeatureArchiveBrowser/ArchiveBrowserViewModel.swift): the composition of the owners below for the views (init wiring, the song catalog writer `applyCatalogEdit(_:)`, the root reset, the footer methods, the jobs-strip rows), with the intents that cross owners in `+Scan.swift` (scan, roots, stored-settings reactions, scan host), `+Selection.swift`, `+Collaborators.swift`, `+Metadata.swift` and the Vault files.
 - Vault intent extensions: `+ProjectVault.swift` (snapshot refresh, recovery scheduling, gates, Keep Local, the observation lookups and the catalog projection), `+ProjectVaultArchive.swift` (archive, Done and the authorization capture), `+ProjectVaultActions.swift` (the card's primary action, retry, reveal, restore, recover), `+ProjectVaultQueue.swift` (queue messages, stop, the operation wrapper), `+ProjectVaultIdentityReview.swift`, and `+Metadata.swift` (Done revoke).
 - Coordinators: [`ArchiveScanOrchestrator`](../Sources/FeatureArchiveBrowser/ArchiveScanOrchestrator.swift), [`ArchiveCatalogCoordinator`](../Sources/FeatureArchiveBrowser/ArchiveCatalogCoordinator.swift), [`ProjectVaultOperationCoordinator`](../Sources/FeatureArchiveBrowser/ProjectVaultOperationCoordinator.swift), [`ArchiveMetadataEditingCoordinator`](../Sources/FeatureArchiveBrowser/ArchiveMetadataEditingCoordinator.swift) (song-metadata mutation ordering), [`ArchiveVaultObservation`](../Sources/FeatureArchiveBrowser/ArchiveVaultObservation.swift) (Vault observation/presentation).
@@ -300,7 +300,7 @@ plays at a time by construction; no coordinator sits between players.
   [design-contract.md § Archive selection and persistent preview player](design-contract.md#archive-selection-and-persistent-preview-player).
 - The session pauses on the app's recording signal, `ToolContext.audioCaptureActivity`. `AppComposition.make()` builds
   the one [`AudioCaptureActivity`](../Sources/AppCore/AudioCaptureActivity.swift); the archive view model hands it to
-  its session, and `AudioRecorderFeature.makeViewModel(context:capturePort:)` hands it to the recorder view model, which
+  its session, and `AudioRecorderViewModel.make(context:capturePort:)` hands it to the recorder view model, which
   holds it from the start of a take until its file is finalized. The session only observes it
   (`ArchivePreviewOutputOnlySourceTests` keeps `setActive(` out of the archive's sources). `AudioCaptureActivityWiringTests`
   runs both sides' own wiring on one context with a fake capture port: a take pauses the playing preview and blocks
@@ -427,7 +427,7 @@ Archive Browser footer shows: at most one message and one warning, joined by one
 - `HubNavigationHistory` (AppCore) gives the shell browser-style back/forward. It is created once in
   `AppComposition` and passed in the one `ToolContext`, so the archive view model and the shell share
   the same instance. Tools with inner pages record an opaque route and register a restorer.
-- `ToolFeature.makeTitleBarAccessory(context:)` lets a tool place a control in the window title bar
+- `HubToolViews.titleBarAccessory(for:)` places a tool's control in the window title bar
   (the archive's board⇄list flip icon).
 - Production tools render through `HubInspectorPage` (content column + fixed inspector rail). Layout
   rules and keylines: `docs/design-contract.md`.
@@ -501,29 +501,34 @@ where the source text can show them.
 
 ## Tool self-description
 
-Shared shell code knows a tool only through what the tool says about itself. It does not branch on tool IDs to
-order, route or label anything (2026-10-24, finding #9 of the 2026-10-22 review).
+The app has a closed set of tools: [`HubTool`](../Sources/AppCore/Features/HubTool.swift), one enum case per tool.
+Shared shell code reads what it needs from the case's properties (`title`, `systemImage`, `section`,
+`handlesEscape`, `commandDigit`). It does not compare tool IDs to order, route or label anything.
 
-- **IDs.** The six product tools' IDs are defined once, in
-  [`BuiltInToolIDs.swift`](../Sources/AppCore/Features/BuiltInToolIDs.swift) (`ToolFeatureID.archiveBrowser` …
-  `.stemSeparation`); Settings and the Dev Tool spell theirs in their feature files. An ID is stored (the shell's
-  selection, inbox items) and typed (`-ui-tool`), so it never changes. AppCore names a tool only for the curated menu
-  bar list (`QuickAccessEntry.allowlist`), the router's two cross-tool requests (Search Archive…, a converter
-  hand-off) and `OutputHandoff`'s Downloader file types. `ToolIDSourceTests` keeps the literals in their owners.
-- **Order.** `ToolMetadata.section` (`library`, `production`, `settings`) places a tool. `ToolSection.sidebarOrder`
-  is the one order: the sidebar, the Tools menu, ⌘1…⌘9, the arrow keys and the Dock menu use it. Registration order
-  alone is not enough, because the Dev Tool (debug builds only) registers after Settings. A `settings` tool opens the
-  Settings window: it is never the main pane or the launch tool and has no ⌘ digit. Its sidebar row toggles the window
-  (`HubSettingsWindow.closeIfVisible()`); the Tools menu and ⌘, only open it. The menu bar menu keeps its own curated
-  order.
+- **IDs.** The raw value is the tool's ID (`archive-browser` … `stem-separation`). It is stored (the shell's
+  selection, Output Inbox rows) and typed (`-ui-tool`), so it never changes. Output Inbox rows store it as the
+  1.9.1 object `{"rawValue": "<id>"}`; `HubTool` decodes that and a bare string and encodes the object, so a 1.9.1
+  build still reads the file. An inbox row from an unknown tool is left out; the other rows stay
+  (`PersistedToolIDGoldenTests`).
+- **Panes.** The app layer builds each tool's pane in one `switch` ([`HubToolViews`](../Sources/NikoMusicHub/AppShell/HubToolViews.swift)).
+  A tool's view model is built on its first visit and kept for the app's life in `HubToolSessions`, so a tab switch
+  or a reopened window keeps its work.
+- **Order.** `HubTool.allCases` is the one order: the sidebar (Library, then Production), the Tools menu, ⌘1…⌘9, the
+  arrow keys and the Dock menu use it. Settings is not a tool: the sidebar footer button toggles the Settings window
+  (`HubSettingsWindow.closeIfVisible()`); the Tools menu and ⌘, only open it. The launch tool is `-ui-tool`, then the
+  stored selection, else the Archive Browser (`HubTool.launchTool`). The menu bar menu keeps its own curated order
+  and symbols (`MenuBarMenuModel`).
+- **Requests.** A menu bar, Dock or Tools menu command leaves its tool pending on `QuickAccessRouter`
+  (`pendingTool`) until the main window takes it (`takePendingTool()`): a request made while the window was closed
+  is shown once when it appears, and a reopened window replays nothing.
 - **Esc and ⌘.** Each job says what the keys cancel it as (`ShellJobStatus.cancelTarget`) and whose it is
   (`sourceToolID`; `nil` for shell work such as a Vault transfer or a scan). Each tool says whether its pane keeps
-  Esc (`ToolMetadata.handlesEscape`: the Archive Browser, Downloader, Stem Separation and WAV Converter).
+  Esc (`HubTool.handlesEscape`: the Archive Browser, Downloader, Stem Separation and WAV Converter).
   `InAppJobCancelRouting` is two functions over the job list: Esc on a pane that keeps Esc cancels that tool's own
   jobs (the archive owns none, so Esc stays with its views); on any other pane it cancels the shell work of the first
   target. ⌘. cancels every job of the first target present. The ⌘. order is `InAppJobCancelTarget`'s case order
-  (downloads, stem separations, the conversion, the Vault transfer, the scan). A job without a target (the Dev Tool's
-  sample job) is cancelled only from the jobs strip.
+  (downloads, stem separations, the conversion, the Vault transfer, the scan). A job without a target is cancelled
+  only from the jobs strip.
 - **Jobs strip.** A row's verb and Cancel help come from its tool: a `JobRunner` job carries the verb and target its
   tool passed to `enqueue`; an extra source builds its own `ShellJobStatus` (the converter's in
   `ConverterJobReporting`, the Vault's and the scan's in `ShellJobStatusCopy`).
@@ -859,7 +864,7 @@ Vault destinations are restore/review handles, never generic filesystem authorit
 |-------|-----------|
 | Core scanner/ranker/search | `Tests/NikoMusicCoreTests/` + fixtures under `Fixtures/CubaseArchive/` |
 | Feature VM/UI logic + Vault operation owner | `Tests/FeatureArchiveBrowserTests/` (`ProjectVaultOperationCoordinatorTests`, `BoundArchiveAuthorizationTests`, `ProjectVaultQueueLivePhaseTests`, `ArchiveWorkflowUndoWiringTests`) |
-| Registry integration | `Tests/AppCoreTests/FeatureRegistryTests.swift` |
+| Tool list, launch tool, stored shapes | `Tests/AppCoreTests/HubToolTests.swift`, `Tests/AppCoreTests/PersistedToolIDGoldenTests.swift` |
 | Repository rules (source text) | `Tests/RepoRuleTests/` (`AGENTS.md`, "Rules and what enforces them") |
 | User E2E | `script/e2e_user_smoke.sh` + env vars `NIKO_MUSIC_HUB_FIXTURE_ROOT`, `NIKO_MUSIC_HUB_DRY_RUN_OPEN=1` |
 

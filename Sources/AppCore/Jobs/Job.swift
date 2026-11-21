@@ -33,7 +33,7 @@ public struct JobLogEntry: Equatable, Codable, Sendable, Identifiable {
 
 public struct Job: Identifiable, Equatable, Codable, Sendable {
     public let id: UUID
-    public var sourceToolID: ToolFeatureID
+    public var sourceToolID: HubTool
     public var title: String
     /// The jobs strip shows `{verb} “{title}”`; supplied by the tool (NMH-011).
     public var activityVerb: String?
@@ -51,7 +51,7 @@ public struct Job: Identifiable, Equatable, Codable, Sendable {
 
     public init(
         id: UUID = UUID(),
-        sourceToolID: ToolFeatureID,
+        sourceToolID: HubTool,
         title: String,
         activityVerb: String? = nil,
         cancelTarget: InAppJobCancelTarget? = nil,

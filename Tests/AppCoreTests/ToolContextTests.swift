@@ -71,7 +71,7 @@ private struct FixtureJobRunner: JobRunning {
     func job(id: Job.ID) -> Job? { nil }
     func enqueue(
         title: String,
-        sourceToolID: ToolFeatureID,
+        sourceToolID: HubTool,
         activityVerb: String? = nil,
         cancelTarget: InAppJobCancelTarget? = nil,
         operation: @escaping @Sendable (JobProgress) async throws -> Void

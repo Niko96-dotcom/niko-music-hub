@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Sidebar tool selection for VoiceOver and arrow-key movement.
 ///
-/// Helper Tools is not in `ToolRegistry.metadata`, so it never becomes selected.
+/// Helper Tools and Settings are not tools, so they never become selected.
 public enum ToolSidebarSelection {
     public static func accessibilityValue(isSelected: Bool) -> String {
         isSelected ? "Selected" : ""
@@ -12,31 +12,19 @@ public enum ToolSidebarSelection {
         isSelected ? .isSelected : []
     }
 
-    /// The tools that arrow keys cycle through, in the order the sidebar renders them
-    /// (`ToolSection.sidebarOrder`). Settings is left out, because selecting it opens
-    /// the Settings window and does not change the selection.
-    public static func arrowKeyOrder(_ metadata: [ToolMetadata]) -> [ToolMetadata] {
-        ToolSection.sidebarOrder(metadata).filter { $0.section != .settings }
-    }
-
-    /// Cycles the given tools in order.
-    public static func move(
-        direction: MoveCommandDirection,
-        metadata: [ToolMetadata],
-        selectedID: ToolFeatureID?
-    ) -> ToolFeatureID? {
-        let ids = metadata.map(\.id)
-        guard !ids.isEmpty else { return nil }
-        guard let selectedID, let index = ids.firstIndex(of: selectedID) else {
-            return (direction == .up || direction == .left) ? ids.last : ids.first
+    /// Cycles the tools in sidebar order (`HubTool.allCases`).
+    public static func move(direction: MoveCommandDirection, selected: HubTool?) -> HubTool? {
+        let tools = HubTool.allCases
+        guard let selected, let index = tools.firstIndex(of: selected) else {
+            return (direction == .up || direction == .left) ? tools.last : tools.first
         }
         switch direction {
         case .down, .right:
-            return ids[(index + 1) % ids.count]
+            return tools[(index + 1) % tools.count]
         case .up, .left:
-            return ids[(index - 1 + ids.count) % ids.count]
+            return tools[(index - 1 + tools.count) % tools.count]
         @unknown default:
-            return selectedID
+            return selected
         }
     }
 }

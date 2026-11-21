@@ -19,7 +19,7 @@ final class HubFindCommandsTests: XCTestCase {
 
         router.execute(.focusArchiveSearch)
         wait(for: [asked], timeout: 10)
-        XCTAssertEqual(router.requestedToolID, .archiveBrowser)
+        XCTAssertEqual(router.pendingTool, .archiveBrowser)
         XCTAssertEqual(pendingWhenAsked, [true], "the event must come after the request is pending")
         XCTAssertTrue(router.archiveSearchFocusPending, "nothing took it yet: the archive may still be hidden or unbuilt")
 

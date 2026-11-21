@@ -52,7 +52,6 @@ struct NikoMusicHubApp: App {
         _appearanceController = StateObject(wrappedValue: composition.appearanceController)
         _menuBarExtra = StateObject(wrappedValue: composition.shellSession.menuBarExtra)
         appDelegate.services = HubAppDelegateServices(
-            registry: composition.registry,
             router: composition.router,
             termination: composition.termination,
             processGroups: composition.processGroups,
@@ -63,7 +62,7 @@ struct NikoMusicHubApp: App {
     var body: some Scene {
         Window("Niko Music Hub", id: HubMainWindowIdentity.sceneID) {
             AppShellView(
-                registry: composition.registry,
+                toolViews: composition.toolViews,
                 context: composition.context,
                 router: composition.router,
                 shellSession: shellSession,
@@ -87,7 +86,6 @@ struct NikoMusicHubApp: App {
             HubViewCommands(session: shellSession, history: composition.context.navigationHistory)
             HubWindowCommandGroup(fullScreenState: fullScreenState)
             HubToolsCommands(
-                registry: composition.registry,
                 router: composition.router,
                 session: shellSession,
                 mainWindowReveal: composition.mainWindowReveal
@@ -99,7 +97,7 @@ struct NikoMusicHubApp: App {
         }
 
         Settings {
-            HubSettingsScene(
+            HubSettingsRoot(
                 context: composition.context,
                 appearanceController: appearanceController,
                 updateController: composition.updateController,
@@ -122,7 +120,7 @@ struct NikoMusicHubApp: App {
 
         MenuBarExtra(isInserted: showMenuBarExtraBinding) {
             MenuBarMenuView(
-                entries: MenuBarMenuModel.resolvedEntries(registry: composition.registry),
+                entries: MenuBarMenuModel.menuBarEntries,
                 router: composition.router
             )
             .preferredColorScheme(appearanceController.preferredColorScheme)
@@ -147,7 +145,6 @@ struct NikoMusicHubApp: App {
 /// App can hand it anything directly).
 @MainActor
 struct HubAppDelegateServices {
-    let registry: ToolRegistry
     let router: QuickAccessRouter
     let termination: HubTerminationCoordinator
     /// Every helper the app started is recorded here; quit reaps it.
@@ -204,7 +201,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         HubDockMenu.make(
-            registry: services?.registry ?? ToolRegistry(),
             target: self,
             openApp: #selector(hubDockOpenApp(_:)),
             openTool: #selector(hubDockOpenTool(_:)),
@@ -218,8 +214,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func hubDockOpenTool(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String else { return }
-        services?.router.execute(.openTool(ToolFeatureID(raw)))
+        guard let raw = sender.representedObject as? String, let tool = HubTool(rawValue: raw) else { return }
+        services?.router.execute(.openTool(tool))
         services?.mainWindowReveal.reveal()
     }
 

@@ -622,3 +622,17 @@ public final class DownloaderViewModel: ObservableObject {
         postProcessingStatus = nil
     }
 }
+
+public extension DownloaderViewModel {
+    /// The downloader wired to the app's context: yt-dlp through the shared process runner and job runner.
+    static func make(context: ToolContext) -> DownloaderViewModel {
+        let useCase = DownloaderUseCase(
+            downloader: YtDlpDownloader(runner: context.processRunner),
+            helperProbe: context.helperHealth.probe,
+            jobRunner: context.jobRunner,
+            settingsStore: context.settingsStore,
+            simulateRunner: context.processRunner
+        )
+        return DownloaderViewModel(context: context, useCase: useCase)
+    }
+}

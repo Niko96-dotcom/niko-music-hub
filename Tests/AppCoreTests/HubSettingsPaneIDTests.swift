@@ -30,7 +30,7 @@ final class HubSettingsPaneIDTests: XCTestCase {
         let router = QuickAccessRouter()
         router.requestSettingsPane(.helpers)
         XCTAssertEqual(router.openSettingsPane, .helpers)
-        XCTAssertNil(router.toolRequest)
+        XCTAssertNil(router.pendingTool)
         XCTAssertFalse(router.revealOutputInbox)
     }
 
@@ -45,7 +45,7 @@ final class HubSettingsPaneIDTests: XCTestCase {
         let router = QuickAccessRouter()
         router.openSettingsHelpers()
         XCTAssertEqual(router.openSettingsPane, .helpers)
-        XCTAssertNil(router.toolRequest)
+        XCTAssertNil(router.pendingTool)
         XCTAssertFalse(router.revealOutputInbox)
     }
 

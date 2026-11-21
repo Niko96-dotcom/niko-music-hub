@@ -144,10 +144,10 @@ final class DownloaderUseCaseTests: XCTestCase {
         XCTAssertEqual(jobRunner.lastTitle, "Download: Me at the zoo")
         // The Downloader describes its job for the jobs strip and for Esc / ⌘.
         let job = try XCTUnwrap(jobRunner.lastJob)
-        XCTAssertEqual(job.sourceToolID, DownloaderFeature().metadata.id)
+        XCTAssertEqual(job.sourceToolID, .downloader)
         XCTAssertEqual(ShellJobStatus.fromJob(job).displayLine, "Downloading “Download: Me at the zoo”")
         XCTAssertEqual(job.cancelTarget, .download)
-        XCTAssertTrue(DownloaderFeature().metadata.handlesEscape)
+        XCTAssertTrue(HubTool.downloader.handlesEscape)
     }
 
     func testPlaylistSimulateUsesFirstTitleLineForJobName() async throws {
@@ -1413,7 +1413,7 @@ private final class SpyJobRunner: JobRunning, @unchecked Sendable {
 
     func enqueue(
         title: String,
-        sourceToolID: ToolFeatureID,
+        sourceToolID: HubTool,
         activityVerb: String? = nil,
         cancelTarget: InAppJobCancelTarget? = nil,
         operation: @escaping @Sendable (JobProgress) async throws -> Void

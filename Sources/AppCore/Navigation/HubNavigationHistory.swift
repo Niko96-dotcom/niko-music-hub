@@ -4,10 +4,10 @@ import SwiftUI
 /// One place the user has been: a tool, plus an opaque tool-owned route
 /// (e.g. the archive's "board" / "detail:<songID>" / "list").
 public struct HubNavigationEntry: Equatable, Sendable {
-    public let toolID: ToolFeatureID
+    public let toolID: HubTool
     public let route: String?
 
-    public init(toolID: ToolFeatureID, route: String? = nil) {
+    public init(toolID: HubTool, route: String? = nil) {
         self.toolID = toolID
         self.route = route
     }
@@ -25,8 +25,8 @@ public final class HubNavigationHistory: ObservableObject {
 
     @Published public private(set) var entries: [HubNavigationEntry] = []
     @Published public private(set) var index: Int = -1
-    private var restorers: [ToolFeatureID: @MainActor (String?) -> Void] = [:]
-    private var lastRoutes: [ToolFeatureID: String] = [:]
+    private var restorers: [HubTool: @MainActor (String?) -> Void] = [:]
+    private var lastRoutes: [HubTool: String] = [:]
     private var isRestoring = false
 
     nonisolated public init() {}
@@ -39,23 +39,23 @@ public final class HubNavigationHistory: ObservableObject {
 
     /// Last route a tool reported, so a plain tool switch lands on the
     /// tool's current page rather than its default.
-    public func lastRoute(for toolID: ToolFeatureID) -> String? {
+    public func lastRoute(for toolID: HubTool) -> String? {
         lastRoutes[toolID]
     }
 
     /// Updates the tool's last-known route without adding an entry (used
     /// when a tool attaches, before the shell has recorded anything).
-    public func noteRoute(toolID: ToolFeatureID, route: String) {
+    public func noteRoute(toolID: HubTool, route: String) {
         lastRoutes[toolID] = route
     }
 
-    public func registerRestorer(for toolID: ToolFeatureID, _ restore: @escaping @MainActor (String?) -> Void) {
+    public func registerRestorer(for toolID: HubTool, _ restore: @escaping @MainActor (String?) -> Void) {
         restorers[toolID] = restore
     }
 
     /// Appends an entry, dropping any forward history. Identical consecutive
     /// entries collapse; calls made during a restore are ignored.
-    public func record(toolID: ToolFeatureID, route: String? = nil) {
+    public func record(toolID: HubTool, route: String? = nil) {
         if let route { lastRoutes[toolID] = route }
         guard !isRestoring else { return }
         let entry = HubNavigationEntry(toolID: toolID, route: route ?? lastRoutes[toolID])

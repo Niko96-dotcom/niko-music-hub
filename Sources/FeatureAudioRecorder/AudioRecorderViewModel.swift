@@ -508,3 +508,21 @@ public final class AudioRecorderViewModel: ObservableObject {
         "Recording saved, but Output Inbox could not save the handoff. \(error.localizedDescription)"
     }
 }
+
+public extension AudioRecorderViewModel {
+    /// The recorder wired to the app's context. Tests pass a fake capture port instead of CoreAudio.
+    static func make(context: ToolContext, capturePort: AudioCapturePort = CoreAudioTapAdapter()) -> AudioRecorderViewModel {
+        // Display-only value from the shared observer. Anything that gates a
+        // write goes through `destinationProvider` below.
+        let settings = context.appSettings.settings
+        return AudioRecorderViewModel(
+            capturePort: capturePort,
+            useCase: RecordSystemAudioUseCase(capturePort: capturePort),
+            destinationProvider: { try ToolOutputDestination.load(from: context.settingsStore) },
+            outputInboxStore: context.outputInboxStore,
+            initialMaxDurationMinutes: RecordingDurationOptions.normalized(settings.maxRecordingDurationMinutes),
+            jobStatusCenter: context.jobStatusCenter,
+            audioCaptureActivity: context.audioCaptureActivity
+        )
+    }
+}

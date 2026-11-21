@@ -10,65 +10,14 @@ final class ToolSidebarSelectionTests: XCTestCase {
         XCTAssertEqual(ToolSidebarSelection.accessibilityTraits(isSelected: false), [])
     }
 
-    func testArrowDownCyclesRegistryMetadataAndSkipsHelperTools() throws {
-        let registry = try ToolRegistry(features: [
-            StubSidebarFeature(id: "archive-browser", displayName: "Archive Browser"),
-            StubSidebarFeature(id: "bpm-tapper", displayName: "BPM Tapper"),
-            StubSidebarFeature(id: "settings", displayName: "Settings"),
-        ])
-
-        XCTAssertFalse(registry.metadata.contains { $0.displayName == "Helper Tools" })
-
-        XCTAssertEqual(
-            ToolSidebarSelection.move(
-                direction: .down,
-                metadata: registry.metadata,
-                selectedID: ToolFeatureID("archive-browser")
-            ),
-            ToolFeatureID("bpm-tapper")
-        )
-        XCTAssertEqual(
-            ToolSidebarSelection.move(
-                direction: .down,
-                metadata: registry.metadata,
-                selectedID: ToolFeatureID("settings")
-            ),
-            ToolFeatureID("archive-browser")
-        )
-        XCTAssertEqual(
-            ToolSidebarSelection.move(
-                direction: .up,
-                metadata: registry.metadata,
-                selectedID: ToolFeatureID("archive-browser")
-            ),
-            ToolFeatureID("settings")
-        )
-        XCTAssertEqual(
-            ToolSidebarSelection.move(
-                direction: .down,
-                metadata: registry.metadata,
-                selectedID: nil
-            ),
-            ToolFeatureID("archive-browser")
-        )
-    }
-}
-
-private struct StubSidebarFeature: ToolFeature {
-    let metadata: ToolMetadata
-
-    init(id: ToolFeatureID, displayName: String) {
-        metadata = ToolMetadata(
-            id: id,
-            displayName: displayName,
-            shortLabel: displayName,
-            systemImage: "hammer",
-            section: .declared(by: id)
-        )
-    }
-
-    @MainActor
-    func makeView(context: ToolContext) -> AnyView {
-        AnyView(EmptyView())
+    /// Arrow keys cycle the tools in sidebar order; Helper Tools and Settings are not tools.
+    func testArrowKeysCycleTheToolsInSidebarOrder() {
+        XCTAssertEqual(ToolSidebarSelection.move(direction: .down, selected: .archiveBrowser), .bpmTapper)
+        XCTAssertEqual(ToolSidebarSelection.move(direction: .right, selected: .wavConverter), .audioRecorder)
+        XCTAssertEqual(ToolSidebarSelection.move(direction: .down, selected: .stemSeparation), .archiveBrowser)
+        XCTAssertEqual(ToolSidebarSelection.move(direction: .up, selected: .archiveBrowser), .stemSeparation)
+        XCTAssertEqual(ToolSidebarSelection.move(direction: .left, selected: .bpmTapper), .archiveBrowser)
+        XCTAssertEqual(ToolSidebarSelection.move(direction: .down, selected: nil), .archiveBrowser)
+        XCTAssertEqual(ToolSidebarSelection.move(direction: .up, selected: nil), .stemSeparation)
     }
 }

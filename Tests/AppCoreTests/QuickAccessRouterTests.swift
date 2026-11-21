@@ -7,25 +7,51 @@ final class QuickAccessRouterTests: XCTestCase {
 
     // MARK: - .openTool routing
 
-    func testExecuteOpenToolPublishesToolRequest() {
+    func testExecuteOpenToolLeavesThatToolPending() {
         let router = QuickAccessRouter()
-        router.execute(.openTool("stem-separation"))
-        XCTAssertEqual(router.requestedToolID, "stem-separation")
-        XCTAssertEqual(router.toolRequest?.sequence, 1)
+        router.execute(.openTool(.stemSeparation))
+        XCTAssertEqual(router.pendingTool, .stemSeparation)
     }
 
-    func testExecuteOpenToolPublishesNewRequest() {
+    func testALaterRequestReplacesAPendingOne() {
         let router = QuickAccessRouter()
-        router.execute(.openTool("bpm-tapper"))
-        let first = router.toolRequest
-        router.execute(.openTool("wav-converter"))
-        XCTAssertEqual(router.requestedToolID, "wav-converter")
-        XCTAssertNotEqual(router.toolRequest?.sequence, first?.sequence)
+        router.execute(.openTool(.bpmTapper))
+        router.execute(.openTool(.wavConverter))
+        XCTAssertEqual(router.takePendingTool(), .wavConverter)
+        XCTAssertNil(router.takePendingTool())
+    }
+
+    /// The closed-window launch: a menu bar or Dock command asks for a tool while no main
+    /// window exists; the window that appears later takes it once, and a window that
+    /// reappears after that replays nothing.
+    func testARequestMadeWithoutAWindowIsDeliveredOnceWhenTheWindowAppears() {
+        let router = QuickAccessRouter()
+        router.execute(.openTool(.downloader))
+        // No window: nothing takes it, the request waits.
+        XCTAssertEqual(router.pendingTool, .downloader)
+        // The window appears and takes it.
+        XCTAssertEqual(router.takePendingTool(), .downloader)
+        XCTAssertNil(router.pendingTool)
+        // The window closes and reopens with no new request: nothing to replay.
+        XCTAssertNil(router.takePendingTool())
+        router.execute(.openApp)
+        XCTAssertNil(router.takePendingTool())
+    }
+
+    func testTakingThePendingToolPublishesForTheOpenWindow() {
+        let router = QuickAccessRouter()
+        var published: [HubTool?] = []
+        let cancellable = router.$pendingTool.dropFirst().sink { published.append($0) }
+        router.execute(.openTool(.bpmTapper))
+        _ = router.takePendingTool()
+        router.execute(.openTool(.bpmTapper))
+        XCTAssertEqual(published, [.bpmTapper, nil, .bpmTapper], "a repeat after the window took it is a new change")
+        cancellable.cancel()
     }
 
     func testExecuteOpenToolDoesNotAffectRevealFlag() {
         let router = QuickAccessRouter()
-        router.execute(.openTool("downloader"))
+        router.execute(.openTool(.downloader))
         XCTAssertFalse(router.revealOutputInbox)
     }
 
@@ -40,7 +66,7 @@ final class QuickAccessRouterTests: XCTestCase {
     func testExecuteRevealOutputInboxDoesNotRequestATool() {
         let router = QuickAccessRouter()
         router.execute(.revealOutputInbox)
-        XCTAssertNil(router.toolRequest)
+        XCTAssertNil(router.pendingTool)
     }
 
     func testClearRevealOutputInboxResetsFlag() {
@@ -62,31 +88,31 @@ final class QuickAccessRouterTests: XCTestCase {
     func testExecuteOpenAppIsNoOp() {
         let router = QuickAccessRouter()
         router.execute(.openApp)
-        XCTAssertNil(router.toolRequest)
+        XCTAssertNil(router.pendingTool)
         XCTAssertFalse(router.revealOutputInbox)
     }
 
     func testExecuteOpenAppDoesNotReplaceToolRequest() {
         let router = QuickAccessRouter()
-        router.execute(.openTool("bpm-tapper"))
+        router.execute(.openTool(.bpmTapper))
         router.execute(.openApp)
-        XCTAssertEqual(router.requestedToolID, "bpm-tapper")
+        XCTAssertEqual(router.pendingTool, .bpmTapper)
         XCTAssertFalse(router.revealOutputInbox)
     }
 
     func testExecuteQuitAppDoesNotReplaceToolRequest() {
         let router = QuickAccessRouter()
-        router.execute(.openTool("downloader"))
+        router.execute(.openTool(.downloader))
         router.execute(.quitApp)
-        XCTAssertEqual(router.requestedToolID, "downloader")
+        XCTAssertEqual(router.pendingTool, .downloader)
         XCTAssertFalse(router.revealOutputInbox)
     }
 
     // MARK: - Initial state
 
-    func testInitialToolRequestIsNil() {
+    func testInitialPendingToolIsNil() {
         let router = QuickAccessRouter()
-        XCTAssertNil(router.toolRequest)
+        XCTAssertNil(router.pendingTool)
     }
 
     func testInitialRevealOutputInboxIsFalse() {
@@ -97,7 +123,7 @@ final class QuickAccessRouterTests: XCTestCase {
     func testFocusArchiveSearchSelectsExistingArchiveAndLeavesOnePendingRequest() {
         let router = QuickAccessRouter()
         router.execute(.focusArchiveSearch)
-        XCTAssertEqual(router.requestedToolID, "archive-browser")
+        XCTAssertEqual(router.pendingTool, .archiveBrowser)
         XCTAssertTrue(router.archiveSearchFocusPending)
         // Repeats before the archive took it are the same request.
         router.execute(.focusArchiveSearch)
@@ -110,26 +136,23 @@ final class QuickAccessRouterTests: XCTestCase {
     func testExecuteFindSelectsArchiveBrowserEachTimeAndAsksAgainAfterTheArchiveTookIt() {
         let router = QuickAccessRouter()
         XCTAssertFalse(router.archiveSearchFocusPending)
-        XCTAssertNil(router.toolRequest)
+        XCTAssertNil(router.pendingTool)
         router.execute(.focusArchiveSearch)
-        XCTAssertEqual(router.requestedToolID, "archive-browser")
-        let firstSequence = router.toolRequest?.sequence
+        XCTAssertEqual(router.takePendingTool(), .archiveBrowser)
         XCTAssertTrue(router.consumeArchiveSearchFocus())
         router.execute(.focusArchiveSearch)
-        XCTAssertEqual(router.requestedToolID, "archive-browser")
-        XCTAssertNotEqual(router.toolRequest?.sequence, firstSequence)
+        XCTAssertEqual(router.takePendingTool(), .archiveBrowser, "each Find selects the archive again")
         XCTAssertTrue(router.archiveSearchFocusPending, "a new Find after the archive took the last one asks again")
     }
 
-    // MARK: - repeated one-shot requests
+    // MARK: - repeated requests
 
-    func testExecuteSameToolIDTwicePublishesDistinctRequests() {
+    func testTheSameToolTwiceBeforeTheWindowTookItIsOneRequest() {
         let router = QuickAccessRouter()
-        router.execute(.openTool("wav-converter"))
-        let first = router.toolRequest
-        router.execute(.openTool("wav-converter"))
-        XCTAssertEqual(router.requestedToolID, "wav-converter")
-        XCTAssertNotEqual(router.toolRequest?.sequence, first?.sequence)
+        router.execute(.openTool(.wavConverter))
+        router.execute(.openTool(.wavConverter))
+        XCTAssertEqual(router.takePendingTool(), .wavConverter)
+        XCTAssertNil(router.takePendingTool())
     }
 
     // MARK: - Converter handoff consume (regression: endless publish ping-pong)

@@ -20,7 +20,7 @@ final class ToolOutputShelfTests: XCTestCase {
         let items = (0..<rowCount).map { index in
             OutputInboxItem(
                 fileURL: URL(fileURLWithPath: "/tmp/ToolOutputShelfTests/row-\(index).wav"),
-                sourceToolID: "stem-separation"
+                sourceToolID: .stemSeparation
             )
         }
         let built = BuiltItemIDs()

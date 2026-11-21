@@ -21,7 +21,7 @@ public final class ToolRecentOutputs: ObservableObject {
     @Published public private(set) var items: [OutputInboxItem] = []
 
     private let store: any OutputInboxStore
-    private let toolID: ToolFeatureID
+    private let toolID: HubTool
     private let limit: Int?
     private var inboxChanges: AnyCancellable?
     private var passTask: Task<Void, Never>?
@@ -29,7 +29,7 @@ public final class ToolRecentOutputs: ObservableObject {
 
     /// Reads nothing until the first inbox change or `refresh()`.
     /// `limit: nil` keeps every row of the tool.
-    public init(store: any OutputInboxStore, toolID: ToolFeatureID, limit: Int? = nil) {
+    public init(store: any OutputInboxStore, toolID: HubTool, limit: Int? = nil) {
         self.store = store
         self.toolID = toolID
         self.limit = limit

@@ -69,9 +69,8 @@ public extension EnvironmentValues {
 public enum HubMainWindowTitle {
     public static let fallback = "Niko Music Hub"
 
-    public static func resolved(selectedToolID: ToolFeatureID?, registry: ToolRegistry) -> String {
-        guard let selectedToolID else { return fallback }
-        return registry.feature(for: selectedToolID)?.metadata.displayName ?? fallback
+    public static func resolved(selectedToolID: HubTool?) -> String {
+        selectedToolID?.title ?? fallback
     }
 }
 

@@ -2,20 +2,7 @@ import AppCore
 import FeatureAudioConverter
 import XCTest
 
-final class AudioConverterFeatureTests: XCTestCase {
-    func testRegistersWAVConverterMetadataAndSection() throws {
-        let feature = AudioConverterFeature()
-        let registry = try ToolRegistry(features: [feature])
-
-        let metadata = try XCTUnwrap(registry.metadata.first)
-        XCTAssertEqual(metadata.id, "wav-converter")
-        XCTAssertEqual(metadata.displayName, "WAV Converter")
-        XCTAssertEqual(metadata.shortLabel, "WAV Converter")
-        XCTAssertEqual(metadata.systemImage, "waveform")
-        XCTAssertEqual(metadata.section, .production)
-        XCTAssertTrue(metadata.handlesEscape)
-    }
-
+final class ConverterJobReportingTests: XCTestCase {
     /// The converter's row in the jobs strip: its text, its Cancel help and what Esc
     /// and ⌘. cancel it as (moved from `ShellJobStatusCenterTests`).
     func testConverterJobRowDescribesItself() throws {
@@ -27,7 +14,7 @@ final class AudioConverterFeatureTests: XCTestCase {
         XCTAssertEqual(converting.title, "Loop.m4a")
         XCTAssertEqual(converting.displayLine, "Converting “Loop.m4a” · 50%")
         XCTAssertEqual(converting.cancelActionID, ShellJobExtraSourceID.converter.rawValue)
-        XCTAssertEqual(converting.sourceToolID, AudioConverterFeature().metadata.id)
+        XCTAssertEqual(converting.sourceToolID, .wavConverter)
         XCTAssertEqual(converting.cancelTarget, .conversion)
         XCTAssertEqual(converting.cancelHelp, "Stops converting now and skips the rest. Verified WAV files are kept.")
 

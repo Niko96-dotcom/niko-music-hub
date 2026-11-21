@@ -52,9 +52,9 @@ final class AudioConverterCancelTests: XCTestCase {
 
         viewModel.startConversion()
         try await secondStarted.wait("the second file's FFmpeg run to start")
-        // Esc on the real feature's pane reaches the converter's row, and only it.
+        // Esc on the converter's pane reaches the converter's row, and only it.
         let routed = InAppJobCancelRouting.escapeJobs(
-            selectedTool: AudioConverterFeature().metadata,
+            selectedTool: .wavConverter,
             in: context.jobStatusCenter.jobs
         )
         XCTAssertEqual(routed.map(\.id), [ShellJobExtraSourceID.converter.rawValue])
@@ -269,7 +269,7 @@ private struct IdleJobRunner: JobRunning {
     func job(id: Job.ID) -> Job? { nil }
     func enqueue(
         title: String,
-        sourceToolID: ToolFeatureID,
+        sourceToolID: HubTool,
         activityVerb: String? = nil,
         cancelTarget: InAppJobCancelTarget? = nil,
         operation: @escaping @Sendable (JobProgress) async throws -> Void

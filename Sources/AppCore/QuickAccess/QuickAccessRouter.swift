@@ -3,27 +3,20 @@ import Foundation
 import OSLog
 import SwiftUI
 
-/// One tool-open request. `sequence` is monotonic so two consecutive requests
-/// for the same tool are still distinct values for `onChange`.
-public struct QuickAccessToolRequest: Equatable, Sendable {
-    public let sequence: UInt64
-    public let toolID: ToolFeatureID
-}
-
 /// Observable routing store for quick-access menu commands.
 ///
-/// Phase 47 (MenuBarExtra) sends commands here; `AppShellView` observes the
-/// pending requests via `.onChange` and applies them to the shell session,
-/// which owns the selected tool (ROUT-07). The router never constructs tool
-/// views directly and never touches the output-inbox allowlist layer (HAND-04).
-///
-/// Requests are one-shot values with a sequence number, not "pending state the
-/// consumer must clear": repeating the same request produces a new value.
+/// Phase 47 (MenuBarExtra) sends commands here; `AppShellView` takes the
+/// pending tool and applies it to the shell session, which owns the selected
+/// tool (ROUT-07). The router never constructs tool views directly and never
+/// touches the output-inbox allowlist layer (HAND-04).
 @MainActor
 public final class QuickAccessRouter: ObservableObject {
-    /// The most recent tool-open request. The shell reacts to changes; there is
-    /// nothing to clear.
-    @Published public private(set) var toolRequest: QuickAccessToolRequest?
+    /// The tool a command asked for that the main window has not shown yet. It stays
+    /// pending until the window takes it (`takePendingTool()`): a request made while the
+    /// main window was closed (menu bar, Dock, Tools menu) lands once when the window
+    /// appears, and a window that reappears later replays nothing. A repeat before the
+    /// window took it is the same request.
+    @Published public private(set) var pendingTool: HubTool?
 
     /// When `true`, `AppShellView` should make the Output Inbox panel visible
     /// and then call `clearRevealOutputInbox()` to reset this flag.
@@ -50,14 +43,10 @@ public final class QuickAccessRouter: ObservableObject {
     /// it (`clearOpenSettingsPane()`); the shell opens the Settings window on change.
     @Published public private(set) var openSettingsPane: HubSettingsPane?
 
-    private var toolRequestSequence: UInt64 = 0
     private let commandsLogger = HubLogging.logger(category: .commands)
 
     /// Nonisolated so a context can be built off the main actor (the composition's callers, tests).
     nonisolated public init() {}
-
-    /// Tool named by the latest request, if any.
-    public var requestedToolID: ToolFeatureID? { toolRequest?.toolID }
 
     /// Process a quick-access command.
     public func execute(_ command: QuickAccessCommand) {
@@ -81,9 +70,15 @@ public final class QuickAccessRouter: ObservableObject {
         }
     }
 
-    private func requestTool(_ id: ToolFeatureID) {
-        toolRequestSequence &+= 1
-        toolRequest = QuickAccessToolRequest(sequence: toolRequestSequence, toolID: id)
+    private func requestTool(_ tool: HubTool) {
+        pendingTool = tool
+    }
+
+    /// The main window takes the pending tool once; nil when there is none.
+    public func takePendingTool() -> HubTool? {
+        guard let tool = pendingTool else { return nil }
+        pendingTool = nil
+        return tool
     }
 
     /// The archive pane takes Find's pending request; true when there was one.

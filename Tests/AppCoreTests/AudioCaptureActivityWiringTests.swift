@@ -10,7 +10,7 @@ import XCTest
 
 /// The recorder and the archive preview share one recording signal, the context's.
 /// Both sides are built by their own production wiring: the recorder by
-/// `AudioRecorderFeature.makeViewModel(context:capturePort:)` with a fake capture
+/// `AudioRecorderViewModel.make(context:capturePort:)` with a fake capture
 /// port instead of CoreAudio, the archive by `ArchiveBrowserViewModel(context:)`.
 @MainActor
 final class AudioCaptureActivityWiringTests: XCTestCase {
@@ -32,7 +32,7 @@ final class AudioCaptureActivityWiringTests: XCTestCase {
         XCTAssertFalse(player.isLoading)
         XCTAssertTrue(session.isPlaying)
 
-        let recorder = AudioRecorderFeature.makeViewModel(context: context, capturePort: TakeUntilStoppedCapturePort())
+        let recorder = AudioRecorderViewModel.make(context: context, capturePort: TakeUntilStoppedCapturePort())
         let recording = expectation(description: "the take is recording")
         let observation = recorder.$recordingState.sink { if $0 == .recording { recording.fulfill() } }
         defer { observation.cancel() }

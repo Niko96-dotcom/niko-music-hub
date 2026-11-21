@@ -9,7 +9,7 @@ import XCTest
 /// takes the Output Inbox panel's corruption warning.
 @MainActor
 final class ToolRecentOutputsTests: XCTestCase {
-    private let toolID: ToolFeatureID = "audio-recorder"
+    private let toolID: HubTool = .audioRecorder
 
     // MARK: - Slice
 
@@ -17,7 +17,7 @@ final class ToolRecentOutputsTests: XCTestCase {
         let rows = [
             row("take-1", createdAt: 100),
             row("take-3", createdAt: 300),
-            row("other", tool: "wav-converter", createdAt: 400),
+            row("other", tool: .wavConverter, createdAt: 400),
             row("take-2", createdAt: 200),
         ]
         let store = GatedListStore(rows: rows)
@@ -114,7 +114,7 @@ final class ToolRecentOutputsTests: XCTestCase {
         let subscription = model.objectWillChange.sink { publishes += 1 }
         defer { subscription.cancel() }
 
-        store.setRows([take, row("other", tool: "wav-converter", createdAt: 200)])
+        store.setRows([take, row("other", tool: .wavConverter, createdAt: 200)])
         model.refresh()
         await model.waitForIdle()
 
@@ -156,7 +156,7 @@ final class ToolRecentOutputsTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func row(_ name: String, tool: ToolFeatureID? = nil, createdAt seconds: TimeInterval) -> OutputInboxItem {
+    private func row(_ name: String, tool: HubTool? = nil, createdAt seconds: TimeInterval) -> OutputInboxItem {
         OutputInboxItem(
             fileURL: URL(fileURLWithPath: "/tmp/ToolRecentOutputsTests/\(name).wav"),
             sourceToolID: tool ?? toolID,

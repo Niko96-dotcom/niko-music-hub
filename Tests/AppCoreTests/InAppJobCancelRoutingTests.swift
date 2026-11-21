@@ -1,6 +1,5 @@
 @testable import AppCore
 import CoreTestSupport
-import FeatureArchiveBrowser
 import XCTest
 
 /// Esc / ⌘. routing (NMH-009) over the shell job list. The jobs are built as their
@@ -104,10 +103,11 @@ final class InAppJobCancelRoutingTests: XCTestCase {
     }
 
     func testJobWithoutTargetIsNeverCancelledByTheKeys() {
-        let sample = ShellJobStatus(id: "sample", title: "Sample Job", activityVerb: "Running", sourceToolID: "dev-tool")
-        let devPane = ToolMetadata(id: "dev-tool", displayName: "Dev", shortLabel: "Dev", systemImage: "hammer")
-        XCTAssertEqual(InAppJobCancelRouting.commandPeriodJobs(in: [sample]), [])
-        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: devPane, in: [sample]), [])
+        let sample = ShellJobStatus(id: "sample", title: "Sample Job", activityVerb: "Running", sourceToolID: .bpmTapper)
+        let untargeted = ShellJobStatus(id: "untargeted", title: "Track", sourceToolID: .downloader)
+        XCTAssertEqual(InAppJobCancelRouting.commandPeriodJobs(in: [sample, untargeted]), [])
+        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: .bpmTapper, in: [sample]), [])
+        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: .downloader, in: [untargeted]), [])
     }
 
     func testEscapeRoutesCancelThroughShellJobCenterToJobRunner() async throws {
@@ -133,33 +133,23 @@ final class InAppJobCancelRoutingTests: XCTestCase {
         try await waitUntil("the cancelled job's row to leave", on: center) { center.jobs.isEmpty }
     }
 
-    /// The real archive feature keeps Esc; the panes below stand in for the other tools
-    /// as their features declare them (their modules are not visible to AppCoreTests).
-    func testArchiveFeatureDeclaresThatItsPaneHandlesEscape() {
-        let feature = ArchiveBrowserFeature(viewModel: ArchiveBrowserViewModel(context: ToolContext.smokeTest()))
-        XCTAssertTrue(feature.metadata.handlesEscape)
-        XCTAssertEqual(feature.metadata, Panes.archive)
+    /// The panes below are the real tools (`HubTool.handlesEscape`).
+    func testArchiveConverterDownloaderAndStemsKeepEscape() {
+        XCTAssertTrue(Panes.archive.handlesEscape)
+        XCTAssertTrue(Panes.downloader.handlesEscape)
+        XCTAssertTrue(Panes.stems.handlesEscape)
+        XCTAssertTrue(Panes.converter.handlesEscape)
+        XCTAssertFalse(Panes.bpm.handlesEscape)
+        XCTAssertFalse(Panes.recorder.handlesEscape)
     }
 
     private enum Panes {
-        static let archive = ToolMetadata(
-            id: .archiveBrowser,
-            displayName: "Archive Browser",
-            shortLabel: "Archive",
-            systemImage: "music.note.list",
-            section: .library,
-            handlesEscape: true
-        )
-        static let downloader = pane(.downloader, handlesEscape: true)
-        static let stems = pane(.stemSeparation, handlesEscape: true)
-        static let converter = pane(.wavConverter, handlesEscape: true)
-        static let bpm = pane(.bpmTapper, handlesEscape: false)
-        static let recorder = pane(.audioRecorder, handlesEscape: false)
-
-        private static func pane(_ id: ToolFeatureID, handlesEscape: Bool) -> ToolMetadata {
-            ToolMetadata(id: id, displayName: id.rawValue, shortLabel: id.rawValue, systemImage: "hammer",
-                         handlesEscape: handlesEscape)
-        }
+        static let archive = HubTool.archiveBrowser
+        static let downloader = HubTool.downloader
+        static let stems = HubTool.stemSeparation
+        static let converter = HubTool.wavConverter
+        static let bpm = HubTool.bpmTapper
+        static let recorder = HubTool.audioRecorder
     }
 
     private func stemJob() -> ShellJobStatus {

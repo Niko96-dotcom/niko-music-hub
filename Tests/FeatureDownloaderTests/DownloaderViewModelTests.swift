@@ -36,8 +36,8 @@ final class DownloaderViewModelTests: XCTestCase {
             )
         )
         let viewModel = makeViewModel(
-            useCase: FakeDownloaderUseCase(job: Job(sourceToolID: "downloader", title: "Download")),
-            jobRunner: StaticJobRunner(job: Job(sourceToolID: "downloader", title: "Download")),
+            useCase: FakeDownloaderUseCase(job: Job(sourceToolID: .downloader, title: "Download")),
+            jobRunner: StaticJobRunner(job: Job(sourceToolID: .downloader, title: "Download")),
             outputInboxStore: RecordingOutputInboxStore(),
             helperProbe: checker,
             debounceDuration: .milliseconds(40)
@@ -63,7 +63,7 @@ final class DownloaderViewModelTests: XCTestCase {
                 isExecutable: { $0 == "/fixture/yt-dlp" }
             )
         )
-        let job = Job(sourceToolID: "downloader", title: "Download")
+        let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
             useCase: FakeDownloaderUseCase(job: job),
             jobRunner: StaticJobRunner(job: job),
@@ -98,7 +98,7 @@ final class DownloaderViewModelTests: XCTestCase {
                 isExecutable: { $0 == "/fixture/yt-dlp" }
             )
         )
-        let job = Job(sourceToolID: "downloader", title: "Download")
+        let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
             useCase: FakeDownloaderUseCase(job: job),
             jobRunner: StaticJobRunner(job: job),
@@ -129,7 +129,7 @@ final class DownloaderViewModelTests: XCTestCase {
                 isExecutable: { installed.contains($0) }
             )
         )
-        let job = Job(sourceToolID: "downloader", title: "Download")
+        let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
             useCase: FakeDownloaderUseCase(job: job),
             jobRunner: StaticJobRunner(job: job),
@@ -160,7 +160,7 @@ final class DownloaderViewModelTests: XCTestCase {
                 isExecutable: { $0 == "/fixture/yt-dlp" }
             )
         )
-        let job = Job(sourceToolID: "downloader", title: "Download")
+        let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
             useCase: FakeDownloaderUseCase(job: job),
             jobRunner: StaticJobRunner(job: job),
@@ -181,7 +181,7 @@ final class DownloaderViewModelTests: XCTestCase {
     }
 
     func testViewModelCanDeallocateWithPendingDebounce() async throws {
-        let job = Job(sourceToolID: "downloader", title: "Download")
+        let job = Job(sourceToolID: .downloader, title: "Download")
         weak var weakViewModel: DownloaderViewModel?
         do {
             var viewModel: DownloaderViewModel? = makeViewModel(
@@ -204,7 +204,7 @@ final class DownloaderViewModelTests: XCTestCase {
 
     func testSubmitIfReadyStartsOnlyWhenReady() async throws {
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .completed,
             progress: 1,
@@ -239,7 +239,7 @@ final class DownloaderViewModelTests: XCTestCase {
 
     func testStartDownloadSetsDownloadingSynchronouslyAndRejectsDuplicateStarts() async throws {
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .completed,
             progress: 1,
@@ -271,7 +271,7 @@ final class DownloaderViewModelTests: XCTestCase {
 
         let outputURL = try makeExistingFile(named: "download.wav", in: directory)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download: Me at the zoo",
             state: .completed,
             progress: 1,
@@ -306,7 +306,7 @@ final class DownloaderViewModelTests: XCTestCase {
 
         let outputURL = try makeExistingFile(named: "download.mp3", in: directory)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .completed,
             progress: 1,
@@ -332,7 +332,7 @@ final class DownloaderViewModelTests: XCTestCase {
 
     func testCancelDownloadSetsCanceledState() async throws {
         let runner = JobRunner()
-        let runningJob = runner.enqueue(title: "Download", sourceToolID: "downloader") { _ in
+        let runningJob = runner.enqueue(title: "Download", sourceToolID: .downloader) { _ in
             try await runUntilCancelled()
         }
         let inbox = RecordingOutputInboxStore()
@@ -362,7 +362,7 @@ final class DownloaderViewModelTests: XCTestCase {
 
     func testCanceledJobIsNotFailed() async throws {
         let canceledJob = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .canceled,
             message: "Canceled"
@@ -397,7 +397,7 @@ final class DownloaderViewModelTests: XCTestCase {
             forKey: key
         )
 
-        let job = Job(sourceToolID: "downloader", title: "Download")
+        let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
             useCase: FakeDownloaderUseCase(job: job),
             jobRunner: StaticJobRunner(job: job),
@@ -428,7 +428,7 @@ final class DownloaderViewModelTests: XCTestCase {
             progressGate.signal()
             finishGate.signal()
         }
-        let job = runner.enqueue(title: "Download", sourceToolID: "downloader") { progress in
+        let job = runner.enqueue(title: "Download", sourceToolID: .downloader) { progress in
             await progressGate.parkUntilSignaled()
             progress.update(progress: 0.42, message: nil)
             await finishGate.parkUntilSignaled()
@@ -469,7 +469,7 @@ final class DownloaderViewModelTests: XCTestCase {
             nextItemGate.signal()
             finishGate.signal()
         }
-        let job = runner.enqueue(title: "Download", sourceToolID: "downloader") { progress in
+        let job = runner.enqueue(title: "Download", sourceToolID: .downloader) { progress in
             progress.log("NIKO_PROGRESS:{'status': 'finished', '_percent_str': '100.0%'}")
             progress.update(progress: 1, message: nil)
             await convertGate.parkUntilSignaled()
@@ -510,7 +510,7 @@ final class DownloaderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let outputURL = try makeExistingFile(named: "existing-\(UUID().uuidString).mp4", in: directory)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "No output files found after download.",
@@ -540,7 +540,7 @@ final class DownloaderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let missing = directory.appendingPathComponent("missing-\(UUID().uuidString).mp4")
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "No output files found after download.",
@@ -570,7 +570,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let subdir = directory.appendingPathComponent("subdir-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "No output files found after download.",
@@ -600,7 +600,7 @@ final class DownloaderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outsideDir) }
         let outsideFile = try makeExistingFile(named: "outside-\(UUID().uuidString).mp4", in: outsideDir)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "No output files found after download.",
@@ -642,7 +642,7 @@ final class DownloaderViewModelTests: XCTestCase {
         }
         let escapeURL = linkURL.appendingPathComponent(outsideFile.lastPathComponent)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "No output files found after download.",
@@ -670,7 +670,7 @@ final class DownloaderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let outputURL = try makeExistingFile(named: "handoff-\(UUID().uuidString).mp4", in: directory)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "No output files found after download.",
@@ -702,7 +702,7 @@ final class DownloaderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let outputURL = try makeExistingFile(named: "normal-\(UUID().uuidString).mp4", in: directory)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .completed,
             progress: 1,
@@ -737,7 +737,7 @@ final class DownloaderViewModelTests: XCTestCase {
         // Only the mutated directory contains the same-name file.
         let mutatedFile = try makeExistingFile(named: fileName, in: mutatedDir)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "No output files found after download.",
@@ -781,7 +781,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let marker = "[download] \(verifiedURL.path) has already been downloaded"
         let realError = "ERROR: unable to download video data: HTTP Error 403: Forbidden"
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "Download failed: \(realError)",
@@ -822,7 +822,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let stallMessage = "Download failed: \(DownloadStallMonitor.stallErrorMessage)"
         XCTAssertFalse(stallMessage.contains("ERROR:"))
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: stallMessage,
@@ -862,7 +862,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let failureMessage = "Download failed: connection reset by peer"
         XCTAssertFalse(failureMessage.contains("ERROR:"))
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: failureMessage,
@@ -898,7 +898,7 @@ final class DownloaderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let outputURL = try makeExistingFile(named: "typed-skip-\(UUID().uuidString).mp4", in: directory)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "Radically changed informational outcome 7F3A-\(UUID().uuidString): nothing to fetch.",
@@ -933,7 +933,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let outputURL = try makeExistingFile(named: "untyped-skip-\(UUID().uuidString).mp4", in: directory)
         let marker = "[download] \(outputURL.path) has already been downloaded"
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "No output files found after download.",
@@ -968,7 +968,7 @@ final class DownloaderViewModelTests: XCTestCase {
             throw XCTSkip("mkfifo is not supported on this platform.")
         }
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "No output files found after download.",
@@ -1001,7 +1001,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let secondURL = try makeExistingFile(named: "partial-b-\(UUID().uuidString).mp4", in: directory)
         let realError = "ERROR: unable to download video data: HTTP Error 403: Forbidden"
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .failed,
             message: "Download failed: \(realError)",
@@ -1038,7 +1038,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .completed,
             progress: 1,
@@ -1073,7 +1073,7 @@ final class DownloaderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outsideDir) }
         let outsideFile = try makeExistingFile(named: "outside-\(UUID().uuidString).mp4", in: outsideDir)
         let job = Job(
-            sourceToolID: "downloader",
+            sourceToolID: .downloader,
             title: "Download",
             state: .completed,
             progress: 1,
@@ -1241,7 +1241,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let before = try fixture.archiveSnapshot()
 
         for destination in fixture.refusedDestinations {
-            let job = Job(sourceToolID: "downloader", title: "Download")
+            let job = Job(sourceToolID: .downloader, title: "Download")
             let useCase = FakeDownloaderUseCase(job: job)
             let jobRunner = StaticJobRunner(job: job)
             let viewModel = makeViewModel(
@@ -1276,7 +1276,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let fixture = try VaultOffOutputFixture()
         defer { fixture.cleanUp() }
         let before = try fixture.archiveSnapshot()
-        let job = Job(sourceToolID: "downloader", title: "Download")
+        let job = Job(sourceToolID: .downloader, title: "Download")
         let useCase = FakeDownloaderUseCase(job: job)
         let suiteName = "vault-off-downloader-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -1303,7 +1303,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(Data(#"{"vault":{"spaceIntent":"bogus"}}"#.utf8), forKey: "nikoMusicHub.settings")
-        let job = Job(sourceToolID: "downloader", title: "Download")
+        let job = Job(sourceToolID: .downloader, title: "Download")
         let useCase = FakeDownloaderUseCase(job: job)
         let viewModel = makeViewModel(
             settingsStore: UserDefaultsSettingsStore(userDefaults: defaults),
@@ -1512,7 +1512,7 @@ private final class GatedDownloaderUseCase: DownloaderUseCaseRunning, @unchecked
         if let failure {
             throw failure
         }
-        return runner.enqueue(title: "Download: gated", sourceToolID: ToolFeatureID("downloader")) { _ in
+        return runner.enqueue(title: "Download: gated", sourceToolID: HubTool.downloader) { _ in
             try await runUntilCancelled()
         }
     }
@@ -1604,7 +1604,7 @@ private final class StaticJobRunner: JobRunning, @unchecked Sendable {
 
     func enqueue(
         title: String,
-        sourceToolID: ToolFeatureID,
+        sourceToolID: HubTool,
         activityVerb: String? = nil,
         cancelTarget: InAppJobCancelTarget? = nil,
         operation: @escaping @Sendable (JobProgress) async throws -> Void

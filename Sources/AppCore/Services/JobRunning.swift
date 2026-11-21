@@ -14,7 +14,7 @@ public protocol JobRunning: Sendable {
     @discardableResult
     func enqueue(
         title: String,
-        sourceToolID: ToolFeatureID,
+        sourceToolID: HubTool,
         activityVerb: String?,
         cancelTarget: InAppJobCancelTarget?,
         operation: @escaping @Sendable (JobProgress) async throws -> Void
