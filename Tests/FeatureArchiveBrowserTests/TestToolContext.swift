@@ -89,7 +89,7 @@ private struct NoopTestFileActions: FileActions {
     func revealInFinder(_ url: URL) {}
 }
 
-extension ArchiveBrowserViewModel {
+extension ArchiveLibraryStore {
     /// What Settings > Music archive > Remove does: edit the stored scan list.
     /// The archive answers the save's publish with `followStoredSettings()`;
     /// tests run that reaction at once instead of waiting a main-queue turn.

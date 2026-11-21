@@ -22,7 +22,7 @@ struct AppComposition {
     /// archive database is damaged (import still works through the standalone service
     /// entry point, so recovery never depends on a healthy current database).
     let vaultRecoveryService: ProjectVaultRecoveryService?
-    let archiveViewModel: ArchiveBrowserViewModel
+    let archiveViewModel: ArchiveLibraryStore
     /// Stores that failed to open; the shell's warning banner is their only reader.
     let persistenceIssues: [PersistenceIssue]
     /// Quit reads the job center, where the Vault queue registers too (ADR-019).
@@ -182,7 +182,7 @@ struct AppComposition {
             runtime.disableArchiveWatcher
             ? NoopArchiveRootWatcher()
             : FSEventsArchiveRootWatcher()
-        let archiveViewModel = ArchiveBrowserViewModel(
+        let archiveViewModel = ArchiveLibraryStore(
             context: context,
             archiveIndexStore: archiveIndexStore,
             songMetadataStore: songMetadataStore,

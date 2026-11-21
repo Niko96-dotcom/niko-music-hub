@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 final class ProjectVaultPresentationCacheTests: XCTestCase {
     func testBoardSelectionDoesNotRepublishAlreadyCollapsedDisclosureState() {
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
@@ -26,7 +26,7 @@ final class ProjectVaultPresentationCacheTests: XCTestCase {
         viewModel.selectSongOnBoard(first)
 
         var publications = 0
-        let observation = viewModel.objectWillChange.sink { _ in publications += 1 }
+        let observation = viewModel.ownerChanges.sink { _ in publications += 1 }
         viewModel.selectSongOnBoard(second)
         withExtendedLifetime(observation) {}
 
@@ -55,7 +55,7 @@ final class ProjectVaultPresentationCacheTests: XCTestCase {
             rolloutStage: .privateBeta
         )
         let store = CountingSettingsStore(settings: settings)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
@@ -65,10 +65,10 @@ final class ProjectVaultPresentationCacheTests: XCTestCase {
             displayTitle: "Fast Card"
         )
 
-        XCTAssertTrue(viewModel.projectVaultPresentationContext != nil)
+        XCTAssertTrue(viewModel.vault.observation.context != nil)
         let loadsBeforeCatalogUpdate = store.loadCount
         viewModel.applyCatalogEdit(.load([song]))
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: song)?.state, .active)
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: song)?.state, .active)
         XCTAssertEqual(
             store.loadCount,
             loadsBeforeCatalogUpdate,
@@ -77,7 +77,7 @@ final class ProjectVaultPresentationCacheTests: XCTestCase {
 
         let loadsAfterPreparation = store.loadCount
         for _ in 0..<128 {
-            XCTAssertEqual(viewModel.projectVaultPresentation(for: song)?.state, .active)
+            XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: song)?.state, .active)
         }
         XCTAssertEqual(
             store.loadCount,
@@ -85,13 +85,13 @@ final class ProjectVaultPresentationCacheTests: XCTestCase {
             "Card presentation lookups must not deserialize settings during SwiftUI renders."
         )
 
-        viewModel.setProjectKeepLocal(true, for: song)
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: song)?.state, .keepLocal)
-        XCTAssertTrue(viewModel.projectVaultPresentation(for: song)?.isKeepLocal == true)
+        viewModel.vault.setProjectKeepLocal(true, for: song)
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: song)?.state, .keepLocal)
+        XCTAssertTrue(viewModel.vault.projectVaultPresentation(for: song)?.isKeepLocal == true)
 
         let loadsAfterPinRefresh = store.loadCount
         for _ in 0..<128 {
-            XCTAssertEqual(viewModel.projectVaultPresentation(for: song)?.state, .keepLocal)
+            XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: song)?.state, .keepLocal)
         }
         XCTAssertEqual(
             store.loadCount,
@@ -103,12 +103,12 @@ final class ProjectVaultPresentationCacheTests: XCTestCase {
         try store.saveSettings(settings)
         // This counting store publishes no changes; run the reaction a publish runs.
         viewModel.followStoredSettings()
-        XCTAssertNil(viewModel.projectVaultPresentation(for: song))
-        XCTAssertNil(viewModel.projectVaultPresentationContext)
+        XCTAssertNil(viewModel.vault.projectVaultPresentation(for: song))
+        XCTAssertNil(viewModel.vault.observation.context)
 
         let loadsAfterSettingsRefresh = store.loadCount
         for _ in 0..<128 {
-            XCTAssertNil(viewModel.projectVaultPresentation(for: song))
+            XCTAssertNil(viewModel.vault.projectVaultPresentation(for: song))
         }
         XCTAssertEqual(
             store.loadCount,

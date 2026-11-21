@@ -30,7 +30,7 @@ final class ArchiveOpenErrorTests: XCTestCase {
             projectVersions: [version],
             latestCPR: version
         )
-        let model = ArchiveBrowserViewModel(
+        let model = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store),
             runtime: MusicHubRuntimeEnvironment(environment: [MusicHubRuntimeEnvironment.dryRunOpenKey: "1"])
         )
@@ -42,7 +42,7 @@ final class ArchiveOpenErrorTests: XCTestCase {
     }
 
     func testScanFailureSetsScanError() {
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         model.applyScanFailure(
             NSError(
                 domain: "NMH049",
@@ -50,7 +50,7 @@ final class ArchiveOpenErrorTests: XCTestCase {
                 userInfo: [NSLocalizedDescriptionKey: "unreadable fixture root"]
             )
         )
-        XCTAssertEqual(model.library.scanError, ArchiveOpenErrorCopy.scanBody)
+        XCTAssertEqual(model.scanError, ArchiveOpenErrorCopy.scanBody)
         XCTAssertTrue(model.statusMessage?.contains("Scan failed") == true)
     }
 }

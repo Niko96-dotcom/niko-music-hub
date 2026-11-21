@@ -18,7 +18,7 @@ final class AbletonArchiveFlowTests: XCTestCase {
         }
         let before = try ArchiveTreeSnapshot.take(at: root)
         let metadata = try SQLiteSongUserMetadataStore(databaseURL: base.appendingPathComponent("State/metadata.sqlite"))
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make(), songMetadataStore: metadata, runtime: MusicHubRuntimeEnvironment(environment: [
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(), songMetadataStore: metadata, runtime: MusicHubRuntimeEnvironment(environment: [
             MusicHubRuntimeEnvironment.fixtureRootKey: root.path,
             MusicHubRuntimeEnvironment.dryRunOpenKey: "1",
             MusicHubRuntimeEnvironment.disableArchiveWatcherKey: "1",

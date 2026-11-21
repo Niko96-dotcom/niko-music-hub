@@ -3,7 +3,9 @@ import NikoMusicCore
 import SwiftUI
 
 struct NewSongSheet: View {
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    /// Actions only; the collaborator list comes from the address book.
+    let viewModel: ArchiveLibraryStore
+    @ObservedObject private var addressBook: ArchiveAddressBookModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
@@ -12,6 +14,11 @@ struct NewSongSheet: View {
     @State private var selectedCollaboratorIDs: Set<String> = []
     @State private var templateFolder: URL?
     @State private var errorMessage: String?
+
+    init(viewModel: ArchiveLibraryStore) {
+        self.viewModel = viewModel
+        _addressBook = ObservedObject(wrappedValue: viewModel.addressBook)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: HubDesignSystem.Spacing.panel) {
@@ -40,11 +47,11 @@ struct NewSongSheet: View {
                 }
                 .pickerStyle(.menu)
 
-                if !viewModel.addressBook.collaborators.isEmpty {
+                if !addressBook.collaborators.isEmpty {
                     Text("Collaborators")
                         .font(HubDesignSystem.Typography.caption().weight(.semibold))
                         .foregroundStyle(HubDesignSystem.Palette.textSecondary)
-                    ForEach(viewModel.addressBook.collaborators) { collaborator in
+                    ForEach(addressBook.collaborators) { collaborator in
                         Toggle(collaborator.displayName, isOn: Binding(
                             get: { selectedCollaboratorIDs.contains(collaborator.id) },
                             set: { on in
@@ -105,7 +112,7 @@ struct NewSongSheet: View {
         do {
             let request = NewSongRequest(
                 name: name,
-                root: try viewModel.library.newSongDraftRoot(),
+                root: try viewModel.newSongDraftRoot(),
                 collaboratorIDs: Array(selectedCollaboratorIDs),
                 appNote: note.isEmpty ? nil : note,
                 workflowStatus: workflowStatus,

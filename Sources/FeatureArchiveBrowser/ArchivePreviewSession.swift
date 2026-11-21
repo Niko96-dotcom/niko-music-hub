@@ -163,7 +163,7 @@ struct ArchivePreviewRowState: Equatable {
     var captureActive = false
 }
 
-extension ArchiveBrowserViewModel {
+extension ArchiveLibraryStore {
     func synchronizePreviewSelection() {
         let songID = page.selectedSong?.id
         previewSession.followSelection(page.selectedSong) { [weak self] in

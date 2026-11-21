@@ -24,7 +24,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
 
         // Simulate the detail view: note typed for A, then selection moves to
         // B (view flushes A's drafts) and back to A.
-        harness.viewModel.flushMetadataDrafts(
+        harness.viewModel.metadata.flushMetadataDrafts(
             songID: songA.id,
             virtualTitle: "",
             aliases: "",
@@ -51,19 +51,19 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         let undoManager = UndoManager()
         // Separate runloop event per commit, like separate user edits.
         undoManager.groupsByEvent = false
-        harness.viewModel.bindInjectedUndoManager(undoManager)
+        harness.viewModel.metadata.bindInjectedUndoManager(undoManager)
 
         // Two commits, like two edits in the detail; each registers its own Undo.
         undoManager.beginUndoGrouping()
         let initial = try XCTUnwrap(harness.viewModel.songs.first { $0.id == songA.id })
-        harness.viewModel.updateAppNote(for: initial, note: "First")
+        harness.viewModel.metadata.updateAppNote(for: initial, note: "First")
         undoManager.endUndoGrouping()
         XCTAssertEqual(undoManager.undoActionName, "Edit Song Notes")
 
         let afterFirst = try XCTUnwrap(harness.viewModel.songs.first { $0.id == songA.id })
         XCTAssertEqual(afterFirst.appNote, "First")
         undoManager.beginUndoGrouping()
-        harness.viewModel.updateAppNote(for: afterFirst, note: "Second")
+        harness.viewModel.metadata.updateAppNote(for: afterFirst, note: "Second")
         undoManager.endUndoGrouping()
         XCTAssertEqual(
             harness.viewModel.songs.first { $0.id == songA.id }?.appNote,
@@ -92,12 +92,12 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         ]
         for stage in stages {
             let live = try XCTUnwrap(harness.viewModel.songs.first { $0.id == songA.id })
-            XCTAssertEqual(harness.viewModel.commitWorkflowStatus(stage, for: live), .saved)
+            XCTAssertEqual(harness.viewModel.metadata.commitWorkflowStatus(stage, for: live), .saved)
         }
 
         let stored = try harness.store.statusHistory(forSongID: songA.id)
         XCTAssertEqual(stored.count, 6)
-        let helper = harness.viewModel.statusHistory(for: songA)
+        let helper = harness.viewModel.metadata.statusHistory(for: songA)
         XCTAssertEqual(helper.count, 5)
         XCTAssertEqual(helper, Array(stored.suffix(5)))
         XCTAssertEqual(helper.last?.toStatus, .done)
@@ -121,7 +121,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         harness.store.resetCount()
         let mtimeBefore = try XCTUnwrap(mtime(of: harness.cprA))
 
-        harness.viewModel.flushMetadataDrafts(
+        harness.viewModel.metadata.flushMetadataDrafts(
             songID: harness.songAID,
             virtualTitle: "  New Title  ",
             aliases: " a1 , ,a2 ",
@@ -144,7 +144,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         XCTAssertEqual(stored.workflowStatus, .prod)
 
         // Stale song: no write, no crash.
-        harness.viewModel.flushMetadataDrafts(
+        harness.viewModel.metadata.flushMetadataDrafts(
             songID: "missing-song",
             virtualTitle: "x",
             aliases: "y",
@@ -153,7 +153,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         XCTAssertEqual(harness.store.upsertAllCount, 1)
 
         // Unchanged values still take the same single-commit path (no new skip).
-        harness.viewModel.flushMetadataDrafts(
+        harness.viewModel.metadata.flushMetadataDrafts(
             songID: harness.songAID,
             virtualTitle: "New Title",
             aliases: "a1, a2",
@@ -170,7 +170,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         let mtimeBefore = try XCTUnwrap(mtime(of: harness.cprA))
 
         // Baseline via the same single-commit path.
-        harness.viewModel.flushMetadataDrafts(
+        harness.viewModel.metadata.flushMetadataDrafts(
             songID: harness.songAID,
             virtualTitle: "T1",
             aliases: "a1",
@@ -181,11 +181,11 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         let undoManager = UndoManager()
         // Separate runloop event per commit, like separate user edits.
         undoManager.groupsByEvent = false
-        harness.viewModel.bindInjectedUndoManager(undoManager)
+        harness.viewModel.metadata.bindInjectedUndoManager(undoManager)
 
         // Second edit; the flush registers its own Undo.
         undoManager.beginUndoGrouping()
-        harness.viewModel.flushMetadataDrafts(
+        harness.viewModel.metadata.flushMetadataDrafts(
             songID: harness.songAID,
             virtualTitle: "T2",
             aliases: "a2, a3",
@@ -221,7 +221,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         let cprB: URL
         let databaseURL: URL
         let store: SQLiteSongUserMetadataStore
-        let viewModel: ArchiveBrowserViewModel
+        let viewModel: ArchiveLibraryStore
 
         func cleanup() {
             try? FileManager.default.removeItem(at: root)
@@ -262,7 +262,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         let songAID: String
         let base: SQLiteSongUserMetadataStore
         let store: CountingMetadataStore
-        let viewModel: ArchiveBrowserViewModel
+        let viewModel: ArchiveLibraryStore
 
         func cleanup() {
             try? FileManager.default.removeItem(at: root)
@@ -311,7 +311,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
             .appendingPathComponent("nmh-048-\(UUID().uuidString).sqlite")
         let base = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
         let store = CountingMetadataStore(base: base)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -319,7 +319,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
                 ScanResult(songs: [songA, songB], globalWarnings: [], skippedEntries: [])
             }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         return CountingHarness(
             root: root,
             cprA: cprA,
@@ -372,7 +372,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-048-\(UUID().uuidString).sqlite")
         let store = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -380,7 +380,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
                 ScanResult(songs: [songA, songB], globalWarnings: [], skippedEntries: [])
             }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         return Harness(
             root: root,
             cprA: cprA,

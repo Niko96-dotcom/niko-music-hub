@@ -12,7 +12,7 @@ final class CollaboratorRemoveTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: databaseURL) }
         let collaboratorStore = try SQLiteCollaboratorStore(databaseURL: databaseURL)
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             collaboratorStore: collaboratorStore
         )
@@ -24,7 +24,7 @@ final class CollaboratorRemoveTests: XCTestCase {
             displayTitle: "Fixture Song"
         )
         viewModel.applyCatalogEdit(.load([song]))
-        viewModel.assignCollaborators(to: song, collaboratorIDs: [jamie.id])
+        viewModel.metadata.assignCollaborators(to: song, collaboratorIDs: [jamie.id])
         XCTAssertEqual(viewModel.songs.first?.collaboratorIDs, [jamie.id])
 
         viewModel.addressBook.requestRemoval(jamie)
@@ -47,7 +47,7 @@ final class CollaboratorRemoveTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: databaseURL) }
         let collaboratorStore = try SQLiteCollaboratorStore(databaseURL: databaseURL)
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             collaboratorStore: collaboratorStore
         )
@@ -59,7 +59,7 @@ final class CollaboratorRemoveTests: XCTestCase {
             displayTitle: "Fixture Song"
         )
         viewModel.applyCatalogEdit(.load([song]))
-        viewModel.assignCollaborators(to: song, collaboratorIDs: [jamie.id])
+        viewModel.metadata.assignCollaborators(to: song, collaboratorIDs: [jamie.id])
 
         viewModel.addressBook.requestRemoval(jamie)
         viewModel.addressBook.cancelRemoval()

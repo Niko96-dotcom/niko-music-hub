@@ -7,7 +7,7 @@ import XCTest
 final class ConverterHandoffTests: XCTestCase {
     func testArchiveViewModelRoutesConverterHandoff() {
         let router = QuickAccessRouter()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )

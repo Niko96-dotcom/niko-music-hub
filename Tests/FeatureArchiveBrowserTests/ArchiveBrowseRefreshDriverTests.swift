@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class ArchiveBrowseRefreshDriverTests: XCTestCase {
     func testResultCountTracksAppliedSearchAndClears() {
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         model.applyCatalogEdit(.load(state("").songs))
         model.browse.recompute()
         XCTAssertNil(model.browse.searchResultCountText)
@@ -28,11 +28,11 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
     }
 
     func testTypingPublishesTextWithoutInvalidatingArchiveUntilResultsApply() {
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         model.applyCatalogEdit(.load(state("").songs))
         var archiveChanges = 0
         var enteredText: [String] = []
-        let archiveSubscription = model.objectWillChange.sink { archiveChanges += 1 }
+        let archiveSubscription = model.ownerChanges.sink { archiveChanges += 1 }
         let textSubscription = model.browse.searchInput.$query.dropFirst().sink { enteredText.append($0) }
         model.browse.setSearchQuery("neon")
         model.browse.setSearchQuery("neon hook")
@@ -109,7 +109,7 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
     }
 
     func testImmediateClearAndRootResetSupersedePendingLiveSearch() async throws {
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make(), browseSearchDebounceNanoseconds: 0)
+        let model = ArchiveLibraryStore(context: TestToolContext.make(), browseSearchDebounceNanoseconds: 0)
         model.applyCatalogEdit(.load(state("").songs))
         model.browse.setSearchQuery("neon")
         let liveSearch = try XCTUnwrap(model.browse.refreshDriver.debounceTask)

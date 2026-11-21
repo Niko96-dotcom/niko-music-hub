@@ -10,7 +10,7 @@ import SQLite3
 import XCTest
 
 @MainActor
-final class ArchiveBrowserViewModelTests: XCTestCase {
+final class ArchiveLibraryStoreTests: XCTestCase {
     /// Root identity as the model compares roots: the same folder reached through `/tmp`
     /// or `/private/tmp` (a checkout or TMPDIR outside the user's home) is one root.
     private static func rootIdentity(_ path: String) -> String {
@@ -31,11 +31,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make(settingsStore: store))
-        viewModel.library.roots = []
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
+        viewModel.roots = []
         viewModel.addRoot(root)
 
-        let reloaded = ArchiveBrowserViewModel(context: TestToolContext.make(settingsStore: store))
+        let reloaded = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
         XCTAssertEqual(reloaded.roots.map(\.path), [root.standardizedFileURL.path])
     }
 
@@ -48,12 +48,12 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: FailingArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [], globalWarnings: [], skippedEntries: []) }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         viewModel.restartArchiveRootWatching()
 
         XCTAssertEqual(
@@ -81,11 +81,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             try? FileManager.default.removeItem(at: secondRoot)
         }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make(settingsStore: store))
-        viewModel.library.roots = []
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
+        viewModel.roots = []
         viewModel.addRoots([firstRoot, secondRoot])
 
-        let reloaded = ArchiveBrowserViewModel(context: TestToolContext.make(settingsStore: store))
+        let reloaded = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
         XCTAssertEqual(
             reloaded.roots.map(\.path),
             [firstRoot.standardizedFileURL.path, secondRoot.standardizedFileURL.path]
@@ -95,14 +95,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
     func testAddRootsIgnoresDuplicates() async throws {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
             .appendingPathComponent(".build", isDirectory: true)
             .appendingPathComponent("NikoMusicHubDuplicateRoot-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        viewModel.library.roots = []
+        viewModel.roots = []
         viewModel.addRoots([root, root])
         XCTAssertEqual(viewModel.roots.map(\.path), [root.standardizedFileURL.path])
     }
@@ -114,8 +114,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         userDefaults.removePersistentDomain(forName: suiteName)
         let store = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make(settingsStore: store))
-        viewModel.library.roots = []
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
+        viewModel.roots = []
 
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
             .appendingPathComponent(".build", isDirectory: true)
@@ -168,14 +168,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             projectVersions: [newCPR],
             latestCPR: newCPR
         )
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in
                 ScanResult(songs: [alpha, zulu], globalWarnings: [], skippedEntries: [])
             }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
 
         await viewModel.scan()
 
@@ -200,7 +200,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         }
 
         setenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT", devRoot.path, 1)
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make(settingsStore: store))
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
 
         XCTAssertEqual(viewModel.roots.map(\.path), [devRoot.standardizedFileURL.path])
         XCTAssertTrue(try store.loadSettings().archiveRoots.isEmpty)
@@ -237,7 +237,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             ]
         ))
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store)
         )
 
@@ -273,7 +273,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let context = TestToolContext.make()
 
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         await viewModel.scan()
         XCTAssertFalse(viewModel.songs.isEmpty)
         viewModel.browse.setSearchQuery("Neon Hook", immediate: true)
@@ -288,7 +288,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             browseSearchDebounceNanoseconds: 50_000_000
         )
@@ -311,7 +311,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         await viewModel.scan()
         viewModel.browse.setSearchQuery("LOOSE_FILE.txt", immediate: true)
 
@@ -324,7 +324,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         await viewModel.scan()
 
         let diagnostics = try XCTUnwrap(viewModel.scanDiagnostics)
@@ -340,7 +340,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
     /// reach them: the view model declares its own `objectWillChange`, which `@Published`
     /// never sends through, so the footer line stayed stale until another owner published.
     func testFooterOnlyChangeSendsTheViewModelsObjectWillChange() {
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         var sends = 0
         let subscription = viewModel.objectWillChange.sink { sends += 1 }
         defer { subscription.cancel() }
@@ -373,7 +373,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         await viewModel.scan()
         XCTAssertFalse(viewModel.browse.filteredSongs.isEmpty)
 
@@ -398,7 +398,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             $0.archiveOnboardingCompleted = true
         }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make(settingsStore: settingsStore))
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: settingsStore))
         await viewModel.scan()
         let selected = try XCTUnwrap(viewModel.songs.first)
         viewModel.selectSong(selected)
@@ -450,7 +450,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             ]
             $0.archiveOnboardingCompleted = true
         }
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
@@ -495,7 +495,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             $0.archiveOnboardingCompleted = true
         }
         // No watcher: init starts no scan, so the test's own scan is the only one.
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveIndexStore: indexStore,
             scanOverride: { _ in
@@ -541,7 +541,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             originalFolderName: "Replacement Song",
             displayTitle: "Replacement Song"
         )
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { requestedRoots in
@@ -551,13 +551,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 return ScanResult(songs: [replacementSong])
             }
         )
-        viewModel.library.roots = [firstRoot]
+        viewModel.roots = [firstRoot]
 
         let staleTask = Task { await viewModel.scan() }
         try await staleScan.entered.wait("the stale scan parked at its gate")
         XCTAssertTrue(staleScan.isWaiting)
 
-        viewModel.library.roots = [secondRoot]
+        viewModel.roots = [secondRoot]
         let replacementTask = Task { await viewModel.scan() }
         await replacementTask.value
 
@@ -587,14 +587,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             originalFolderName: "Kept Song",
             displayTitle: "Kept Song"
         )
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in
                 try await gate.wait()
             }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         viewModel.applyCatalogEdit(.load([existingSong]))
 
         let scanTask = Task { await viewModel.scan() }
@@ -623,7 +623,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let gate = CancellationAwareScanGate()
         let scanCalls = LockedScanCallCount()
         let watcher = DirectArchiveRootWatcher()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: watcher,
             scanOverride: { _ in
@@ -631,7 +631,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 return try await gate.wait()
             }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         viewModel.restartArchiveRootWatching()
 
         let scanTask = Task { await viewModel.scan() }
@@ -663,7 +663,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let settingsStore = ThrowingSettingsStore(throwOnUpdate: true)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [], globalWarnings: [], skippedEntries: []) }
@@ -690,7 +690,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try settingsStore.saveSettings(AppSettings(archiveRoots: [StoredArchiveRoot(path: root.path)]))
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveIndexStore: ThrowingArchiveIndexStore(throwOnLoad: true)
         )
@@ -733,7 +733,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 scannedAt: Date(timeIntervalSince1970: 1_700_000_000)
             )
         )
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveIndexStore: indexStore,
             archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -743,7 +743,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
 
         try await waitUntil("the refresh from disk", on: viewModel) { viewModel.songs.first?.displayTitle == "Fresh Demo" }
-        _ = await viewModel.indexPersistTask?.value
+        _ = await viewModel.metadata.indexPersistTask?.value
 
         XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Fresh Demo"])
         XCTAssertEqual(indexStore.savedSnapshots.last?.songs.map(\.displayTitle), ["Fresh Demo"])
@@ -761,16 +761,16 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             originalFolderName: "Cache Song",
             displayTitle: "Cache Song"
         )
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveIndexStore: ThrowingArchiveIndexStore(throwOnSave: true),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [song], globalWarnings: [], skippedEntries: []) }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
 
         await viewModel.scan()
-        _ = await viewModel.indexPersistTask?.value
+        _ = await viewModel.metadata.indexPersistTask?.value
 
         XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Cache Song"])
         XCTAssertTrue(viewModel.statusMessage?.contains("Archive cache could not be saved") == true)
@@ -782,7 +782,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
         let metadataStore = ThrowingSongUserMetadataStore(throwOnSave: true)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher()
@@ -790,7 +790,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
 
-        viewModel.updateVirtualTitle(for: song, title: "Visible Edit")
+        viewModel.metadata.updateVirtualTitle(for: song, title: "Visible Edit")
 
         let edited = try XCTUnwrap(viewModel.songs.first { $0.id == song.id })
         XCTAssertEqual(edited.effectiveDisplayTitle, "Visible Edit")
@@ -824,13 +824,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let badScanned = Song(folderPath: badFolder, originalFolderName: "Bad", displayTitle: "Bad")
         let goodScanned = Song(folderPath: goodFolder, originalFolderName: "Good", displayTitle: "Good")
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [badScanned, goodScanned]) }
         )
-        viewModel.library.roots = [tempDir]
+        viewModel.roots = [tempDir]
         // Drive the actual coordinator path synchronously through a full scan.
         let coordinator = viewModel.catalog
         let update = coordinator.applyFullScanResult(
@@ -845,8 +845,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let badSong = try XCTUnwrap(viewModel.songs.first { $0.id == badID })
         XCTAssertNil(badSong.virtualTitle, "corrupt row merges to scanned defaults in memory")
-        viewModel.updateAppNote(for: badSong, note: "attempted overwrite")
-        viewModel.updateWorkflowStatus(for: badSong, status: .waitingFeedback)
+        viewModel.metadata.updateAppNote(for: badSong, note: "attempted overwrite")
+        viewModel.metadata.updateWorkflowStatus(for: badSong, status: .waitingFeedback)
         XCTAssertTrue(viewModel.statusMessage?.contains("“Bad”") == true, "refusal warning must stay visible, got: \(viewModel.statusMessage ?? "nil")")
         XCTAssertEqual(try Self.dumpVMBlockRows(databaseURL: databaseURL), before, "refused edits must leave all row bytes identical")
         XCTAssertEqual(try store.statusHistory(forSongID: badID).count, historyBefore.count, "refusal must not append status history")
@@ -855,7 +855,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         // The good row stays editable.
         let goodSong = try XCTUnwrap(viewModel.songs.first { $0.id == goodID })
-        viewModel.updateAppNote(for: goodSong, note: "good edit")
+        viewModel.metadata.updateAppNote(for: goodSong, note: "good edit")
         XCTAssertEqual(try store.loadAllWithReport().metadata[goodID]?.appNote, "good edit")
     }
 
@@ -872,22 +872,22 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         // Clean on load, corrupt at write: simulates a row turning corrupt after the last load.
         let metadataStore = CleanLoadCorruptWriteMetadataStore()
         let indexStore = RecordingArchiveIndexStore()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveIndexStore: indexStore,
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [scanned]) }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         await viewModel.scan()
-        _ = await viewModel.indexPersistTask?.value
+        _ = await viewModel.metadata.indexPersistTask?.value
         let live = try XCTUnwrap(viewModel.songs.first { $0.id == scanned.id })
         XCTAssertNil(viewModel.catalog.metadataEditBlockWarning(for: live.id))
         let savedBefore = indexStore.savedSnapshots.count
-        let persistBefore = viewModel.indexPersistTask
+        let persistBefore = viewModel.metadata.indexPersistTask
 
-        viewModel.updateVirtualTitle(for: live, title: "Visible Edit")
+        viewModel.metadata.updateVirtualTitle(for: live, title: "Visible Edit")
 
         let stillLive = try XCTUnwrap(viewModel.songs.first { $0.id == scanned.id })
         XCTAssertEqual(stillLive.effectiveDisplayTitle, "Race Song", "corruption refusal must not replace in-memory song")
@@ -901,8 +901,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         // The scheduled index snapshot reads live catalog state at fire time; with no
         // replacement it cannot contain the refused edit. Await whatever write is scheduled
         // now: a write the refused edit scheduled would run through its debounce and land.
-        XCTAssertTrue(viewModel.indexPersistTask == persistBefore, "refused edit must not schedule an index write")
-        _ = await viewModel.indexPersistTask?.value
+        XCTAssertTrue(viewModel.metadata.indexPersistTask == persistBefore, "refused edit must not schedule an index write")
+        _ = await viewModel.metadata.indexPersistTask?.value
         XCTAssertEqual(indexStore.savedSnapshots.count, savedBefore, "refused edit must not schedule an index write")
         if let last = indexStore.savedSnapshots.last {
             XCTAssertFalse(last.songs.contains { $0.effectiveDisplayTitle == "Visible Edit" })
@@ -930,14 +930,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             songs: [cachedSong],
             scannedAt: Date(timeIntervalSince1970: 1_700_000_000)
         ))
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveIndexStore: indexStore,
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [scannedSong]) }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         try await indexStore.initialLoad.wait("the eager launch cache read")
         XCTAssertTrue(indexStore.didFinishInitialLoad)
         indexStore.arm()
@@ -990,14 +990,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             songs: [cachedSong],
             scannedAt: Date(timeIntervalSince1970: 1_700_000_000)
         ))
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveIndexStore: indexStore,
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [scannedSong]) }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         try await indexStore.initialLoad.wait("the eager launch cache read")
         XCTAssertTrue(indexStore.didFinishInitialLoad)
         indexStore.arm()
@@ -1027,13 +1027,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let song = Song(folderPath: folder, originalFolderName: "Degraded", displayTitle: "Degraded")
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [song]) }
         )
-        viewModel.library.roots = [folder]
+        viewModel.roots = [folder]
         let update = viewModel.catalog.applyFullScanResult(
             result: ScanResult(songs: [song]),
             roots: [folder],
@@ -1044,8 +1044,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.statusMessage?.contains("nothing was overwritten") == true)
         let upsertsBefore = store.upsertAllCount
         let live = try XCTUnwrap(viewModel.songs.first { $0.id == song.id })
-        viewModel.updateAppNote(for: live, note: "must not persist defaulted values")
-        viewModel.updateWorkflowStatus(for: live, status: .prod)
+        viewModel.metadata.updateAppNote(for: live, note: "must not persist defaulted values")
+        viewModel.metadata.updateWorkflowStatus(for: live, status: .prod)
         XCTAssertEqual(store.upsertAllCount, upsertsBefore, "degraded-load edits must never reach the store")
         XCTAssertTrue(viewModel.statusMessage?.contains("blocked") == true, "refusal must be visible, got: \(viewModel.statusMessage ?? "nil")")
     }
@@ -1096,14 +1096,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let collaboratorStore = try SQLiteCollaboratorStore(databaseURL: databaseURL)
         defer { try? FileManager.default.removeItem(at: databaseURL) }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             collaboratorStore: collaboratorStore
         )
         let collaborator = try XCTUnwrap(viewModel.addressBook.add(name: "Shelf Default"))
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
-        viewModel.assignCollaborators(to: neon, collaboratorIDs: [collaborator.id])
+        viewModel.metadata.assignCollaborators(to: neon, collaboratorIDs: [collaborator.id])
 
         viewModel.selectShelf(.byCollaborator)
         XCTAssertEqual(viewModel.browse.selectedCollaboratorID, collaborator.id)
@@ -1121,7 +1121,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let collaboratorStore = try SQLiteCollaboratorStore(databaseURL: databaseURL)
         defer { try? FileManager.default.removeItem(at: databaseURL) }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             collaboratorStore: collaboratorStore
         )
@@ -1130,8 +1130,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
         let lab = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
-        viewModel.assignCollaborators(to: neon, collaboratorIDs: [collabA.id])
-        viewModel.assignCollaborators(to: lab, collaboratorIDs: [collabB.id])
+        viewModel.metadata.assignCollaborators(to: neon, collaboratorIDs: [collabA.id])
+        viewModel.metadata.assignCollaborators(to: lab, collaboratorIDs: [collabB.id])
 
         viewModel.selectShelf(.byCollaborator)
         viewModel.browse.setSelectedCollaboratorID(collabA.id)
@@ -1146,7 +1146,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         await viewModel.scan()
         let baselineCount = viewModel.browse.filteredSongs.count
 
@@ -1165,7 +1165,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         await viewModel.scan()
 
         let broken = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Broken Folder Example" })
@@ -1180,7 +1180,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         await viewModel.scan()
         let first = try XCTUnwrap(viewModel.songs.first)
         let second = try XCTUnwrap(viewModel.songs.dropFirst().first)
@@ -1200,7 +1200,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             browseSearchDebounceNanoseconds: 0
         )
@@ -1218,7 +1218,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })
         viewModel.selectSong(neon)
@@ -1280,7 +1280,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             settings.archiveRoots = [StoredArchiveRoot(path: root.path)]
         }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveIndexStore: indexStore,
             archiveRootWatcher: NoopArchiveRootWatcher()
@@ -1321,7 +1321,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             settings.archiveOnboardingCompleted = true
         }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
@@ -1338,10 +1338,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         userDefaults.removePersistentDomain(forName: suiteName)
         let store = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make(settingsStore: store))
-        viewModel.library.roots = []
-        viewModel.library.refreshFirstRunState()
-        XCTAssertTrue(viewModel.library.needsFirstRunOnboarding)
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
+        viewModel.roots = []
+        viewModel.refreshFirstRunState()
+        XCTAssertTrue(viewModel.needsFirstRunOnboarding)
 
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
             .appendingPathComponent(".build", isDirectory: true)
@@ -1349,7 +1349,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         viewModel.addRoot(root)
-        XCTAssertFalse(viewModel.library.needsFirstRunOnboarding)
+        XCTAssertFalse(viewModel.needsFirstRunOnboarding)
         XCTAssertTrue(try store.loadSettings().archiveOnboardingCompleted)
     }
 
@@ -1364,7 +1364,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let metadataStore = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
         defer { try? FileManager.default.removeItem(at: databaseURL) }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveIndexStore: indexStore,
             songMetadataStore: metadataStore,
@@ -1372,9 +1372,9 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
-        viewModel.updateVirtualTitle(for: neon, title: "Electric Neon")
-        viewModel.updateAliases(for: neon, aliasesText: "glowstick")
-        viewModel.updateWorkflowStatus(for: neon, status: .waitingFeedback)
+        viewModel.metadata.updateVirtualTitle(for: neon, title: "Electric Neon")
+        viewModel.metadata.updateAliases(for: neon, aliasesText: "glowstick")
+        viewModel.metadata.updateWorkflowStatus(for: neon, status: .waitingFeedback)
         let afterUpdate = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
         XCTAssertEqual(afterUpdate.effectiveDisplayTitle, "Electric Neon")
         XCTAssertEqual(afterUpdate.workflowStatus, .waitingFeedback)
@@ -1383,7 +1383,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertEqual(storedMeta[neon.id]?.workflowStatus, .waitingFeedback)
 
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        let reloaded = ArchiveBrowserViewModel(
+        let reloaded = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveIndexStore: indexStore,
             songMetadataStore: metadataStore,
@@ -1414,7 +1414,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let metadataStore = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
         defer { try? FileManager.default.removeItem(at: databaseURL) }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveIndexStore: indexStore,
             songMetadataStore: metadataStore,
@@ -1459,7 +1459,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 rolloutStage: .privateBeta
             )
         }
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store),
             projectVaultRuntime: runtime
         )
@@ -1473,7 +1473,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([song]))
 
         // Done without a removal choice backs up at once, without a dialog.
-        viewModel.updateWorkflowStatus(for: song, status: .done)
+        viewModel.metadata.updateWorkflowStatus(for: song, status: .done)
 
         try await runtime.archiveCalled.wait("the Done backup's archive call")
         let archivedSong = await runtime.lastArchivedSong()
@@ -1482,13 +1482,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
     func testVaultRecoveryPreflightSurfacesUnreadableRecordsWithoutRunningRecovery() async {
         let runtime = RecordingProjectVaultRuntime(snapshotError: .archiveFailed("injected journal read failure"))
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime
         )
 
-        await viewModel.recoverProjectVaultAndRefresh()
+        await viewModel.vault.recoverProjectVaultAndRefresh()
 
         let recoveryCalls = await runtime.recoveryCallCount()
         XCTAssertEqual(recoveryCalls, 0)
@@ -1498,13 +1498,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
     func testVaultRecoveryPreflightStillRecoversWhenJournalRecordsAreUnreadable() async {
         let runtime = RecordingProjectVaultRuntime(snapshotError: .journalRecordsUnreadable)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime
         )
 
-        await viewModel.recoverProjectVaultAndRefresh()
+        await viewModel.vault.recoverProjectVaultAndRefresh()
 
         let recoveryCalls = await runtime.recoveryCallCount()
         // init also starts one recovery pass, so count at least the explicit one.
@@ -1545,16 +1545,16 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 transfer: transfer
             ),
         ])
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime
         )
         viewModel.applyCatalogEdit(.load([song]))
 
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
         // A requeue would be in the Vault queue (enqueued during the refresh) or wait as a retry.
-        XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty, "a persisted failed transfer must not schedule a retry")
+        XCTAssertTrue(viewModel.vault.operations.retryTasks.isEmpty, "a persisted failed transfer must not schedule a retry")
         try await viewModel.waitForVaultQueueToDrain()
 
         let archiveCallCount = await runtime.archiveCallCount()
@@ -1566,16 +1566,16 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         defer { fixture.cleanUp() }
         let runtime = RecordingProjectVaultRuntime(snapshots: [fixture.snapshot])
         let viewModel = fixture.makeViewModel(runtime: runtime)
-        await viewModel.refreshProjectVaultSnapshots()
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .retry)
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .retry)
 
-        viewModel.performProjectVaultPrimaryAction(for: fixture.song)
+        viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
         try await viewModel.waitForVaultQueueToDrain()
 
         let retryCallCount = await runtime.retryCallCount()
         XCTAssertEqual(retryCallCount, 1)
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .openInCubase)
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .openInCubase)
         XCTAssertEqual(viewModel.statusMessage, "Backup copy verified. Choose Archive Now to remove the Active copy after its safety checks.")
     }
 
@@ -1585,18 +1585,18 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let gate = ScanReleaseGate()
         let runtime = RecordingProjectVaultRuntime(snapshots: [fixture.snapshot], retryGate: gate)
         let viewModel = fixture.makeViewModel(runtime: runtime)
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
 
-        viewModel.performProjectVaultPrimaryAction(for: fixture.song)
+        viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
         try await gate.entered.wait("the retry parked in the runtime")
         XCTAssertTrue(gate.isWaiting)
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.statusMessage, "Retrying the preserved Project Vault transfer…")
 
         gate.release()
         try await viewModel.waitForVaultQueueToDrain()
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .openInCubase)
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .openInCubase)
     }
 
     func testRetryRefreshFailureDoesNotClaimVerifiedSuccess() async throws {
@@ -1607,13 +1607,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             refreshFailsAfterRetry: true
         )
         let viewModel = fixture.makeViewModel(runtime: runtime)
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
 
-        viewModel.performProjectVaultPrimaryAction(for: fixture.song)
+        viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
         try await viewModel.waitForVaultQueueToDrain()
 
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .openInCubase)
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .openInCubase)
         let status = try XCTUnwrap(viewModel.statusMessage)
         XCTAssertTrue(status.hasPrefix(
             "Project Vault retry completed, but the current Vault state could not be refreshed. Review before taking another action."
@@ -1629,14 +1629,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             retryFailureState: .recoveryRequired
         )
         let viewModel = fixture.makeViewModel(runtime: runtime)
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
 
-        viewModel.performProjectVaultPrimaryAction(for: fixture.song)
+        viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
         try await viewModel.waitForVaultQueueToDrain()
 
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .review)
-        XCTAssertFalse(viewModel.canArchiveInProjectVault(fixture.song))
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .review)
+        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(fixture.song))
         XCTAssertTrue(viewModel.statusMessage?.contains("retry stopped safely") == true)
     }
 
@@ -1655,26 +1655,26 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             runtime: runtime,
             fileActions: CapturingTestFileActions(revealed: revealed)
         )
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
 
-        viewModel.performProjectVaultPrimaryAction(for: fixture.song)
+        viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
 
         XCTAssertEqual(revealed.urls, [try XCTUnwrap(snapshot.restore?.archiveGenerationURL)])
         let reviewOnlyRetryIDs = await runtime.restoreRetryIDs()
         XCTAssertTrue(reviewOnlyRetryIDs.isEmpty)
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
 
-        viewModel.retryReviewedProjectVaultRestore(for: fixture.song)
+        viewModel.vault.retryReviewedProjectVaultRestore(for: fixture.song)
         try await gate.entered.wait("the restore retry parked in the runtime")
         XCTAssertTrue(gate.isWaiting)
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.statusMessage, "Retrying this preserved Project Vault restore…")
 
         gate.release()
         try await viewModel.waitForVaultQueueToDrain()
         let completedRetryIDs = await runtime.restoreRetryIDs()
         XCTAssertEqual(completedRetryIDs, [restoreID])
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.statusMessage, "Project Vault restore retry completed and verified.")
     }
 
@@ -1688,16 +1688,16 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             restoreRetryError: .archiveFailed("forced legacy retry failure")
         )
         let viewModel = fixture.makeViewModel(runtime: runtime)
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
 
-        viewModel.retryReviewedProjectVaultRestore(for: fixture.song)
+        viewModel.vault.retryReviewedProjectVaultRestore(for: fixture.song)
         try await viewModel.waitForVaultQueueToDrain()
 
         let failedRetryIDs = await runtime.restoreRetryIDs()
         XCTAssertEqual(failedRetryIDs, [restoreID])
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .review)
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.retryRestoreID, restoreID)
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .review)
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.retryRestoreID, restoreID)
         XCTAssertTrue(viewModel.statusMessage?.contains("restore retry stopped safely") == true)
     }
 
@@ -1724,7 +1724,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             originalFolderName: "Recovered Song",
             displayTitle: "Recovered Song"
         )
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: fixture.settingsStore),
             projectVaultRuntime: runtime,
             runtime: MusicHubRuntimeEnvironment(environment: [:]),
@@ -1736,12 +1736,12 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         viewModel.applyCatalogEdit(.load([fixture.song]))
         try await recoveryGate.entered.wait("launch recovery parked in the runtime")
         XCTAssertTrue(recoveryGate.isWaiting)
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
 
-        viewModel.retryReviewedProjectVaultRestore(for: fixture.song)
+        viewModel.vault.retryReviewedProjectVaultRestore(for: fixture.song)
         try await retryGate.entered.wait("the restore retry parked in the runtime")
         XCTAssertTrue(retryGate.isWaiting)
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
 
         recoveryGate.release()
         try await scanGate.entered.wait("the recovery scan parked in its override")
@@ -1750,9 +1750,9 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         retryGate.release()
         try await waitUntil("the restore retry finished", on: viewModel) {
-            !viewModel.projectVaultBusySongIDs.contains(fixture.song.id)
+            !viewModel.vault.operations.busySongIDs.contains(fixture.song.id)
         }
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
         XCTAssertEqual(viewModel.statusMessage, "Project Vault restore retry completed and verified.")
 
         scanGate.release()
@@ -1783,8 +1783,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             fileActions: CapturingTestFileActions(revealed: revealed)
         )
 
-        await viewModel.refreshProjectVaultSnapshots()
-        let presentation = try XCTUnwrap(viewModel.projectVaultPresentation(for: fixture.song))
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: fixture.song))
 
         XCTAssertEqual(presentation.state, .needsAttention)
         XCTAssertEqual(presentation.primaryAction, .review)
@@ -1795,10 +1795,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertFalse(presentation.explanation.contains("Downloading"))
         XCTAssertNil(presentation.reviewAction, "binding failure must not authorize Finder")
         XCTAssertNil(presentation.retryRestoreID, "binding failure must not authorize Retry")
-        XCTAssertFalse(viewModel.canArchiveInProjectVault(fixture.song), "owned failed restore must hide Archive")
+        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(fixture.song), "owned failed restore must hide Archive")
 
-        viewModel.performProjectVaultPrimaryAction(for: fixture.song)
-        viewModel.retryReviewedProjectVaultRestore(for: fixture.song)
+        viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
+        viewModel.vault.retryReviewedProjectVaultRestore(for: fixture.song)
         try await viewModel.waitForRefusedVaultActionsToSettle()
 
         let retryIDs = await runtime.restoreRetryIDs()
@@ -1806,7 +1806,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertTrue(revealed.urls.isEmpty)
         XCTAssertTrue(retryIDs.isEmpty)
         XCTAssertEqual(archiveCalls, 0)
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
     }
 
     func testActiveDestinationIntegrityMismatchProjectionRetainsTypedBlockerWhenGenerationIsUnbound() async throws {
@@ -1837,7 +1837,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )])
         let metadataStore = RecordingSongUserMetadataStore()
         let revealed = RevealedURLBox()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
                 fileActions: CapturingTestFileActions(revealed: revealed)
@@ -1852,10 +1852,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         viewModel.applyCatalogEdit(.load([fixture.song]))
 
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
         let sourceSong = try XCTUnwrap(viewModel.songs.first)
         viewModel.selectSong(sourceSong)
-        let presentation = try XCTUnwrap(viewModel.projectVaultPresentation(for: sourceSong))
+        let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: sourceSong))
 
         XCTAssertEqual(presentation.state, .needsAttention)
         XCTAssertEqual(presentation.primaryAction, .review)
@@ -1867,15 +1867,15 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertNil(presentation.reviewAction)
         XCTAssertNil(presentation.retryRestoreID)
         XCTAssertNil(viewModel.fileAccess.preferredRevealURL(for: sourceSong))
-        XCTAssertFalse(viewModel.canMutateWorkflowStatus(for: sourceSong))
-        XCTAssertFalse(viewModel.canArchiveInProjectVault(sourceSong))
+        XCTAssertFalse(viewModel.vault.canMutateWorkflowStatus(for: sourceSong))
+        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(sourceSong))
 
         viewModel.fileAccess.revealInFinder(url: sourceSong.folderPath)
         try? viewModel.fileAccess.openLatestCPR(for: sourceSong)
-        viewModel.updateWorkflowStatus(for: sourceSong, status: .done)
-        viewModel.archiveInProjectVault(sourceSong)
-        viewModel.performProjectVaultPrimaryAction(for: sourceSong)
-        viewModel.retryReviewedProjectVaultRestore(for: sourceSong)
+        viewModel.metadata.updateWorkflowStatus(for: sourceSong, status: .done)
+        viewModel.vault.archiveInProjectVault(sourceSong)
+        viewModel.vault.performProjectVaultPrimaryAction(for: sourceSong)
+        viewModel.vault.retryReviewedProjectVaultRestore(for: sourceSong)
         try await viewModel.waitForRefusedVaultActionsToSettle()
 
         XCTAssertEqual(metadataStore.upsertCallCount, 0)
@@ -1930,7 +1930,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )])
         let metadataStore = RecordingSongUserMetadataStore()
         let revealed = RevealedURLBox()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
                 fileActions: CapturingTestFileActions(revealed: revealed)
@@ -1945,10 +1945,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         viewModel.applyCatalogEdit(.load([activeSong]))
 
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
         let sourceSong = try XCTUnwrap(viewModel.songs.first)
         viewModel.selectSong(sourceSong)
-        let presentation = try XCTUnwrap(viewModel.projectVaultPresentation(for: sourceSong))
+        let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: sourceSong))
 
         XCTAssertEqual(presentation.state, .needsAttention)
         XCTAssertEqual(presentation.primaryAction, .review)
@@ -1960,8 +1960,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertNil(presentation.reviewAction)
         XCTAssertNil(presentation.retryRestoreID)
         XCTAssertNil(viewModel.fileAccess.preferredRevealURL(for: sourceSong))
-        XCTAssertFalse(viewModel.canMutateWorkflowStatus(for: sourceSong))
-        XCTAssertFalse(viewModel.canArchiveInProjectVault(sourceSong))
+        XCTAssertFalse(viewModel.vault.canMutateWorkflowStatus(for: sourceSong))
+        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(sourceSong))
 
         viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: sourceSong))
         viewModel.fileAccess.revealInFinder(url: sourceSong.folderPath)
@@ -1970,10 +1970,10 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: selectedSong))
             try? viewModel.fileAccess.openLatestCPR(for: selectedSong)
         }
-        viewModel.updateWorkflowStatus(for: sourceSong, status: .done)
-        viewModel.archiveInProjectVault(sourceSong)
-        viewModel.performProjectVaultPrimaryAction(for: sourceSong)
-        viewModel.retryReviewedProjectVaultRestore(for: sourceSong)
+        viewModel.metadata.updateWorkflowStatus(for: sourceSong, status: .done)
+        viewModel.vault.archiveInProjectVault(sourceSong)
+        viewModel.vault.performProjectVaultPrimaryAction(for: sourceSong)
+        viewModel.vault.retryReviewedProjectVaultRestore(for: sourceSong)
         try await viewModel.waitForRefusedVaultActionsToSettle()
 
         let archiveCalls = await runtime.archiveCallCount()
@@ -2037,7 +2037,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 )])
                 let metadataStore = RecordingSongUserMetadataStore()
                 let revealed = RevealedURLBox()
-                let viewModel = ArchiveBrowserViewModel(
+                let viewModel = ArchiveLibraryStore(
                     context: TestToolContext.make(
                         settingsStore: fixture.settingsStore,
                         fileActions: CapturingTestFileActions(revealed: revealed)
@@ -2052,11 +2052,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 )
                 viewModel.applyCatalogEdit(.load([activeSong]))
 
-                await viewModel.refreshProjectVaultSnapshots()
+                await viewModel.vault.refreshProjectVaultSnapshots()
                 let sourceSong = try XCTUnwrap(viewModel.songs.first, label)
                 viewModel.selectSong(sourceSong)
                 let presentation = try XCTUnwrap(
-                    viewModel.projectVaultPresentation(for: sourceSong),
+                    viewModel.vault.projectVaultPresentation(for: sourceSong),
                     label
                 )
 
@@ -2073,8 +2073,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 XCTAssertEqual(presentation.retryRestoreID,
                     failureReason == nil ? restore.id : nil, label)
                 XCTAssertNil(viewModel.fileAccess.preferredRevealURL(for: sourceSong), label)
-                XCTAssertFalse(viewModel.canMutateWorkflowStatus(for: sourceSong), label)
-                XCTAssertFalse(viewModel.canArchiveInProjectVault(sourceSong), label)
+                XCTAssertFalse(viewModel.vault.canMutateWorkflowStatus(for: sourceSong), label)
+                XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(sourceSong), label)
 
                 viewModel.fileAccess.revealInFinder(url: sourceSong.folderPath)
                 try? viewModel.fileAccess.openLatestCPR(for: sourceSong)
@@ -2082,11 +2082,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                     viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: selectedSong))
                     try? viewModel.fileAccess.openLatestCPR(for: selectedSong)
                 }
-                viewModel.updateWorkflowStatus(for: sourceSong, status: .waitingFeedback)
-                viewModel.updateWorkflowStatus(for: sourceSong, status: .done)
-                viewModel.archiveInProjectVault(sourceSong)
-                viewModel.performProjectVaultPrimaryAction(for: sourceSong)
-                viewModel.retryReviewedProjectVaultRestore(for: sourceSong)
+                viewModel.metadata.updateWorkflowStatus(for: sourceSong, status: .waitingFeedback)
+                viewModel.metadata.updateWorkflowStatus(for: sourceSong, status: .done)
+                viewModel.vault.archiveInProjectVault(sourceSong)
+                viewModel.vault.performProjectVaultPrimaryAction(for: sourceSong)
+                viewModel.vault.retryReviewedProjectVaultRestore(for: sourceSong)
                 try await viewModel.waitForRefusedVaultActionsToSettle()
 
                 XCTAssertEqual(metadataStore.upsertCallCount, 0, label)
@@ -2123,7 +2123,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             restore: restore
         )])
         let revealed = RevealedURLBox()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
                 fileActions: CapturingTestFileActions(revealed: revealed)
@@ -2137,23 +2137,23 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         viewModel.applyCatalogEdit(.load([fixture.song]))
 
-        await viewModel.refreshProjectVaultSnapshots()
-        viewModel.setShowArchivedProjects(true)
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        viewModel.vault.setShowArchivedProjects(true)
         let archivedSong = try XCTUnwrap(viewModel.songs.first {
             $0.folderPath.standardizedFileURL == generationURL.standardizedFileURL
         })
         viewModel.selectSong(archivedSong)
-        let presentation = try XCTUnwrap(viewModel.projectVaultPresentation(for: archivedSong))
+        let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: archivedSong))
 
         XCTAssertEqual(presentation.state, .needsAttention)
         XCTAssertEqual(presentation.primaryAction, .review)
         XCTAssertNil(presentation.reviewAction)
         XCTAssertNil(presentation.retryRestoreID)
-        XCTAssertEqual(viewModel.projectOpenBlockReason(for: archivedSong), presentation.explanation)
+        XCTAssertEqual(viewModel.vault.projectOpenBlockReason(for: archivedSong), presentation.explanation)
         XCTAssertNil(viewModel.fileAccess.preferredRevealURL(for: archivedSong))
 
-        viewModel.performProjectVaultPrimaryAction(for: archivedSong)
-        viewModel.retryReviewedProjectVaultRestore(for: archivedSong)
+        viewModel.vault.performProjectVaultPrimaryAction(for: archivedSong)
+        viewModel.vault.retryReviewedProjectVaultRestore(for: archivedSong)
         viewModel.fileAccess.revealInFinder(url: archivedSong.folderPath)
         try? viewModel.fileAccess.openLatestCPR(for: archivedSong)
         if let selectedSong = viewModel.page.selectedSong {
@@ -2193,7 +2193,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )])
         let metadataStore = RecordingSongUserMetadataStore()
         let revealed = RevealedURLBox()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
                 fileActions: CapturingTestFileActions(revealed: revealed)
@@ -2208,8 +2208,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         viewModel.applyCatalogEdit(.load([]))
 
-        await viewModel.refreshProjectVaultSnapshots()
-        viewModel.setShowArchivedProjects(true)
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        viewModel.vault.setShowArchivedProjects(true)
         try await waitUntil("the archived projection on the board", on: viewModel) {
             viewModel.songs.contains { $0.folderPath.standardizedFileURL == generationURL.standardizedFileURL }
         }
@@ -2219,21 +2219,21 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             return XCTFail("normalized destructive crash must remain visible from its verified generation")
         }
         viewModel.selectSong(archivedSong)
-        let presentation = try XCTUnwrap(viewModel.projectVaultPresentation(for: archivedSong))
+        let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: archivedSong))
 
         XCTAssertEqual(presentation.state, .needsAttention)
         XCTAssertEqual(presentation.primaryAction, .review)
-        XCTAssertFalse(viewModel.canArchiveInProjectVault(archivedSong))
-        XCTAssertFalse(viewModel.canMutateWorkflowStatus(for: archivedSong))
+        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(archivedSong))
+        XCTAssertFalse(viewModel.vault.canMutateWorkflowStatus(for: archivedSong))
         XCTAssertNil(presentation.reviewAction)
         XCTAssertNil(presentation.retryRestoreID)
         XCTAssertNil(viewModel.fileAccess.preferredRevealURL(for: archivedSong))
 
         // Sidebar menu and board drag/drop both converge on this ViewModel entry.
-        viewModel.updateWorkflowStatus(for: archivedSong, status: .waitingFeedback)
-        viewModel.updateWorkflowStatus(for: archivedSong, status: .done)
-        viewModel.performProjectVaultPrimaryAction(for: archivedSong)
-        viewModel.retryReviewedProjectVaultRestore(for: archivedSong)
+        viewModel.metadata.updateWorkflowStatus(for: archivedSong, status: .waitingFeedback)
+        viewModel.metadata.updateWorkflowStatus(for: archivedSong, status: .done)
+        viewModel.vault.performProjectVaultPrimaryAction(for: archivedSong)
+        viewModel.vault.retryReviewedProjectVaultRestore(for: archivedSong)
         viewModel.fileAccess.revealInFinder(url: archivedSong.folderPath)
         try? viewModel.fileAccess.openLatestCPR(for: archivedSong)
         if let selectedSong = viewModel.page.selectedSong {
@@ -2274,7 +2274,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         let runtime = RecordingProjectVaultRuntime(snapshots: [snapshot])
         let revealed = RevealedURLBox()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
                 fileActions: CapturingTestFileActions(revealed: revealed)
@@ -2288,13 +2288,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         viewModel.applyCatalogEdit(.load([fixture.song]))
 
-        await viewModel.refreshProjectVaultSnapshots()
-        viewModel.setShowArchivedProjects(true)
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        viewModel.vault.setShowArchivedProjects(true)
         let archivedSong = try XCTUnwrap(viewModel.songs.first {
             $0.folderPath.standardizedFileURL == generationURL.standardizedFileURL
         })
         viewModel.selectSong(archivedSong)
-        let presentation = try XCTUnwrap(viewModel.projectVaultPresentation(for: archivedSong))
+        let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: archivedSong))
 
         // The old Active path can reappear after this catalog snapshot (for
         // example, a restore or external sync). It must not turn the already
@@ -2324,7 +2324,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: selectedSong))
             try? viewModel.fileAccess.openLatestCPR(for: selectedSong)
         }
-        viewModel.performProjectVaultPrimaryAction(for: archivedSong)
+        viewModel.vault.performProjectVaultPrimaryAction(for: archivedSong)
 
         let restoreRetryIDs = await runtime.restoreRetryIDs()
         let archiveCalls = await runtime.archiveCallCount()
@@ -2370,7 +2370,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             )])
             let metadataStore = RecordingSongUserMetadataStore()
             let revealed = RevealedURLBox()
-            let viewModel = ArchiveBrowserViewModel(
+            let viewModel = ArchiveLibraryStore(
                 context: TestToolContext.make(
                     settingsStore: fixture.settingsStore,
                     fileActions: CapturingTestFileActions(revealed: revealed)
@@ -2394,28 +2394,28 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             try Data("recreated active source".utf8).write(
                 to: fixture.song.folderPath.appendingPathComponent("Recreated.cpr")
             )
-            await viewModel.refreshProjectVaultSnapshots()
+            await viewModel.vault.refreshProjectVaultSnapshots()
 
             let sourceSong = try XCTUnwrap(viewModel.songs.first {
                 $0.folderPath.standardizedFileURL == fixture.song.folderPath.standardizedFileURL
             })
             viewModel.selectSong(sourceSong)
-            let presentation = try XCTUnwrap(viewModel.projectVaultPresentation(for: sourceSong))
+            let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: sourceSong))
             XCTAssertEqual(presentation.state, .needsAttention, "\(blocker)")
             XCTAssertEqual(presentation.primaryAction, .review, "\(blocker)")
             XCTAssertNil(presentation.reviewAction, "\(blocker)")
             XCTAssertNil(presentation.retryRestoreID, "\(blocker)")
-            XCTAssertFalse(viewModel.canArchiveInProjectVault(sourceSong), "\(blocker)")
-            XCTAssertFalse(viewModel.canMutateWorkflowStatus(for: sourceSong), "\(blocker)")
+            XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(sourceSong), "\(blocker)")
+            XCTAssertFalse(viewModel.vault.canMutateWorkflowStatus(for: sourceSong), "\(blocker)")
             XCTAssertNil(viewModel.fileAccess.preferredRevealURL(for: sourceSong), "\(blocker)")
 
             // Sidebar menu and board drag/drop converge here. Direct calls also
             // exercise the last authority boundary behind hidden UI controls.
-            viewModel.updateWorkflowStatus(for: sourceSong, status: .waitingFeedback)
-            viewModel.updateWorkflowStatus(for: sourceSong, status: .done)
-            viewModel.archiveInProjectVault(sourceSong)
-            viewModel.performProjectVaultPrimaryAction(for: sourceSong)
-            viewModel.retryReviewedProjectVaultRestore(for: sourceSong)
+            viewModel.metadata.updateWorkflowStatus(for: sourceSong, status: .waitingFeedback)
+            viewModel.metadata.updateWorkflowStatus(for: sourceSong, status: .done)
+            viewModel.vault.archiveInProjectVault(sourceSong)
+            viewModel.vault.performProjectVaultPrimaryAction(for: sourceSong)
+            viewModel.vault.retryReviewedProjectVaultRestore(for: sourceSong)
             viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: sourceSong))
             viewModel.fileAccess.revealInFinder(url: sourceSong.folderPath)
             try? viewModel.fileAccess.openLatestCPR(for: sourceSong)
@@ -2479,7 +2479,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         let metadataStore = RecordingSongUserMetadataStore()
         let revealed = RevealedURLBox()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
                 fileActions: CapturingTestFileActions(revealed: revealed)
@@ -2494,19 +2494,19 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         viewModel.applyCatalogEdit(.load([]))
 
-        await viewModel.refreshProjectVaultSnapshots()
-        viewModel.setShowArchivedProjects(true)
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        viewModel.vault.setShowArchivedProjects(true)
         let archivedSong = try XCTUnwrap(viewModel.songs.first {
             $0.folderPath.standardizedFileURL == transfer.destinationURL.standardizedFileURL
         })
         viewModel.selectSong(archivedSong)
-        let presentation = try XCTUnwrap(viewModel.projectVaultPresentation(for: archivedSong))
+        let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: archivedSong))
 
         XCTAssertEqual(presentation.state, .archived)
         XCTAssertEqual(presentation.primaryAction, .restoreAndOpen)
-        XCTAssertFalse(viewModel.canArchiveInProjectVault(archivedSong))
-        XCTAssertFalse(viewModel.canMutateWorkflowStatus(for: archivedSong))
-        let openBlockReason = try XCTUnwrap(viewModel.projectOpenBlockReason(for: archivedSong))
+        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(archivedSong))
+        XCTAssertFalse(viewModel.vault.canMutateWorkflowStatus(for: archivedSong))
+        let openBlockReason = try XCTUnwrap(viewModel.vault.projectOpenBlockReason(for: archivedSong))
         XCTAssertTrue(openBlockReason.contains("Restore & Open"))
         let archivedVersion = try XCTUnwrap(archivedSong.visibleProjectVersions.first)
         XCTAssertThrowsError(try viewModel.fileAccess.openProjectVersion(archivedVersion, for: archivedSong))
@@ -2525,9 +2525,9 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: selectedSong))
             try? viewModel.fileAccess.openLatestCPR(for: selectedSong)
         }
-        viewModel.updateWorkflowStatus(for: archivedSong, status: .done)
-        viewModel.archiveInProjectVault(archivedSong)
-        viewModel.retryReviewedProjectVaultRestore(for: archivedSong)
+        viewModel.metadata.updateWorkflowStatus(for: archivedSong, status: .done)
+        viewModel.vault.archiveInProjectVault(archivedSong)
+        viewModel.vault.retryReviewedProjectVaultRestore(for: archivedSong)
         try await viewModel.waitForRefusedVaultActionsToSettle()
 
         let preRestoreArchiveCalls = await runtime.archiveCallCount()
@@ -2544,7 +2544,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.fileAccess.lastDryRunLog)
 
         // The dedicated Restore & Open action is the sole mutating authority.
-        viewModel.performProjectVaultPrimaryAction(for: archivedSong)
+        viewModel.vault.performProjectVaultPrimaryAction(for: archivedSong)
         try await runtime.restoreCalled.wait("the Restore & Open call")
         try await viewModel.waitForVaultQueueToDrain()
         let restoreCalls = await runtime.restoreCallCount()
@@ -2598,19 +2598,19 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 runtime: runtime,
                 fileActions: CapturingTestFileActions(revealed: revealed)
             )
-            await viewModel.refreshProjectVaultSnapshots()
+            await viewModel.vault.refreshProjectVaultSnapshots()
 
-            let presentation = viewModel.projectVaultPresentation(for: fixture.song)
+            let presentation = viewModel.vault.projectVaultPresentation(for: fixture.song)
             XCTAssertNil(presentation?.reviewAction, "\(authority) must not create Finder authority")
             XCTAssertNil(presentation?.retryRestoreID, "\(authority) must not create retry authority")
             if presentation != nil {
-                viewModel.performProjectVaultPrimaryAction(for: fixture.song)
+                viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
             }
 
             XCTAssertTrue(revealed.urls.isEmpty)
             let retryIDs = await runtime.restoreRetryIDs()
             XCTAssertTrue(retryIDs.isEmpty)
-            XCTAssertFalse(viewModel.projectVaultBusySongIDs.contains(fixture.song.id))
+            XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
         }
     }
 
@@ -2653,7 +2653,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             )
             let runtime = RecordingProjectVaultRuntime(snapshots: [snapshot])
             let revealed = RevealedURLBox()
-            let viewModel = ArchiveBrowserViewModel(
+            let viewModel = ArchiveLibraryStore(
                 context: TestToolContext.make(
                     settingsStore: fixture.settingsStore,
                     fileActions: CapturingTestFileActions(revealed: revealed)
@@ -2667,8 +2667,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             )
             viewModel.applyCatalogEdit(.load([fixture.song]))
 
-            await viewModel.refreshProjectVaultSnapshots()
-            viewModel.setShowArchivedProjects(true)
+            await viewModel.vault.refreshProjectVaultSnapshots()
+            viewModel.vault.setShowArchivedProjects(true)
 
             let destinationPath = destinationURL.standardizedFileURL.path
             let unsafeVirtualSongs = viewModel.songs.filter {
@@ -2696,13 +2696,13 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             archiveFailureSnapshots: [fixture.snapshot]
         )
         let viewModel = fixture.makeViewModel(runtime: runtime)
-        XCTAssertTrue(viewModel.canArchiveInProjectVault(fixture.song))
+        XCTAssertTrue(viewModel.vault.canArchiveInProjectVault(fixture.song))
 
-        viewModel.archiveInProjectVault(fixture.song)
+        viewModel.vault.archiveInProjectVault(fixture.song)
         try await viewModel.waitForVaultQueueToDrain()
 
-        XCTAssertFalse(viewModel.canArchiveInProjectVault(fixture.song))
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: fixture.song)?.primaryAction, .retry)
+        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(fixture.song))
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .retry)
         let archiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(archiveCallCount, 1)
     }
@@ -2715,11 +2715,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         let viewModel = fixture.makeViewModel(runtime: runtime)
 
-        viewModel.archiveInProjectVault(fixture.song, trigger: .workflowDone)
+        viewModel.vault.archiveInProjectVault(fixture.song, trigger: .workflowDone)
         try await viewModel.waitForVaultQueueToDrain()
 
-        XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultRetryAttemptCounts.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.retryTasks.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.retryAttemptCounts.isEmpty)
         let archiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(archiveCallCount, 1)
     }
@@ -2731,20 +2731,20 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             archiveError: .activityPostponed(.recentWriteActivity)
         )
         let viewModel = fixture.makeViewModel(runtime: runtime)
-        defer { viewModel.projectVaultRetryTasks.values.forEach { $0.cancel() } }
+        defer { viewModel.vault.operations.retryTasks.values.forEach { $0.cancel() } }
 
-        viewModel.archiveInProjectVault(fixture.song, trigger: .workflowDone)
+        viewModel.vault.archiveInProjectVault(fixture.song, trigger: .workflowDone)
         try await viewModel.waitForVaultQueueToDrain()
-        XCTAssertEqual(viewModel.projectVaultRetryTasks.count, 1)
-        XCTAssertEqual(viewModel.projectVaultRetryAttemptCounts[fixture.song.id], 1)
+        XCTAssertEqual(viewModel.vault.operations.retryTasks.count, 1)
+        XCTAssertEqual(viewModel.vault.operations.retryAttemptCounts[fixture.song.id], 1)
 
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
         // A re-attempt would be queued during the refresh.
         try await viewModel.waitForVaultQueueToDrain()
         let archiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(archiveCallCount, 1)
-        XCTAssertEqual(viewModel.projectVaultRetryTasks.count, 1)
-        XCTAssertEqual(viewModel.projectVaultRetryAttemptCounts[fixture.song.id], 1)
+        XCTAssertEqual(viewModel.vault.operations.retryTasks.count, 1)
+        XCTAssertEqual(viewModel.vault.operations.retryAttemptCounts[fixture.song.id], 1)
     }
 
     func testCapacityPostponementRefreshDoesNotDuplicateAndManualRetryReachesRuntime() async throws {
@@ -2755,24 +2755,24 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         )
         let viewModel = fixture.makeViewModel(runtime: runtime)
 
-        viewModel.archiveInProjectVault(fixture.song, trigger: .workflowDone)
+        viewModel.vault.archiveInProjectVault(fixture.song, trigger: .workflowDone)
         try await viewModel.waitForVaultQueueToDrain()
 
-        XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.retryTasks.isEmpty)
         let initialArchiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(initialArchiveCallCount, 1)
 
         // A second automatic refresh (launch recovery, settings change, the
         // recovery timer) must not immediately re-attempt a destination known
         // to be full after a non-retryable capacity postponement.
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
         // A re-attempt would be queued during the refresh.
         try await viewModel.waitForVaultQueueToDrain()
         let refreshedArchiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(refreshedArchiveCallCount, 1)
 
         // A deliberate manual attempt still reaches the runtime.
-        viewModel.archiveInProjectVault(fixture.song, trigger: .workflowDone)
+        viewModel.vault.archiveInProjectVault(fixture.song, trigger: .workflowDone)
         try await viewModel.waitForVaultQueueToDrain()
         let manualArchiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(manualArchiveCallCount, 2)
@@ -2786,7 +2786,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         // The gate holds the incremental rescan in flight, so the Vault action below is
         // guaranteed to finish while the scan is still running — no timing involved.
         let incrementalGate = ScanReleaseGate()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: fixture.settingsStore),
             archiveRootWatcher: watcher,
             projectVaultRuntime: runtime,
@@ -2794,7 +2794,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             incrementalRescanHold: { await incrementalGate.waitForRelease() }
         )
         viewModel.applyCatalogEdit(.load([fixture.song]))
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
         try await waitUntil("launch scan settled", on: viewModel) { !viewModel.isScanning }
 
         let changedURL = fixture.song.folderPath.appendingPathComponent("new-preview.wav")
@@ -2803,8 +2803,8 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         try await waitUntil("incremental rescan claimed isScanning", on: viewModel) { viewModel.isScanning }
         try await incrementalGate.entered.wait("the incremental rescan parked at the hold")
 
-        viewModel.performProjectVaultPrimaryAction(for: fixture.song)
-        try await waitUntil("vault action finished", on: viewModel) { !viewModel.projectVaultBusySongIDs.contains(fixture.song.id) }
+        viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
+        try await waitUntil("vault action finished", on: viewModel) { !viewModel.vault.operations.busySongIDs.contains(fixture.song.id) }
         let vaultMessage = "Backup copy verified. Choose Archive Now to remove the Active copy after its safety checks."
         XCTAssertEqual(viewModel.statusMessage, vaultMessage)
         XCTAssertTrue(viewModel.isScanning, "the held rescan must still be in flight when the newer status lands")
@@ -2824,7 +2824,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let metadataStore = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
         defer { try? FileManager.default.removeItem(at: databaseURL) }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher()
@@ -2857,7 +2857,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let collaboratorStore = try SQLiteCollaboratorStore(databaseURL: databaseURL)
         defer { try? FileManager.default.removeItem(at: databaseURL) }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -2866,7 +2866,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let collaborator = try XCTUnwrap(viewModel.addressBook.add(name: "Studio Alex"))
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
-        viewModel.assignCollaborators(to: neon, collaboratorIDs: [collaborator.id])
+        viewModel.metadata.assignCollaborators(to: neon, collaboratorIDs: [collaborator.id])
         viewModel.selectShelf(.byCollaborator)
         viewModel.browse.setSelectedCollaboratorID(collaborator.id)
         XCTAssertEqual(viewModel.browse.filteredSongs.count, 1)
@@ -2885,7 +2885,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let metadataStore = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
         defer { try? FileManager.default.removeItem(at: databaseURL) }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher()
@@ -2914,12 +2914,12 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let databaseURL = root.appendingPathComponent("index.sqlite")
         let metadataStore = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         let created = try viewModel.createNewSong(
             request: NewSongRequest(name: "CI Song", root: draftRoot, appNote: "test")
         )
@@ -2947,11 +2947,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             try? FileManager.default.removeItem(at: draftRoot)
             try? FileManager.default.removeItem(at: templateRoot)
         }
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        viewModel.library.roots = [archiveRoot]
+        viewModel.roots = [archiveRoot]
 
         let created = try viewModel.createNewSong(
             request: NewSongRequest(name: "Template Song", root: draftRoot, templateFolder: templateRoot)
@@ -2981,14 +2981,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             try? FileManager.default.removeItem(at: templateRoot)
         }
         let workspace = NewSongRefusingWorkspace()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             runtime: MusicHubRuntimeEnvironment(environment: [:]),
             scanOverride: nil,
             workspaceOpener: workspace
         )
-        viewModel.library.roots = [archiveRoot]
+        viewModel.roots = [archiveRoot]
 
         let created = try viewModel.createNewSong(
             request: NewSongRequest(name: "No Cubase Here", root: draftRoot, templateFolder: templateRoot)
@@ -3013,11 +3013,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             try? FileManager.default.removeItem(at: archiveRoot)
             try? FileManager.default.removeItem(at: draftRoot)
         }
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        viewModel.library.roots = [archiveRoot]
+        viewModel.roots = [archiveRoot]
 
         let created = try viewModel.createNewSong(
             request: NewSongRequest(name: "No CPR Yet", root: draftRoot)
@@ -3039,11 +3039,11 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: archiveRoot, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: archiveRoot) }
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        viewModel.library.roots = [archiveRoot]
+        viewModel.roots = [archiveRoot]
 
         XCTAssertThrowsError(
             try viewModel.createNewSong(
@@ -3060,14 +3060,14 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
     func testSidebarMorePanelSummaryAndVisibility() async throws {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        viewModel.library.roots = []
+        viewModel.roots = []
         XCTAssertFalse(viewModel.showsSidebarMorePanel)
 
-        viewModel.library.roots = [
+        viewModel.roots = [
             URL(fileURLWithPath: "/tmp/archive-root", isDirectory: true)
         ]
         XCTAssertTrue(viewModel.showsSidebarMorePanel)
@@ -3105,7 +3105,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let watcher = TestArchiveRootWatcher()
         let indexStore = RecordingArchiveIndexStore()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveIndexStore: indexStore,
             archiveRootWatcher: watcher
@@ -3131,7 +3131,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertEqual(updatedA.previewCandidates.count, 1)
         XCTAssertTrue(unchangedB.previewCandidates.isEmpty)
         XCTAssertEqual(viewModel.songs.count, 2)
-        _ = await viewModel.indexPersistTask?.value
+        _ = await viewModel.metadata.indexPersistTask?.value
         XCTAssertEqual(indexStore.savedSnapshots.count, 2)
     }
 
@@ -3169,7 +3169,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let watcher = TestArchiveRootWatcher()
         let indexStore = RecordingArchiveIndexStore()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveIndexStore: indexStore,
             archiveRootWatcher: watcher
@@ -3212,7 +3212,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         }
 
         let watcher = TestArchiveRootWatcher()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: watcher
         )
@@ -3256,7 +3256,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         }
 
         let watcher = TestArchiveRootWatcher()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: watcher
         )
@@ -3318,7 +3318,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.songs.first?.virtualTitle, "the discarded batch must not replace visible songs")
 
         let visible = try XCTUnwrap(viewModel.songs.first)
-        viewModel.updateAppNote(for: visible, note: "edit after discard")
+        viewModel.metadata.updateAppNote(for: visible, note: "edit after discard")
 
         XCTAssertNotNil(
             viewModel.catalog.metadataEditBlockWarning(for: fixture.songID),
@@ -3340,7 +3340,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.catalog.metadataEditBlockWarning(for: fixture.songID))
 
         let visible = try XCTUnwrap(viewModel.songs.first)
-        viewModel.updateAppNote(for: visible, note: "edit after accept")
+        viewModel.metadata.updateAppNote(for: visible, note: "edit after accept")
         let stored = try XCTUnwrap(try fixture.sqlite.loadAll()[fixture.songID])
         XCTAssertEqual(stored.appNote, "edit after accept")
         XCTAssertEqual(stored.virtualTitle, "Stored Title")
@@ -3375,7 +3375,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let gate = ScanReleaseGate()
         let watcher = TestArchiveRootWatcher()
         let indexStore = RecordingArchiveIndexStore()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveIndexStore: indexStore,
             archiveRootWatcher: watcher,
@@ -3407,7 +3407,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         }
 
         XCTAssertEqual(viewModel.songs.first?.previewCandidates.count, 1)
-        _ = await viewModel.indexPersistTask?.value
+        _ = await viewModel.metadata.indexPersistTask?.value
         XCTAssertEqual(indexStore.savedSnapshots.count, 2)
     }
 
@@ -3443,7 +3443,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         }
 
         let watcher = DirectArchiveRootWatcher()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: watcher,
             scanOverride: { _ in
@@ -3465,7 +3465,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         FileManager.default.createFile(atPath: mixdown.path, contents: Data("fixture".utf8))
         // The change is queued as a pending path before the root change clears it.
         watcher.deliver(.paths([mixdown]))
-        viewModel.library.roots = [rootB]
+        viewModel.roots = [rootB]
 
         // The drain the change queued runs after the root change and must find nothing.
         try await viewModel.waitForQueuedScanDrains()
@@ -3511,7 +3511,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let incrementalGate = ScanReleaseGate()
         let watcher = TestArchiveRootWatcher()
         let diagnostics = SignallingDiagnostics()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
             scanOverride: { _ in
@@ -3540,7 +3540,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.isScanning)
 
         // A newer full scan starts (and parks) while the incremental rescan is still held.
-        viewModel.library.roots = [rootB]
+        viewModel.roots = [rootB]
         let fullScanTask = Task { await viewModel.scan() }
         try await gate.entered.wait("the full scan parked at the gate", times: 2)
 
@@ -3589,7 +3589,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         let hold = FirstIncrementalHoldGate()
         let watcher = TestArchiveRootWatcher()
         let diagnostics = SignallingDiagnostics()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
             scanOverride: nil,
@@ -3692,7 +3692,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let watcher = TestArchiveRootWatcher()
         let diagnostics = SignallingDiagnostics()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
             scanOverride: nil,
@@ -3800,7 +3800,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let watcher = TestArchiveRootWatcher()
         let diagnostics = SignallingDiagnostics()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
             scanOverride: nil,
@@ -3819,7 +3819,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         try await operationHold.held.wait("the incremental operation parked in the filesystem update")
         XCTAssertTrue(viewModel.isScanning)
 
-        viewModel.library.roots = [rootB]
+        viewModel.roots = [rootB]
         XCTAssertFalse(viewModel.isScanning)
 
         await viewModel.scan()
@@ -3855,9 +3855,9 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let revealed = RevealedURLBox()
         let context = TestToolContext.make(fileActions: CapturingTestFileActions(revealed: revealed))
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         await viewModel.scan()
-        viewModel.library.roots = [link]
+        viewModel.roots = [link]
 
         let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })
         let cpr = try XCTUnwrap(neon.effectiveLatestCPR?.filePath ?? neon.latestCPR?.filePath)
@@ -3875,7 +3875,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
 
         let revealed = RevealedURLBox()
         let context = TestToolContext.make(fileActions: CapturingTestFileActions(revealed: revealed))
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })
 
@@ -3908,7 +3908,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         await viewModel.scan()
 
         let outside = parent.appendingPathComponent("niko-reveal-outside.txt")
@@ -3972,7 +3972,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })
         guard let previewID = neon.mainPreviewCandidateID else {
@@ -4016,16 +4016,16 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
     /// ENG-04 / ADR-019 (T17): queued and running Vault operations reach quit through
     /// the job center, and quit's cancel stops them without the stop-transfer sheet.
     func testPendingVaultOperationsAppearAsBlockingWork() async throws {
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        defer { viewModel.vaultOperations.cancelForTeardown() }
+        defer { viewModel.vault.operations.cancelForTeardown() }
         let center = viewModel.jobStatusCenter
-        let rootIDs = viewModel.vaultQueueRootIDs
+        let rootIDs = viewModel.vault.vaultQueueRootIDs
         final class RanFlag: @unchecked Sendable { var secondRan = false }
         let ran = RanFlag()
-        viewModel.vaultOperations.enqueue(
+        viewModel.vault.operations.enqueue(
             songID: "quit-a", projectKey: "quit-a-key", songName: "Running Song",
             label: "Archive", startMessage: "Archiving Running Song",
             rootIDs: rootIDs, trigger: .manual
@@ -4033,7 +4033,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             try? await runUntilCancelled()
             return false
         }
-        viewModel.vaultOperations.enqueue(
+        viewModel.vault.operations.enqueue(
             songID: "quit-b", projectKey: "quit-b-key", songName: "Waiting Song",
             label: "Archive", startMessage: "Archiving Waiting Song",
             rootIDs: rootIDs, trigger: .manual
@@ -4041,30 +4041,30 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             ran.secondRan = true
             return true
         }
-        try await waitUntil("the first operation is active", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == "quit-a" }
+        try await waitUntil("the first operation is active", on: viewModel) { viewModel.vault.operations.activeOperation?.songID == "quit-a" }
 
         XCTAssertEqual(center.quitBlockingWork.map(\.id), [ShellJobExtraSourceID.vaultTransfer.rawValue])
         XCTAssertTrue(center.hasUnfinishedQuitBlockingWork)
 
         center.cancelAllForQuit()
         try await waitUntil("the Vault queue drains", on: viewModel, center) {
-            viewModel.projectVaultBusySongIDs.isEmpty && !center.hasUnfinishedQuitBlockingWork
+            viewModel.vault.operations.busySongIDs.isEmpty && !center.hasUnfinishedQuitBlockingWork
         }
         XCTAssertFalse(ran.secondRan, "a waiting request must be cancelled, not run, on quit")
-        XCTAssertFalse(viewModel.vaultDialogs.pendingStopTransferConfirmation, "quit must not open the stop sheet")
-        XCTAssertTrue(viewModel.vaultDialogs.stoppedForQuit, "the drained queue must not schedule recovery during quit")
+        XCTAssertFalse(viewModel.vault.dialogs.pendingStopTransferConfirmation, "quit must not open the stop sheet")
+        XCTAssertTrue(viewModel.vault.dialogs.stoppedForQuit, "the drained queue must not schedule recovery during quit")
         XCTAssertTrue(center.quitBlockingWork.isEmpty)
     }
 
     /// Review finding: the stopped operation's snapshot refresh re-runs the Done
     /// auto-archive; after quit stopped the Vault it must queue nothing.
     func testVaultRefusesNewOperationsAfterQuitStop() {
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        defer { viewModel.vaultOperations.cancelForTeardown() }
-        viewModel.stopProjectVaultWorkForQuit()
+        defer { viewModel.vault.operations.cancelForTeardown() }
+        viewModel.vault.stopProjectVaultWorkForQuit()
         let song = Song(
             folderPath: URL(fileURLWithPath: "/fixture-only/Done Song"),
             originalFolderName: "Done Song",
@@ -4072,15 +4072,15 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
             workflowStatus: .done
         )
 
-        viewModel.enqueueProjectVaultOperation(for: song, label: "Archive", startMessage: "Archiving…") { _ in true }
+        viewModel.vault.enqueueProjectVaultOperation(for: song, label: "Archive", startMessage: "Archiving…") { _ in true }
 
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
         XCTAssertFalse(viewModel.jobStatusCenter.hasUnfinishedQuitBlockingWork)
     }
 
     func testArchiveScanDoesNotBlockQuit() {
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
@@ -4216,7 +4216,7 @@ final class ArchiveBrowserViewModelTests: XCTestCase {
                 XCTAssertEqual(error as? ArchiveWriteGuardError, .settingsUnreadable)
             }
         }
-        XCTAssertThrowsError(try viewModel.library.newSongDraftRoot(), "New Song draft root") { error in
+        XCTAssertThrowsError(try viewModel.newSongDraftRoot(), "New Song draft root") { error in
             XCTAssertEqual(error as? ArchiveWriteGuardError, .settingsUnreadable)
         }
         XCTAssertEqual(try Self.snapshot(of: fixture.vaultArchive), archiveBefore, "nothing written into the archive")
@@ -4304,8 +4304,8 @@ private struct VaultArchiveWriteGuardFixture {
         }
     }
 
-    func makeViewModel(staleBookmark: Bool = false) -> ArchiveBrowserViewModel {
-        let viewModel = ArchiveBrowserViewModel(
+    func makeViewModel(staleBookmark: Bool = false) -> ArchiveLibraryStore {
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             bookmarkProvider: VaultArchiveBookmarkResolver(target: bookmarkTarget, isStale: staleBookmark),
@@ -4469,8 +4469,8 @@ private struct ProjectVaultViewModelFixture {
     func makeViewModel(
         runtime: any ProjectVaultOperating,
         fileActions: (any FileActions)? = nil
-    ) -> ArchiveBrowserViewModel {
-        let viewModel = ArchiveBrowserViewModel(
+    ) -> ArchiveLibraryStore {
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore, fileActions: fileActions),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime
@@ -5031,7 +5031,7 @@ private struct FailedMetadataLoadFixture {
     let metadataStore: FailFirstLoadMetadataStore
     let watcher: TestArchiveRootWatcher
     let diagnostics: SignallingDiagnostics
-    let viewModel: ArchiveBrowserViewModel
+    let viewModel: ArchiveLibraryStore
 
     static func launch() async throws -> FailedMetadataLoadFixture {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
@@ -5066,7 +5066,7 @@ private struct FailedMetadataLoadFixture {
         }
         let watcher = TestArchiveRootWatcher()
         let diagnostics = SignallingDiagnostics()
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             songMetadataStore: metadataStore,
             archiveRootWatcher: watcher,

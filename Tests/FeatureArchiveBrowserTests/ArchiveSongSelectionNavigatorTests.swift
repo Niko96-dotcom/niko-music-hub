@@ -38,7 +38,7 @@ final class ArchiveSongSelectionNavigatorTests: XCTestCase {
             fixtureSong("idea-a", title: "Idea A", status: .songstarterBeat),
             fixtureSong("idea-b", title: "Idea B", status: .songstarterBeat),
         ]
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         viewModel.applyCatalogEdit(.load(songs))
         viewModel.selectSongOnBoard(songs[0])
 
@@ -51,7 +51,7 @@ final class ArchiveSongSelectionNavigatorTests: XCTestCase {
     @MainActor
     func testReturnOpensSelectedBoardDetailWithoutStartingPreview() {
         let song = fixtureSong("open-me", title: "Open Me", status: .prod)
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         viewModel.applyCatalogEdit(.load([song]))
         viewModel.selectSongOnBoard(song)
 

@@ -1,5 +1,6 @@
 import AppCore
 import AppKit
+import CoreGraphics
 import NikoMusicCore
 import SwiftUI
 
@@ -15,12 +16,12 @@ import SwiftUI
 public struct ArchiveBrowserView: View {
     private let context: ToolContext
     /// Not observed: see above. The actions read it when they run.
-    private let viewModel: ArchiveBrowserViewModel
+    private let viewModel: ArchiveLibraryStore
     /// False while another tool is shown; the shell keeps this pane mounted.
     @Environment(\.hubToolIsActive) private var isActiveTool
     @FocusState private var keyboardFocus: ArchiveKeyboardFocus?
 
-    public init(context: ToolContext, viewModel: ArchiveBrowserViewModel) {
+    public init(context: ToolContext, viewModel: ArchiveLibraryStore) {
         self.context = context
         self.viewModel = viewModel
     }
@@ -67,13 +68,13 @@ public struct ArchiveBrowserView: View {
                         keyboardFocus = .search
                     }
                 }
-                if viewModel.vaultDialogs.pendingStopTransferConfirmation {
+                if viewModel.vault.dialogs.pendingStopTransferConfirmation {
                     return .ignored
                 }
-                if viewModel.projectVaultActiveOperation != nil {
-                    return .handledAfterViewUpdate { viewModel.requestStopActiveProjectVaultTransfer() }
+                if viewModel.vault.operations.activeOperation != nil {
+                    return .handledAfterViewUpdate { viewModel.vault.requestStopActiveProjectVaultTransfer() }
                 }
-                if viewModel.library.isScanning {
+                if viewModel.isScanning {
                     return .handledAfterViewUpdate { viewModel.cancelScan() }
                 }
                 switch viewModel.page.viewMode {
@@ -106,7 +107,7 @@ public struct ArchiveBrowserView: View {
 /// (`ArchiveBrowserPage`) run the same actions; each reads the selection when it runs.
 @MainActor
 private struct ArchiveSelectedSongActions {
-    let viewModel: ArchiveBrowserViewModel
+    let viewModel: ArchiveLibraryStore
 
     func openPreview() {
         guard let song = viewModel.page.selectedSong else { return }
@@ -151,9 +152,29 @@ private struct ArchiveSelectedSongActions {
     }
 }
 
-/// The archive pane's page: everything but the keys. It observes the view model and redraws on its publishes.
+/// Observes the Project Vault's parts for a view that reads Vault state: the
+/// Vault owner's answers (cards, queue messages, gates) read all three.
+@MainActor
+struct ArchiveVaultObserver: DynamicProperty {
+    @ObservedObject private var observation: ArchiveVaultObservation
+    @ObservedObject private var operations: ProjectVaultOperationCoordinator
+    @ObservedObject private var dialogs: ArchiveVaultDialogsModel
+
+    init(_ vault: ArchiveVaultController) {
+        _observation = ObservedObject(wrappedValue: vault.observation)
+        _operations = ObservedObject(wrappedValue: vault.operations)
+        _dialogs = ObservedObject(wrappedValue: vault.dialogs)
+    }
+}
+
+/// The archive pane's page: everything but the keys. It observes the owners it reads and redraws on their publishes.
 private struct ArchiveBrowserPage: View {
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    @ObservedObject var viewModel: ArchiveLibraryStore
+    @ObservedObject private var pageModel: ArchivePageModel
+    @ObservedObject private var browse: ArchiveBrowseModel
+    @ObservedObject private var fileAccess: ArchiveFileAccessModel
+    @ObservedObject private var metadata: ArchiveMetadataController
+    private var vaultObserver: ArchiveVaultObserver
     @ObservedObject private var previewSession: ArchivePreviewSession
     @ObservedObject private var previewPlayer: ArchivePreviewPlayer
     /// False while another tool is shown; the shell keeps this pane mounted.
@@ -173,10 +194,15 @@ private struct ArchiveBrowserPage: View {
     /// The pane's own focus has landed once since it was built; until then a field cannot take the keyboard.
     @State private var paneFocusLanded = false
 
-    init(context: ToolContext, viewModel: ArchiveBrowserViewModel, keyboardFocus: FocusState<ArchiveKeyboardFocus?>.Binding) {
+    init(context: ToolContext, viewModel: ArchiveLibraryStore, keyboardFocus: FocusState<ArchiveKeyboardFocus?>.Binding) {
         self.viewModel = viewModel
         self._keyboardFocus = keyboardFocus
         self.router = context.router
+        self._pageModel = ObservedObject(wrappedValue: viewModel.page)
+        self._browse = ObservedObject(wrappedValue: viewModel.browse)
+        self._fileAccess = ObservedObject(wrappedValue: viewModel.fileAccess)
+        self._metadata = ObservedObject(wrappedValue: viewModel.metadata)
+        self.vaultObserver = ArchiveVaultObserver(viewModel.vault)
         self._previewSession = ObservedObject(wrappedValue: viewModel.previewSession)
         self._previewPlayer = ObservedObject(wrappedValue: viewModel.previewSession.player)
         _boardProjectionCache = StateObject(
@@ -213,10 +239,10 @@ private struct ArchiveBrowserPage: View {
 
     private var page: some View {
         VStack(spacing: 0) {
-            if viewModel.library.scanError != nil {
+            if viewModel.scanError != nil {
                 scanFailureCard
             }
-            if viewModel.library.showsInlineArchiveAccessRecovery, let failure = viewModel.library.archiveAccessFailure {
+            if viewModel.showsInlineArchiveAccessRecovery, let failure = viewModel.archiveAccessFailure {
                 inlineArchiveAccessRecovery(failure)
             }
         GeometryReader { proxy in
@@ -286,7 +312,7 @@ private struct ArchiveBrowserPage: View {
                     .background(Color.clear)
                 }
 
-                if viewModel.library.showsArchiveAccessRecovery, let failure = viewModel.library.archiveAccessFailure {
+                if viewModel.showsArchiveAccessRecovery, let failure = viewModel.archiveAccessFailure {
                     Color.black.opacity(0.35)
                         .ignoresSafeArea()
                     ArchiveAccessRecoveryView(
@@ -305,7 +331,7 @@ private struct ArchiveBrowserPage: View {
                 if viewModel.fileAccess.openError != nil {
                     openFailureStrip
                 }
-                if !viewModel.metadataRepairSongIDs.isEmpty {
+                if !viewModel.metadata.repairSongIDs.isEmpty {
                     // Every blocked song, one click — board users may never open the detail pane.
                     SongMetadataRepairNotice(viewModel: viewModel, scope: .all)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -366,7 +392,7 @@ private struct ArchiveBrowserPage: View {
             ArchiveShortcutFocusPolicy.claimArchiveKeyFocus()
             keyboardFocus = .archive
             updateArrowKeyMonitor(active: isActiveTool)
-            viewModel.presentPendingIdentityReviewsIfNeeded()
+            viewModel.vault.presentPendingIdentityReviewsIfNeeded()
         }
         // On the first build a search field cannot take the keyboard until the pane's own
         // focus has landed; that first landing is when a pending Find is decided.
@@ -420,7 +446,7 @@ private struct ArchiveBrowserPage: View {
                 .hubAllowsApplicationQuit()
         }
         .sheet(isPresented: Binding(
-            get: { viewModel.library.needsFirstRunOnboarding },
+            get: { viewModel.needsFirstRunOnboarding },
             set: { _ in /* Skip keeps the archive empty; roots can be added from the board or Settings */ }
         )) {
             ArchiveFirstRunView(onChooseRoot: chooseRoot, onSkip: { viewModel.completeArchiveOnboarding() })
@@ -431,7 +457,7 @@ private struct ArchiveBrowserPage: View {
         }
         .sheet(
             isPresented: Binding(
-                get: { viewModel.vaultDialogs.pendingArchiveConfirmation != nil },
+                get: { viewModel.vault.dialogs.pendingArchiveConfirmation != nil },
                 set: { presented in
                     // The single presenter for every archive confirmation
                     // (manual Archive Now + workflow Done choices). Sheet
@@ -444,8 +470,8 @@ private struct ArchiveBrowserPage: View {
                     // (status/root change nils pending and dismisses on its
                     // own), or a replacement capture never cancels the wrong
                     // state before its callback runs.
-                    if !presented, viewModel.vaultDialogs.pendingArchiveConfirmation != nil {
-                        viewModel.cancelPendingArchive()
+                    if !presented, viewModel.vault.dialogs.pendingArchiveConfirmation != nil {
+                        viewModel.vault.cancelPendingArchive()
                     }
                 }
             )
@@ -456,23 +482,23 @@ private struct ArchiveBrowserPage: View {
         .alert(
             CancelCopy.stopTransferTitle,
             isPresented: Binding(
-                get: { viewModel.vaultDialogs.pendingStopTransferConfirmation },
-                set: { if !$0 { viewModel.keepActiveProjectVaultTransfer() } }
+                get: { viewModel.vault.dialogs.pendingStopTransferConfirmation },
+                set: { if !$0 { viewModel.vault.keepActiveProjectVaultTransfer() } }
             )
         ) {
             Button(CancelCopy.keepTransferring, role: .cancel) {
-                viewModel.keepActiveProjectVaultTransfer()
+                viewModel.vault.keepActiveProjectVaultTransfer()
             }
             .keyboardShortcut(.defaultAction)
             Button(CancelCopy.stopTransfer, role: .destructive) {
-                viewModel.confirmStopActiveProjectVaultTransfer()
+                viewModel.vault.confirmStopActiveProjectVaultTransfer()
             }
         } message: {
             Text(CancelCopy.stopTransferMessage)
         }
-        .task(id: viewModel.library.roots.map(\.path).joined(separator: "|")) {
-            guard !viewModel.library.isScanning else { return }
-            if viewModel.library.roots.isEmpty {
+        .task(id: viewModel.roots.map(\.path).joined(separator: "|")) {
+            guard !viewModel.isScanning else { return }
+            if viewModel.roots.isEmpty {
                 viewModel.clearScanResults()
                 return
             }
@@ -490,16 +516,16 @@ private struct ArchiveBrowserPage: View {
     /// The restore sheet shows while a restore request waits; a system dismiss closes it.
     private var restoreRequestBinding: Binding<ProjectVaultRestoreRequest?> {
         Binding(
-            get: { viewModel.vaultDialogs.projectVaultRestoreRequest },
-            set: { if $0 == nil { viewModel.vaultDialogs.closeRestore() } }
+            get: { viewModel.vault.dialogs.projectVaultRestoreRequest },
+            set: { if $0 == nil { viewModel.vault.dialogs.closeRestore() } }
         )
     }
 
     /// The identity review sheet shows while a review waits; a system dismiss cancels it.
     private var identityReviewBinding: Binding<ProjectIdentityReviewPresentation?> {
         Binding(
-            get: { viewModel.vaultDialogs.identityReviewPresentation },
-            set: { if $0 == nil { viewModel.cancelPresentedIdentityReview() } }
+            get: { viewModel.vault.dialogs.identityReviewPresentation },
+            set: { if $0 == nil { viewModel.vault.cancelPresentedIdentityReview() } }
         )
     }
 
@@ -567,7 +593,7 @@ private struct ArchiveBrowserPage: View {
                         .foregroundStyle(HubDesignSystem.Palette.accent)
                 }
                 VStack(spacing: 6) {
-                    Text(viewModel.library.roots.isEmpty ? "Add your archive folder" : "Select a song")
+                    Text(viewModel.roots.isEmpty ? "Add your archive folder" : "Select a song")
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(HubDesignSystem.Palette.textPrimary)
                         .lineLimit(1)
@@ -588,15 +614,15 @@ private struct ArchiveBrowserPage: View {
     /// The archive's load is still on its way: a scan runs, or folders are set and no scan has finished
     /// or failed yet (the cached index or the first scan comes).
     private var archiveIsLoading: Bool {
-        let library = viewModel.library
+        let library = viewModel
         return library.isScanning || (!library.roots.isEmpty && library.scanDiagnostics == nil && library.scanError == nil)
     }
 
     private var archiveLoad: ArchiveLoadState {
         ArchiveLoadState(
             hasNoSongs: viewModel.songs.isEmpty,
-            isScanning: viewModel.library.isScanning,
-            scanEnded: viewModel.library.scanDiagnostics != nil || viewModel.library.scanError != nil
+            isScanning: viewModel.isScanning,
+            scanEnded: viewModel.scanDiagnostics != nil || viewModel.scanError != nil
         )
     }
 
@@ -628,7 +654,7 @@ private struct ArchiveBrowserPage: View {
 
     private var selectedSongAllowsWorkflowMutation: Bool {
         guard let song = viewModel.page.selectedSong else { return false }
-        return viewModel.canMutateWorkflowStatus(for: song)
+        return viewModel.vault.canMutateWorkflowStatus(for: song)
     }
 
     private func updateArrowKeyMonitor(active: Bool) {
@@ -675,7 +701,7 @@ private struct ArchiveBrowserPage: View {
             Text(ArchiveOpenErrorCopy.scanTitle)
                 .font(HubDesignSystem.Typography.bodySmall().weight(.semibold))
                 .foregroundStyle(HubDesignSystem.Palette.textPrimary)
-            Text(viewModel.library.scanError ?? ArchiveOpenErrorCopy.scanBody)
+            Text(viewModel.scanError ?? ArchiveOpenErrorCopy.scanBody)
                 .font(HubDesignSystem.Typography.caption())
                 .foregroundStyle(HubDesignSystem.Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -694,7 +720,7 @@ private struct ArchiveBrowserPage: View {
         .padding(.horizontal, HubToolLayout.horizontalPadding)
         .padding(.top, 12)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(ArchiveOpenErrorCopy.scanTitle). \(viewModel.library.scanError ?? ArchiveOpenErrorCopy.scanBody)")
+        .accessibilityLabel("\(ArchiveOpenErrorCopy.scanTitle). \(viewModel.scanError ?? ArchiveOpenErrorCopy.scanBody)")
     }
 
     /// NMH-049: nearby open failure above the footer for keyboard-triggered Open
@@ -770,7 +796,7 @@ private struct ArchiveBrowserPage: View {
 
     private func performApplyWorkflowStatus(_ status: ProjectWorkflowStatus?) {
         guard let song = viewModel.page.selectedSong else { return }
-        viewModel.applyWorkflowStatus(status, for: song)
+        viewModel.metadata.applyWorkflowStatus(status, for: song)
     }
 
     private func chooseRoot() {
@@ -794,9 +820,9 @@ private struct ArchiveBrowserPage: View {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Grant Access"
-        if let failure = viewModel.library.archiveAccessFailure {
+        if let failure = viewModel.archiveAccessFailure {
             panel.message = "Grant access to “\(failure.displayName)” so Niko Music Hub can scan this folder."
-            panel.directoryURL = viewModel.library.storedArchiveAccessDirectory()
+            panel.directoryURL = viewModel.storedArchiveAccessDirectory()
         }
         if panel.runModal() == .OK, let url = panel.url {
             addArchiveRootsFromOpenPanel([url])
@@ -825,4 +851,46 @@ private struct ArchiveLoadState: Equatable {
     let hasNoSongs: Bool
     let isScanning: Bool
     let scanEnded: Bool
+}
+
+enum ArchiveBrowserLayout {
+    static let listMinWidth: CGFloat = 260
+    static let listMaxWidth: CGFloat = 300
+    static let listWidthRatio: CGFloat = 0.26
+    /// Narrower than this, the list and detail pane alternate instead of splitting.
+    static let splitViewMinWidth: CGFloat = 780
+
+    static func listWidth(totalWidth: CGFloat) -> CGFloat {
+        guard totalWidth > 0 else { return listMinWidth }
+        let proposed = totalWidth * listWidthRatio
+        return min(listMaxWidth, max(listMinWidth, proposed))
+    }
+
+    static func isCompactList(_ listWidth: CGFloat) -> Bool {
+        listWidth < 300
+    }
+}
+
+/// Board ⇄ list switch. Lives in the window title bar so it stays in the
+/// same spot no matter which archive page is showing.
+public struct ArchiveLayoutToggle: View {
+    @ObservedObject var viewModel: ArchiveLibraryStore
+    @ObservedObject private var page: ArchivePageModel
+
+    public init(viewModel: ArchiveLibraryStore) {
+        self.viewModel = viewModel
+        _page = ObservedObject(wrappedValue: viewModel.page)
+    }
+
+    public var body: some View {
+        // One button that shows the layout you would switch TO.
+        HubIconButton(
+            systemImage: page.isListLayout ? "rectangle.split.3x1" : "list.bullet",
+            accessibilityLabel: page.isListLayout ? "Show board" : "Show list",
+            help: page.isListLayout ? "Board" : "List",
+            isEnabled: page.isListLayout || !viewModel.songs.isEmpty
+        ) {
+            viewModel.setBrowseLayout(list: !page.isListLayout)
+        }
+    }
 }

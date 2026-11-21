@@ -92,8 +92,8 @@ private struct IsolatedBookmarkSettingsFixture {
     @MainActor
     func makeViewModel(
         bookmarkProvider: any SecurityScopedBookmarkProviding
-    ) -> ArchiveBrowserViewModel {
-        ArchiveBrowserViewModel(
+    ) -> ArchiveLibraryStore {
+        ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             runtime: runtime,

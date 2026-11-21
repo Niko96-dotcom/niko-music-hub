@@ -6,81 +6,6 @@ import XCTest
 
 @MainActor
 final class ArchiveBoardHorizontalScrollTests: XCTestCase {
-    func testUnrelatedScrollAndBoundsNotificationsDoNotMarkBoardAsScrolling() throws {
-        let fixture = makeFixture()
-        defer { fixture.window.close() }
-        let activity = fixture.controller.activity
-        let unrelated = NSScrollView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        // Even a hosted control inside the document is not a registered lane.
-        // Descendant filtering after a process-wide callback is insufficient.
-        let document = try XCTUnwrap(fixture.scroll.documentView)
-        for parent in [NSView(), document] {
-            parent.addSubview(unrelated)
-            activity.endIfIdle(at: Date.distantFuture)
-            postScrollNotifications(unrelated)
-            XCTAssertFalse(activity.isScrolling)
-            unrelated.removeFromSuperview()
-        }
-    }
-
-    func testOnlyOwnedViewportAndLaneSendersMarkScrollingAndDetachRemovesObservers() throws {
-        let fixture = makeFixture()
-        defer { fixture.window.close() }
-        let activity = fixture.controller.activity
-        let document = try XCTUnwrap(fixture.scroll.documentView)
-        let laneHost = try XCTUnwrap(document.subviews.first)
-        let lane = try XCTUnwrap(descendants(laneHost).compactMap { $0 as? ArchiveBoardNativeSongListView }.first)
-        for scroll in [fixture.scroll as NSScrollView, lane] {
-            XCTAssertTrue(scroll.contentView.postsBoundsChangedNotifications)
-            for (name, sender) in scrollNotifications(scroll) {
-                activity.endIfIdle(at: Date.distantFuture)
-                NotificationCenter.default.post(name: name, object: sender)
-                XCTAssertTrue(activity.isScrolling, "Missing owned sender for \(name)")
-            }
-        }
-        laneHost.removeFromSuperview()
-        activity.endIfIdle(at: Date.distantFuture)
-        postScrollNotifications(lane)
-        XCTAssertFalse(activity.isScrolling, "Removed lane must stop observing")
-        document.addSubview(laneHost)
-        activity.endIfIdle(at: Date.distantFuture)
-        postScrollNotifications(lane)
-        XCTAssertTrue(activity.isScrolling, "Reattached lane must resume observing")
-
-        fixture.window.contentView = nil
-        activity.endIfIdle(at: Date.distantFuture)
-        postScrollNotifications(fixture.scroll)
-        postScrollNotifications(lane)
-        XCTAssertFalse(activity.isScrolling, "Detached board and lanes must stop observing")
-        fixture.window.contentView = fixture.scroll
-        activity.endIfIdle(at: Date.distantFuture)
-        postScrollNotifications(fixture.scroll)
-        XCTAssertTrue(activity.isScrolling, "Reattached viewport must resume observing")
-    }
-
-    func testScrollObservationIsReleasedAndUnregistersOnDeinit() {
-        let activity = ArchiveBoardScrollActivity()
-        let scroll = NSScrollView()
-        var observation: ArchiveBoardScrollObservation? = ArchiveBoardScrollObservation(scrollView: scroll, activity: activity)
-        weak let released = observation
-        observation = nil
-        XCTAssertNil(released)
-        postScrollNotifications(scroll)
-        XCTAssertFalse(activity.isScrolling)
-    }
-
-    private func scrollNotifications(_ scroll: NSScrollView) -> [(Notification.Name, NSView)] {
-        [(NSScrollView.willStartLiveScrollNotification, scroll),
-         (NSScrollView.didLiveScrollNotification, scroll),
-         (NSView.boundsDidChangeNotification, scroll.contentView)]
-    }
-
-    private func postScrollNotifications(_ scroll: NSScrollView) {
-        for (name, sender) in scrollNotifications(scroll) {
-            NotificationCenter.default.post(name: name, object: sender)
-        }
-    }
-
     func testHorizontalOffsetMovesDocumentWithoutReplacingExistingColumnHosts() throws {
         let fixture = makeFixture()
         defer { fixture.window.close() }
@@ -148,7 +73,6 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         XCTAssertEqual(cell.displayedContent?.card.song.virtualTitle, "Updated title")
         XCTAssertEqual(cell.displayedContent?.card.isSelected, true)
         XCTAssertEqual(cell.displayedContent?.card.vaultActivityMessage, "Copying")
-        XCTAssertTrue(cell.displayedContent?.card.scrollActivity === fixture.controller.activity)
         oldInteraction()
         XCTAssertEqual(interactions, 10)
         let hidden = ArchiveBoardLaneState(selectedSong: selected, vaultPresentations: [:], vaultActivity: [:], isBoardVisible: false)
@@ -159,100 +83,6 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         fixture.scroll.layoutSubtreeIfNeeded()
         XCTAssertFalse(document.subviews.contains(where: \.isHidden))
         XCTAssertEqual(document.subviews.map(ObjectIdentifier.init), identities)
-    }
-
-    func testDragOriginsUseLiveClipOffsetAndScrollTargetsAreClamped() {
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let document = NSView(frame: NSRect(x: 0, y: 0, width: 1_200, height: 300))
-        scroll.documentView = document
-        let controller = ArchiveBoardScrollController()
-        controller.scrollView = scroll
-        let lane = NSView(frame: NSRect(x: 230, y: 0, width: 220, height: 300))
-        let last = NSView(frame: NSRect(x: 1_000, y: 0, width: 200, height: 300))
-        document.addSubview(lane)
-        document.addSubview(last)
-        controller.register(lane, columnID: "lane")
-        controller.register(last, columnID: "last")
-        controller.scroll(to: "lane", animated: false)
-        XCTAssertEqual(scroll.contentView.bounds.minX, 230, accuracy: 1)
-        XCTAssertEqual(controller.columnOrigins()["lane"] ?? -1, 0, accuracy: 1)
-        controller.scroll(to: "last", animated: false)
-        XCTAssertEqual(scroll.contentView.bounds.minX, 800, accuracy: 1)
-        XCTAssertEqual(controller.columnOrigins()["lane"] ?? 0, -570, accuracy: 1)
-        controller.isRightToLeft = true
-        controller.scroll(to: "lane", animated: false)
-        XCTAssertEqual(scroll.contentView.bounds.minX, 50, accuracy: 1)
-        XCTAssertEqual(controller.columnOrigins()["lane"] ?? -1, 0, accuracy: 1)
-        XCTAssertEqual(controller.pointerX(columnID: "lane", localX: 210) ?? -1, 10, accuracy: 1)
-    }
-
-    func testFirstPointerMoveRestoresHoverAfterUnphasedScrollWithoutWaitingForIdleTimer() throws {
-        let fixture = makeFixture()
-        defer { fixture.window.close() }
-        let activity = fixture.controller.activity
-        var values: [Bool] = []
-        activity.hover(.card(songID: "fixture", laneID: nil), inside: true) { values.append($0) }
-        activity.recordActivity()
-        XCTAssertEqual(values, [true, false])
-        for _ in 0..<10 { fixture.scroll.updateTrackingAreas() }
-        XCTAssertEqual(fixture.scroll.trackingAreas.filter { $0.owner === fixture.scroll && $0.options.contains(.mouseMoved) }.count, 1)
-        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: 100, y: 100),
-                                                    modifierFlags: [], timestamp: 0, windowNumber: fixture.window.windowNumber,
-                                                    context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
-        fixture.scroll.mouseMoved(with: event)
-        XCTAssertFalse(activity.isScrolling)
-        XCTAssertEqual(values, [true, false, true], "The native pointer callback must update hover synchronously")
-    }
-
-    func testLiveScrollEndRestoresCardAndPlayHoverSynchronouslyAndPointerDoesNotInterruptMomentum() {
-        let activity = ArchiveBoardScrollActivity()
-        let scroll = NSScrollView()
-        let observation = ArchiveBoardScrollObservation(scrollView: scroll, activity: activity)
-        var cardValues: [Bool] = []
-        var playValues: [Bool] = []
-        activity.hover(.card(songID: "fixture", laneID: nil), inside: true) { cardValues.append($0) }
-        activity.hover(.play(songID: "fixture", laneID: nil), inside: true) { playValues.append($0) }
-        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
-        activity.pointerMoved()
-        XCTAssertTrue(activity.isScrolling, "Pointer movement must not override a live scroll or momentum sequence")
-        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: NSScrollView())
-        XCTAssertTrue(activity.isScrolling, "Unrelated end notifications must not release suppression")
-        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
-        XCTAssertFalse(activity.isScrolling)
-        XCTAssertEqual(cardValues, [true, false, true])
-        XCTAssertEqual(playValues, [true, false, true])
-        withExtendedLifetime(observation) {}
-    }
-
-    func testHoverCallbackExpiresIdleSuppressionBeforeNextTimerTick() {
-        let activity = ArchiveBoardScrollActivity()
-        let start = Date()
-        activity.recordActivity(at: start)
-        var displayed = false
-        activity.hover(.card(songID: "fixture", laneID: nil), inside: true,
-                       at: start.addingTimeInterval(0.17)) { displayed = $0 }
-        XCTAssertTrue(displayed, "A pending idle timer must not delay a plain hover callback")
-        XCTAssertFalse(activity.isScrolling)
-    }
-
-    func testHoverTrackingDoesNotWriteCardStateDuringScrollAndRestoresAfterMomentum() {
-        let activity = ArchiveBoardScrollActivity()
-        let target = ArchiveBoardHoverTarget.card(songID: "fixture", laneID: nil)
-        var values: [Bool] = []
-        let change: (Bool) -> Void = { values.append($0) }
-        activity.hover(target, inside: true, change: change)
-        let start = Date()
-        for tick in 0..<60 {
-            activity.recordActivity(at: start.addingTimeInterval(Double(tick) / 120))
-            activity.hover(target, inside: false, change: change)
-            activity.hover(target, inside: true, change: change)
-        }
-        activity.endIfIdle(at: start.addingTimeInterval(0.6))
-        XCTAssertTrue(activity.isScrolling)
-        XCTAssertEqual(values, [true, false], "Crossing cards during scroll must not write SwiftUI state")
-        activity.endIfIdle(at: start.addingTimeInterval(0.8))
-        XCTAssertFalse(activity.isScrolling)
-        XCTAssertEqual(values, [true, false, true])
     }
 
     func testLaneRoutingKeepsOriginalHorizontalEventsAndTerminalMomentumAcrossLanes() {
@@ -271,21 +101,6 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         XCTAssertEqual(outer.events.count, 5)
     }
 
-    func testCrossingIntoAnotherCardDropsOldHoverCallbacksDuringMomentum() {
-        let activity = ArchiveBoardScrollActivity()
-        let old = ArchiveBoardHoverTarget.card(songID: "old", laneID: nil)
-        let next = ArchiveBoardHoverTarget.card(songID: "next", laneID: nil)
-        var oldValues: [Bool] = []
-        var nextValues: [Bool] = []
-        activity.hover(old, inside: true) { oldValues.append($0) }
-        let start = Date()
-        activity.recordActivity(at: start)
-        activity.hover(next, inside: true) { nextValues.append($0) }
-        activity.endIfIdle(at: start.addingTimeInterval(0.3))
-        XCTAssertEqual(oldValues, [true, false])
-        XCTAssertEqual(nextValues, [true])
-    }
-
     private func wheel(x: Int32, y: Int32, phase: Int64 = 0, momentum: Int64 = 0) -> NSEvent {
         let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                             wheel1: y, wheel2: x, wheel3: 0)!
@@ -298,7 +113,7 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
 
     private func makeFixture() -> Fixture {
         let controller = ArchiveBoardScrollController()
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         let songs = (0..<200).map {
             Song(folderPath: URL(fileURLWithPath: "/fixture-only/Song-\($0)"), originalFolderName: "Song", displayTitle: "Song")
         }
@@ -325,7 +140,7 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
                 colorScheme: .light, reduceMotion: true, layoutDirection: .leftToRight,
                 state: state ?? ArchiveBoardLaneState(selectedSong: nil, vaultPresentations: [:], vaultActivity: [:], isBoardVisible: true)
             ),
-            viewModel: fixture.model, onInteract: onInteract, locationChanged: { _, _ in }, ended: {}
+            viewModel: fixture.model, onInteract: onInteract
         )
     }
 
@@ -333,7 +148,7 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         let scroll: ArchiveBoardHorizontalScrollView
         let window: NSWindow
         let controller: ArchiveBoardScrollController
-        let model: ArchiveBrowserViewModel
+        let model: ArchiveLibraryStore
         let columns: [ArchiveBoardColumn]
     }
 }

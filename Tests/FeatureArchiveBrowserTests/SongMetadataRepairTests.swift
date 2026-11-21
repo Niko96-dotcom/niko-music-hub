@@ -36,38 +36,38 @@ final class SongMetadataRepairTests: XCTestCase {
             Song(folderPath: badFolder, originalFolderName: "Bad Song", displayTitle: "Bad Song"),
             Song(folderPath: goodFolder, originalFolderName: "Good Song", displayTitle: "Good Song"),
         ]
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: scanned) }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         await viewModel.scan()
 
-        XCTAssertEqual(viewModel.metadataRepairSongIDs, [badID])
+        XCTAssertEqual(viewModel.metadata.repairSongIDs, [badID])
         let warning = try XCTUnwrap(viewModel.statusMessage)
         XCTAssertTrue(warning.contains("“Bad Song”"), "warning names the song by folder name, got: \(warning)")
         XCTAssertFalse(warning.contains(badID), "no raw song IDs in user-facing copy, got: \(warning)")
         let blocked = try XCTUnwrap(viewModel.songs.first { $0.id == badID })
-        viewModel.updateAppNote(for: blocked, note: "blocked edit")
+        viewModel.metadata.updateAppNote(for: blocked, note: "blocked edit")
         XCTAssertEqual(try store.repairBackups(forSongID: badID), [])
 
-        viewModel.repairSongMetadata(songIDs: [badID])
+        viewModel.metadata.repairSongMetadata(songIDs: [badID])
 
         let repaired = try XCTUnwrap(viewModel.songs.first { $0.id == badID })
         XCTAssertEqual(repaired.virtualTitle, "Night Drive")
         XCTAssertEqual(repaired.appNote, "bridge")
         XCTAssertEqual(repaired.workflowStatus, .prod)
         XCTAssertEqual(repaired.aliases, [])
-        XCTAssertTrue(viewModel.metadataRepairSongIDs.isEmpty)
+        XCTAssertTrue(viewModel.metadata.repairSongIDs.isEmpty)
         XCTAssertNil(viewModel.catalog.metadataEditBlockWarning(for: badID))
         let status = try XCTUnwrap(viewModel.statusMessage)
         XCTAssertTrue(status.contains("Repaired “Night Drive”. Cleared: aliases."), "got: \(status)")
         XCTAssertFalse(status.contains("couldn't be read"), "stale corrupt warning must clear, got: \(status)")
         XCTAssertEqual(try store.repairBackups(forSongID: badID).count, 1)
 
-        viewModel.updateAppNote(for: repaired, note: "after repair")
+        viewModel.metadata.updateAppNote(for: repaired, note: "after repair")
         XCTAssertEqual(try store.loadAll()[badID]?.appNote, "after repair")
         XCTAssertEqual(try store.loadAll()[badID]?.virtualTitle, "Night Drive")
         XCTAssertEqual(try store.loadAll()[goodID]?.virtualTitle, "Good Title")
@@ -87,7 +87,7 @@ final class SongMetadataRepairTests: XCTestCase {
         ])
         try executeSQL("UPDATE song_metadata SET aliases_json = '{not-json}' WHERE song_id = '\(badID)';", databaseURL: databaseURL)
 
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -95,16 +95,16 @@ final class SongMetadataRepairTests: XCTestCase {
                 ScanResult(songs: [Song(folderPath: badFolder, originalFolderName: "Bad Song", displayTitle: "Bad Song")])
             }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         await viewModel.scan()
-        XCTAssertEqual(viewModel.metadataRepairSongIDs, [badID])
+        XCTAssertEqual(viewModel.metadata.repairSongIDs, [badID])
 
         let blocked = try XCTUnwrap(viewModel.songs.first { $0.id == badID })
-        XCTAssertEqual(viewModel.commitVirtualTitle(for: blocked, title: "Typed Title"), .refused)
-        XCTAssertEqual(viewModel.commitAppNote(for: blocked, note: "typed note"), .refused)
-        XCTAssertEqual(viewModel.commitAliases(for: blocked, aliasesText: "typed alias"), .refused)
+        XCTAssertEqual(viewModel.metadata.commitVirtualTitle(for: blocked, title: "Typed Title"), .refused)
+        XCTAssertEqual(viewModel.metadata.commitAppNote(for: blocked, note: "typed note"), .refused)
+        XCTAssertEqual(viewModel.metadata.commitAliases(for: blocked, aliasesText: "typed alias"), .refused)
         XCTAssertEqual(
-            viewModel.applySongNotes(for: blocked, virtualTitle: "Typed Title", aliasesText: "typed alias", appNote: "typed note"),
+            viewModel.metadata.applySongNotes(for: blocked, virtualTitle: "Typed Title", aliasesText: "typed alias", appNote: "typed note"),
             .refused
         )
         let stillBlocked = try XCTUnwrap(viewModel.songs.first { $0.id == badID })
@@ -113,10 +113,10 @@ final class SongMetadataRepairTests: XCTestCase {
         XCTAssertNotEqual(stillBlocked.aliases, ["typed alias"])
         XCTAssertEqual(try store.repairBackups(forSongID: badID), [])
 
-        viewModel.repairSongMetadata(songIDs: [badID])
+        viewModel.metadata.repairSongMetadata(songIDs: [badID])
 
         let repaired = try XCTUnwrap(viewModel.songs.first { $0.id == badID })
-        XCTAssertEqual(viewModel.commitVirtualTitle(for: repaired, title: "Typed Title"), .saved)
+        XCTAssertEqual(viewModel.metadata.commitVirtualTitle(for: repaired, title: "Typed Title"), .saved)
         XCTAssertEqual(try store.loadAll()[badID]?.virtualTitle, "Typed Title")
         XCTAssertEqual(try store.loadAll()[badID]?.appNote, "bridge")
     }
@@ -132,19 +132,19 @@ final class SongMetadataRepairTests: XCTestCase {
         for id in ids {
             try executeSQL("UPDATE song_metadata SET collaborator_ids_json = 'x' WHERE song_id = '\(id)';", databaseURL: databaseURL)
         }
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: folders.map { Song(folderPath: $0, originalFolderName: $0.lastPathComponent, displayTitle: $0.lastPathComponent) }) }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         await viewModel.scan()
-        XCTAssertEqual(viewModel.metadataRepairSongIDs, Set(ids))
+        XCTAssertEqual(viewModel.metadata.repairSongIDs, Set(ids))
 
-        viewModel.repairSongMetadata(songIDs: Array(viewModel.metadataRepairSongIDs))
+        viewModel.metadata.repairSongMetadata(songIDs: Array(viewModel.metadata.repairSongIDs))
 
-        XCTAssertTrue(viewModel.metadataRepairSongIDs.isEmpty)
+        XCTAssertTrue(viewModel.metadata.repairSongIDs.isEmpty)
         XCTAssertTrue(viewModel.statusMessage?.contains("Repaired 2 songs. Cleared: collaborators.") == true,
                       "got: \(viewModel.statusMessage ?? "nil")")
         XCTAssertEqual(try store.loadAllWithReport().corruptSongIDs, [])
@@ -161,13 +161,13 @@ final class SongMetadataRepairTests: XCTestCase {
             databaseURL: root.appendingPathComponent("metadata.sqlite")
         ))
         let existing = Song(folderPath: existingFolder, originalFolderName: "Existing", displayTitle: "Existing")
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [existing]) }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         await viewModel.scan()
         XCTAssertNil(viewModel.catalog.metadataEditBlockWarning(for: existing.id))
 
@@ -183,17 +183,17 @@ final class SongMetadataRepairTests: XCTestCase {
         XCTAssertTrue(viewModel.statusMessage?.contains("“Fresh Idea”") == true,
                       "one-off warning names the new song, got: \(viewModel.statusMessage ?? "nil")")
         let live = try XCTUnwrap(viewModel.songs.first { $0.id == existing.id })
-        viewModel.updateAppNote(for: live, note: "still editable")
+        viewModel.metadata.updateAppNote(for: live, note: "still editable")
         XCTAssertEqual(try store.loadAll()[existing.id]?.appNote, "still editable")
         // The new song's stored details are unknown, so only it waits for a reload.
         XCTAssertNotNil(viewModel.catalog.metadataEditBlockWarning(for: created.id))
-        XCTAssertFalse(viewModel.metadataRepairSongIDs.contains(created.id), "unread is not corrupt; no repair offered")
+        XCTAssertFalse(viewModel.metadata.repairSongIDs.contains(created.id), "unread is not corrupt; no repair offered")
     }
 
     /// A repair replaces or clears only a song-details warning; a footer
     /// warning about something else stays on show.
     func testRepairRefreshLeavesOtherFooterWarningsAlone() {
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         viewModel.recordPersistenceWarning("Collaborators could not be saved.")
         viewModel.refreshSongDetailsWarning(nil)
         XCTAssertEqual(viewModel.persistenceWarningMessage, "Collaborators could not be saved.")

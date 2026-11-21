@@ -28,7 +28,8 @@ struct ProjectIdentityReviewPresentation: Identifiable {
 
 struct ProjectIdentityReviewSheet: View {
     let presentation: ProjectIdentityReviewPresentation
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    /// Actions only; the sheet shows its presentation.
+    let viewModel: ArchiveLibraryStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -40,14 +41,14 @@ struct ProjectIdentityReviewSheet: View {
             HStack {
                 Spacer()
                 Button(ProjectIdentityReviewCopy.cancel) {
-                    viewModel.cancelPresentedIdentityReview()
+                    viewModel.vault.cancelPresentedIdentityReview()
                 }
                 .keyboardShortcut(.cancelAction)
                 Button(ProjectIdentityReviewCopy.link) {
-                    viewModel.resolvePresentedIdentityReview(as: .link)
+                    viewModel.vault.resolvePresentedIdentityReview(as: .link)
                 }
                 Button(ProjectIdentityReviewCopy.keepSeparate) {
-                    viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
+                    viewModel.vault.resolvePresentedIdentityReview(as: .keepSeparate)
                 }
                 .keyboardShortcut(.defaultAction)
             }

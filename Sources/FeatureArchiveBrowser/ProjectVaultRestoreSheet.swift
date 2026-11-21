@@ -12,13 +12,14 @@ struct ProjectVaultRestoreRequest: Identifiable {
 
 struct ProjectVaultRestoreSheet: View {
     let request: ProjectVaultRestoreRequest
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    /// Actions only; the sheet shows its request.
+    let viewModel: ArchiveLibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var selectedPath = ""
     @State private var destination: String
     @State private var panelMessage: String?
 
-    init(request: ProjectVaultRestoreRequest, viewModel: ArchiveBrowserViewModel) {
+    init(request: ProjectVaultRestoreRequest, viewModel: ArchiveLibraryStore) {
         self.request = request
         self.viewModel = viewModel
         _destination = State(initialValue: request.options.destinationRelativePath)
@@ -70,7 +71,7 @@ struct ProjectVaultRestoreSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Restore & Open") {
-                    viewModel.confirmProjectVaultRestore(selectedPath: selectedPath.isEmpty ? nil : selectedPath,
+                    viewModel.vault.confirmProjectVaultRestore(selectedPath: selectedPath.isEmpty ? nil : selectedPath,
                         destinationRelativePath: destination)
                 }
                 .keyboardShortcut(.defaultAction)

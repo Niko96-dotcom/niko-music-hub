@@ -3,7 +3,7 @@ import NikoMusicCore
 import SwiftUI
 
 struct ArchiveSidebarView: View {
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    @ObservedObject var viewModel: ArchiveLibraryStore
     /// Owned by `ArchiveBrowserView`: disclosure state survives list ⇄ board switches.
     @ObservedObject var sidebarUI: ArchiveSidebarUIState
     let compactList: Bool
@@ -12,6 +12,36 @@ struct ArchiveSidebarView: View {
     @FocusState.Binding var keyboardFocus: ArchiveKeyboardFocus?
     /// False while another tool is shown; the shell keeps the archive pane mounted.
     @Environment(\.hubToolIsActive) private var isActiveTool
+    @ObservedObject private var page: ArchivePageModel
+    @ObservedObject private var browse: ArchiveBrowseModel
+    @ObservedObject private var addressBook: ArchiveAddressBookModel
+    @ObservedObject private var fileAccess: ArchiveFileAccessModel
+    @ObservedObject private var metadata: ArchiveMetadataController
+    @ObservedObject private var previewSession: ArchivePreviewSession
+    private var vaultObserver: ArchiveVaultObserver
+
+    init(
+        viewModel: ArchiveLibraryStore,
+        sidebarUI: ArchiveSidebarUIState,
+        compactList: Bool,
+        showNewSongSheet: Binding<Bool>,
+        onChooseRoot: @escaping () -> Void,
+        keyboardFocus: FocusState<ArchiveKeyboardFocus?>.Binding
+    ) {
+        self.viewModel = viewModel
+        self.sidebarUI = sidebarUI
+        self.compactList = compactList
+        _showNewSongSheet = showNewSongSheet
+        self.onChooseRoot = onChooseRoot
+        _keyboardFocus = keyboardFocus
+        _page = ObservedObject(wrappedValue: viewModel.page)
+        _browse = ObservedObject(wrappedValue: viewModel.browse)
+        _addressBook = ObservedObject(wrappedValue: viewModel.addressBook)
+        _fileAccess = ObservedObject(wrappedValue: viewModel.fileAccess)
+        _metadata = ObservedObject(wrappedValue: viewModel.metadata)
+        _previewSession = ObservedObject(wrappedValue: viewModel.previewSession)
+        vaultObserver = ArchiveVaultObserver(viewModel.vault)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -45,23 +75,23 @@ struct ArchiveSidebarView: View {
     /// Header band: shared `HubPageHeader` so "Archive" sits on the Board keyline.
     private var archiveToolbar: some View {
         HubPageHeader("Archive") {
-            if viewModel.canBrowseArchivedProjects && !compactList {
+            if viewModel.vault.canBrowseArchivedProjects && !compactList {
                 HubIconButton(
                     systemImage: "archivebox",
-                    accessibilityLabel: viewModel.vaultObservation.showsArchivedProjects ? "Hide archived songs" : "Show archived songs",
-                    help: viewModel.vaultObservation.showsArchivedProjects
+                    accessibilityLabel: viewModel.vault.observation.showsArchivedProjects ? "Hide archived songs" : "Show archived songs",
+                    help: viewModel.vault.observation.showsArchivedProjects
                         ? "Hide archived songs"
-                        : "Show \(viewModel.archivedProjectCount) archived \(CountCopy.noun(for: viewModel.archivedProjectCount, "song"))",
-                    isSelected: viewModel.vaultObservation.showsArchivedProjects,
+                        : "Show \(viewModel.vault.observation.archivedCount) archived \(CountCopy.noun(for: viewModel.vault.observation.archivedCount, "song"))",
+                    isSelected: viewModel.vault.observation.showsArchivedProjects,
                     isToggle: true
                 ) {
-                    viewModel.setShowArchivedProjects(!viewModel.vaultObservation.showsArchivedProjects)
+                    viewModel.vault.setShowArchivedProjects(!viewModel.vault.observation.showsArchivedProjects)
                 }
             }
 
             browseFilterMenu
 
-            if viewModel.library.isScanning {
+            if viewModel.isScanning {
                 HubLabeledButton(
                     icon: "xmark",
                     label: CancelCopy.cancelScan,
@@ -73,13 +103,13 @@ struct ArchiveSidebarView: View {
             }
 
             Menu {
-                Button(viewModel.library.isScanning ? "Scanning Archive…" : "Scan Archive") {
+                Button(viewModel.isScanning ? "Scanning Archive…" : "Scan Archive") {
                     Task { await viewModel.scan() }
                 }
-                .disabled(viewModel.library.isScanning || viewModel.library.roots.isEmpty)
-                if viewModel.canBrowseArchivedProjects {
-                    Button(viewModel.vaultObservation.showsArchivedProjects ? "Hide Archived Songs" : "Show Archived Songs") {
-                        viewModel.setShowArchivedProjects(!viewModel.vaultObservation.showsArchivedProjects)
+                .disabled(viewModel.isScanning || viewModel.roots.isEmpty)
+                if viewModel.vault.canBrowseArchivedProjects {
+                    Button(viewModel.vault.observation.showsArchivedProjects ? "Hide Archived Songs" : "Show Archived Songs") {
+                        viewModel.vault.setShowArchivedProjects(!viewModel.vault.observation.showsArchivedProjects)
                     }
                 }
                 Divider()
@@ -179,12 +209,12 @@ struct ArchiveSidebarView: View {
                 }
             }
 
-            if viewModel.canBrowseArchivedProjects {
+            if viewModel.vault.canBrowseArchivedProjects {
                 Section("Project Vault") {
                     Button {
-                        viewModel.setShowArchivedProjects(!viewModel.vaultObservation.showsArchivedProjects)
+                        viewModel.vault.setShowArchivedProjects(!viewModel.vault.observation.showsArchivedProjects)
                     } label: {
-                        if viewModel.vaultObservation.showsArchivedProjects {
+                        if viewModel.vault.observation.showsArchivedProjects {
                             Label("Hide Archived Songs", systemImage: "checkmark")
                         } else {
                             Label("Show Archived Songs", systemImage: "archivebox")
@@ -273,19 +303,19 @@ struct ArchiveSidebarView: View {
 
     @ViewBuilder
     private var songList: some View {
-        if viewModel.library.roots.isEmpty {
+        if viewModel.roots.isEmpty {
             archiveEmptyState(
                 title: "No archive folder",
                 body: "Add the folder with your song projects",
                 systemImage: "folder.badge.plus"
             )
-        } else if viewModel.songs.isEmpty && !viewModel.library.isScanning {
+        } else if viewModel.songs.isEmpty && !viewModel.isScanning {
             archiveEmptyState(
                 title: "No songs yet",
                 body: "Choose Scan Archive from the + menu",
                 systemImage: "music.note.list"
             )
-        } else if viewModel.songs.isEmpty && viewModel.library.isScanning {
+        } else if viewModel.songs.isEmpty && viewModel.isScanning {
             HStack(spacing: 5) {
                 ProgressView()
                     .controlSize(.mini)
@@ -332,12 +362,12 @@ struct ArchiveSidebarView: View {
                             onRevealInFinder: { viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: song)) },
                             canRevealInFinder: viewModel.fileAccess.preferredRevealURL(for: song) != nil,
                             onWorkflowStatusChange: { status in
-                                viewModel.applyWorkflowStatus(status, for: song)
+                                viewModel.metadata.applyWorkflowStatus(status, for: song)
                             },
-                            vaultPresentation: viewModel.projectVaultPresentation(for: song),
-                            vaultActivityMessage: viewModel.projectVaultActivityMessages[song.id],
+                            vaultPresentation: viewModel.vault.projectVaultPresentation(for: song),
+                            vaultActivityMessage: viewModel.vault.projectVaultActivityMessages[song.id],
                             onProjectVaultPrimaryAction: {
-                                viewModel.performProjectVaultPrimaryAction(for: song)
+                                viewModel.vault.performProjectVaultPrimaryAction(for: song)
                             }
                         )
                     }
@@ -384,5 +414,96 @@ struct ArchiveSidebarView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .hubCard(cornerRadius: HubDesignSystem.Radius.row)
+    }
+}
+
+extension ArchiveBrowseFilter {
+    private struct SidebarChipMetadata {
+        let filter: ArchiveBrowseFilter
+        let symbolName: String
+        let accessibilityLabel: String
+    }
+
+    private static let sidebarChipMetadata: [SidebarChipMetadata] = [
+        SidebarChipMetadata(
+            filter: .hasStems,
+            symbolName: "waveform.path",
+            accessibilityLabel: "Songs with stems"
+        ),
+        SidebarChipMetadata(
+            filter: .noPreview,
+            symbolName: "speaker.slash",
+            accessibilityLabel: "Songs missing a preview"
+        ),
+        SidebarChipMetadata(
+            filter: .hasWarnings,
+            symbolName: "exclamationmark.triangle",
+            accessibilityLabel: "Songs with scan warnings"
+        ),
+    ]
+
+    /// Single-filter chips shown in the archive sidebar, in display order.
+    static let sidebarFilters: [ArchiveBrowseFilter] = sidebarChipMetadata.map(\.filter)
+
+    var sidebarSymbolName: String {
+        Self.metadata(for: self)?.symbolName ?? "line.3.horizontal.decrease.circle"
+    }
+
+    var sidebarAccessibilityLabel: String {
+        Self.metadata(for: self)?.accessibilityLabel ?? "Filter"
+    }
+
+    private static func metadata(for filter: ArchiveBrowseFilter) -> SidebarChipMetadata? {
+        sidebarChipMetadata.first { filter == $0.filter }
+    }
+}
+
+/// Sidebar-only disclosure expansion (not archive domain state).
+@MainActor
+final class ArchiveSidebarUIState: ObservableObject {
+    @Published var morePanelExpanded = false
+    @Published var vaultRowExpanded = false
+    @Published var collaboratorsRowExpanded = false
+}
+
+/// Copy helper for the song-list empty state when a search matches only
+/// skipped folders (NMH-047). Kept outside SwiftUI so tests assert strings.
+enum ArchiveSkippedSearchCopy {
+    static let excludedByScanSettingsReason = "Excluded by scan settings"
+
+    static func emptyStateBody(matches: [SkippedEntrySearchResult]) -> String {
+        let n = matches.count
+        let lines = matches.prefix(3).map { "\($0.entry.label) — \(trimmedReason($0.entry.reason))" }
+        let listed = lines.joined(separator: "; ")
+        let more = n > 3 ? " And \(n - 3) more." : ""
+        // `.nonFolderAtRoot` and `.invalidRoot` are files or roots, not skipped child folders.
+        let allFolders = matches.allSatisfy { $0.entry.kind == .unreadableChild }
+        let noun = allFolders ? "Skipped folders" : "Skipped items"
+        // Only folders skipped by exclusion terms come back when the exclusions change.
+        let hasExcluded = matches.contains {
+            $0.entry.kind == .unreadableChild && $0.entry.reason == excludedByScanSettingsReason
+        }
+        let advice = hasExcluded ? " Change scan exclusions in Settings → Archive to include excluded folders." : ""
+        return "No songs match. \(noun) (\(n)): \(listed).\(more)\(advice)"
+    }
+
+    private static func trimmedReason(_ reason: String) -> String {
+        var trimmed = Substring(reason)
+        while trimmed.last == "." { trimmed = trimmed.dropLast() }
+        return String(trimmed)
+    }
+}
+
+extension ArchiveSmartShelf {
+    /// Short label for horizontal shelf chips in the archive sidebar.
+    var sidebarChipTitle: String {
+        switch self {
+        case .allSongs: "All"
+        case .recentlyBounced: "Recent"
+        case .recentCPRActivity: "Projects"
+        case .hasStems: "Stems"
+        case .byCollaborator: "Collabs"
+        case .quietSongs: "Quiet"
+        }
     }
 }

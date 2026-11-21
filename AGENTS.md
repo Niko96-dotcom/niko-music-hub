@@ -65,7 +65,7 @@ pick the design that leaves the reader less to hold in mind.
   adapters (production and test), as `WorkspaceOpening` and `ArchiveRootWatching` have. No pass-through
   layers.
 - **Split by responsibility, not by file or function size.** Extract an owner when a set of state and rules
-  can be understood on its own, as `ArchiveMetadataEditingCoordinator` was. Do not cut a type into more
+  can be understood on its own, as `ArchiveMetadataController` was. Do not cut a type into more
   `+Extension.swift` files or helpers only to make it shorter: that adds jumps and keeps the shared state.
 - **Respect Swift's idioms and the project's constraints.** Swift 6 concurrency (`@MainActor` view models,
   actors for shared mutable state, `Sendable` values), value types and enums over flags, `throws` for a

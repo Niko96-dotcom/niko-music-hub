@@ -197,14 +197,14 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         harness: Harness,
         runtime: QueueLivePhaseVaultRuntime,
         songs: [Song]
-    ) -> ArchiveBrowserViewModel {
+    ) -> ArchiveLibraryStore {
         // The harness configures real roots, so init starts a background scan
         // of the (empty) fixture Active folder. Without a scan override that
         // scan lands after the injection below and replaces `songs` with [];
         // the queue then correctly treats the song as gone ("no longer
         // available") and the live-phase lookup finds nothing. Scans here
         // return the injected songs so the catalog stays stable.
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: harness.store),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime,
@@ -213,7 +213,7 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         viewModel.applyCatalogEdit(.load(songs))
         // Enqueue captures rootIDs from the live presentation context. The
         // init built the context before songs were assigned, so refresh here.
-        viewModel.refreshProjectVaultPresentationContext()
+        viewModel.vault.refreshProjectVaultPresentationContext()
         return viewModel
     }
 
@@ -229,11 +229,11 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         runtime.setServedSnapshots([])
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
 
-        viewModel.archiveInProjectVault(song, trigger: .manual)
-        try await waitUntil("the transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation != nil }
+        viewModel.vault.archiveInProjectVault(song, trigger: .manual)
+        try await waitUntil("the transfer to start", on: viewModel) { viewModel.vault.operations.activeOperation != nil }
         // No persisted phase evidence yet: the static start message stands.
         XCTAssertEqual(
-            viewModel.projectVaultQueueMessage(for: song),
+            viewModel.vault.projectVaultQueueMessage(for: song),
             "Archiving and verifying a Project Vault copy…"
         )
 
@@ -242,47 +242,47 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
                 song: song, recordID: recordID, state: .copyingToArchiveStaging
             ),
         ])
-        try await waitUntil("the copying phase", on: viewModel) { viewModel.projectVaultQueueMessage(for: song) == "Copying" }
-        XCTAssertEqual(viewModel.projectVaultActivityMessages[song.id], "Copying")
+        try await waitUntil("the copying phase", on: viewModel) { viewModel.vault.projectVaultQueueMessage(for: song) == "Copying" }
+        XCTAssertEqual(viewModel.vault.projectVaultActivityMessages[song.id], "Copying")
 
         runtime.setServedSnapshots([
             QueueLivePhaseVaultRuntime.makeTransferSnapshot(
                 song: song, recordID: recordID, state: .verifyingArchiveStaging
             ),
         ])
-        try await waitUntil("the verifying phase", on: viewModel) { viewModel.projectVaultQueueMessage(for: song) == "Verifying" }
-        XCTAssertEqual(viewModel.projectVaultActivityMessages[song.id], "Verifying")
+        try await waitUntil("the verifying phase", on: viewModel) { viewModel.vault.projectVaultQueueMessage(for: song) == "Verifying" }
+        XCTAssertEqual(viewModel.vault.projectVaultActivityMessages[song.id], "Verifying")
 
         runtime.setServedSnapshots([
             QueueLivePhaseVaultRuntime.makeTransferSnapshot(
                 song: song, recordID: recordID, state: .awaitingProviderDurability
             ),
         ])
-        try await waitUntil("the upload phase", on: viewModel) { viewModel.projectVaultQueueMessage(for: song) == "Waiting for upload" }
-        XCTAssertEqual(viewModel.projectVaultActivityMessages[song.id], "Waiting for upload")
+        try await waitUntil("the upload phase", on: viewModel) { viewModel.vault.projectVaultQueueMessage(for: song) == "Waiting for upload" }
+        XCTAssertEqual(viewModel.vault.projectVaultActivityMessages[song.id], "Waiting for upload")
 
         runtime.releaseArchive()
         try await waitUntil("the Vault queue to finish", on: viewModel) {
-            viewModel.projectVaultBusySongIDs.isEmpty && viewModel.projectVaultActiveOperation == nil
+            viewModel.vault.operations.busySongIDs.isEmpty && viewModel.vault.operations.activeOperation == nil
         }
-        XCTAssertTrue(viewModel.projectVaultQueueFailures.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.queueFailures.isEmpty)
         // Post-operation text is the completion message, never a phase label.
         // The existing contract keeps the completion in both the per-song map
         // and the queue message (the fixture song folder was never created on
         // disk, so the engine reports the archived path).
-        XCTAssertNotNil(viewModel.projectVaultOperationMessages[song.id])
+        XCTAssertNotNil(viewModel.vault.operations.operationMessages[song.id])
         XCTAssertEqual(
-            viewModel.projectVaultQueueMessage(for: song),
+            viewModel.vault.projectVaultQueueMessage(for: song),
             "Archived and verified. Find this song in Show archived songs to restore it."
         )
         XCTAssertEqual(
-            viewModel.projectVaultOperationMessages[song.id],
+            viewModel.vault.operations.operationMessages[song.id],
             "Archived and verified. Find this song in Show archived songs to restore it."
         )
 
         // Cleanup: no poll after complete. The queue task is gone and the
         // snapshot call count stays flat across twice the poll cadence.
-        XCTAssertNil(viewModel.projectVaultQueueTask)
+        XCTAssertNil(viewModel.vault.operations.queueTask)
         let callsAfterComplete = runtime.snapshotsCalls
         try await Task.sleep(for: .milliseconds(1_500))
         XCTAssertEqual(runtime.snapshotsCalls, callsAfterComplete)
@@ -299,11 +299,11 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         let second = makeSong(in: harness.active, named: "Second Song")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [first, second])
 
-        viewModel.archiveInProjectVault(first, trigger: .manual)
-        viewModel.archiveInProjectVault(second, trigger: .manual)
-        try await waitUntil("one waiting request", on: viewModel) { viewModel.projectVaultPendingOperations.count == 1 }
+        viewModel.vault.archiveInProjectVault(first, trigger: .manual)
+        viewModel.vault.archiveInProjectVault(second, trigger: .manual)
+        try await waitUntil("one waiting request", on: viewModel) { viewModel.vault.operations.pendingOperations.count == 1 }
         XCTAssertEqual(
-            viewModel.projectVaultQueueMessage(for: second),
+            viewModel.vault.projectVaultQueueMessage(for: second),
             "Queued: Archive — 1 ahead."
         )
         // Synchronize on runtime entry: the first operation must already be
@@ -329,11 +329,11 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
             ]
             settings.vault.activeRootID = replacementActiveID
         }
-        viewModel.refreshProjectVaultPresentationContext()
+        viewModel.vault.refreshProjectVaultPresentationContext()
 
         runtime.releaseArchive()
         try await waitUntil("the Vault queue to finish", on: viewModel) {
-            viewModel.projectVaultBusySongIDs.isEmpty && viewModel.projectVaultActiveOperation == nil
+            viewModel.vault.operations.busySongIDs.isEmpty && viewModel.vault.operations.activeOperation == nil
         }
 
         // The stale queued operation never performed: no stale deletion
@@ -341,10 +341,10 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         XCTAssertEqual(runtime.archiveCalls.map(\.songID), [first.id])
         // The per-song truth names the root change; the batch footer stays loud.
         XCTAssertEqual(
-            viewModel.projectVaultOperationMessages[second.id],
+            viewModel.vault.operations.operationMessages[second.id],
             "Queued request cancelled because the Project Vault folders changed."
         )
-        XCTAssertEqual(viewModel.projectVaultQueueFailures, [second.effectiveDisplayTitle])
+        XCTAssertEqual(viewModel.vault.operations.queueFailures, [second.effectiveDisplayTitle])
         XCTAssertTrue(viewModel.statusMessage?.contains("Needs attention") == true)
     }
 
@@ -382,26 +382,26 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
             harness: harness, runtime: runtime,
             songs: [pinnedBySongID, pinnedByRecordID, okA, okB]
         )
-        viewModel.refreshProjectVaultPresentationContext()
-        viewModel.setProjectKeepLocal(true, for: pinnedBySongID)
+        viewModel.vault.refreshProjectVaultPresentationContext()
+        viewModel.vault.setProjectKeepLocal(true, for: pinnedBySongID)
         // Ungated copies for this test; the gated-perform tests manage the hold.
         runtime.releaseArchive()
 
         // Initial (relaunch-equivalent) refresh: only the unpinned Done songs enqueue.
-        await viewModel.refreshProjectVaultSnapshots()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
         try await waitUntil("both Done copies", onEachOf: runtime.archiveCalled) { runtime.archiveCalls.count == 2 }
         XCTAssertEqual(Set(runtime.archiveCalls.map(\.songID)), Set([okA.id, okB.id]))
-        XCTAssertTrue(viewModel.projectVaultQueueFailures.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.queueFailures.isEmpty)
         XCTAssertEqual(viewModel.statusMessage, "Project Vault queue finished.")
         XCTAssertFalse(viewModel.statusMessage?.contains("Needs attention") == true)
 
         // Queue-drain / other-copy refresh: still nothing enqueued for KeepLocal.
         let callsAfterDrain = runtime.archiveCalls.count
-        await viewModel.refreshProjectVaultSnapshots()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
         XCTAssertEqual(runtime.archiveCalls.count, callsAfterDrain)
-        XCTAssertTrue(viewModel.projectVaultQueueFailures.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.queueFailures.isEmpty)
         XCTAssertFalse(viewModel.statusMessage?.contains("Needs attention") == true)
 
         // Relaunch-equivalent: a fresh view model over the same persisted
@@ -410,21 +410,21 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
             harness: harness, runtime: runtime,
             songs: [pinnedBySongID, pinnedByRecordID, okA, okB]
         )
-        await relaunched.refreshProjectVaultSnapshots()
-        try await waitUntil("the Vault queue to finish", on: relaunched) { relaunched.projectVaultBusySongIDs.isEmpty }
+        await relaunched.vault.refreshProjectVaultSnapshots()
+        try await waitUntil("the Vault queue to finish", on: relaunched) { relaunched.vault.operations.busySongIDs.isEmpty }
         XCTAssertEqual(runtime.archiveCalls.count, callsAfterDrain)
-        XCTAssertTrue(relaunched.projectVaultQueueFailures.isEmpty)
+        XCTAssertTrue(relaunched.vault.operations.queueFailures.isEmpty)
 
         // Explicit manual archiving is NOT skipped: it still enqueues and
         // leaves admission to the runtime (the fake allows the copy here;
         // the production rejection is covered by the Friends-fixture test).
-        viewModel.archiveInProjectVault(pinnedBySongID, trigger: .manual)
+        viewModel.vault.archiveInProjectVault(pinnedBySongID, trigger: .manual)
         try await waitUntil("the manual archive", onEachOf: runtime.archiveCalled) {
             runtime.archiveCalls.count == callsAfterDrain + 1
         }
         XCTAssertEqual(runtime.archiveCalls.last?.songID, pinnedBySongID.id)
         XCTAssertEqual(runtime.archiveCalls.last?.trigger, .manual)
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
     }
 
     func testKeepLocalOffRemovesRecordIDPinOfCatalogOnlySnapshot() async throws {
@@ -455,13 +455,13 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
             settings.vault.keepLocalPins.pin(KeepLocalPins.Project(projectIDs: [recordID], songIDs: [restored.id]))
         }
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [restored])
-        viewModel.refreshProjectVaultPresentationContext()
-        await viewModel.refreshProjectVaultSnapshots()
-        XCTAssertTrue(viewModel.vaultObservation.isIntentionalKeepLocalSkip(for: restored))
+        viewModel.vault.refreshProjectVaultPresentationContext()
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        XCTAssertTrue(viewModel.vault.observation.isIntentionalKeepLocalSkip(for: restored))
 
-        viewModel.setProjectKeepLocal(false, for: restored)
+        viewModel.vault.setProjectKeepLocal(false, for: restored)
         XCTAssertEqual(try harness.store.loadSettings().vault.keepLocalPins.storedForm, [])
-        XCTAssertFalse(viewModel.vaultObservation.isIntentionalKeepLocalSkip(for: restored))
+        XCTAssertFalse(viewModel.vault.observation.isIntentionalKeepLocalSkip(for: restored))
     }
 
     func testDoneRuntimePinnedWithoutSettingsIsSkippedAutomatically() async throws {
@@ -495,11 +495,11 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         // the runtime catalog pin alone.
         runtime.releaseArchive()
 
-        await viewModel.refreshProjectVaultSnapshots()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
         try await waitUntil("the ordinary Done copy", onEachOf: runtime.archiveCalled) { runtime.archiveCalls.count == 1 }
         XCTAssertEqual(runtime.archiveCalls.map(\.songID), [ordinary.id])
-        XCTAssertTrue(viewModel.projectVaultQueueFailures.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.queueFailures.isEmpty)
         XCTAssertFalse(viewModel.statusMessage?.contains("Needs attention") == true)
     }
 
@@ -514,24 +514,24 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         })
 
         // A Done on a Keep Local song marks Done and queues no copy.
-        viewModel.setProjectKeepLocal(true, for: song)
-        viewModel.requestWorkflowDoneArchive(for: song)
+        viewModel.vault.setProjectKeepLocal(true, for: song)
+        viewModel.vault.requestWorkflowDoneArchive(for: song)
         try await waitUntil("the song marked Done", on: viewModel) { viewModel.songs.first { $0.id == song.id }?.workflowStatus == .done }
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertEqual(viewModel.statusMessage, ProjectVaultConfirmationCopy.doneKeepLocalMessage)
-        XCTAssertTrue(viewModel.projectVaultQueueFailures.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.queueFailures.isEmpty)
 
         // An explicit execution still rejects with the actionable Keep Local
         // error; runtime admission is not weakened by the skip.
         let doneSong = try XCTUnwrap(viewModel.songs.first { $0.id == song.id })
-        viewModel.archiveInProjectVault(doneSong, trigger: .workflowDone)
+        viewModel.vault.archiveInProjectVault(doneSong, trigger: .workflowDone)
         try await waitUntil("the refused Keep Local archive", on: viewModel) {
-            viewModel.projectVaultBusySongIDs.isEmpty && viewModel.projectVaultActiveOperation == nil
+            viewModel.vault.operations.busySongIDs.isEmpty && viewModel.vault.operations.activeOperation == nil
                 && viewModel.statusMessage != ProjectVaultConfirmationCopy.doneKeepLocalMessage
         }
         XCTAssertTrue(viewModel.statusMessage?.contains("Keep Local") == true)
-        XCTAssertEqual(viewModel.projectVaultQueueFailures, [song.effectiveDisplayTitle])
-        XCTAssertNil(viewModel.projectVaultRetryTasks[song.id])
+        XCTAssertEqual(viewModel.vault.operations.queueFailures, [song.effectiveDisplayTitle])
+        XCTAssertNil(viewModel.vault.operations.retryTasks[song.id])
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
     }
 }

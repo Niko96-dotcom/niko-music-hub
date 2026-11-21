@@ -12,7 +12,7 @@ struct AppShellView: View {
     /// Single owner of the selected tool and panel visibility.
     @ObservedObject var shellSession: HubShellSession
     @ObservedObject var helperSetup: HelperToolSetupModel
-    let archiveViewModel: ArchiveBrowserViewModel
+    let archiveViewModel: ArchiveLibraryStore
     /// Launch failures from the composition (stores).
     let persistenceIssues: [PersistenceIssue]
     let persistsWindowFrame: Bool
@@ -30,7 +30,7 @@ struct AppShellView: View {
         router: QuickAccessRouter,
         shellSession: HubShellSession,
         helperSetup: HelperToolSetupModel,
-        archiveViewModel: ArchiveBrowserViewModel,
+        archiveViewModel: ArchiveLibraryStore,
         persistenceIssues: [PersistenceIssue],
         persistsWindowFrame: Bool
     ) {

@@ -9,13 +9,11 @@ import SwiftUI
 struct ArchiveBoardColumnInput {
     let column: ArchiveBoardColumn
     let state: ArchiveBoardLaneState
-    let viewModel: ArchiveBrowserViewModel
+    let viewModel: ArchiveLibraryStore
     let compactWhenEmpty: Bool
     let colorScheme: ColorScheme
     let reduceMotion: Bool
     let boardScroll: ArchiveBoardScrollController
-    let locationChanged: (String, CGFloat) -> Void
-    let ended: () -> Void
 }
 
 @MainActor
@@ -55,12 +53,7 @@ final class ArchiveBoardNativeColumn {
             ),
             accepts: { [weak self] in self?.acceptsDrop(songID: $0) == true },
             perform: { [weak self] in self?.performDrop(songID: $0, at: $1) ?? false },
-            locationChanged: { [weak self] x in
-                guard let self else { return }
-                self.input.locationChanged(self.input.column.id, x)
-            },
             pointerChanged: { [weak self] in self?.showDropPlace(for: $0) },
-            ended: { [weak self] in self?.input.ended() },
             targeted: { [weak self] in self?.setTargeted($0) },
             land: { [weak self] in self?.revealDrop(songID: $0) },
             refreshedContent: { [weak self] in
@@ -71,8 +64,7 @@ final class ArchiveBoardNativeColumn {
                 return Self.content(input: self.input, column: column,
                                     state: ArchiveBoardLaneState(viewModel: self.input.viewModel),
                                     targeted: self.isTargeted, layout: self.dropLayout)
-            },
-            boardScroll: input.boardScroll
+            }
         ).update(view)
     }
 
@@ -84,24 +76,24 @@ final class ArchiveBoardNativeColumn {
 
     private func acceptsDrop(songID: String) -> Bool {
         guard let song = input.viewModel.songs.first(where: { $0.id == songID }) else { return false }
-        return input.viewModel.canMutateWorkflowStatus(for: song)
+        return input.viewModel.vault.canMutateWorkflowStatus(for: song)
     }
 
     /// False when the drop moves nothing (the song's own place, a song that
     /// cannot move now), so AppKit slides the image back.
     private func performDrop(songID: String, at windowPoint: NSPoint) -> Bool {
         guard let song = input.viewModel.songs.first(where: { $0.id == songID }),
-              input.viewModel.canMutateWorkflowStatus(for: song) else { return false }
+              input.viewModel.vault.canMutateWorkflowStatus(for: song) else { return false }
         let place = dropPlace(of: song, at: windowPoint)
         let sameLane = song.workflowStatus == input.column.status
         if sameLane, place == nil { return false }
         if input.column.status == .done, !sameLane {
-            input.viewModel.requestWorkflowDoneArchive(for: song)
+            input.viewModel.vault.requestWorkflowDoneArchive(for: song)
             return true
         }
         let position = place.map { ArchiveBoardProjection.position(insertingAt: $0.index, in: $0.lane) }
         withAnimation(input.reduceMotion ? nil : ArchiveBoardMotion.moveAnimation) {
-            input.viewModel.applyWorkflowStatus(input.column.status, for: song, boardPosition: position)
+            input.viewModel.metadata.applyWorkflowStatus(input.column.status, for: song, boardPosition: position)
         }
         return true
     }
@@ -174,10 +166,10 @@ struct ArchiveBoardLaneState: Equatable {
 
 extension ArchiveBoardLaneState {
     @MainActor
-    init(viewModel: ArchiveBrowserViewModel) {
+    init(viewModel: ArchiveLibraryStore) {
         selectedSong = viewModel.page.selectedSong
-        vaultPresentations = viewModel.projectVaultPresentationsBySongID
-        vaultActivity = viewModel.projectVaultActivityMessages
+        vaultPresentations = viewModel.vault.observation.presentationsBySongID
+        vaultActivity = viewModel.vault.projectVaultActivityMessages
         isBoardVisible = viewModel.page.showsBoardPage
     }
 }
@@ -187,7 +179,7 @@ extension ArchiveBoardLaneState {
 /// Vault activity and catalog updates still invalidate the hosted contents.
 struct ArchiveBoardColumnContent: View {
     let column: ArchiveBoardColumn
-    let viewModel: ArchiveBrowserViewModel
+    let viewModel: ArchiveLibraryStore
     let selectedSongID: String?
     let vaultPresentations: [String: ProjectVaultCardPresentation]
     let vaultActivity: [String: String]

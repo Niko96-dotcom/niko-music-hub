@@ -11,7 +11,7 @@ struct ArchiveBoardSongsView: View, Equatable {
     let selectedSongID: String?
     let vaultPresentations: [String: ProjectVaultCardPresentation]
     var vaultActivity: [String: String] = [:]
-    let viewModel: ArchiveBrowserViewModel
+    let viewModel: ArchiveLibraryStore
     let dropLayout: ArchiveBoardDropLayout
     var isBoardVisible = true
     var onInteract: () -> Void = {}
@@ -60,8 +60,7 @@ struct ArchiveBoardSongCard: View, Equatable {
     var playback = ArchivePreviewRowState()
     let vaultPresentation: ProjectVaultCardPresentation?
     var vaultActivityMessage: String? = nil
-    let viewModel: ArchiveBrowserViewModel
-    var scrollActivity: ArchiveBoardScrollActivity? = nil
+    let viewModel: ArchiveLibraryStore
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.isSelected == rhs.isSelected
@@ -69,7 +68,6 @@ struct ArchiveBoardSongCard: View, Equatable {
             && lhs.vaultPresentation == rhs.vaultPresentation
             && lhs.vaultActivityMessage == rhs.vaultActivityMessage
             && lhs.viewModel === rhs.viewModel
-            && lhs.scrollActivity === rhs.scrollActivity
             && lhs.song == rhs.song
     }
 
@@ -83,14 +81,13 @@ struct ArchiveBoardSongCard: View, Equatable {
             onSelect: { viewModel.selectSongOnBoard(song) },
             onOpenDetail: { viewModel.openSongDetail(song) },
             onProjectVaultPrimaryAction: {
-                viewModel.performProjectVaultPrimaryAction(for: song)
+                viewModel.vault.performProjectVaultPrimaryAction(for: song)
             },
             onPlay: { viewModel.audition(song) },
             onOpenProject: { try? viewModel.fileAccess.openLatestCPR(for: song) },
             onRevealInFinder: { viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: song)) },
             canRevealInFinder: viewModel.fileAccess.preferredRevealURL(for: song) != nil,
-            onWorkflowStatusChange: { viewModel.applyWorkflowStatus($0, for: song) },
-            scrollActivity: scrollActivity
+            onWorkflowStatusChange: { viewModel.metadata.applyWorkflowStatus($0, for: song) }
         )
     }
 }

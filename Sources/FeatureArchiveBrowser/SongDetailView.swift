@@ -1,11 +1,18 @@
 import AppCore
+import Foundation
 import NikoMusicCore
 import ProjectVaultRuntime
 import SwiftUI
 
 struct SongDetailView: View {
     let song: Song
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    @ObservedObject var viewModel: ArchiveLibraryStore
+    @ObservedObject private var page: ArchivePageModel
+    @ObservedObject private var songAnalysis: ArchiveSongAnalysisModel
+    @ObservedObject private var addressBook: ArchiveAddressBookModel
+    @ObservedObject private var fileAccess: ArchiveFileAccessModel
+    @ObservedObject private var metadata: ArchiveMetadataController
+    private var vaultObserver: ArchiveVaultObserver
     @ObservedObject private var previewSession: ArchivePreviewSession
     @State private var workspaceTab: SongWorkspaceTab = .versions
     @State private var storageExpanded = false
@@ -19,9 +26,15 @@ struct SongDetailView: View {
     @State private var previewCandidatePage = 0
     @State private var previewFilter = ""
 
-    init(song: Song, viewModel: ArchiveBrowserViewModel) {
+    init(song: Song, viewModel: ArchiveLibraryStore) {
         self.song = song
         self.viewModel = viewModel
+        self._page = ObservedObject(wrappedValue: viewModel.page)
+        self._songAnalysis = ObservedObject(wrappedValue: viewModel.songAnalysis)
+        self._addressBook = ObservedObject(wrappedValue: viewModel.addressBook)
+        self._fileAccess = ObservedObject(wrappedValue: viewModel.fileAccess)
+        self._metadata = ObservedObject(wrappedValue: viewModel.metadata)
+        self.vaultObserver = ArchiveVaultObserver(viewModel.vault)
         self._previewSession = ObservedObject(wrappedValue: viewModel.previewSession)
     }
 
@@ -36,17 +49,17 @@ struct SongDetailView: View {
     }
 
     private var vaultPresentation: ProjectVaultCardPresentation? {
-        viewModel.projectVaultPresentation(for: liveSong)
+        viewModel.vault.projectVaultPresentation(for: liveSong)
     }
 
     private var vaultNeedsAttention: Bool {
         guard let presentation = vaultPresentation else { return false }
         return presentation.state != .active
             || presentation.primaryAction == .freeUpSpace
-            || viewModel.projectVaultBusySongIDs.contains(liveSong.id)
-            || viewModel.projectVaultQueueMessage(for: liveSong) != nil
-            || viewModel.canRecoverInterruptedProject(liveSong)
-            || viewModel.preservedProjectVaultCopy(for: liveSong) != nil
+            || viewModel.vault.operations.busySongIDs.contains(liveSong.id)
+            || viewModel.vault.projectVaultQueueMessage(for: liveSong) != nil
+            || viewModel.vault.canRecoverInterruptedProject(liveSong)
+            || viewModel.vault.preservedProjectVaultCopy(for: liveSong) != nil
     }
 
     private var headerStatusLine: String {
@@ -81,7 +94,7 @@ struct SongDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     header
-                    if viewModel.metadataRepairSongIDs.contains(liveSong.id) {
+                    if viewModel.metadata.repairSongIDs.contains(liveSong.id) {
                         SongMetadataRepairNotice(viewModel: viewModel, scope: .song(id: liveSong.id))
                     }
                     if geometry.size.width >= 900 {
@@ -121,7 +134,7 @@ struct SongDetailView: View {
         // Archive Now, Cancel transfer and the other Vault actions in "Manage
         // storage" ask for confirmation in a dialog the board presents. A sheet
         // cannot open over this one, so close it as soon as a dialog waits.
-        .onChange(of: viewModel.vaultDialogs.hasPendingDialog) { _, pending in
+        .onChange(of: viewModel.vault.dialogs.hasPendingDialog) { _, pending in
             if pending { storageExpanded = false }
         }
         .onChange(of: viewModel.page.songDetailsExpanded) { _, expanded in
@@ -197,11 +210,11 @@ struct SongDetailView: View {
                 }
 
                 ArchiveWorkflowStatusMenu(status: liveSong.workflowStatus, compact: false) {
-                    viewModel.applyWorkflowStatus($0, for: liveSong)
+                    viewModel.metadata.applyWorkflowStatus($0, for: liveSong)
                 }
                 // The board's and the metadata coordinator's gate: during an archive
                 // transfer the file-action block alone would still offer a change.
-                .disabled(!viewModel.canMutateWorkflowStatus(for: liveSong))
+                .disabled(!viewModel.vault.canMutateWorkflowStatus(for: liveSong))
 
                 overflowMenu
             }
@@ -328,9 +341,9 @@ struct SongDetailView: View {
                 ?? liveSong.openProjectLabel,
             style: .primary,
             help: vaultPresentation?.explanation ?? "Open the main project in its DAW (O)",
-            isEnabled: !viewModel.projectVaultBusySongIDs.contains(liveSong.id)
+            isEnabled: !viewModel.vault.operations.busySongIDs.contains(liveSong.id)
                 && ((vaultPresentation?.primaryAction ?? .openInCubase) != .openInCubase || liveSong.effectiveLatestCPR != nil)
-        ) { viewModel.performProjectVaultPrimaryAction(for: liveSong) }
+        ) { viewModel.vault.performProjectVaultPrimaryAction(for: liveSong) }
     }
 
     // MARK: - Details rail
@@ -426,9 +439,9 @@ struct SongDetailView: View {
                     .font(HubDesignSystem.Typography.caption())
                     .foregroundStyle(HubDesignSystem.Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let message = viewModel.projectVaultQueueMessage(for: liveSong) {
-                    if viewModel.projectVaultActiveOperation?.songID == liveSong.id {
-                        if let progress = viewModel.vaultDialogs.projectVaultRestoreProgress,
+                if let message = viewModel.vault.projectVaultQueueMessage(for: liveSong) {
+                    if viewModel.vault.operations.activeOperation?.songID == liveSong.id {
+                        if let progress = viewModel.vault.dialogs.projectVaultRestoreProgress,
                            let value = progress.fraction {
                             ProgressView(value: value).controlSize(.small)
                             Text(progress.title)
@@ -440,7 +453,7 @@ struct SongDetailView: View {
                             Text("\(Int((value * 100).rounded()))% copied")
                                 .font(HubDesignSystem.Typography.caption())
                                 .foregroundStyle(HubDesignSystem.Palette.textSecondary)
-                        } else if let progress = viewModel.vaultDialogs.projectVaultRestoreProgress {
+                        } else if let progress = viewModel.vault.dialogs.projectVaultRestoreProgress {
                             ProgressView(progress.title).controlSize(.small)
                             if let scope = progress.scopeDescription {
                                 Text(scope).font(HubDesignSystem.Typography.caption()).foregroundStyle(.secondary)
@@ -455,7 +468,7 @@ struct SongDetailView: View {
                             style: .secondary,
                             help: CancelCopy.cancelTransfer
                         ) {
-                            viewModel.requestStopActiveProjectVaultTransfer()
+                            viewModel.vault.requestStopActiveProjectVaultTransfer()
                         }
                     } else {
                         Text(message)
@@ -463,12 +476,12 @@ struct SongDetailView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if viewModel.projectVaultPendingOperations.contains(where: { $0.songID == liveSong.id }) {
+                if viewModel.vault.operations.pendingOperations.contains(where: { $0.songID == liveSong.id }) {
                     Text("Queued. Runs while Niko Music Hub is open.")
                         .font(HubDesignSystem.Typography.caption())
                         .foregroundStyle(HubDesignSystem.Palette.textSecondary)
                     Button("Cancel queued request") {
-                        viewModel.cancelQueuedProjectVaultOperation(for: liveSong)
+                        viewModel.vault.cancelQueuedProjectVaultOperation(for: liveSong)
                     }
                 }
                 if liveSong.projectFormats.contains(.abletonLive) {
@@ -493,71 +506,71 @@ struct SongDetailView: View {
         if let vaultPresentation {
             Toggle("Keep Local", isOn: Binding(
                 get: { vaultPresentation.isKeepLocal },
-                set: { viewModel.setProjectKeepLocal($0, for: liveSong) }
+                set: { viewModel.vault.setProjectKeepLocal($0, for: liveSong) }
             ))
             .toggleStyle(.checkbox)
             .help("Pinned projects are never automatically archived")
 
-            if viewModel.canRecoverInterruptedProject(liveSong) {
+            if viewModel.vault.canRecoverInterruptedProject(liveSong) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Restores the verified Vault copy. Anything still in Active is set aside first, so nothing is overwritten.")
                         .font(HubDesignSystem.Typography.caption())
                     Button("Recover Verified Project") {
-                        viewModel.recoverInterruptedProject(liveSong)
+                        viewModel.vault.recoverInterruptedProject(liveSong)
                     }
-                    .disabled(viewModel.projectVaultBusySongIDs.contains(liveSong.id))
+                    .disabled(viewModel.vault.operations.busySongIDs.contains(liveSong.id))
                 }
             }
-            if viewModel.preservedProjectVaultCopy(for: liveSong) != nil {
+            if viewModel.vault.preservedProjectVaultCopy(for: liveSong) != nil {
                 Button("Reveal Preserved Files") {
-                    viewModel.revealPreservedProjectVaultCopy(for: liveSong)
+                    viewModel.vault.revealPreservedProjectVaultCopy(for: liveSong)
                 }
             }
 
             if vaultPresentation.retryRestoreID != nil {
                 HubLabeledButton(
                     icon: "arrow.clockwise.circle",
-                    label: viewModel.projectVaultBusySongIDs.contains(liveSong.id)
+                    label: viewModel.vault.operations.busySongIDs.contains(liveSong.id)
                         ? "Retrying…"
                         : vaultPresentation.retryRestoreLabel,
                     style: .secondary,
                     help: "Recheck and retry this preserved restore after resolving the reported problem",
-                    isEnabled: !viewModel.projectVaultBusySongIDs.contains(liveSong.id)
+                    isEnabled: !viewModel.vault.operations.busySongIDs.contains(liveSong.id)
                 ) {
-                    viewModel.retryReviewedProjectVaultRestore(for: liveSong)
+                    viewModel.vault.retryReviewedProjectVaultRestore(for: liveSong)
                 }
             }
 
-            if viewModel.canResumeRestoredWork(for: liveSong) {
+            if viewModel.vault.canResumeRestoredWork(for: liveSong) {
                 HubLabeledButton(
                     icon: "play.circle",
                     label: "Resume work",
                     style: .secondary,
                     help: "Mark this restored project as Prod so it returns to the active workflow. Nothing is archived or removed.",
-                    isEnabled: !viewModel.projectVaultBusySongIDs.contains(liveSong.id)
+                    isEnabled: !viewModel.vault.operations.busySongIDs.contains(liveSong.id)
                 ) {
-                    viewModel.resumeRestoredWork(for: liveSong)
+                    viewModel.vault.resumeRestoredWork(for: liveSong)
                 }
             }
 
-            if viewModel.canArchiveInProjectVault(liveSong) {
+            if viewModel.vault.canArchiveInProjectVault(liveSong) {
                 HubLabeledButton(
                     icon: "archivebox",
-                    label: viewModel.projectVaultBusySongIDs.contains(liveSong.id) ? "Archiving…" : "Archive Now",
+                    label: viewModel.vault.operations.busySongIDs.contains(liveSong.id) ? "Archiving…" : "Archive Now",
                     style: .secondary,
                     help: "Copies and verifies in Project Vault, then deletes the Active folder after you confirm",
                     role: .destructive
                 ) {
-                    viewModel.requestArchiveNow(for: liveSong)
+                    viewModel.vault.requestArchiveNow(for: liveSong)
                 }
                 HubLabeledButton(
                     icon: "doc.on.doc",
                     label: "Create Backup Copy",
                     style: .secondary,
                     help: "Copy and verify this project in the Vault while keeping it in Active Projects",
-                    isEnabled: !viewModel.projectVaultBusySongIDs.contains(liveSong.id)
+                    isEnabled: !viewModel.vault.operations.busySongIDs.contains(liveSong.id)
                 ) {
-                    viewModel.archiveInProjectVault(liveSong, trigger: .backupCopy)
+                    viewModel.vault.archiveInProjectVault(liveSong, trigger: .backupCopy)
                 }
             }
         }
@@ -568,7 +581,7 @@ struct SongDetailView: View {
     private var cprListSection: some View {
         SongProjectVersionsSection(
             song: liveSong,
-            openBlockReason: viewModel.projectOpenBlockReason(for: liveSong),
+            openBlockReason: viewModel.vault.projectOpenBlockReason(for: liveSong),
             onOpen: { try? viewModel.fileAccess.openProjectVersion($0, for: liveSong) },
             onSetMain: { viewModel.setManualMainCPR(for: liveSong, versionID: $0.id) },
             onHide: { viewModel.ignoreCPRVersion(for: liveSong, versionID: $0.id) },
@@ -657,11 +670,11 @@ struct SongDetailView: View {
         VStack(alignment: .leading, spacing: 16) {
             SongMetadataForm(
                 workflowStatus: liveSong.workflowStatus,
-                statusHistory: viewModel.statusHistory(for: liveSong),
+                statusHistory: viewModel.metadata.statusHistory(for: liveSong),
                 virtualTitle: $virtualTitleDraft,
                 aliases: $aliasesDraft,
                 appNote: $appNoteDraft,
-                onWorkflowStatusChange: { viewModel.applyWorkflowStatus($0, for: liveSong) },
+                onWorkflowStatusChange: { viewModel.metadata.applyWorkflowStatus($0, for: liveSong) },
                 onCommitVirtualTitle: commitVirtualTitle,
                 onCommitAliases: commitAliases,
                 onCommitAppNote: commitAppNote,
@@ -673,15 +686,15 @@ struct SongDetailView: View {
             // gate; the repair notice above says so. Disable the form so a
             // typed value never looks saved.
             .disabled(
-                viewModel.blocksGenericProjectVaultFileActions(for: liveSong)
-                    || viewModel.metadataRepairSongIDs.contains(liveSong.id)
+                viewModel.vault.blocksGenericProjectVaultFileActions(for: liveSong)
+                    || viewModel.metadata.repairSongIDs.contains(liveSong.id)
             )
             SongCollaboratorsSection(
                 collaborators: viewModel.addressBook.collaborators,
                 selectedIDs: liveSong.collaboratorIDs,
                 onToggle: setCollaborator
             )
-            .disabled(viewModel.blocksGenericProjectVaultFileActions(for: liveSong))
+            .disabled(viewModel.vault.blocksGenericProjectVaultFileActions(for: liveSong))
             .padding(.bottom, 16)
             sidecarNotesSection
                 .padding(.bottom, 16)
@@ -731,7 +744,7 @@ struct SongDetailView: View {
         } else {
             ids.removeAll { $0 == collaborator.id }
         }
-        viewModel.assignCollaborators(to: liveSong, collaboratorIDs: ids)
+        viewModel.metadata.assignCollaborators(to: liveSong, collaboratorIDs: ids)
     }
 
     private func syncDrafts(from song: Song) {
@@ -767,7 +780,7 @@ struct SongDetailView: View {
             || appNoteDraft != syncedAppNote
             || aliasesDraft != syncedAliases
         else { return }
-        viewModel.flushMetadataDrafts(
+        viewModel.metadata.flushMetadataDrafts(
             songID: song.id,
             virtualTitle: virtualTitleDraft,
             aliases: aliasesDraft,
@@ -778,7 +791,7 @@ struct SongDetailView: View {
     // Each commit registers its own "Edit Song Notes" Undo in
     // `ArchiveMetadataEditingCoordinator`; the view only keeps its drafts.
     private func commitAllMetadata() {
-        let outcome = viewModel.applySongNotes(
+        let outcome = viewModel.metadata.applySongNotes(
             for: liveSong,
             virtualTitle: virtualTitleDraft,
             aliasesText: aliasesDraft,
@@ -794,17 +807,247 @@ struct SongDetailView: View {
     }
 
     private func commitVirtualTitle() {
-        guard viewModel.commitVirtualTitle(for: liveSong, title: virtualTitleDraft) != .refused else { return }
+        guard viewModel.metadata.commitVirtualTitle(for: liveSong, title: virtualTitleDraft) != .refused else { return }
         syncedVirtualTitle = virtualTitleDraft
     }
 
     private func commitAppNote() {
-        guard viewModel.commitAppNote(for: liveSong, note: appNoteDraft) != .refused else { return }
+        guard viewModel.metadata.commitAppNote(for: liveSong, note: appNoteDraft) != .refused else { return }
         syncedAppNote = appNoteDraft
     }
 
     private func commitAliases() {
-        guard viewModel.commitAliases(for: liveSong, aliasesText: aliasesDraft) != .refused else { return }
+        guard viewModel.metadata.commitAliases(for: liveSong, aliasesText: aliasesDraft) != .refused else { return }
         syncedAliases = aliasesDraft
+    }
+}
+
+/// Filters the ranked list without changing candidate identity or selection.
+enum ArchivePreviewCandidateFilter {
+    static func candidates(_ candidates: [PreviewCandidate], matching query: String) -> [PreviewCandidate] {
+        let terms = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !terms.isEmpty else { return candidates }
+        return candidates.filter { candidate in
+            terms.allSatisfy {
+                candidate.fileName.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+        }
+    }
+
+    /// Use the full list so labels remain stable while filtering or paging.
+    static func folderLabels(for candidates: [PreviewCandidate], relativeTo root: URL) -> [String: String] {
+        let groups = Dictionary(grouping: candidates) {
+            $0.fileName.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        }
+        let rootParts = root.standardizedFileURL.pathComponents
+        var labels: [String: String] = [:]
+        for group in groups.values where group.count > 1 {
+            for candidate in group {
+                let folder = candidate.filePath.deletingLastPathComponent().standardizedFileURL
+                let parts = folder.pathComponents
+                if parts.starts(with: rootParts) {
+                    let relative = parts.dropFirst(rootParts.count).joined(separator: "/")
+                    labels[candidate.id] = relative.isEmpty ? "Project folder" : relative
+                } else {
+                    labels[candidate.id] = folder.path
+                }
+            }
+        }
+        return labels
+    }
+}
+
+/// Keeps the Detail screen bounded when an archive folder contains a large number
+/// of alternate renders. A single screen only owns one small page; navigating the
+/// page replaces those rows instead of mounting every candidate at once.
+struct ArchivePreviewCandidatePage<Element> {
+    let elements: [Element]
+    let index: Int
+    let pageCount: Int
+    let totalCount: Int
+
+    var hasPreviousPage: Bool { index > 0 }
+    var hasNextPage: Bool { index + 1 < pageCount }
+}
+
+enum ArchivePreviewCandidatePagination {
+    /// A detail page stays small enough that each candidate can retain a rich
+    /// transport without making a large session laggy.
+    static let defaultPageSize = 24
+
+    static func page<Element>(
+        from elements: [Element],
+        requestedIndex: Int,
+        pageSize: Int = defaultPageSize
+    ) -> ArchivePreviewCandidatePage<Element> {
+        let resolvedPageSize = max(pageSize, 1)
+
+        let pageCount = max(1, (elements.count + resolvedPageSize - 1) / resolvedPageSize)
+        let index = min(max(requestedIndex, 0), pageCount - 1)
+        let start = min(index * resolvedPageSize, elements.count)
+        let end = min(start + resolvedPageSize, elements.count)
+
+        return ArchivePreviewCandidatePage(
+            elements: Array(elements[start..<end]),
+            index: index,
+            pageCount: pageCount,
+            totalCount: elements.count
+        )
+    }
+}
+
+/// NMH-054 fallback when byte size cannot be read: one honest check per
+/// restore phase instead of a determinate-looking bar.
+struct ProjectVaultRestorePhaseChecklist: View {
+    let current: VaultRestorePhase
+
+    private var phases: [VaultRestorePhase] { ProjectVaultRestoreProgress.checklistPhases }
+    private var currentIndex: Int? { phases.firstIndex(of: current) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(phases, id: \.self) { phase in
+                let index = phases.firstIndex(of: phase) ?? 0
+                let done = currentIndex.map { index < $0 } ?? false
+                let isCurrent = currentIndex.map { index == $0 } ?? false
+                HStack(spacing: 6) {
+                    Image(systemName: done ? "checkmark.circle.fill" : (isCurrent ? "arrow.triangle.2.circlepath" : "circle"))
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(done || isCurrent ? HubDesignSystem.Palette.accent : HubDesignSystem.Palette.textTertiary)
+                    Text(ProjectVaultRestoreProgress(phase: phase).title)
+                        .font(HubDesignSystem.Typography.caption())
+                        .foregroundStyle(isCurrent ? HubDesignSystem.Palette.textPrimary : HubDesignSystem.Palette.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(ProjectVaultRestoreProgress(phase: phase).title)\(done ? ", done" : (isCurrent ? ", in progress" : ", pending"))")
+            }
+        }
+    }
+}
+
+/// Collaborator checkboxes for one song. The address book itself is edited
+/// from the sidebar.
+struct SongCollaboratorsSection: View {
+    let collaborators: [Collaborator]
+    let selectedIDs: [String]
+    let onToggle: (Collaborator, Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HubDesignSystem.Spacing.controlGap) {
+            HubSectionHeader("Collaborators")
+
+            if collaborators.isEmpty {
+                Text("Add collaborators under Library → Collaborators in the sidebar.")
+                    .font(HubDesignSystem.Typography.caption())
+                    .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+            } else {
+                ForEach(collaborators) { collaborator in
+                    Toggle(collaborator.displayName, isOn: Binding(
+                        get: { selectedIDs.contains(collaborator.id) },
+                        set: { onToggle(collaborator, $0) }
+                    ))
+                }
+            }
+        }
+    }
+}
+
+/// Main preview transport under the main project card: filename, play/pause
+/// and convert.
+struct SongMainPreviewRow: View {
+    let label: String?
+    let isPlaying: Bool
+    let canPlay: Bool
+    let canConvert: Bool
+    let onPlay: () -> Void
+    let onConvert: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(label ?? "No preview")
+                .font(HubDesignSystem.Typography.caption())
+                .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+                .lineLimit(1).truncationMode(.middle)
+                .help(label ?? "No preview")
+            Spacer(minLength: 4)
+            HubLabeledButton(icon: isPlaying ? "pause.fill" : "play.fill", label: isPlaying ? "Pause preview" : "Play preview", style: .ghost,
+                isEnabled: canPlay, action: onPlay)
+            HubIconButton(systemImage: "waveform.badge.plus", accessibilityLabel: "Convert preview",
+                isEnabled: canConvert, action: onConvert)
+        }
+    }
+}
+
+/// Plugins tab: names from the latest project's plugin summary once the
+/// section has been expanded (the summary is fetched on expand).
+struct SongPluginsSection: View {
+    let isExpanded: Bool
+    let pluginNames: [String]?
+    /// True only when a plugin read can still complete: the song has a latest
+    /// CPR but its summary has not arrived yet. False for no-project (nil CPR)
+    /// and for a finished empty read, which both stay on the quiet empty line.
+    let isLoading: Bool
+
+    /// The marker and subprocess readers can repeat a plugin used on several
+    /// tracks; list each name once, in the order it first appeared.
+    private var uniqueNames: [String] {
+        var seen: Set<String> = []
+        return (pluginNames ?? []).filter { seen.insert($0).inserted }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HubDesignSystem.Spacing.controlGap) {
+            if isExpanded {
+                let names = uniqueNames
+                if !names.isEmpty {
+                    ForEach(names, id: \.self) { name in
+                        Text(name)
+                            .font(HubDesignSystem.Typography.caption())
+                            .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+                    }
+                } else if isLoading {
+                    Text("Loading plugin list…")
+                        .font(HubDesignSystem.Typography.caption())
+                        .foregroundStyle(HubDesignSystem.Palette.textTertiary)
+                } else {
+                    Text("No plugin list available for this project.")
+                        .font(HubDesignSystem.Typography.caption())
+                        .foregroundStyle(HubDesignSystem.Palette.textTertiary)
+                }
+            }
+        }
+    }
+}
+
+/// Tabs of the song detail workspace, in strip order.
+enum SongWorkspaceTab: String, CaseIterable {
+    case versions = "Versions"
+    case previews = "Previews"
+    case info = "Song info"
+    case plugins = "Plugins"
+}
+
+/// Underlined tab strip above the song workspace content.
+struct SongWorkspaceTabStrip: View {
+    @Binding var selection: SongWorkspaceTab
+
+    var body: some View {
+        HStack(spacing: 22) {
+            ForEach(SongWorkspaceTab.allCases, id: \.self) { tab in
+                Button { selection = tab } label: {
+                    Text(tab.rawValue)
+                        .font(HubDesignSystem.Typography.bodySmall().weight(selection == tab ? .semibold : .regular))
+                        .foregroundStyle(selection == tab ? HubDesignSystem.Palette.textPrimary : HubDesignSystem.Palette.textSecondary)
+                        .padding(.bottom, 12)
+                        .overlay(alignment: .bottom) {
+                            if selection == tab { Rectangle().frame(height: 2) }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == tab ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .bottom) { Divider() }
     }
 }

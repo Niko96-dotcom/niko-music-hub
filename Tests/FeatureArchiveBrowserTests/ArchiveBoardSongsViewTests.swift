@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class ArchiveBoardSongsViewTests: XCTestCase {
     func testCardComparisonTracksContentSelectionVaultAndActionOwner() {
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         let song = Song(folderPath: URL(fileURLWithPath: "/fixture-only/song"), originalFolderName: "Song", displayTitle: "Song")
         let original = ArchiveBoardSongCard(song: song, isSelected: false, vaultPresentation: nil, viewModel: model)
         XCTAssertEqual(original, ArchiveBoardSongCard(song: song, isSelected: false, vaultPresentation: nil, viewModel: model))
@@ -19,13 +19,13 @@ final class ArchiveBoardSongsViewTests: XCTestCase {
         XCTAssertNotEqual(original, ArchiveBoardSongCard(song: revised, isSelected: false, vaultPresentation: nil, viewModel: model))
         let vault = ProjectVaultCardPresentation(record: ProjectRecord(canonicalTitle: "Song", locations: []))
         XCTAssertNotEqual(original, ArchiveBoardSongCard(song: song, isSelected: false, vaultPresentation: vault, viewModel: model))
-        let otherModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let otherModel = ArchiveLibraryStore(context: TestToolContext.make())
         XCTAssertNotEqual(original, ArchiveBoardSongCard(song: song, isSelected: false, vaultPresentation: nil, viewModel: otherModel))
     }
 
     func testCollectionTracksOrderSelectionAndVaultChangesButIgnoresProgress() {
         let layout = ArchiveBoardDropLayout()
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         let songs = ["A", "B"].map { Song(folderPath: URL(fileURLWithPath: "/fixture-only/\($0)"), originalFolderName: $0, displayTitle: $0) }
         let original = ArchiveBoardSongsView(songs: songs, selectedSongID: nil, vaultPresentations: [:], viewModel: model, dropLayout: layout)
         model.setBackgroundStatusMessage("Scan progress")

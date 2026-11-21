@@ -24,31 +24,6 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
         XCTAssertEqual(fixture.list.horizontalScrollElasticity, .none)
     }
 
-    func testReusedLaneUnregistersOldBoardActivityAndObservesCurrentOwner() {
-        let old = ArchiveBoardScrollController()
-        let current = ArchiveBoardScrollController()
-        let fixture = makeFixture(boardScroll: old)
-        defer { fixture.window.close() }
-        fixture.list.apply(ArchiveBoardNativeSongList(
-            songs: fixture.songs, selectedSongID: nil, vaultPresentations: [:], vaultActivity: [:],
-            viewModel: fixture.model, dropLayout: fixture.layout, colorScheme: .light, reduceMotion: true,
-            boardScroll: current
-        ), animated: false)
-        old.activity.endIfIdle(at: Date.distantFuture)
-        current.activity.endIfIdle(at: Date.distantFuture)
-        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: fixture.list)
-        XCTAssertFalse(old.activity.isScrolling)
-        XCTAssertTrue(current.activity.isScrolling)
-
-        fixture.list.apply(ArchiveBoardNativeSongList(
-            songs: fixture.songs, selectedSongID: nil, vaultPresentations: [:], vaultActivity: [:],
-            viewModel: fixture.model, dropLayout: fixture.layout, colorScheme: .light, reduceMotion: true
-        ), animated: false)
-        current.activity.endIfIdle(at: Date.distantFuture)
-        NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: fixture.list.contentView)
-        XCTAssertFalse(current.activity.isScrolling, "A lane without a board owner must unsubscribe")
-    }
-
     /// A song detail hides the board, and a song edited there reaches the lane while it
     /// is hidden. Its card must show the edit as soon as the board is visible again
     /// (the detail's Back), not only after the next unrelated refresh.
@@ -292,7 +267,7 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
     }
 
     private func makeFixture(boardScroll: ArchiveBoardScrollController? = nil) -> Fixture {
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         let songs = (0..<200).map {
             Song(folderPath: URL(fileURLWithPath: "/fixture-only/Song-\($0)"), originalFolderName: "Song", displayTitle: "Song")
         }
@@ -318,7 +293,7 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
         let list: ArchiveBoardNativeSongListView
         let songs: [Song]
         let layout: ArchiveBoardDropLayout
-        let model: ArchiveBrowserViewModel
+        let model: ArchiveLibraryStore
     }
 }
 

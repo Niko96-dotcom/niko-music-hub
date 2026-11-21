@@ -25,12 +25,12 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         // Production path: no injected manager.
-        XCTAssertNil(viewModel.injectedWorkflowUndoManager)
-        let owned = try XCTUnwrap(viewModel.workflowUndoManager)
-        XCTAssertTrue(owned === viewModel.ownedWorkflowUndoManager)
+        XCTAssertNil(viewModel.metadata.injectedUndoManager)
+        let owned = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
+        XCTAssertTrue(owned === viewModel.metadata.ownedUndoManager)
         XCTAssertFalse(owned.canUndo)
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .prod)
         XCTAssertTrue(owned.canUndo)
         XCTAssertEqual(owned.undoActionName, "Change Workflow Status")
@@ -63,30 +63,30 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         }
 
         // Occupy the transfer slot so the Done request stays queued.
-        viewModel.requestArchiveNow(for: first)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
-        viewModel.confirmPendingArchive()
-        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation?.songID == first.id }
+        viewModel.vault.requestArchiveNow(for: first)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
+        viewModel.vault.confirmPendingArchive()
+        try await waitUntil("the first song's transfer to start", on: viewModel) { viewModel.vault.operations.activeOperation?.songID == first.id }
 
         // Production path: Done registers on the owned stack (no injection).
-        viewModel.requestWorkflowDoneArchive(for: second)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
-        viewModel.confirmPendingArchive()
-        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }) }
+        viewModel.vault.requestWorkflowDoneArchive(for: second)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
+        viewModel.vault.confirmPendingArchive()
+        try await waitUntil("the second song's queued request", on: viewModel) { viewModel.vault.operations.pendingOperations.contains(where: { $0.songID == second.id }) }
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == second.id })?.workflowStatus, .done)
-        let owned = try XCTUnwrap(viewModel.workflowUndoManager)
+        let owned = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
         XCTAssertEqual(owned.undoActionName, "Mark Done")
 
         owned.undo()
         XCTAssertNil(viewModel.songs.first(where: { $0.id == second.id })?.workflowStatus)
-        XCTAssertFalse(viewModel.projectVaultPendingOperations.contains(where: { $0.songID == second.id }))
+        XCTAssertFalse(viewModel.vault.operations.pendingOperations.contains(where: { $0.songID == second.id }))
 
         execGate.open()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
         XCTAssertTrue(runtime.authCalls.filter { $0.songID == second.id }.isEmpty)
         XCTAssertTrue(runtime.copyCalls.filter { $0.songID == second.id }.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.folderPath.path))
-        let queuedMessage = viewModel.projectVaultOperationMessages[second.id]
+        let queuedMessage = viewModel.vault.operations.operationMessages[second.id]
         XCTAssertTrue(queuedMessage?.contains("No project files were changed") == true)
     }
 
@@ -96,14 +96,14 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .prod)
 
         // Simulate an archived-and-removed Active folder.
         try FileManager.default.removeItem(at: song.folderPath)
         XCTAssertFalse(FileManager.default.fileExists(atPath: song.folderPath.path))
 
-        let owned = try XCTUnwrap(viewModel.workflowUndoManager)
+        let owned = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
         owned.undo()
         XCTAssertNil(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus)
         // Undo restores status only; it never recreates deleted folders.
@@ -120,7 +120,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = try XCTUnwrap(viewModel.workflowUndoManager)
+        let owned = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
 
         let responder = ArchiveWorkflowUndoChainResponder()
         responder.viewModel = viewModel
@@ -132,7 +132,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         XCTAssertFalse(responder.validateMenuItem(undoItem))
         XCTAssertFalse(responder.validateUserInterfaceItem(undoItem))
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(owned.canUndo)
         XCTAssertTrue(responder.scopedUndoManager === owned)
         XCTAssertTrue(responder.validateMenuItem(undoItem))
@@ -154,13 +154,13 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = try XCTUnwrap(viewModel.workflowUndoManager)
+        let owned = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
 
         let responder = ArchiveWorkflowUndoChainResponder()
         responder.viewModel = viewModel
         responder.isActive = false
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(owned.canUndo)
         XCTAssertNil(responder.scopedUndoManager)
         let undoItem = NSMenuItem(title: "Undo", action: #selector(ArchiveWorkflowUndoChainResponder.undo(_:)), keyEquivalent: "")
@@ -179,12 +179,12 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = try XCTUnwrap(viewModel.workflowUndoManager)
+        let owned = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
 
         let responder = ArchiveWorkflowUndoChainResponder()
         responder.viewModel = viewModel
         responder.isActive = true
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(owned.canUndo)
 
         responder.isTextEditingOverride = true
@@ -245,7 +245,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = try XCTUnwrap(viewModel.workflowUndoManager)
+        let owned = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
         let undoSel = #selector(ArchiveWorkflowUndoChainResponder.undo(_:))
         let redoSel = #selector(ArchiveWorkflowUndoChainResponder.redo(_:))
 
@@ -253,7 +253,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         responder.viewModel = viewModel
         responder.isActive = false
         responder.isTextEditingOverride = false
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(owned.canUndo)
         XCTAssertFalse(responder.responds(to: undoSel))
 
@@ -278,13 +278,13 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = try XCTUnwrap(viewModel.workflowUndoManager)
+        let owned = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
 
         let responder = ArchiveWorkflowUndoChainResponder()
         responder.viewModel = viewModel
         responder.isActive = true
         responder.isTextEditingOverride = false
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(owned.canUndo)
 
         let undoItem = NSMenuItem(title: "Undo", action: #selector(ArchiveWorkflowUndoChainResponder.undo(_:)), keyEquivalent: "")
@@ -317,7 +317,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = viewModel.ownedWorkflowUndoManager
+        let owned = viewModel.metadata.ownedUndoManager
 
         let window = StubUndoWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -338,12 +338,12 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         bridge.attachIfNeeded()
         // Binding, not assumption: the view model resolves to the live window
         // manager while the pane is active.
-        XCTAssertTrue(viewModel.boundWindowUndoManager === window.stubUndoManager)
-        XCTAssertTrue(viewModel.workflowUndoManager === window.stubUndoManager)
+        XCTAssertTrue(viewModel.metadata.boundWindowUndoManager === window.stubUndoManager)
+        XCTAssertTrue(viewModel.metadata.effectiveUndoManager === window.stubUndoManager)
         // First attach must retain the weak host (previous ordering cleared it).
         XCTAssertTrue(bridge.chainResponder.hostWindow === window)
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .prod)
         // Single-stack proof: the registration went to the window manager the
         // native window drives — the owned fallback stays empty, so there is
@@ -370,8 +370,8 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
 
         // Detach unbinds: later registrations fall back to the owned stack.
         bridge.removeFromSuperview()
-        XCTAssertNil(viewModel.boundWindowUndoManager)
-        XCTAssertTrue(viewModel.workflowUndoManager === owned)
+        XCTAssertNil(viewModel.metadata.boundWindowUndoManager)
+        XCTAssertTrue(viewModel.metadata.effectiveUndoManager === owned)
         XCTAssertTrue(window.nextResponder !== bridge.chainResponder)
     }
 
@@ -384,7 +384,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = viewModel.ownedWorkflowUndoManager
+        let owned = viewModel.metadata.ownedUndoManager
 
         let window = StubUndoWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -396,10 +396,10 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let bridge = ArchiveWorkflowUndoBridgeView(viewModel: viewModel, isActive: false)
         window.contentView?.addSubview(bridge)
         bridge.attachIfNeeded()
-        XCTAssertNil(viewModel.boundWindowUndoManager)
-        XCTAssertTrue(viewModel.workflowUndoManager === owned)
+        XCTAssertNil(viewModel.metadata.boundWindowUndoManager)
+        XCTAssertTrue(viewModel.metadata.effectiveUndoManager === owned)
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(owned.canUndo)
         XCTAssertFalse(window.stubUndoManager.canUndo)
         XCTAssertNil(bridge.chainResponder.scopedUndoManager)
@@ -416,7 +416,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = try XCTUnwrap(viewModel.workflowUndoManager)
+        let owned = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
         guard let app = NSApp else { XCTFail("NSApp is nil in test host"); return }
 
         let window = NSWindow(
@@ -433,7 +433,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(window.contentView)
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(owned.canUndo)
         XCTAssertNil(bridge.chainResponder.scopedUndoManager)
 
@@ -455,7 +455,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        _ = try XCTUnwrap(viewModel.workflowUndoManager)
+        _ = try XCTUnwrap(viewModel.metadata.effectiveUndoManager)
         guard let app = NSApp else { XCTFail("NSApp is nil in test host"); return }
 
         let window = NSWindow(
@@ -474,8 +474,8 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(textView)
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
-        XCTAssertTrue(viewModel.workflowUndoManager?.canUndo == true) // plain NSWindow supplies its own manager, which the bridge binds
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
+        XCTAssertTrue(viewModel.metadata.effectiveUndoManager?.canUndo == true) // plain NSWindow supplies its own manager, which the bridge binds
         // Bridge sees the real firstResponder (no override) and yields.
         bridge.chainResponder.isTextEditingOverride = nil
         XCTAssertNil(bridge.chainResponder.scopedUndoManager)
@@ -547,21 +547,21 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         }
     }
 
-    /// The registration proxy holds the coordinator weakly, so the retaining
-    /// undo stack cannot pin the coordinator (or the view model through it)
+    /// The registration proxy holds the controller weakly, so the retaining
+    /// undo stack cannot pin the controller (or the view model through it)
     /// alive.
-    func testUndoRegistrationTargetHoldsCoordinatorWeakly() async throws {
+    func testUndoRegistrationTargetHoldsControllerWeakly() async throws {
         let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
-        XCTAssertTrue(viewModel.workflowUndoTarget.coordinator === viewModel.metadataEditing)
+        XCTAssertTrue(viewModel.metadata.undoTarget.controller === viewModel.metadata)
 
         let probe = ArchiveWorkflowUndoTarget()
-        probe.coordinator = viewModel.metadataEditing
-        XCTAssertTrue(probe.coordinator === viewModel.metadataEditing)
-        probe.coordinator = nil
-        XCTAssertNil(probe.coordinator)
+        probe.controller = viewModel.metadata
+        XCTAssertTrue(probe.controller === viewModel.metadata)
+        probe.controller = nil
+        XCTAssertNil(probe.controller)
     }
 
     /// Deactivation scrubs this pane's registrations from the window manager:
@@ -573,7 +573,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = viewModel.ownedWorkflowUndoManager
+        let owned = viewModel.metadata.ownedUndoManager
 
         let window = StubUndoWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -585,16 +585,16 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let bridge = ArchiveWorkflowUndoBridgeView(viewModel: viewModel, isActive: true)
         window.contentView?.addSubview(bridge)
         bridge.attachIfNeeded()
-        XCTAssertTrue(viewModel.boundWindowUndoManager === window.stubUndoManager)
+        XCTAssertTrue(viewModel.metadata.boundWindowUndoManager === window.stubUndoManager)
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertEqual(viewModel.songs.first(where: { $0.id == song.id })?.workflowStatus, .prod)
         XCTAssertTrue(window.stubUndoManager.canUndo)
         XCTAssertFalse(owned.canUndo)
 
         closeEventUndoGroup(of: window.stubUndoManager)
         bridge.sync(viewModel: viewModel, isActive: false)
-        XCTAssertNil(viewModel.boundWindowUndoManager)
+        XCTAssertNil(viewModel.metadata.boundWindowUndoManager)
         XCTAssertFalse(window.undoManager!.canUndo)
 
         window.undo(nil)
@@ -619,14 +619,14 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let bridge = ArchiveWorkflowUndoBridgeView(viewModel: viewModel, isActive: true)
         window.contentView?.addSubview(bridge)
         bridge.attachIfNeeded()
-        XCTAssertTrue(viewModel.boundWindowUndoManager === window.stubUndoManager)
+        XCTAssertTrue(viewModel.metadata.boundWindowUndoManager === window.stubUndoManager)
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(window.stubUndoManager.canUndo)
 
         closeEventUndoGroup(of: window.stubUndoManager)
         bridge.detach()
-        XCTAssertNil(viewModel.boundWindowUndoManager)
+        XCTAssertNil(viewModel.metadata.boundWindowUndoManager)
         XCTAssertFalse(window.undoManager!.canUndo)
 
         window.undo(nil)
@@ -654,15 +654,15 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let bridge = ArchiveWorkflowUndoBridgeView(viewModel: viewModel, isActive: true)
         window.contentView?.addSubview(bridge)
         bridge.attachIfNeeded()
-        XCTAssertTrue(viewModel.boundWindowUndoManager === window.stubUndoManager)
+        XCTAssertTrue(viewModel.metadata.boundWindowUndoManager === window.stubUndoManager)
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(window.stubUndoManager.canUndo)
 
         closeEventUndoGroup(of: window.stubUndoManager)
         bridge.sync(viewModel: second, isActive: true)
-        XCTAssertNil(viewModel.boundWindowUndoManager)
-        XCTAssertTrue(second.boundWindowUndoManager === window.stubUndoManager)
+        XCTAssertNil(viewModel.metadata.boundWindowUndoManager)
+        XCTAssertTrue(second.metadata.boundWindowUndoManager === window.stubUndoManager)
         XCTAssertFalse(window.undoManager!.canUndo)
 
         window.undo(nil)
@@ -678,7 +678,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        let owned = viewModel.ownedWorkflowUndoManager
+        let owned = viewModel.metadata.ownedUndoManager
 
         let window = StubUndoWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -691,7 +691,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         window.contentView?.addSubview(bridge)
         bridge.attachIfNeeded()
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(window.stubUndoManager.canUndo)
 
         window.undo(nil)
@@ -724,7 +724,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
         window.contentView?.addSubview(bridge)
         bridge.attachIfNeeded()
 
-        viewModel.applyWorkflowStatus(.prod, for: song)
+        viewModel.metadata.applyWorkflowStatus(.prod, for: song)
         XCTAssertTrue(window.stubUndoManager.canUndo)
 
         let other = OtherWorkflowUndoTarget()
@@ -734,7 +734,7 @@ final class ArchiveWorkflowUndoWiringTests: XCTestCase {
 
         closeEventUndoGroup(of: window.stubUndoManager)
         bridge.sync(viewModel: viewModel, isActive: false)
-        XCTAssertNil(viewModel.boundWindowUndoManager)
+        XCTAssertNil(viewModel.metadata.boundWindowUndoManager)
         // The foreign action survives the workflow scrub.
         XCTAssertTrue(window.undoManager!.canUndo)
 

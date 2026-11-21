@@ -10,7 +10,7 @@ import XCTest
 @MainActor
 final class ArchiveNavigationHistoryTests: XCTestCase {
     func testCatalogRemovalKeepsBoardFallbackAndItsCommandsAvailable() {
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         let song = fixtureSong()
         viewModel.applyCatalogEdit(.load([song]))
         viewModel.openSongDetail(song)
@@ -27,7 +27,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
 
     func testMissingDetailFallsBackToBoardAndLastRouteAgrees() {
         let context = TestToolContext.make()
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         let history = context.navigationHistory
         let archiveID = HubTool.archiveBrowser
         let song = fixtureSong()
@@ -51,7 +51,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
 
     func testMissingDetailFromListFallsBackToBoardAndLastRouteAgrees() {
         let context = TestToolContext.make()
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         let history = context.navigationHistory
         let archiveID = HubTool.archiveBrowser
         let song = fixtureSong()
@@ -69,7 +69,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
 
     func testRestoredBoardListAndSubsequentToolSwitchUsesActualRoute() {
         let context = TestToolContext.make()
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         let history = context.navigationHistory
         let archiveID = HubTool.archiveBrowser
         let song = fixtureSong()
@@ -105,7 +105,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
 
     func testBackForwardPreservedAcrossFallbackRestore() {
         let context = TestToolContext.make()
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         let history = context.navigationHistory
         let archiveID = HubTool.archiveBrowser
         let song = fixtureSong()
@@ -149,7 +149,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
     /// board shows, the song stays highlighted, and the route is `board`.
     func testShowBoardFromTheDetailKeepsTheSelectionAndRecordsTheBoard() {
         let context = TestToolContext.make()
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         let song = fixtureSong()
         viewModel.applyCatalogEdit(.load([song]))
         viewModel.openSongDetail(song)
@@ -164,7 +164,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
 
     func testShowBoardOnTheBoardAddsNoEntry() {
         let context = TestToolContext.make()
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         let history = context.navigationHistory
         viewModel.applyCatalogEdit(.load([fixtureSong()]))
         viewModel.setBrowseLayout(list: true)
@@ -183,7 +183,7 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
     /// (route "analytics") opens the board, and the history agrees.
     func testRestoringTheRemovedAnalyticsRouteOpensTheBoard() {
         let context = TestToolContext.make()
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         let history = context.navigationHistory
         let song = fixtureSong()
         viewModel.applyCatalogEdit(.load([song]))

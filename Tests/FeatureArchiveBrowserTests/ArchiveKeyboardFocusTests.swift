@@ -31,7 +31,7 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
     /// opens the detail without a click. Esc must still return to the board.
     func testEscClosesADetailOpenedWithoutAClick() async throws {
         let context = TestToolContext.make()
-        let model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
+        let model = ArchiveLibraryStore(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         let song = Song(folderPath: URL(fileURLWithPath: "/fixture/keyboard-focus/Song", isDirectory: true),
                         originalFolderName: "Focus Song", displayTitle: "Focus Song")
         model.applyCatalogEdit(.load([song]))
@@ -68,7 +68,7 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
     /// scan), and it takes the keyboard back when it is shown again.
     func testHiddenArchiveGivesTheKeyboardUpAndTakesItBackWhenShown() async throws {
         let context = TestToolContext.make()
-        let model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
+        let model = ArchiveLibraryStore(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         let song = Song(folderPath: URL(fileURLWithPath: "/fixture/keyboard-focus/Song", isDirectory: true),
                         originalFolderName: "Focus Song", displayTitle: "Focus Song")
         model.applyCatalogEdit(.load([song]))
@@ -134,7 +134,7 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
 /// The archive pane as the shell mounts it: the visible tool, or hidden behind another one.
 private struct MountedArchivePane: View {
     let context: ToolContext
-    let model: ArchiveBrowserViewModel
+    let model: ArchiveLibraryStore
     let isActiveTool: Bool
 
     var body: some View {

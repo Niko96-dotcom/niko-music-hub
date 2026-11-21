@@ -199,3 +199,72 @@ struct SongCardView: View {
         else { session.audition(song: song, openSong: { onSelect?() }) }
     }
 }
+
+struct ArchiveCardPlayButton: View {
+    let title: String
+    let isPlaying: Bool
+    let isLoaded: Bool
+    let isEnabled: Bool
+    /// Hit target side. Board rows use a smaller one than list rows.
+    var size: CGFloat = 44
+    /// False hides only the glyph: the button keeps its place, its click and its
+    /// accessibility element.
+    var showsGlyph = true
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isHovered || isLoaded
+                    ? HubDesignSystem.Palette.textPrimary
+                    : HubDesignSystem.Palette.textSecondary)
+                .opacity(showsGlyph ? 1 : 0)
+                .animation(reduceMotion ? nil : ArchiveBoardMotion.hover,
+                           value: isHovered)
+                .animation(reduceMotion ? nil : ArchiveBoardMotion.hover,
+                           value: showsGlyph)
+                .frame(width: size, height: size)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if isHovered != inside { isHovered = inside }
+        }
+        .disabled(!isEnabled)
+        .accessibilityLabel("\(isPlaying ? "Pause" : "Play") \(title)")
+    }
+}
+
+enum SongCardAccessibility {
+    static func summary(song: Song) -> String {
+        let status = song.workflowStatus?.displayTitle ?? "No Status"
+        var parts = ["\(song.effectiveDisplayTitle), \(status)"]
+        let warning = warningValue(song: song)
+        if !warning.isEmpty {
+            parts.append(warning)
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    static func warningValue(song: Song) -> String {
+        let warnings = song.displayScanWarnings()
+        guard !warnings.isEmpty else { return "" }
+        return "Warning: \(warnings.joined(separator: " "))"
+    }
+}
+
+enum SongCardPlayAffordance {
+    enum Kind: Equatable {
+        case play(enabled: Bool)
+        case noPreview
+        case pausedForCapture
+    }
+
+    static func kind(hasPreview: Bool, captureActive: Bool) -> Kind {
+        if captureActive { return hasPreview ? .pausedForCapture : .noPreview }
+        return hasPreview ? .play(enabled: true) : .noPreview
+    }
+}

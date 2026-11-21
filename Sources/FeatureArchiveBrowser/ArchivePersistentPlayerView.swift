@@ -8,7 +8,7 @@ public struct ArchivePersistentPlayerView: View {
     @ObservedObject private var player: ArchivePreviewPlayer
     let onOpenSong: () -> Void
 
-    public init(viewModel: ArchiveBrowserViewModel, onOpenSong: @escaping () -> Void) {
+    public init(viewModel: ArchiveLibraryStore, onOpenSong: @escaping () -> Void) {
         _session = ObservedObject(wrappedValue: viewModel.previewSession)
         _player = ObservedObject(wrappedValue: viewModel.previewSession.player)
         self.onOpenSong = onOpenSong

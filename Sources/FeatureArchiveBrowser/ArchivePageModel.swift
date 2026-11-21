@@ -31,7 +31,7 @@ enum ArchiveViewMode {
 ///
 /// Every write of `selectedSong` reaches `selectionDidChange`, which the view
 /// model uses for the preview session and the nearby open error.
-/// `ArchiveBrowserViewModel` holds this model and forwards its publishes.
+/// `ArchiveLibraryStore` holds this model; the views that show the page observe it.
 @MainActor
 final class ArchivePageModel: ObservableObject {
     @Published private(set) var viewMode: ArchiveViewMode = .board {

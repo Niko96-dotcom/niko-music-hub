@@ -18,10 +18,10 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        XCTAssertFalse(viewModel.canArchiveInProjectVault(song))
+        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(song))
 
         // "Move to…" > Done, the status pop-ups and the AX action.
-        viewModel.applyWorkflowStatus(.done, for: song)
+        viewModel.metadata.applyWorkflowStatus(.done, for: song)
 
         try await assertPlainDone(viewModel, song: song, fixture: fixture)
     }
@@ -35,7 +35,7 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         // A card dropped on the Done column.
-        viewModel.requestWorkflowDoneArchive(for: song)
+        viewModel.vault.requestWorkflowDoneArchive(for: song)
 
         try await assertPlainDone(viewModel, song: song, fixture: fixture)
     }
@@ -47,9 +47,9 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        XCTAssertFalse(viewModel.canArchiveInProjectVault(song))
+        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(song))
 
-        viewModel.applyWorkflowStatus(.done, for: song)
+        viewModel.metadata.applyWorkflowStatus(.done, for: song)
 
         try await assertPlainDone(viewModel, song: song, fixture: fixture)
     }
@@ -60,13 +60,13 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        XCTAssertTrue(viewModel.canArchiveInProjectVault(song))
+        XCTAssertTrue(viewModel.vault.canArchiveInProjectVault(song))
 
-        viewModel.applyWorkflowStatus(.done, for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        viewModel.metadata.applyWorkflowStatus(.done, for: song)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
 
         XCTAssertNil(viewModel.songs.first { $0.id == song.id }?.workflowStatus)
-        viewModel.cancelPendingArchive()
+        viewModel.vault.cancelPendingArchive()
     }
 
     private func turnVaultOff(_ fixture: FriendsWorkflowFixture) throws {
@@ -79,26 +79,26 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
     }
 
     private func assertPlainDone(
-        _ viewModel: ArchiveBrowserViewModel,
+        _ viewModel: ArchiveLibraryStore,
         song: Song,
         fixture: FriendsWorkflowFixture,
         file: StaticString = #filePath,
         line: UInt = #line
     ) async throws {
         XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .done, file: file, line: line)
-        XCTAssertNil(viewModel.vaultDialogs.captureSongID, file: file, line: line)
+        XCTAssertNil(viewModel.vault.dialogs.captureSongID, file: file, line: line)
         // A capture would report asynchronously, from its task; none was started.
-        XCTAssertNil(viewModel.vaultDialogs.captureTask, "no capture started, so none reports later", file: file, line: line)
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation, file: file, line: line)
+        XCTAssertNil(viewModel.vault.dialogs.captureTask, "no capture started, so none reports later", file: file, line: line)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation, file: file, line: line)
         XCTAssertNotEqual(
             viewModel.statusMessage,
             ProjectVaultRuntimeError.unavailable.localizedDescription,
             file: file,
             line: line
         )
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty, file: file, line: line)
-        XCTAssertNil(viewModel.projectVaultActiveOperation, file: file, line: line)
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty, file: file, line: line)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty, file: file, line: line)
+        XCTAssertNil(viewModel.vault.operations.activeOperation, file: file, line: line)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty, file: file, line: line)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path), file: file, line: line)
         XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .done, file: file, line: line)
     }

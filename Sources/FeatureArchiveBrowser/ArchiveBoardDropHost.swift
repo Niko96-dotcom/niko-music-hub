@@ -13,16 +13,13 @@ struct ArchiveBoardDropHost<Content: View>: NSViewRepresentable {
     /// The dropped song's id and the drop point in window coordinates; false
     /// when the drop moves nothing.
     let perform: (String, NSPoint) -> Bool
-    let locationChanged: (CGFloat) -> Void
     /// The dragged song's id and the pointer in window coordinates while an
     /// accepted drag is over the column; nil when it leaves or ends.
     let pointerChanged: ((songID: String, windowPoint: NSPoint)?) -> Void
-    let ended: () -> Void
     let targeted: (Bool) -> Void
     /// Runs after an accepted drop moved the song.
     let land: (String) -> Void
     let refreshedContent: () -> Content
-    var boardScroll: ArchiveBoardScrollController? = nil
 
     func makeNSView(context: Context) -> ArchiveBoardDropHostingView<Content> {
         let view = ArchiveBoardDropHostingView(rootView: content)
@@ -47,13 +44,10 @@ struct ArchiveBoardDropHost<Content: View>: NSViewRepresentable {
         view.isHidden = !renderKey.isBoardVisible
         view.accepts = accepts
         view.perform = perform
-        view.locationChanged = locationChanged
         view.pointerChanged = pointerChanged
-        view.ended = ended
         view.targeted = targeted
         view.land = land
         view.refreshedContent = refreshedContent
-        boardScroll?.register(view, columnID: renderKey.column.id)
     }
 }
 
@@ -61,9 +55,7 @@ final class ArchiveBoardDropHostingView<Content: View>: NSHostingView<Content>, 
     var renderedKey: ArchiveBoardColumnRenderKey?
     var accepts: (String) -> Bool = { _ in false }
     var perform: (String, NSPoint) -> Bool = { _, _ in false }
-    var locationChanged: (CGFloat) -> Void = { _ in }
     var pointerChanged: ((songID: String, windowPoint: NSPoint)?) -> Void = { _ in }
-    var ended: () -> Void = {}
     var targeted: (Bool) -> Void = { _ in }
     var land: (String) -> Void = { _ in }
     var refreshedContent: (() -> Content)?
@@ -119,7 +111,6 @@ final class ArchiveBoardDropHostingView<Content: View>: NSHostingView<Content>, 
         guard let id = acceptedID(sender) else {
             targeted(false)
             pointerChanged(nil)
-            ended()
             // NMH-141 (TRACK-39): show the not-allowed pointer on rejected drags
             // (archive-only projection / busy vault). Do not change accept rules.
             pushNotAllowedCursor()
@@ -127,7 +118,6 @@ final class ArchiveBoardDropHostingView<Content: View>: NSHostingView<Content>, 
         }
         popNotAllowedCursorIfNeeded()
         targeted(true)
-        locationChanged(convert(sender.draggingLocation, from: nil).x)
         pointerChanged((id, sender.draggingLocation))
         return .move
     }
@@ -163,7 +153,6 @@ final class ArchiveBoardDropHostingView<Content: View>: NSHostingView<Content>, 
         popNotAllowedCursorIfNeeded()
         pointerChanged(nil)
         targeted(false)
-        ended()
     }
 
     private func pushNotAllowedCursor() {

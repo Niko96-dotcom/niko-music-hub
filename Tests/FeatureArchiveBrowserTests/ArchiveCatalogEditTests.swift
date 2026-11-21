@@ -31,7 +31,7 @@ final class ArchiveCatalogEditTests: XCTestCase {
     }
 
     /// Seeds a mixdown result and a plugin summary for `song`; returns their keys.
-    private func seedPerSongCaches(for song: Song, in model: ArchiveBrowserViewModel) throws -> (mixdown: String, plugins: String) {
+    private func seedPerSongCaches(for song: Song, in model: ArchiveLibraryStore) throws -> (mixdown: String, plugins: String) {
         let mixdownKey = try XCTUnwrap(ArchiveMixdownAnalysisCoordinator.cacheKey(for: song))
         let pluginsKey = try XCTUnwrap(song.effectiveLatestCPR).filePath.standardizedFileURL.path
         model.songAnalysis.storeMixdownEstimates(cacheKey: mixdownKey, bpm: MixdownBPMEstimate(bpm: 120, confidence: "low"), key: nil)
@@ -39,8 +39,8 @@ final class ArchiveCatalogEditTests: XCTestCase {
         return (mixdownKey, pluginsKey)
     }
 
-    private func makeModel(_ songs: [Song]) -> ArchiveBrowserViewModel {
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make(), archiveRootWatcher: NoopArchiveRootWatcher())
+    private func makeModel(_ songs: [Song]) -> ArchiveLibraryStore {
+        let model = ArchiveLibraryStore(context: TestToolContext.make(), archiveRootWatcher: NoopArchiveRootWatcher())
         model.applyCatalogEdit(.load(songs))
         return model
     }

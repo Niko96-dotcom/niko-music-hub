@@ -147,7 +147,7 @@ struct SongMetadataRepairResult {
     var failedSongIDs: [String] = []
 }
 
-/// Scan, cache, and metadata merge/persist for the archive catalog. Owned by ``ArchiveBrowserViewModel``;
+/// Scan, cache, and metadata merge/persist for the archive catalog. Owned by ``ArchiveLibraryStore``;
 /// browse/UI orchestration stays in the view model.
 @MainActor
 struct ArchiveCatalogCoordinator {

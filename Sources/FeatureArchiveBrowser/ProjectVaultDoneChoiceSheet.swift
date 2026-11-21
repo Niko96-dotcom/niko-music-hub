@@ -9,11 +9,18 @@ import SwiftUI
 /// exact captured token; Return/Escape settle on the safe choice. Hub-only
 /// styling: no system blue, safe choice carries the default key.
 struct ProjectVaultDoneChoiceSheet: View {
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    let viewModel: ArchiveLibraryStore
+    /// The pending confirmation and the Vault gates it reads.
+    private var vaultObserver: ArchiveVaultObserver
+
+    init(viewModel: ArchiveLibraryStore) {
+        self.viewModel = viewModel
+        vaultObserver = ArchiveVaultObserver(viewModel.vault)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let pending = viewModel.vaultDialogs.pendingArchiveConfirmation {
+            if let pending = viewModel.vault.dialogs.pendingArchiveConfirmation {
                 if pending.trigger == .manual {
                     manualContent(pending)
                 } else if pending.trigger == .workflowDone {
@@ -24,12 +31,12 @@ struct ProjectVaultDoneChoiceSheet: View {
         .padding(20)
         .frame(minWidth: 420, idealWidth: 460, maxWidth: 520)
         .onKeyPress(.return) {
-            guard viewModel.vaultDialogs.pendingArchiveConfirmation != nil else { return .ignored }
-            return .handledAfterViewUpdate { viewModel.cancelPendingArchive() }
+            guard viewModel.vault.dialogs.pendingArchiveConfirmation != nil else { return .ignored }
+            return .handledAfterViewUpdate { viewModel.vault.cancelPendingArchive() }
         }
         .onKeyPress(.escape) {
-            guard viewModel.vaultDialogs.pendingArchiveConfirmation != nil else { return .ignored }
-            return .handledAfterViewUpdate { viewModel.cancelPendingArchive() }
+            guard viewModel.vault.dialogs.pendingArchiveConfirmation != nil else { return .ignored }
+            return .handledAfterViewUpdate { viewModel.vault.cancelPendingArchive() }
         }
     }
 
@@ -69,7 +76,7 @@ struct ProjectVaultDoneChoiceSheet: View {
             ) {
                 // Consumes the exact captured token; manual mode never
                 // changes workflow status (`confirmPendingArchive`).
-                viewModel.confirmPendingArchive()
+                viewModel.vault.confirmPendingArchive()
             }
             .accessibilityLabel(pending.willRemoveActiveCopy
                 ? "Archive. Verifies a Vault copy, then permanently deletes the Active folder."
@@ -84,7 +91,7 @@ struct ProjectVaultDoneChoiceSheet: View {
                 help: "Leave the project in Active Projects; archives nothing",
                 expands: true
             ) {
-                viewModel.cancelPendingArchive()
+                viewModel.vault.cancelPendingArchive()
             }
             .keyboardShortcut(.defaultAction)
             .accessibilityLabel("Keep in Active. Cancel; leaves the project in place and archives nothing.")
@@ -123,7 +130,7 @@ struct ProjectVaultDoneChoiceSheet: View {
                     role: .destructive,
                     expands: true
                 ) {
-                    viewModel.confirmWorkflowDoneFreeSpace()
+                    viewModel.vault.confirmWorkflowDoneFreeSpace()
                 }
                 .accessibilityLabel("Back up and remove from Mac. Marks Done, backs up to the Vault, then permanently deletes the folder on this Mac.")
                 .accessibilityHint("Deletes the folder only after every file of the backup is checked.")
@@ -135,7 +142,7 @@ struct ProjectVaultDoneChoiceSheet: View {
                 help: "Mark Done and back up to the Vault; the folder stays on this Mac",
                 expands: true
             ) {
-                viewModel.confirmWorkflowDoneKeepCopy()
+                viewModel.vault.confirmWorkflowDoneKeepCopy()
             }
             .accessibilityLabel("Mark Done and back up. Marks Done and backs up to the Vault; the folder stays on this Mac.")
             HubLabeledButton(
@@ -145,7 +152,7 @@ struct ProjectVaultDoneChoiceSheet: View {
                 help: "Mark Done and never back up this project by itself; the folder stays on this Mac",
                 expands: true
             ) {
-                viewModel.confirmWorkflowDoneKeepLocal()
+                viewModel.vault.confirmWorkflowDoneKeepLocal()
             }
             .accessibilityLabel("Mark Done without backup. Marks Done, keeps the project on this Mac, backs up nothing.")
             HubLabeledButton(
@@ -155,7 +162,7 @@ struct ProjectVaultDoneChoiceSheet: View {
                 help: "Leave the status unchanged; backs up nothing",
                 expands: true
             ) {
-                viewModel.cancelPendingArchive()
+                viewModel.vault.cancelPendingArchive()
             }
             .keyboardShortcut(.defaultAction)
             .accessibilityLabel("Cancel. Leaves the status unchanged and backs up nothing.")

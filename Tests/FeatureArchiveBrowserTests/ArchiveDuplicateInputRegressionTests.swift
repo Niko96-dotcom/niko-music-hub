@@ -33,7 +33,7 @@ final class ArchiveDuplicateInputRegressionTests: XCTestCase {
         )
         XCTAssertEqual(applied.songs.count, 1)
 
-        let model = ArchiveBrowserViewModel(
+        let model = ArchiveLibraryStore(
             context: context,
             runtime: MusicHubRuntimeEnvironment(environment: [
                 MusicHubRuntimeEnvironment.settingsSuiteKey: "ArchiveDuplicateInputRegressionTests.\(UUID())"

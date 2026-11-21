@@ -15,7 +15,7 @@ import XCTest
 final class ArchivePaneRedrawTests: XCTestCase {
     func testAPublishThatChangesNoLaneLeavesTheBoardLanesAlone() throws {
         let context = TestToolContext.make()
-        let model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
+        let model = ArchiveLibraryStore(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         // The fixture archive, scanned: with a folder and songs the pane's first appearance neither clears nor
         // rescans the catalog.
         try CubaseFixtures.ensureGenerated()
@@ -58,7 +58,7 @@ final class ArchivePaneRedrawTests: XCTestCase {
     /// preview session, every row did. With 10,000 songs a selection took 32–36 ms, and about 9 ms without both.
     func testASelectionUpdatesOnlyItsLaneAndTheRowsItChanges() throws {
         let context = TestToolContext.make()
-        let model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
+        let model = ArchiveLibraryStore(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         try CubaseFixtures.ensureGenerated()
         model.completeArchiveOnboarding()
         model.addRoots([CubaseFixtures.archiveRoot])

@@ -41,7 +41,7 @@ final class ProjectVaultScanBoundaryTests: XCTestCase {
         )
         try store.saveSettings(settings)
 
-        let model = ArchiveBrowserViewModel(
+        let model = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             runtime: MusicHubRuntimeEnvironment(environment: [
@@ -85,7 +85,7 @@ final class ProjectVaultScanBoundaryTests: XCTestCase {
         )
         try store.saveSettings(settings)
 
-        let model = ArchiveBrowserViewModel(
+        let model = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store),
             runtime: MusicHubRuntimeEnvironment(environment: [MusicHubRuntimeEnvironment.settingsSuiteKey: suite])
         )

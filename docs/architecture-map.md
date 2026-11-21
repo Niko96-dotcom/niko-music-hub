@@ -46,7 +46,7 @@ were recounted on 2026-10-25, when the runtime moved out of `AppCore`.
 | `NikoMusicCore` (18.7k) | Archive domain: scan, preview ranking, search, browse rules, path safety, opening, SQLite stores, Project Vault engines. No UI. | `Scanning/CubaseArchiveScanner.swift` (`MusicArchiveScanner`), `Domain/Song.swift`, `Safety/PathSafety.swift`, `Persistence/SQLiteArchiveDatabase.swift` | `NikoMusicCoreTests` |
 | `AppCore` (11.8k) | Shell kit only (the closed tool list `HubTool`, `ToolContext`, settings, jobs and quit, Output Inbox, helper tools, router, design system); [ADR 022](decisions/022-appcore-scope-and-vault-runtime-target.md) says what belongs here | `Features/HubTool.swift`, `Services/ToolContext.swift`, `Shell/HubShellSession.swift` | `AppCoreTests` |
 | `ProjectVaultRuntime` (5.0k) | Project Vault runtime: the runtime actor, admissions, bound archive token, capacity, recovery bundle, presentation, Vault root pairing. No UI frameworks. | `LiveProjectVaultRuntime.swift`, `ProjectVaultOperating.swift`, `ProjectVaultArchiveAuthorization.swift` | `ProjectVaultRuntimeTests` |
-| `FeatureArchiveBrowser` (19.2k) | Board, list, song detail, preview player, metadata edits, Project Vault UI and queue | `ArchiveBrowserView.swift`, `ArchiveBrowserViewModel.swift` (the composition), its state owners and coordinators in [architecture.md](architecture.md#featurearchivebrowser-swiftui-feature) | `FeatureArchiveBrowserTests` |
+| `FeatureArchiveBrowser` (19.2k) | Board, list, song detail, preview player, metadata edits, Project Vault UI and queue | `ArchiveBrowserView.swift`, `ArchiveLibraryStore.swift` (the library and the entry owner that wires the other three), its state owners and coordinators in [architecture.md](architecture.md#featurearchivebrowser-swiftui-feature) | `FeatureArchiveBrowserTests` |
 | `FeatureAudioConverter` (2.7k) | Batch WAV conversion: AVFoundation first, FFmpeg fallback | `BatchAudioConversionUseCase.swift`, `AudioConversionPipeline.swift` | `FeatureAudioConverterTests` |
 | `FeatureAudioRecorder` (4.4k) | System-audio capture to WAV | `AudioCapturePort.swift`, `CoreAudioTapAdapter.swift` | `FeatureAudioRecorderTests` |
 | `FeatureDownloader` (3.1k) | yt-dlp downloads | `DownloaderUseCase.swift`, `YtDlpDownloader.swift` | `FeatureDownloaderTests` |
@@ -79,14 +79,14 @@ Hops in call order. Ownership detail is in [architecture.md](architecture.md).
 1. `NikoMusicHubApp.init` applies `-ui-tool`, then calls `AppComposition.make()`.
 2. `make()` opens one `SQLiteArchiveDatabase` and five stores on it. A store that fails becomes a
    `PersistenceIssue` banner, not a crash.
-3. It builds the one `ToolContext`, then `ArchiveBrowserViewModel`, then `HubShellSession` and
+3. It builds the one `ToolContext`, then `ArchiveLibraryStore`, then `HubShellSession` and
    `HubToolViews`. Store failures go to `AppShellView` as `persistenceIssues`.
 4. `shellSession.restoreSelectedToolID()` picks the launch tool (`HubTool.launchTool`) before any scene exists.
 5. `AppShellView` mounts the selected pane through `ToolPaneCache`.
 
 ### Find a song and open its project
 
-1. `ArchiveBrowserViewModel.init` loads roots (`ArchiveLibraryModel.loadRootsFromSettings`), then the cached snapshot
+1. `ArchiveLibraryStore.init` loads roots (`loadRootsFromSettings`), then the cached snapshot
    (`loadCachedIndexIfAvailable` → `ArchiveCatalogCoordinator.loadCachedSongsReportDetached` →
    `SQLiteArchiveIndexStore.loadLatest`), then starts a background scan when it has a root watcher and no
    fixture root.
@@ -96,8 +96,8 @@ Hops in call order. Ownership detail is in [architecture.md](architecture.md).
 3. `ArchiveCatalogCoordinator` merges stored user metadata (`ArchiveMetadataMerger`). Scans never write
    metadata.
 4. `applyCatalogScanUpdate` (`+Scan.swift`) applies `.rescan` through `applyCatalogEdit(_:)`
-   (`ArchiveBrowserViewModel.swift`), which projects the result, writes `SongCatalog` and has `ArchiveBrowseModel`
-   run `ArchiveBrowseProjection` and `MusicSearchIndex`; `ArchiveMetadataEditingCoordinator.scheduleIndexPersist`
+   (`ArchiveLibraryStore.swift`), which projects the result, writes `SongCatalog` and has `ArchiveBrowseModel`
+   run `ArchiveBrowseProjection` and `MusicSearchIndex`; `ArchiveMetadataController.scheduleIndexPersist`
    saves the snapshot.
 5. Open: `ArchiveFileAccessModel.openLatestCPR(for:)` checks the Vault block, then
    `MusicItemOpener.openLatestCPR(for:dryRun:allowedRoots:)` resolves the file with `PathSafety` and calls
@@ -174,23 +174,23 @@ comes from `VaultFolders` (Core); see [architecture.md § Vault folders](archite
 | Selected tool, panels, Set Up sheet | `HubShellSession` (AppCore) | `PreferenceStore` keys `hub.shell.*` |
 | Back/forward | `HubNavigationHistory`, one instance shared by the shell and the archive | memory |
 | Durable settings (music roots, output folder, Vault, helpers) | `SettingsStore` → `UserDefaultsSettingsStore`; display mirror `AppSettingsObserver` | UserDefaults key `nikoMusicHub.settings` (JSON) |
-| Archive song catalog (scan baseline, visible list, id index) | `SongCatalog`, written only by `ArchiveBrowserViewModel.applyCatalogEdit(_:)` | snapshot in `SQLiteArchiveIndexStore` |
+| Archive song catalog (scan baseline, visible list, id index) | `SongCatalog`, written only by `ArchiveLibraryStore.applyCatalogEdit(_:)` | snapshot in `SQLiteArchiveIndexStore` |
 | Archive scan list (the folders the archive scans) | the settings store; edited only through `ArchiveScanList` (AppCore); the archive follows `appSettings` ([architecture.md § Archive scan list](architecture.md#archive-scan-list)) | settings JSON in UserDefaults |
-| Loaded roots, their access, first-run state, scan state (scanning, scan error, diagnostics, root generation) | `ArchiveLibraryModel`, held as `ArchiveBrowserViewModel.library` | memory |
-| Archive browse inputs and results (search text, shelf, filters, sort, filtered list, search index) | `ArchiveBrowseModel`, held as `ArchiveBrowserViewModel.browse` | memory |
-| Archive page (`viewMode`, `listShowsDetail`) and the selected song | `ArchivePageModel`, held as `ArchiveBrowserViewModel.page`; views call intents ([architecture.md § Archive page state](architecture.md#archive-page-state)) | memory; the route is recorded in `HubNavigationHistory` |
-| User metadata (titles, notes, stages, board places, collaborators) | `ArchiveMetadataEditingCoordinator` → `SQLiteSongUserMetadataStore`, `SQLiteCollaboratorStore` | `archive-index.sqlite` |
-| Archive footer (message and warning) | `ArchiveFooterStatus`, held as `ArchiveBrowserViewModel.footer` | memory |
+| Loaded roots, their access, first-run state, scan state (scanning, scan error, diagnostics, root generation) | `ArchiveLibraryStore` itself | memory |
+| Archive browse inputs and results (search text, shelf, filters, sort, filtered list, search index) | `ArchiveBrowseModel`, held as `ArchiveLibraryStore.browse` | memory |
+| Archive page (`viewMode`, `listShowsDetail`) and the selected song | `ArchivePageModel`, held as `ArchiveLibraryStore.page`; views call intents ([architecture.md § Archive page state](architecture.md#archive-page-state)) | memory; the route is recorded in `HubNavigationHistory` |
+| User metadata (titles, notes, stages, board places, collaborators) | `ArchiveMetadataController` (held as `ArchiveLibraryStore.metadata`) → `SQLiteSongUserMetadataStore`, `SQLiteCollaboratorStore` | `archive-index.sqlite` |
+| Archive footer (message and warning) | `ArchiveFooterStatus`, held as `ArchiveLibraryStore.footer` | memory |
 | Keep Local pins | `KeepLocalPins`, stored as `VaultSettings.keepLocalPins`; its keys are private to it ([ADR 021](decisions/021-keep-local-pin-format.md)) | settings JSON in UserDefaults (key `keepLocalProjectIDs`) |
-| Vault queue, retries, capacity | `ProjectVaultOperationCoordinator` | memory; the journal is authoritative |
-| Vault presentation, automatic recovery and the "Show archived" choice | `ArchiveVaultObservation` | derived; the choice in memory |
-| Archive Vault dialogs (archive/Done confirmation and its authorization capture, restore sheet and progress, identity review, stop transfer, stopped for quit) | `ArchiveVaultDialogsModel`, held as `ArchiveBrowserViewModel.vaultDialogs` | memory |
+| Vault queue, retries, capacity | `ProjectVaultOperationCoordinator`, held as `ArchiveVaultController.operations` | memory; the journal is authoritative |
+| Vault presentation, automatic recovery and the "Show archived" choice | `ArchiveVaultObservation`, held as `ArchiveVaultController.observation` | derived; the choice in memory |
+| Archive Vault dialogs (archive/Done confirmation and its authorization capture, restore sheet and progress, identity review, stop transfer, stopped for quit) | `ArchiveVaultDialogsModel`, held as `ArchiveVaultController.dialogs` (the Vault owner, `ArchiveLibraryStore.vault`) | memory |
 | Vault transfers and project identity | `LiveProjectVaultRuntime` (actor) → `SQLiteVaultTransferStore`, `SQLiteProjectCatalogStore` | `archive-index.sqlite` |
 | Vault transfer state, restore phase | the tables `ProjectVaultStateMachine` and `VaultRestorePhase.allowedNextPhases`; written only by each record's checked writer (`VaultTransferRecord.apply(_:)`, `VaultRestoreRecord.changePhase(to:)`), which each engine's `checkAndSave` and the restore reconcile call ([architecture.md § Vault state changes](architecture.md#vault-state-changes)) | `vault_transfers`, `vault_restores` in `archive-index.sqlite` |
-| Archive file access results (nearby open error, last dry-run path) | `ArchiveFileAccessModel`, held as `ArchiveBrowserViewModel.fileAccess` | memory |
-| Collaborator address book as the archive shows it, and a staged removal | `ArchiveAddressBookModel`, held as `ArchiveBrowserViewModel.addressBook`, over `SQLiteCollaboratorStore` | `archive-index.sqlite` |
-| Archive song analysis (BPM/key of the main preview, the project's plug-ins) | `ArchiveSongAnalysisModel`, held as `ArchiveBrowserViewModel.songAnalysis`; follows each catalog change | memory |
-| Preview playback | `ArchivePreviewSession`, held by `ArchiveBrowserViewModel.previewSession`; views get it by initializer ([architecture.md § Archive preview playback](architecture.md#archive-preview-playback)) | memory |
+| Archive file access results (nearby open error, last dry-run path) | `ArchiveFileAccessModel`, held as `ArchiveLibraryStore.fileAccess` | memory |
+| Collaborator address book as the archive shows it, and a staged removal | `ArchiveAddressBookModel`, held as `ArchiveLibraryStore.addressBook`, over `SQLiteCollaboratorStore` | `archive-index.sqlite` |
+| Archive song analysis (BPM/key of the main preview, the project's plug-ins) | `ArchiveSongAnalysisModel`, held as `ArchiveLibraryStore.songAnalysis`; follows each catalog change | memory |
+| Preview playback | `ArchivePreviewSession`, held by `ArchiveLibraryStore.previewSession`; views get it by initializer ([architecture.md § Archive preview playback](architecture.md#archive-preview-playback)) | memory |
 | Running work | `JobRunner`, merged with extra sources in `ShellJobStatusCenter`; each row's verb, Cancel help and cancel target come from its tool | memory |
 | A tool page's Return and Esc keys | `HubInspectorPage` (`primaryKey`, `cancelKey`, otherwise the shell's Esc from `HubShellEscape`), bound only on the visible page; the Archive Browser, no `HubInspectorPage`, owns its keys in `ArchiveBrowserView` under the same rule ([architecture.md § Tool page keys](architecture.md#tool-page-keys)) | code |
 | Tool order, the Settings row, which pane keeps Esc | `HubTool` (`allCases` order, `section`, `handlesEscape`), read by the shell and `InAppJobCancelRouting` ([architecture.md § Tool self-description](architecture.md#tool-self-description)) | code |
@@ -274,7 +274,7 @@ These rules are documented and, where named, enforced. The full table is in
 
 ## Where the code differs from the intent (observed)
 
-1. **The archive feature is wired specially.** `AppComposition.make()` builds `ArchiveBrowserViewModel`
+1. **The archive feature is wired specially.** `AppComposition.make()` builds `ArchiveLibraryStore`
    before `HubToolViews` and passes it to `AppShellView` (persistent player, Set Up's Choose Folder), the
    settings-repair handler and first-launch onboarding. The shell imports `FeatureArchiveBrowser` for
    `ArchivePersistentPlayerView`. The Settings scene no longer holds it (2026-10-23): Settings saves the scan
@@ -311,7 +311,9 @@ These rules are documented and, where named, enforced. The full table is in
    `ArchiveVaultDialogsModel`, beside the earlier `ArchiveScanOrchestrator`, `ArchiveCatalogCoordinator`,
    `ArchiveMetadataEditingCoordinator`, `ProjectVaultOperationCoordinator` and `ArchiveVaultObservation`. The view
    model keeps the song catalog writer, the footer, the root reset (one call per owner, in a documented order) and
-   the intents that cross owners, in 10 files (it was 22).
+   the intents that cross owners, in 10 files (it was 22). Superseded on 2026-11-21: the facade became four
+   owners (`ArchiveLibraryStore`, which absorbed `ArchiveLibraryModel` and wires the others,
+   `ArchiveMetadataController`, `ArchivePreviewSession`, `ArchiveVaultController`); see item 11.
 7. Closed on 2026-10-27: no test harness or developer code ships in release builds. The in-app headless smoke
    (the archive flow validators and the app's smoke commands) was removed in the 2026-11-21 simplification cut; its assertions
    live in XCTest (see [user-e2e.md](user-e2e.md)). The developer tool
@@ -370,8 +372,9 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
     is the one status-change rule for the cards (menu, drag, VoiceOver) and `canMutateWorkflowStatus(for:)`
     ([architecture.md § Archive page state](architecture.md#archive-page-state)). The superseded example cannot
     happen in the app: `LiveProjectVaultRuntime.snapshots()` drops superseded transfers (checked live).
-11. Settled on 2026-11-10: `ArchiveBrowserViewModel` keeps forwarding its owners' changes, and the archive views
-    keep observing it. Measured with the real `ArchiveBrowserView` and 10,000 synthetic songs (an in-process
+11. Settled on 2026-11-10, superseded on 2026-11-21: the view model kept forwarding its owners' changes, and the
+    archive views kept observing it. Since the 2026-11-21 cut nothing forwards: each view observes the owners it
+    reads (the Vault's three parts through `ArchiveVaultObserver`). The measurement of 2026-11-10 stays as history: Measured with the real `ArchiveBrowserView` and 10,000 synthetic songs (an in-process
     harness, not committed): preview playback, a running Vault operation, typing and board scrolling send nothing
     through the view model. A search result or a scan start sends a few times, and the views that did not need
     that change cost 2–5 ms per send. The limits for a change were 2 % of one core with no interaction and 8 ms in
@@ -386,7 +389,7 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
     about 2 ms (list layout 6.2–6.5 → 5.7 ms).
     [architecture.md § SwiftUI state ownership](architecture.md#swiftui-state-ownership).
 13. Settled on 2026-11-10: the Vault queue keeps its polls (restore progress every 500 ms, archive phase every
-    750 ms, the lease wait every 1 s; `ArchiveBrowserViewModel+ProjectVaultQueue.swift`). They run only while an
+    750 ms, the lease wait every 1 s; `ArchiveVaultController.swift`). They run only while an
     operation is active and re-read snapshots the engine already saved; in the measurement of question 11 a poll
     without a phase change sends nothing through the view model. A progress stream would add an interface to the
     Vault runtime for no measured gain. Look again when a transfer needs progress finer than a phase.

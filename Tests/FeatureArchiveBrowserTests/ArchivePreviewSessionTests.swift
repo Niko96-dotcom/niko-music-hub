@@ -10,7 +10,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
     func testPausedPlayerFollowsSelectionBetweenTrailingSpaceAndSuffixFolders() async throws {
         let fixture = try makeHenryFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         model.applyCatalogEdit(.load(fixture.songs))
         let session = model.previewSession
         let first = fixture.songs[0]
@@ -39,7 +39,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
     /// each write arms the view model's own session, and the session's Open action returns
     /// to that view model. Binding a URL reads no file, so the songs need no audio.
     func testSelectionWritesArmTheViewModelsSessionAndItsOpenActionReturns() {
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         let session = model.previewSession
         let songs = ["One", "Two"].map { name in
             let folder = URL(fileURLWithPath: "/fixture/\(name)", isDirectory: true)
@@ -66,8 +66,8 @@ final class ArchivePreviewSessionTests: XCTestCase {
     func testEachViewModelPlaysThroughItsOwnSession() throws {
         let fixture = try makeHenryFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let first = ArchiveBrowserViewModel(context: TestToolContext.make())
-        let second = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let first = ArchiveLibraryStore(context: TestToolContext.make())
+        let second = ArchiveLibraryStore(context: TestToolContext.make())
         XCTAssertFalse(first.previewSession === second.previewSession)
         first.selectSongOnBoard(fixture.songs[0])
         first.audition(fixture.songs[1])
@@ -82,7 +82,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
     func testPlayingTrackSurvivesBrowsingAndPauseThenArmsSelection() async throws {
         let fixture = try makeHenryFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         let session = model.previewSession
         model.audition(fixture.songs[1])
         model.selectSongOnBoard(fixture.songs[0])
@@ -102,7 +102,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
     func testImmediateBarResumeAndExplicitCardAuditionChooseTheirOwnTargets() throws {
         let fixture = try makeHenryFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         let session = model.previewSession
         let first = fixture.songs[0]
         let second = fixture.songs[1]
@@ -126,7 +126,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
     func testSelectingSongWithoutPreviewClearsPausedTransportAndDoesNotAutoplay() throws {
         let fixture = try makeHenryFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         let session = model.previewSession
         model.audition(fixture.songs[1])
         session.player.pause()
@@ -144,7 +144,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
     func testPausedRescanReplacesRemovedPreviewAndRefreshesVirtualTitle() async throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         let session = model.previewSession
         model.applyCatalogEdit(.load([fixture.song]))
         model.selectSong(fixture.song)
@@ -253,7 +253,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
     func testDeselectionAndPreviewDefaultKeepSameSongPausedPosition() async throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
         model.applyCatalogEdit(.load([fixture.song]))
         let session = model.previewSession
         model.selectSongOnBoard(fixture.song)

@@ -31,15 +31,15 @@ final class SongMetadataStorageUnavailableTests: XCTestCase {
         song: Song,
         root: URL,
         storageUnavailable: Bool
-    ) async -> ArchiveBrowserViewModel {
-        let viewModel = ArchiveBrowserViewModel(
+    ) async -> ArchiveLibraryStore {
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: nil,
             songMetadataStorageUnavailable: storageUnavailable,
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [song]) }
         )
-        viewModel.library.roots = [root]
+        viewModel.roots = [root]
         await viewModel.scan()
         return viewModel
     }
@@ -56,7 +56,7 @@ final class SongMetadataStorageUnavailableTests: XCTestCase {
         let viewModel = await makeViewModel(song: song, root: root, storageUnavailable: true)
         let live = try XCTUnwrap(viewModel.songs.first)
 
-        viewModel.updateVirtualTitle(for: live, title: "Renamed")
+        viewModel.metadata.updateVirtualTitle(for: live, title: "Renamed")
 
         let after = try XCTUnwrap(viewModel.songs.first)
         XCTAssertNil(after.virtualTitle, "a refused edit must not change the visible song")
@@ -73,7 +73,7 @@ final class SongMetadataStorageUnavailableTests: XCTestCase {
         let viewModel = await makeViewModel(song: song, root: root, storageUnavailable: true)
         let live = try XCTUnwrap(viewModel.songs.first)
 
-        viewModel.updateWorkflowStatus(for: live, status: .prod)
+        viewModel.metadata.updateWorkflowStatus(for: live, status: .prod)
 
         XCTAssertNil(viewModel.songs.first?.workflowStatus)
         XCTAssertTrue(
@@ -86,10 +86,10 @@ final class SongMetadataStorageUnavailableTests: XCTestCase {
         let (root, song) = try makeFixture()
         let viewModel = await makeViewModel(song: song, root: root, storageUnavailable: true)
         let undoManager = UndoManager()
-        viewModel.bindInjectedUndoManager(undoManager)
+        viewModel.metadata.bindInjectedUndoManager(undoManager)
         let live = try XCTUnwrap(viewModel.songs.first)
 
-        viewModel.updateWorkflowStatus(for: live, status: .prod)
+        viewModel.metadata.updateWorkflowStatus(for: live, status: .prod)
 
         XCTAssertNil(viewModel.songs.first?.workflowStatus)
         XCTAssertFalse(undoManager.canUndo, "a refused status change must not be undoable")
@@ -114,9 +114,9 @@ final class SongMetadataStorageUnavailableTests: XCTestCase {
         let viewModel = await makeViewModel(song: song, root: root, storageUnavailable: false)
         let live = try XCTUnwrap(viewModel.songs.first)
 
-        viewModel.updateVirtualTitle(for: live, title: "Renamed")
+        viewModel.metadata.updateVirtualTitle(for: live, title: "Renamed")
         let live2 = try XCTUnwrap(viewModel.songs.first)
-        viewModel.updateWorkflowStatus(for: live2, status: .prod)
+        viewModel.metadata.updateWorkflowStatus(for: live2, status: .prod)
 
         let after = try XCTUnwrap(viewModel.songs.first)
         XCTAssertEqual(after.virtualTitle, "Renamed")

@@ -46,16 +46,13 @@ final class ArchiveBoardDropHostTests: XCTestCase {
         defer { info.draggingPasteboard.releaseGlobally() }
         var moved = false
         var revealed: (id: String, afterMove: Bool)?
-        var ended = false
         view.accepts = { $0 == "fixture-song" }
         view.perform = { _, _ in moved = true; return true }
         view.land = { revealed = ($0, moved) }
-        view.ended = { ended = true }
         XCTAssertTrue(view.prepareForDragOperation(info))
         XCTAssertTrue(view.performDragOperation(info))
         XCTAssertEqual(revealed?.id, "fixture-song")
         XCTAssertEqual(revealed?.afterMove, true)
-        XCTAssertTrue(ended)
     }
 
     /// A drop on the song's own lane moves nothing: refusing it makes AppKit
@@ -65,15 +62,12 @@ final class ArchiveBoardDropHostTests: XCTestCase {
         let info = FixtureDraggingInfo(id: "fixture-song")
         defer { info.draggingPasteboard.releaseGlobally() }
         var landed = false
-        var ended = false
         view.accepts = { $0 == "fixture-song" }
         view.perform = { _, _ in false }
         view.land = { _ in landed = true }
-        view.ended = { ended = true }
         XCTAssertTrue(view.prepareForDragOperation(info))
         XCTAssertFalse(view.performDragOperation(info))
         XCTAssertFalse(landed)
-        XCTAssertTrue(ended)
     }
 
     func testRejectedDragCursorIsPoppedWhenViewLeavesWindow() {

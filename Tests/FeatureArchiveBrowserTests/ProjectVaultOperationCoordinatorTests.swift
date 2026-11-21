@@ -466,16 +466,16 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
     /// the view model's `forwardChanges(of: vaultOperations)` is removed; does not
     /// pass merely via VM status/other Published mutations because the removal
     /// path publishes only `operationMessages`.
-    func testViewModelForwardsOperationMessageRemoval() async throws {
-        let viewModel = ArchiveBrowserViewModel(
+    func testOperationMessageRemovalPublishes() async throws {
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        defer { viewModel.vaultOperations.cancelForTeardown() }
+        defer { viewModel.vault.operations.cancelForTeardown() }
         let gate = TestGate()
         defer { gate.open() }
-        let rootIDs = viewModel.vaultQueueRootIDs
-        viewModel.vaultOperations.enqueue(
+        let rootIDs = viewModel.vault.vaultQueueRootIDs
+        viewModel.vault.operations.enqueue(
             songID: "fwd-a", projectKey: "fwd-key-a", songName: "Fwd A",
             label: "Archive", startMessage: "Starting Fwd A",
             rootIDs: rootIDs, trigger: .manual
@@ -483,50 +483,50 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             await gate.enterAndWait()
             return true
         }
-        viewModel.vaultOperations.enqueue(
+        viewModel.vault.operations.enqueue(
             songID: "fwd-b", projectKey: "fwd-key-b", songName: "Fwd B",
             label: "Archive", startMessage: "Starting Fwd B",
             rootIDs: rootIDs, trigger: .manual
         ) { true }
-        try await waitUntil("the second request waiting", on: viewModel) { viewModel.projectVaultPendingOperations.contains(where: { $0.songID == "fwd-b" }) }
+        try await waitUntil("the second request waiting", on: viewModel) { viewModel.vault.operations.pendingOperations.contains(where: { $0.songID == "fwd-b" }) }
 
         // Build a real per-song message by canceling the queued request while
         // a different operation is gated.
-        viewModel.vaultOperations.cancelQueued(songID: "fwd-b", songTitle: "Fwd B")
+        viewModel.vault.operations.cancelQueued(songID: "fwd-b", songTitle: "Fwd B")
         XCTAssertEqual(
-            viewModel.projectVaultOperationMessages["fwd-b"],
+            viewModel.vault.operations.operationMessages["fwd-b"],
             "Queued request cancelled. No project files were changed."
         )
 
         final class ForwardFlag: @unchecked Sendable { var didNotify = false }
         let flag = ForwardFlag()
-        let subscription = viewModel.objectWillChange.sink { _ in flag.didNotify = true }
+        let subscription = viewModel.ownerChanges.sink { _ in flag.didNotify = true }
         defer { subscription.cancel() }
         flag.didNotify = false
 
-        // This mutation alone has no status callback, so a VM notification
-        // proves true `objectWillChange` forwarding.
-        viewModel.vaultOperations.removeOperationMessage(forKey: "fwd-b")
-        XCTAssertNil(viewModel.projectVaultOperationMessages["fwd-b"])
-        XCTAssertTrue(flag.didNotify, "VM must forward coordinator operationMessages removal")
+        // This mutation alone has no status callback, so a notification
+        // proves the queue owner publishes it to the views that observe it.
+        viewModel.vault.operations.removeOperationMessage(forKey: "fwd-b")
+        XCTAssertNil(viewModel.vault.operations.operationMessages["fwd-b"])
+        XCTAssertTrue(flag.didNotify, "the queue owner must publish an operationMessages removal")
 
         gate.open()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultActiveOperation == nil && viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.activeOperation == nil && viewModel.vault.operations.busySongIDs.isEmpty }
     }
 
     /// View-model mirror: the shell job row appears while the coordinator owns
     /// an active operation and clears when it drains. Asserts entry/exit
     /// presence only, never exact publish counts.
     func testViewModelMirrorsCoordinatorActiveJobEntryExit() async throws {
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        defer { viewModel.vaultOperations.cancelForTeardown() }
+        defer { viewModel.vault.operations.cancelForTeardown() }
         let gate = TestGate()
         defer { gate.open() }
-        let rootIDs = viewModel.vaultQueueRootIDs
-        viewModel.vaultOperations.enqueue(
+        let rootIDs = viewModel.vault.vaultQueueRootIDs
+        viewModel.vault.operations.enqueue(
             songID: "vm-job", projectKey: "vm-job-key", songName: "VM Job",
             label: "Archive", startMessage: "Starting VM Job",
             rootIDs: rootIDs, trigger: .manual
@@ -534,7 +534,7 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
             await gate.enterAndWait()
             return true
         }
-        try await waitUntil("the transfer to start", on: viewModel) { viewModel.projectVaultActiveOperation != nil }
+        try await waitUntil("the transfer to start", on: viewModel) { viewModel.vault.operations.activeOperation != nil }
         XCTAssertTrue(
             viewModel.jobStatusCenter.jobs.contains(where: { $0.id == ShellJobExtraSourceID.vaultTransfer.rawValue }),
             "vault-transfer job must be present while active"
@@ -544,7 +544,7 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         XCTAssertEqual(vaultRow.cancelTarget, .vaultTransfer)
         XCTAssertNil(vaultRow.sourceToolID)
         gate.open()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultActiveOperation == nil && viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.activeOperation == nil && viewModel.vault.operations.busySongIDs.isEmpty }
         try await waitUntil("the transfer row to leave the jobs", on: viewModel.jobStatusCenter) {
             !viewModel.jobStatusCenter.jobs.contains(where: { $0.id == ShellJobExtraSourceID.vaultTransfer.rawValue })
         }
@@ -582,11 +582,11 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         var fired = false
         let retry: Task<Void, Never>
         do {
-            let viewModel = ArchiveBrowserViewModel(
+            let viewModel = ArchiveLibraryStore(
                 context: TestToolContext.make(),
                 archiveRootWatcher: NoopArchiveRootWatcher()
             )
-            let operations = viewModel.vaultOperations
+            let operations = viewModel.vault.operations
             released = { [weak viewModel, weak operations] in viewModel == nil && operations == nil }
             operations.doneRetryDelay = .seconds(60)
             XCTAssertTrue(operations.scheduleRetry(for: "vm-lifetime") { fired = true })

@@ -15,7 +15,7 @@ import NikoMusicCore
 /// - A catalog change looks only at the changed and removed songs, never the
 ///   whole catalog.
 ///
-/// `ArchiveBrowserViewModel` holds it and forwards its publishes; views read
+/// `ArchiveLibraryStore` holds it; the song detail observes it and reads
 /// the results through `bpmEstimate(for:)`, `keyEstimate(for:)` and
 /// `pluginSummary(for:)`.
 @MainActor

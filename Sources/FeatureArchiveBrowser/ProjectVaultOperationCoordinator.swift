@@ -6,13 +6,13 @@ import ProjectVaultRuntime
 /// Single MainActor owner for Project Vault transfer queue state, running
 /// task/stop, per-request batch accounting, and bounded Done-retry bookkeeping.
 ///
-/// `ArchiveBrowserViewModel` keeps confirmations, presentation, snapshots, and
+/// `ArchiveLibraryStore` keeps confirmations, presentation, snapshots, and
 /// status composition; this coordinator owns every mutation of the queue,
 /// busy set, operation messages, failures, batch counters, stop flag, running
-/// task, retry tasks/attempts, and capacity postponement. The view model
-/// forwards read-only access so existing views/tests keep compiling with no UI
-/// edits, and delegates every mutation through the intentional operations
-/// below. No duplicate stored state lives in the view model.
+/// task, retry tasks/attempts, and capacity postponement.
+/// `ArchiveVaultController` holds it as `operations` and makes every mutation
+/// through the intentional operations below; views that show the queue observe
+/// it directly. No duplicate stored state lives elsewhere.
 ///
 /// Operation execution is `() async -> Bool` with weakly captured callers;
 /// the coordinator never takes the whole view model. Vault-specific side
@@ -70,7 +70,7 @@ final class ProjectVaultOperationCoordinator: ObservableObject {
     /// the queue fails an operation closed when this callback is missing. It
     /// stays optional only so standalone/lifetime tests can construct the
     /// coordinator without view-model wiring; the real app always installs it
-    /// (`ArchiveBrowserViewModel` wires it), and presentation hooks below may
+    /// (`ArchiveLibraryStore` wires it), and presentation hooks below may
     /// remain optional.
     var currentRootIDs: (@MainActor () -> [UUID?])?
     /// Refresh the narrow presentation context before dispatch.

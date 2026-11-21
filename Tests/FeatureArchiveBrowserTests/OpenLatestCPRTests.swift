@@ -24,12 +24,12 @@ final class OpenLatestCPRTests: XCTestCase {
             return ProjectVersion(filePath: url, fileName: name, modifiedAt: Date(timeIntervalSince1970: Double(index)))
         }
         let song = Song(folderPath: root, originalFolderName: "Versions", displayTitle: "Versions", projectVersions: versions, latestCPR: versions[2])
-        let model = ArchiveBrowserViewModel(
+        let model = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store),
             runtime: MusicHubRuntimeEnvironment(environment: [MusicHubRuntimeEnvironment.dryRunOpenKey: "1"])
         )
         model.applyCatalogEdit(.load([song]))
-        XCTAssertNil(model.projectOpenBlockReason(for: song))
+        XCTAssertNil(model.vault.projectOpenBlockReason(for: song))
         for version in versions.prefix(2) {
             try model.fileAccess.openProjectVersion(version, for: song)
             XCTAssertEqual(model.fileAccess.lastDryRunLog, version.filePath.resolvingSymlinksInPath().path)
@@ -48,7 +48,7 @@ final class OpenLatestCPRTests: XCTestCase {
 
         let context = TestToolContext.make()
 
-        let viewModel = ArchiveBrowserViewModel(context: context)
+        let viewModel = ArchiveLibraryStore(context: context)
         await viewModel.scan()
 
         let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })

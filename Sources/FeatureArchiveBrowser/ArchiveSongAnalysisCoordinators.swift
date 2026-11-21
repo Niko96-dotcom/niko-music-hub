@@ -2,7 +2,7 @@ import AppCore
 import Foundation
 import NikoMusicCore
 
-/// BPM/key analysis for the active preview file. Owned by ``ArchiveBrowserViewModel``.
+/// BPM/key analysis for the active preview file. Owned by ``ArchiveLibraryStore``.
 @MainActor
 final class ArchiveMixdownAnalysisCoordinator {
     typealias BPMEstimator = @Sendable (URL) async -> MixdownBPMEstimate?
@@ -116,7 +116,7 @@ private enum MixdownAnalysisWorker {
     }
 }
 
-/// CPR plugin summary loading for the selected song. Owned by ``ArchiveBrowserViewModel``.
+/// CPR plugin summary loading for the selected song. Owned by ``ArchiveLibraryStore``.
 @MainActor
 final class ArchiveCPRPluginCoordinator {
     private var loadTask: Task<Void, Never>?

@@ -118,12 +118,11 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 
 ### `FeatureArchiveBrowser` (SwiftUI feature)
 
-- [`ArchiveBrowserView.swift`](../Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift): the pane the app layer mounts for `HubTool.archiveBrowser`; [`ArchiveLayoutToggle.swift`](../Sources/FeatureArchiveBrowser/ArchiveLayoutToggle.swift): its title-bar control.
-- [`ArchiveBrowserViewModel.swift`](../Sources/FeatureArchiveBrowser/ArchiveBrowserViewModel.swift): the composition of the owners below for the views (init wiring, the song catalog writer `applyCatalogEdit(_:)`, the root reset, the footer methods, the jobs-strip rows), with the intents that cross owners in `+Scan.swift` (scan, roots, stored-settings reactions, scan host), `+Selection.swift`, `+Collaborators.swift`, `+Metadata.swift` and the Vault files.
-- Vault intent extensions: `+ProjectVault.swift` (snapshot refresh, recovery scheduling, gates, Keep Local, the observation lookups and the catalog projection), `+ProjectVaultArchive.swift` (archive, Done and the authorization capture), `+ProjectVaultActions.swift` (the card's primary action, retry, reveal, restore, recover), `+ProjectVaultQueue.swift` (queue messages, stop, the operation wrapper), `+ProjectVaultIdentityReview.swift`, and `+Metadata.swift` (Done revoke).
-- Coordinators: [`ArchiveScanOrchestrator`](../Sources/FeatureArchiveBrowser/ArchiveScanOrchestrator.swift), [`ArchiveCatalogCoordinator`](../Sources/FeatureArchiveBrowser/ArchiveCatalogCoordinator.swift), [`ProjectVaultOperationCoordinator`](../Sources/FeatureArchiveBrowser/ProjectVaultOperationCoordinator.swift), [`ArchiveMetadataEditingCoordinator`](../Sources/FeatureArchiveBrowser/ArchiveMetadataEditingCoordinator.swift) (song-metadata mutation ordering), [`ArchiveVaultObservation`](../Sources/FeatureArchiveBrowser/ArchiveVaultObservation.swift) (Vault observation/presentation).
-- State owners the view model composes (each an `ObservableObject` whose publishes the view model forwards, so views keep observing the view model): [`ArchiveSongAnalysisModel`](../Sources/FeatureArchiveBrowser/ArchiveSongAnalysisModel.swift) (BPM/key of the main preview and the project's plug-ins, and the rules that keep those caches true to the catalog), [`ArchiveBrowseModel`](../Sources/FeatureArchiveBrowser/ArchiveBrowseModel.swift) (browse inputs, the filtered list, the search index and debounce), [`ArchivePageModel`](../Sources/FeatureArchiveBrowser/ArchivePageModel.swift) (the page, the selected song, the route), [`ArchiveAddressBookModel`](../Sources/FeatureArchiveBrowser/ArchiveAddressBookModel.swift) (the collaborator list and a removal waiting for confirmation), [`ArchiveFileAccessModel`](../Sources/FeatureArchiveBrowser/ArchiveFileAccessModel.swift) (opening and revealing, with the open error and the last dry-run path), [`ArchiveLibraryModel`](../Sources/FeatureArchiveBrowser/ArchiveLibraryModel.swift) (the loaded roots, their access, first run, the scan state and the write guard), [`ArchiveVaultDialogsModel`](../Sources/FeatureArchiveBrowser/ArchiveVaultDialogsModel.swift) (the Vault dialogs the page presents and the bound-authorization capture before the archive dialog).
-- Playback: [`ArchivePreviewSession`](../Sources/FeatureArchiveBrowser/ArchivePreviewSession.swift), held by the view model (see [Archive preview playback](#archive-preview-playback)).
+- [`ArchiveBrowserView.swift`](../Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift): the pane the app layer mounts for `HubTool.archiveBrowser`, with its title-bar control `ArchiveLayoutToggle`.
+- Four owners, each a `@MainActor` `ObservableObject` (or, for the Vault, a class whose three parts are): [`ArchiveLibraryStore`](../Sources/FeatureArchiveBrowser/ArchiveLibraryStore.swift) (the scan list and loaded roots, their access, first run, scanning and incremental updates, the song catalog and its writer `applyCatalogEdit(_:)`, browse and selection, the footer, the root reset and the jobs-strip scan row; it builds the other three and wires them in its initializer), [`ArchiveMetadataController`](../Sources/FeatureArchiveBrowser/ArchiveMetadataController.swift) (song-metadata mutation ordering, Undo, the repair gate), [`ArchivePreviewSession`](../Sources/FeatureArchiveBrowser/ArchivePreviewSession.swift) (playback) and [`ArchiveVaultController`](../Sources/FeatureArchiveBrowser/ArchiveVaultController.swift) (the Vault's observation, queue and dialogs, and the archive, restore, Keep Local and Done intents). The peers reach the store through weak references; nothing forwards another owner's publishes, so a view observes each owner it reads.
+- Coordinators: [`ArchiveScanOrchestrator`](../Sources/FeatureArchiveBrowser/ArchiveScanOrchestrator.swift), [`ArchiveCatalogCoordinator`](../Sources/FeatureArchiveBrowser/ArchiveCatalogCoordinator.swift), [`ProjectVaultOperationCoordinator`](../Sources/FeatureArchiveBrowser/ProjectVaultOperationCoordinator.swift), [`ArchiveVaultObservation`](../Sources/FeatureArchiveBrowser/ArchiveVaultObservation.swift) (Vault observation/presentation).
+- Parts of the store, each an `ObservableObject` the views observe directly: [`ArchiveSongAnalysisModel`](../Sources/FeatureArchiveBrowser/ArchiveSongAnalysisModel.swift) (BPM/key of the main preview and the project's plug-ins, and the rules that keep those caches true to the catalog), [`ArchiveBrowseModel`](../Sources/FeatureArchiveBrowser/ArchiveBrowseModel.swift) (browse inputs, the filtered list, the search index and debounce), [`ArchivePageModel`](../Sources/FeatureArchiveBrowser/ArchivePageModel.swift) (the page, the selected song, the route), [`ArchiveAddressBookModel`](../Sources/FeatureArchiveBrowser/ArchiveAddressBookModel.swift) (the collaborator list and a removal waiting for confirmation), [`ArchiveFileAccessModel`](../Sources/FeatureArchiveBrowser/ArchiveFileAccessModel.swift) (opening and revealing, with the open error and the last dry-run path). Parts of the Vault owner: `ArchiveVaultObservation`, `ProjectVaultOperationCoordinator` and [`ArchiveVaultDialogsModel`](../Sources/FeatureArchiveBrowser/ArchiveVaultDialogsModel.swift) (the Vault dialogs the page presents and the bound-authorization capture before the archive dialog).
+- Playback: [`ArchivePreviewSession`](../Sources/FeatureArchiveBrowser/ArchivePreviewSession.swift), held by the store (see [Archive preview playback](#archive-preview-playback)).
 - Views: `ArchiveBrowserView`, `SongDetailView`, board/list subviews (see `docs/design-contract.md`; do not regress).
 - A board lane is an `NSTableView` (`ArchiveBoardNativeSongList`) with reusable rows; each row hosts the unchanged
   SwiftUI `ArchiveBoardSongCard`. AppKit owns the document height, so a fling to the end always realizes the last card.
@@ -148,7 +147,7 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
   (`ArchiveBoardNativeSongListView.showInsertion`, hidden where nothing would change; a long lane scrolls near its
   edges). A drop takes the place between its new neighbours' keys (`ArchiveBoardProjection.position`), so only the
   moved song is written, together with its status, in one save and one Undo step
-  (`ArchiveMetadataEditingCoordinator.updateWorkflowStatus(for:status:boardPosition:)`). A drop in the song's own lane
+  (`ArchiveMetadataController.updateWorkflowStatus(for:status:boardPosition:)`). A drop in the song's own lane
   slides its row there (`NSTableView.moveRow`). A status change without a place (menu, keyboard, song page) clears
   the place. A search keeps its relevance order and takes no place; a drop into Done waits for its confirmation.
 - The board stays mounted under the song detail page (`ArchivePageModel.showsBoardPage`): going back must not
@@ -172,8 +171,8 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 ## Project Vault operation ownership
 
 - [`ProjectVaultOperationCoordinator`](../Sources/FeatureArchiveBrowser/ProjectVaultOperationCoordinator.swift) is the single MainActor owner for queue state, the running task/stop flag, per-request batch accounting, delayed retry tasks/attempts, and capacity postponement. It exposes intentional operations (`enqueue`, `cancelQueued`, `cancelAllPending`, `confirmStopActiveTransfer`, `revokeDoneWork`, `cancelDoneRetry`/`cancelPendingRetry`, `scheduleRetry`, `noteSuccessfulTransfer`, capacity note/release) and read-only state.
-- [`ArchiveBrowserViewModel`](../Sources/FeatureArchiveBrowser/ArchiveBrowserViewModel.swift) forwards queue/retry/accounting reads for existing views/tests with no duplicate stored state, re-emits the coordinator's publishes for SwiftUI, and injects narrow callbacks (status setter/base, root IDs, presentation refresh, shell-job publish, vault logging, drain-to-recovery). All coordinator captures of the view model are weak.
-- The Done revocation bridge (`revokeBoundDoneWork` in [`ArchiveBrowserViewModel+Metadata.swift`](../Sources/FeatureArchiveBrowser/ArchiveBrowserViewModel+Metadata.swift)) cancels the song's capture and dialog in `ArchiveVaultDialogsModel` and delegates queue/retry/stop mutations to `revokeDoneWork`.
+- [`ArchiveVaultController`](../Sources/FeatureArchiveBrowser/ArchiveVaultController.swift) holds it as `operations` and injects narrow callbacks (status setter/base, root IDs, presentation refresh, shell-job publish, vault logging, drain-to-recovery). All coordinator captures of the controller are weak. Views that show the queue observe the coordinator itself.
+- The Done revocation bridge (`revokeBoundDoneWork` in `ArchiveVaultController`) cancels the song's capture and dialog in `ArchiveVaultDialogsModel` and delegates queue/retry/stop mutations to `revokeDoneWork`.
 - Successful Undo from Done refreshes the footer even when archiving was paused and no queued request exists. Refused metadata commits retain their warning and do not report success.
 - Queue execution stays serial with duplicate prevention by song and canonical project identity, captured root revalidation before dispatch, truthful per-request stop/cancel counts, bounded Done retries (at most 3, same token downgraded copy-only), postponed non-retryable capacity until explicit reset, and shell-job publication/lifetime cancellation preserved.
 
@@ -185,7 +184,7 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 - Normal refresh uses `stageSnapshots(_:)`, projects the catalog, then refreshes cards. A changed catalog also prebuilds cards in `applyCatalogEdit(_:)` before publishing songs. The operation-scoped phase poller uses `applyPolledSnapshots(_:songs:)`, which reuses staging and publishes a changed snapshot once; unchanged snapshots are a no-op.
 - Snapshot/path validation, Keep Local pins, and generic-action blocking live beside their inputs. Archive projection may inspect filesystem paths and load metadata; it reports metadata-read failures through the supplied warning callback. It does not initiate scans or reload settings.
 - `scheduleRecovery` / `cancelRecovery` own deadline deduplication, busy checks, the 30-second backoff, and cancellation on deinitialization. Runtime execution and subsequent refresh enter through callbacks with weak view-model captures.
-- The "Show archived songs" choice (`showsArchivedProjects`) lives here too, as the catalog projection's input; a root change turns it off. The view model retains runtime refresh orchestration, status composition, and Done enqueue decisions. An unavailable runtime clears snapshots; an unreadable journal preserves the last presentation and reports a warning. Read-only peers and the view model's change forwarding (a sink that sends on the view model's declared `objectWillChange`) connect the owner to existing views.
+- The "Show archived songs" choice (`showsArchivedProjects`) lives here too, as the catalog projection's input; a root change turns it off. The view model retains runtime refresh orchestration, status composition, and Done enqueue decisions. An unavailable runtime clears snapshots; an unreadable journal preserves the last presentation and reports a warning. The views that show Vault state observe it directly (`ArchiveVaultObserver`, with the queue and dialogs owners).
 
 ## Archive metadata editing ownership
 
@@ -200,7 +199,7 @@ failure gate; no conflicting record is overwritten. Ordinary loads remain read-o
 scans never upsert metadata values. Snapshot rows whose stored keys predate this identity
 must be rewritten before the unchanged-row memo is enabled.
 
-[`ArchiveMetadataEditingCoordinator`](../Sources/FeatureArchiveBrowser/ArchiveMetadataEditingCoordinator.swift) owns edit validation and persistence ordering, notes/status undo, repair-song IDs, and delayed index persistence. It holds no catalog copy. The required immutable `ArchiveMetadataEditingHost` supplies live inputs and narrow mutation callbacks together; weak view-model captures and absent-input checks prevent edits after the host disappears.
+[`ArchiveMetadataController`](../Sources/FeatureArchiveBrowser/ArchiveMetadataController.swift) owns edit validation and persistence ordering, notes/status undo, repair-song IDs, and delayed index persistence. It holds no catalog copy. Its two peers come in through the initializer as typed protocols (`ArchiveMetadataLibrary`, implemented by `ArchiveLibraryStore`; `ArchiveMetadataVaultGates`, implemented by `ArchiveVaultController`) and are held weakly; a missing peer fails every edit closed.
 
 - Notes and ordinary workflow commands pass through the per-song integrity gate and authoritative metadata persistence before requesting a catalog replacement. Late corruption refuses replacement; ordinary storage failure retains the visible edit with a warning. `ArchiveCatalogCoordinator` retains the store and integrity-reporting machinery.
 - Every notes commit (title, aliases, note, the three-field save, the draft flush) and every ordinary status commit registers its own Undo in the editing owner: only when it was not refused and a value changed, with the values the catalog held before. Views only keep their drafts and read the outcome.
@@ -213,8 +212,8 @@ The remaining ownership is intentional:
 | Owner | Retained responsibility and boundary |
 | --- | --- |
 | View model: catalog | The song catalog through `applyCatalogEdit(_:)` (see [Archive song catalog](#archive-song-catalog)) and selection reconciliation after each browse apply. Owners read current inputs and return results rather than keeping a second catalog. |
-| `ArchiveBrowseModel` | Browse inputs (search text in its own `ArchiveSearchInput`, shelf, collaborator, filters, sort, hidden songs), the filtered list and match summaries, the one reusable `MusicSearchIndex` and the search debounce. It reads the visible catalog and the scan's skipped entries through `ArchiveBrowseSource` and reports each apply back so the view model reconciles the selection. An empty query never touches the index. |
-| `ArchiveLibraryModel` | Roots from the stored scan list, bookmarks and security-scoped access, the access failure, first run, the root generation, the scanning flag, the nearby scan error and the last diagnostics, what a stored-settings change means (`noteStoredSettings()`), `loadSettingsForWrite()` and `writeProtectedRoots()`. |
+| `ArchiveBrowseModel` | Browse inputs (search text in its own `ArchiveSearchInput`, shelf, collaborator, filters, sort, hidden songs), the filtered list and match summaries, the one reusable `MusicSearchIndex` and the search debounce. It reads the visible catalog and the scan's skipped entries through `ArchiveBrowseLibrary` (the store, held weakly) and reports each apply back so the store reconciles the selection. An empty query never touches the index. |
+| `ArchiveLibraryStore` (its own state) | Roots from the stored scan list, bookmarks and security-scoped access, the access failure, first run, the root generation, the scanning flag, the nearby scan error and the last diagnostics, what a stored-settings change means (`noteStoredSettings()`), `loadSettingsForWrite()` and `writeProtectedRoots()`. |
 | View model: scan host | Scan-result application and the reactions to a settings change (`+Scan.swift`); `ArchiveScanOrchestrator` owns scan execution. |
 | View model: UI integration | Page intents that cross owners (selection with analysis and playback, reconciliation with the catalog and browse list), playback, collaborator edits, and the footer methods (the footer rules belong to `ArchiveFooterStatus`). |
 | `ArchivePageModel` | The page (`viewMode`, `listShowsDetail`), the selected song, the detail's disclosures, the route recorded in `HubNavigationHistory` and its restore (see [Archive page state](#archive-page-state)); a route it does not know, such as the removed `analytics`, restores the board. Every selection write reaches the view model's `selectionDidChange(previousSongID:)` (preview session, open error). |
@@ -232,7 +231,7 @@ The metadata extension retains the user-created-folder flow, plus preview/playba
 
 The Archive Browser's page (`viewMode`: board, board detail, list; `listShowsDetail` for the compact list's
 detail) and the selected song belong to [`ArchivePageModel`](../Sources/FeatureArchiveBrowser/ArchivePageModel.swift),
-held as `ArchiveBrowserViewModel.page`. Views read the page through it and state intent on the view model, never
+held as `ArchiveLibraryStore.page`. Views read the page through it and state intent on the view model, never
 writing it: `openSongDetail(_:)`, `showBoard()` (back from the detail, keeping the selection),
 `setBrowseLayout(list:)`, `clearSelection(stopPlayback:)` and `restoreNavigationRoute(_:)`. The
 setters are `private(set)`, so the compiler refuses a write outside `ArchivePageModel.swift`; `ArchiveViewIntentSourceTests` keeps them private. When the page changes, the archive page (`ArchiveBrowserPage`) gives the archive the keyboard
@@ -257,8 +256,8 @@ scan baseline (`scannedSongs`, which the index persist writes), the visible list
 archive-only Vault projections when "Show archived" is on) and an id index. It is a value with no I/O. Every edit
 reports a `SongCatalogChange`: the changed songs with their old values and the removed songs.
 
-- `ArchiveBrowserViewModel.applyCatalogEdit(_:)` is its only writer. The setter of `songCatalog` is private to
-  `ArchiveBrowserViewModel.swift`, and `songs` and `scannedSongs` are read-only, so another writer does not compile.
+- `ArchiveLibraryStore.applyCatalogEdit(_:)` is its only writer. The setter of `songCatalog` is private to
+  `ArchiveLibraryStore.swift`, and `songs` and `scannedSongs` are read-only, so another writer does not compile.
 - Six edits: `load` (the cached index; tests seed the catalog through it), `rescan`, `reproject` (Vault snapshots,
   "Show archived", Vault settings, roots), `add` (New Song), `replace` (metadata edits and collaborator removal, one
   batch) and `clear` (a root change). All but `replace` and `clear` run the Vault projection.
@@ -266,7 +265,7 @@ reports a `SongCatalogChange`: the changed songs with their old values and the r
   publishes. Every change recomputes the browse results (they reconcile the selection) and lets the song analysis
   follow it (`ArchiveSongAnalysisModel.follow`: changed and removed songs
   only, never new ones). `load`, `rescan` and `add` sync the repair state; `rescan` and `add` persist the index, and `reproject`
-  does when it changed the baseline. Edits leave the index persist to `ArchiveMetadataEditingCoordinator`.
+  does when it changed the baseline. Edits leave the index persist to `ArchiveMetadataController`.
 - Equal lists stay as held: an unchanged 10,000-song rescan keeps one copy of the catalog and reports an empty
   change. The scan shares unchanged song values with the held baseline before it projects.
 - An owner object like `ArchiveVaultObservation` was considered and not chosen: the follow-ups are view-model state,
@@ -280,7 +279,7 @@ the loaded song and preview, the paused-transport rule (a pause re-arms the sele
 the headphone-unplug pause. Its `ArchivePreviewPlayer` is the only AVFoundation player in the archive, so one preview
 plays at a time by construction; no coordinator sits between players.
 
-- `ArchiveBrowserViewModel.previewSession` holds it. The view model creates it with its other owners; production
+- `ArchiveLibraryStore.previewSession` holds it. The view model creates it with its other owners; production
   builds one view model, so the app has one session for its lifetime. Every write of `ArchivePageModel.selectedSong` reaches it
   (`synchronizePreviewSelection()`, also for restored routes and catalog reconciliation), and the lifecycle resets (a
   root change; the loaded song hidden or gone from the catalog) call `clear()`.
@@ -336,15 +335,15 @@ values and never a file.
   folder never rebinds a Vault root. Vault roots change in the Project Vault pane (`VaultRootManager`).
 - Writers: Settings > Music archive (through `HubSettingsSession.persistSettings`, so a failure shows in Settings'
   banner), and the board's Add Folder and Grant Access and Set Up's Choose Folder (through
-  `ArchiveBrowserViewModel.addRoots`, failures in the archive footer). A failed save changes nothing.
+  `ArchiveLibraryStore.addRoots`, failures in the archive footer). A failed save changes nothing.
 - The archive follows the store. It subscribes to `ToolContext.appSettings` and answers every save, whoever made it,
-  with `followStoredSettings()`. `ArchiveLibraryModel.noteStoredSettings()` reads the store, so a late publish cannot
+  with `followStoredSettings()`. `ArchiveLibraryStore.noteStoredSettings()` reads the store, so a late publish cannot
   roll it back, and compares with what it last loaded (`ArchiveFollowedSettings`). A Keep Local pin or another Vault choice only refreshes the
   cards. Changed roots load again: added folders keep the catalog and scan; a removal or a new Vault binding resets
   the root-bound state, keeps an unrelated footer warning and scans what is left; a Vault binding change also runs
   Vault recovery. The archive's own add runs the reaction at once, and the later publish finds nothing new. A
   settings repair calls it too, after clearing the settings warning.
-- `ArchiveLibraryModel` keeps the read side: resolving bookmarks, holding security-scoped access, the access failure,
+- `ArchiveLibraryStore` keeps the read side: resolving bookmarks, holding security-scoped access, the access failure,
   `writeProtectedRoots()`.
 - Limits: fixture runs (`NIKO_MUSIC_HUB_FIXTURE_ROOT`) pin the loaded roots to the fixture, so an edit is saved but
   the board keeps the fixture. A writer in another process (the CLI) is not followed.
@@ -411,10 +410,9 @@ Archive Browser footer shows: at most one message and one warning, joined by one
   successful snapshot read), `songDetails` (a repair replaces it), and `other` (cleared only by another warning or
   a root change). The kinds that clear themselves write their sentence in a factory next to the kind; a plain
   string warning is a `songDetails` warning when `SongMetadataIntegrityCopy` wrote it.
-- `ArchiveBrowserViewModel.footer` is `private(set)`. The footer methods at the end of `ArchiveBrowserViewModel.swift`
-  are its only writers and publish only when the footer changes: `updateFooter` sends the view model's declared
-  `objectWillChange` by hand. The view model has no `@Published` property, because `@Published` does not send
-  through a declared publisher; a footer-only change then reached no view until another owner published.
+- `ArchiveLibraryStore.footer` is `private(set)`. The store's footer methods are its only writers and publish only
+  when the footer changes: `footer` is not `@Published`, so `updateFooter` sends the store's `objectWillChange` by
+  hand; a footer-only change still reaches the views that observe the store.
   `statusMessage`, `statusBaseMessage` and
   `persistenceWarningMessage` are read-only views of it. The upload-wait Vault message is withdrawn only while it
   is still on show.
@@ -843,7 +841,7 @@ use `writeProtectedRoots()`. `OutputGuardSourceTests` enforces both owners.
 
 Settings that gate a write or a Project Vault decision are loaded with `try`, and the action is
 refused when they cannot be read (`ToolOutputDestination.load(from:)`,
-`ArchiveLibraryModel.loadSettingsForWrite()`); display-only code reads
+`ArchiveLibraryStore.loadSettingsForWrite()`); display-only code reads
 `ToolContext.appSettings`. The few `try? …loadSettings()` reads that stay are listed with their
 reasons in `OutputGuardSourceTests`.
 

@@ -8,20 +8,19 @@ import XCTest
 @MainActor
 final class ArchiveBrowseModelTests: XCTestCase {
     /// The catalog and scan the browse model reads, and how often results were applied.
-    private final class Source {
+    private final class Source: ArchiveBrowseLibrary {
         var songs: [Song] = []
         var skipped: [SkippedScanEntry] = []
         var applied = 0
+
+        var skippedScanEntries: [SkippedScanEntry] { skipped }
+        func browseDidApplyResults() { applied += 1 }
     }
 
     private func makeBrowse(_ source: Source, debounceNanoseconds: UInt64 = 200_000_000) -> ArchiveBrowseModel {
         ArchiveBrowseModel(
             refreshDriver: ArchiveBrowseRefreshDriver(debounceNanoseconds: debounceNanoseconds),
-            source: ArchiveBrowseSource(
-                songs: { source.songs },
-                skippedEntries: { source.skipped },
-                didApplyResults: { source.applied += 1 }
-            )
+            library: source
         )
     }
 

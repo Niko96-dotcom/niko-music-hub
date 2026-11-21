@@ -3,16 +3,17 @@ import Combine
 import Foundation
 import NikoMusicCore
 
-/// What the browse list reads from the rest of the archive. The view model
-/// builds it with weak captures; the browse model never holds the view model.
-struct ArchiveBrowseSource {
+/// What the browse list reads from the rest of the archive. `ArchiveLibraryStore`
+/// is it in the app; the owner tests use a fake.
+@MainActor
+protocol ArchiveBrowseLibrary: AnyObject {
     /// The visible catalog (`SongCatalog.visible`), read at each recompute.
-    let songs: @MainActor () -> [Song]
+    var songs: [Song] { get }
     /// The last scan's skipped entries: search matches them too.
-    let skippedEntries: @MainActor () -> [SkippedScanEntry]
-    /// Results were applied, immediately or after the search debounce. The view
-    /// model reconciles the selection with them.
-    let didApplyResults: @MainActor () -> Void
+    var skippedScanEntries: [SkippedScanEntry] { get }
+    /// Results were applied, immediately or after the search debounce. The
+    /// store reconciles the selection with them.
+    func browseDidApplyResults()
 }
 
 /// The archive's browse page: the inputs the person sets (search text, shelf,
@@ -33,8 +34,8 @@ struct ArchiveBrowseSource {
 ///   the applied query mode.
 ///
 /// The search text lives in its own `ArchiveSearchInput`, so a keystroke re-renders
-/// the field and not the archive. `ArchiveBrowserViewModel` holds this model and
-/// forwards its other publishes to the views.
+/// the field and not the archive. `ArchiveLibraryStore` holds this model; the
+/// views that show the browse list observe it.
 @MainActor
 final class ArchiveBrowseModel: ObservableObject {
     let searchInput = ArchiveSearchInput()
@@ -53,11 +54,11 @@ final class ArchiveBrowseModel: ObservableObject {
 
     /// Readable so a test can await a search this model superseded; only this model drives it.
     let refreshDriver: ArchiveBrowseRefreshDriver
-    private let source: ArchiveBrowseSource
+    private weak var library: (any ArchiveBrowseLibrary)?
 
-    init(refreshDriver: ArchiveBrowseRefreshDriver, source: ArchiveBrowseSource) {
+    init(refreshDriver: ArchiveBrowseRefreshDriver, library: (any ArchiveBrowseLibrary)?) {
         self.refreshDriver = refreshDriver
-        self.source = source
+        self.library = library
     }
 
     var searchQuery: String { searchInput.query }
@@ -129,14 +130,14 @@ final class ArchiveBrowseModel: ObservableObject {
     /// The projection input: the current inputs over the live catalog.
     func state() -> ArchiveBrowseState {
         ArchiveBrowseState(
-            songs: source.songs(),
+            songs: library?.songs ?? [],
             showHiddenSongs: showHiddenSongs,
             selectedShelf: selectedShelf,
             selectedCollaboratorID: selectedCollaboratorID,
             searchQuery: searchQuery,
             browseFilter: browseFilter,
             sortMode: sortMode,
-            skippedScanEntries: source.skippedEntries()
+            skippedScanEntries: library?.skippedScanEntries ?? []
         )
     }
 
@@ -159,7 +160,7 @@ final class ArchiveBrowseModel: ObservableObject {
         filteredSongs = result.filteredSongs
         searchMatchSummaries = result.searchMatchSummaries
         skippedSearchMatches = result.skippedSearchMatches
-        source.didApplyResults()
+        library?.browseDidApplyResults()
     }
 
     /// A root change: back to the default inputs, an empty list and a new index.

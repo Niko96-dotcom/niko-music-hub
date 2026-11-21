@@ -4,13 +4,10 @@ import Foundation
 import NikoMusicCore
 import XCTest
 
-/// The library owner on its own: the root-change rule, the scan error rule, what a stored-settings
-/// change means, and the write guard.
+/// The library store's root and settings rules: the root-change rule, the scan error rule, what a
+/// stored-settings change means, and the write guard.
 @MainActor
-final class ArchiveLibraryModelTests: XCTestCase {
-    private struct NoDiagnostics: Diagnostics {
-        func log(_ level: DiagnosticLevel, _ message: String) {}
-    }
+final class ArchiveLibraryStoreRulesTests: XCTestCase {
 
     private struct UnreadableSettingsStore: SettingsStore {
         struct Failure: Error {}
@@ -19,41 +16,24 @@ final class ArchiveLibraryModelTests: XCTestCase {
         func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws { throw Failure() }
     }
 
-    /// What the library reported.
-    private final class Reports {
-        var rootChanges = 0
-        var scanningChanges = 0
-        var warnings: [ArchiveFooterStatus.Warning] = []
-    }
-
     private func makeStore() throws -> UserDefaultsSettingsStore {
         UserDefaultsSettingsStore(
-            userDefaults: try XCTUnwrap(UserDefaults(suiteName: "ArchiveLibraryModelTests.\(UUID())")),
+            userDefaults: try XCTUnwrap(UserDefaults(suiteName: "ArchiveLibraryStoreRulesTests.\(UUID())")),
             key: "settings"
         )
     }
 
-    private func makeLibrary(_ store: SettingsStore, reports: Reports = Reports()) -> ArchiveLibraryModel {
-        ArchiveLibraryModel(
-            settingsStore: store,
-            appSettings: AppSettingsObserver(store: store),
-            diagnostics: NoDiagnostics(),
+    private func makeLibrary(_ store: SettingsStore, context: ToolContext? = nil) -> ArchiveLibraryStore {
+        ArchiveLibraryStore(
+            context: context ?? TestToolContext.make(settingsStore: store),
             runtime: MusicHubRuntimeEnvironment(environment: [
-                MusicHubRuntimeEnvironment.settingsSuiteKey: "ArchiveLibraryModelTests",
-            ]),
-            bookmarkProvider: FoundationSecurityScopedBookmarks(),
-            host: ArchiveLibraryHost(
-                raiseWarning: { reports.warnings.append($0) },
-                resolveWarning: { _ in },
-                rootsDidChange: { reports.rootChanges += 1 },
-                scanningDidChange: { reports.scanningChanges += 1 }
-            )
+                MusicHubRuntimeEnvironment.settingsSuiteKey: "ArchiveLibraryStoreRulesTests",
+            ])
         )
     }
 
     func testARootChangeBumpsTheGenerationAndEndsTheScan() throws {
-        let reports = Reports()
-        let library = makeLibrary(try makeStore(), reports: reports)
+        let library = makeLibrary(try makeStore())
         library.isScanning = true
         let generation = library.rootGeneration
 
@@ -61,24 +41,23 @@ final class ArchiveLibraryModelTests: XCTestCase {
 
         XCTAssertEqual(library.rootGeneration, generation &+ 1)
         XCTAssertFalse(library.isScanning)
-        XCTAssertEqual(reports.rootChanges, 1)
 
         library.roots = [URL(fileURLWithPath: "/tmp/library/A/", isDirectory: true)]
         XCTAssertEqual(library.rootGeneration, generation &+ 1, "the same folder spelled again is no change")
-        XCTAssertEqual(reports.rootChanges, 1)
     }
 
     func testANewScanDismissesTheScanError() throws {
-        let reports = Reports()
-        let library = makeLibrary(try makeStore(), reports: reports)
-        library.recordScanFailure()
+        let store = try makeStore()
+        let context = TestToolContext.make(settingsStore: store)
+        let library = makeLibrary(store, context: context)
+        library.applyScanFailure(CocoaError(.fileReadUnknown))
         XCTAssertNotNil(library.scanError)
         XCTAssertNil(library.scanDiagnostics)
 
         library.isScanning = true
 
         XCTAssertNil(library.scanError)
-        XCTAssertEqual(reports.scanningChanges, 1, "the jobs strip follows")
+        XCTAssertTrue(context.jobStatusCenter.hasExtraJob(.archiveScan), "the jobs strip follows")
     }
 
     func testAStoredSettingsChangeSaysWhatItMeans() throws {

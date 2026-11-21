@@ -164,15 +164,15 @@ final class ArchiveVaultObservationTests: XCTestCase {
         return ProjectVaultRuntimeSnapshot(record: record, transfer: transfer)
     }
 
-    private func makeViewModel(harness: Harness, runtime: ObservationTestRuntime, songs: [Song]) -> ArchiveBrowserViewModel {
-        let viewModel = ArchiveBrowserViewModel(
+    private func makeViewModel(harness: Harness, runtime: ObservationTestRuntime, songs: [Song]) -> ArchiveLibraryStore {
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: harness.store),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime,
             scanOverride: { _ in ScanResult(songs: songs) }
         )
         viewModel.applyCatalogEdit(.load(songs))
-        viewModel.refreshProjectVaultPresentationContext()
+        viewModel.vault.refreshProjectVaultPresentationContext()
         return viewModel
     }
 
@@ -227,9 +227,9 @@ final class ArchiveVaultObservationTests: XCTestCase {
         XCTAssertEqual(observation.presentation(for: song)?.state, .keepLocal)
     }
 
-    // MARK: - Live update notification through the view model
+    // MARK: - Live update notification
 
-    func testApplyPolledSnapshotsPublishesOnceThroughViewModel() async throws {
+    func testApplyPolledSnapshotsPublishesOnce() async throws {
         let harness = try makeHarness()
         defer { harness.cleanup() }
         let runtime = ObservationTestRuntime()
@@ -241,24 +241,24 @@ final class ArchiveVaultObservationTests: XCTestCase {
         }
 
         var publications = 0
-        let cancellable = viewModel.objectWillChange.sink { _ in publications += 1 }
+        let cancellable = viewModel.ownerChanges.sink { _ in publications += 1 }
         defer { withExtendedLifetime(cancellable) {} }
 
         let recordID = ProjectID()
         let copying = makeTransferSnapshot(song: song, recordID: recordID, state: .copyingToArchiveStaging)
-        XCTAssertTrue(viewModel.vaultObservation.applyPolledSnapshots([copying], songs: [song]))
-        XCTAssertEqual(publications, 1, "a changed phase must publish once through the view-model bridge")
-        XCTAssertEqual(viewModel.projectVaultSnapshot(for: song)?.transfer?.state, .copyingToArchiveStaging)
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: song)?.transferState, .copyingToArchiveStaging)
+        XCTAssertTrue(viewModel.vault.observation.applyPolledSnapshots([copying], songs: [song]))
+        XCTAssertEqual(publications, 1, "a changed phase must publish once")
+        XCTAssertEqual(viewModel.vault.projectVaultSnapshot(for: song)?.transfer?.state, .copyingToArchiveStaging)
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: song)?.transferState, .copyingToArchiveStaging)
 
         // Unchanged poll is a no-op: no rebuild, no publish.
-        XCTAssertFalse(viewModel.vaultObservation.applyPolledSnapshots([copying], songs: [song]))
+        XCTAssertFalse(viewModel.vault.observation.applyPolledSnapshots([copying], songs: [song]))
         XCTAssertEqual(publications, 1, "an unchanged poll must not publish")
 
         let verifying = makeTransferSnapshot(song: song, recordID: recordID, state: .verifyingArchiveStaging)
-        XCTAssertTrue(viewModel.vaultObservation.applyPolledSnapshots([verifying], songs: [song]))
+        XCTAssertTrue(viewModel.vault.observation.applyPolledSnapshots([verifying], songs: [song]))
         XCTAssertEqual(publications, 2)
-        XCTAssertEqual(viewModel.projectVaultSnapshot(for: song)?.transfer?.state, .verifyingArchiveStaging)
+        XCTAssertEqual(viewModel.vault.projectVaultSnapshot(for: song)?.transfer?.state, .verifyingArchiveStaging)
     }
 
     func testSilentRefreshPublishesOnlyOnHealthChange() throws {
@@ -375,11 +375,11 @@ final class ArchiveVaultObservationTests: XCTestCase {
         try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
             runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
         }
-        _ = await viewModel.refreshProjectVaultSnapshots()
+        _ = await viewModel.vault.refreshProjectVaultSnapshots()
 
-        XCTAssertEqual(viewModel.projectVaultPresentation(for: song)?.state, .archiving)
-        XCTAssertFalse(viewModel.blocksGenericProjectVaultFileActions(for: song), "the shorter rule would allow it")
-        XCTAssertFalse(viewModel.canMutateWorkflowStatus(for: song))
+        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: song)?.state, .archiving)
+        XCTAssertFalse(viewModel.vault.blocksGenericProjectVaultFileActions(for: song), "the shorter rule would allow it")
+        XCTAssertFalse(viewModel.vault.canMutateWorkflowStatus(for: song))
     }
 
     /// Each card offers a status change exactly when the gate accepts one.
@@ -417,14 +417,14 @@ final class ArchiveVaultObservationTests: XCTestCase {
         try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
             runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
         }
-        _ = await viewModel.refreshProjectVaultSnapshots()
+        _ = await viewModel.vault.refreshProjectVaultSnapshots()
 
         for song in songs {
-            let card = try XCTUnwrap(viewModel.projectVaultPresentation(for: song), song.originalFolderName)
-            XCTAssertEqual(card.allowsWorkflowMutation, viewModel.canMutateWorkflowStatus(for: song), song.originalFolderName)
+            let card = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: song), song.originalFolderName)
+            XCTAssertEqual(card.allowsWorkflowMutation, viewModel.vault.canMutateWorkflowStatus(for: song), song.originalFolderName)
         }
         XCTAssertEqual(
-            songs.filter { viewModel.canMutateWorkflowStatus(for: $0) }.map(\.originalFolderName),
+            songs.filter { viewModel.vault.canMutateWorkflowStatus(for: $0) }.map(\.originalFolderName),
             ["No Vault Record", "Active Local", "Keep Local"]
         )
     }
@@ -445,8 +445,8 @@ final class ArchiveVaultObservationTests: XCTestCase {
             runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
         }
         runtime.setServed([try archivedOnlySnapshot(of: archivedSong, in: viewModel)])
-        _ = await viewModel.refreshProjectVaultSnapshots()
-        XCTAssertEqual(viewModel.archivedProjectCount, 1, "fixture must be archived-only")
+        _ = await viewModel.vault.refreshProjectVaultSnapshots()
+        XCTAssertEqual(viewModel.vault.observation.archivedCount, 1, "fixture must be archived-only")
 
         viewModel.applyCatalogEdit(.load([archivedSong, keptSong]))
 
@@ -466,25 +466,25 @@ final class ArchiveVaultObservationTests: XCTestCase {
         try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
             runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
         }
-        viewModel.library.roots = [harness.active]
+        viewModel.roots = [harness.active]
         viewModel.applyCatalogEdit(.load([archivedSong, keptSong]))
-        let beforeArchive = viewModel.indexPersistTask
+        let beforeArchive = viewModel.metadata.indexPersistTask
 
         runtime.setServed([try archivedOnlySnapshot(of: archivedSong, in: viewModel)])
-        _ = await viewModel.refreshProjectVaultSnapshots()
+        _ = await viewModel.vault.refreshProjectVaultSnapshots()
 
         XCTAssertEqual(viewModel.scannedSongs.map(\.id), [keptSong.id])
-        let afterArchive = try XCTUnwrap(viewModel.indexPersistTask, "a changed baseline schedules an index persist")
+        let afterArchive = try XCTUnwrap(viewModel.metadata.indexPersistTask, "a changed baseline schedules an index persist")
         XCTAssertNotEqual(afterArchive, beforeArchive)
 
-        _ = await viewModel.refreshProjectVaultSnapshots()
-        XCTAssertEqual(viewModel.indexPersistTask, afterArchive, "an unchanged baseline persists nothing")
+        _ = await viewModel.vault.refreshProjectVaultSnapshots()
+        XCTAssertEqual(viewModel.metadata.indexPersistTask, afterArchive, "an unchanged baseline persists nothing")
     }
 
     /// An archived-only snapshot for `song`: a verified transfer to a bound
     /// generation path, with no Active copy left.
-    private func archivedOnlySnapshot(of song: Song, in viewModel: ArchiveBrowserViewModel) throws -> ProjectVaultRuntimeSnapshot {
-        let resolver = try XCTUnwrap(viewModel.vaultObservation.context?.generationReviewResolver)
+    private func archivedOnlySnapshot(of song: Song, in viewModel: ArchiveLibraryStore) throws -> ProjectVaultRuntimeSnapshot {
+        let resolver = try XCTUnwrap(viewModel.vault.observation.context?.generationReviewResolver)
         let recordID = ProjectID()
         let transferID = UUID()
         return ProjectVaultRuntimeSnapshot(
@@ -518,27 +518,27 @@ final class ArchiveVaultObservationTests: XCTestCase {
             runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
         }
 
-        let initialRefresh = await viewModel.refreshProjectVaultSnapshots()
+        let initialRefresh = await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertTrue(initialRefresh)
-        XCTAssertEqual(viewModel.projectVaultSnapshots.count, 1)
+        XCTAssertEqual(viewModel.vault.observation.snapshots.count, 1)
 
         runtime.setMode(.unavailable)
-        let unavailableRefresh = await viewModel.refreshProjectVaultSnapshots()
+        let unavailableRefresh = await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertFalse(unavailableRefresh)
-        XCTAssertTrue(viewModel.projectVaultSnapshots.isEmpty)
-        XCTAssertEqual(viewModel.archivedProjectCount, 0)
+        XCTAssertTrue(viewModel.vault.observation.snapshots.isEmpty)
+        XCTAssertEqual(viewModel.vault.observation.archivedCount, 0)
         XCTAssertNil(viewModel.persistenceWarningMessage, "unavailable runtime clears fail-closed with no warning")
 
         runtime.setMode(.serve)
         runtime.setServed([makeTransferSnapshot(song: song, recordID: recordID, state: .copyingToArchiveStaging)])
-        let restoredRefresh = await viewModel.refreshProjectVaultSnapshots()
+        let restoredRefresh = await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertTrue(restoredRefresh)
-        XCTAssertEqual(viewModel.projectVaultSnapshots.count, 1)
+        XCTAssertEqual(viewModel.vault.observation.snapshots.count, 1)
 
         runtime.setMode(.journalFailure)
-        let failedRefresh = await viewModel.refreshProjectVaultSnapshots()
+        let failedRefresh = await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertFalse(failedRefresh)
-        XCTAssertEqual(viewModel.projectVaultSnapshots.count, 1, "an unreadable journal must preserve the current presentation")
+        XCTAssertEqual(viewModel.vault.observation.snapshots.count, 1, "an unreadable journal must preserve the current presentation")
         XCTAssertEqual(viewModel.footer.warning, .projectVaultUnreadable(recordsOnly: false))
     }
 
@@ -570,16 +570,16 @@ final class ArchiveVaultObservationTests: XCTestCase {
 
         runtime.setServed([waiting])
         viewModel.setProjectVaultStatusMessage(uploadWait)
-        _ = await viewModel.refreshProjectVaultSnapshots()
+        _ = await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertEqual(viewModel.statusBaseMessage, uploadWait, "an upload still pending keeps the message")
 
         runtime.setServed([])
         viewModel.setProjectVaultStatusMessage("Archived “Upload Wait”.")
-        _ = await viewModel.refreshProjectVaultSnapshots()
+        _ = await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertEqual(viewModel.statusBaseMessage, "Archived “Upload Wait”.", "another Vault message stays")
 
         viewModel.setProjectVaultStatusMessage(uploadWait)
-        _ = await viewModel.refreshProjectVaultSnapshots()
+        _ = await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertNil(viewModel.statusBaseMessage)
         viewModel.setBackgroundStatusMessage("Scanned the archive.")
         XCTAssertNil(viewModel.statusBaseMessage, "the Project Vault keeps the footer after the withdraw")
@@ -777,24 +777,24 @@ final class ArchiveVaultObservationTests: XCTestCase {
         try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
             runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
         }
-        viewModel.vaultObservation.cancelRecovery()
+        viewModel.vault.observation.cancelRecovery()
         runtime.dueDate = Date().addingTimeInterval(60)
 
-        viewModel.vaultOperations.enqueue(
+        viewModel.vault.operations.enqueue(
             songID: song.id,
             projectKey: song.id,
             songName: song.effectiveDisplayTitle,
             label: "Archive",
             startMessage: "Busy",
-            rootIDs: viewModel.vaultQueueRootIDs,
+            rootIDs: viewModel.vault.vaultQueueRootIDs,
             trigger: .manual
         ) { return true }
-        XCTAssertFalse(viewModel.projectVaultBusySongIDs.isEmpty)
+        XCTAssertFalse(viewModel.vault.operations.busySongIDs.isEmpty)
 
         let callsBefore = runtime.dueCalls
-        await viewModel.scheduleProjectVaultRecovery()
+        await viewModel.vault.scheduleProjectVaultRecovery()
         XCTAssertEqual(runtime.dueCalls, callsBefore, "busy view model must not fetch a due date")
-        XCTAssertNil(viewModel.projectVaultRecoveryDeadline)
+        XCTAssertNil(viewModel.vault.observation.recoveryDeadline)
     }
 }
 

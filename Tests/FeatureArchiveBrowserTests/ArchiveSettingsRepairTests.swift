@@ -21,13 +21,13 @@ final class ArchiveSettingsRepairTests: XCTestCase {
 
     func testVaultReadFailureUsesPlainCopyWithoutRawError() async {
         let runtime = ToggleFailingVaultRuntime(failing: true)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: makeStore(blob: nil)),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime
         )
 
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
 
         XCTAssertEqual(viewModel.persistenceWarningMessage, "Project Vault status couldn't be read. Nothing was changed.")
         XCTAssertFalse(viewModel.statusMessage?.contains("injected") == true)
@@ -35,14 +35,14 @@ final class ArchiveSettingsRepairTests: XCTestCase {
 
     func testVaultReadFailureStaysQuietWhileSettingsAreUnreadable() async {
         let runtime = ToggleFailingVaultRuntime(failing: true)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: makeStore(blob: Data(#"{"vault":{"spaceIntent":"bogus"}}"#.utf8))),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime
         )
 
-        await viewModel.refreshProjectVaultSnapshots()
-        await viewModel.recoverProjectVaultAndRefresh()
+        await viewModel.vault.refreshProjectVaultSnapshots()
+        await viewModel.vault.recoverProjectVaultAndRefresh()
 
         XCTAssertFalse(viewModel.persistenceWarningMessage?.contains("Project Vault") == true,
                        "the settings-repair notice already explains this, got: \(viewModel.persistenceWarningMessage ?? "nil")")
@@ -50,12 +50,12 @@ final class ArchiveSettingsRepairTests: XCTestCase {
 
     func testRepairedSettingsRefreshVaultStatusAndClearTheWarning() async throws {
         let runtime = ToggleFailingVaultRuntime(failing: true)
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: makeStore(blob: nil)),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime
         )
-        await viewModel.refreshProjectVaultSnapshots()
+        await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertNotNil(viewModel.persistenceWarningMessage)
 
         await runtime.setFailing(false)
@@ -70,18 +70,18 @@ final class ArchiveSettingsRepairTests: XCTestCase {
     }
 
     func testUnreadableSettingsNeverShowTheArchiveFirstRunSheet() {
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: makeStore(blob: Data(#"{"vault":{"spaceIntent":"bogus"}}"#.utf8))),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
-        viewModel.library.roots = []
-        viewModel.library.refreshFirstRunState()
+        viewModel.roots = []
+        viewModel.refreshFirstRunState()
 
-        XCTAssertFalse(viewModel.library.needsFirstRunOnboarding, "damaged settings belong to a returning user")
+        XCTAssertFalse(viewModel.needsFirstRunOnboarding, "damaged settings belong to a returning user")
     }
 
     func testUnreadableSettingsLoadAddsNoArchiveWarning() {
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: makeStore(blob: Data(#"{"vault":{"spaceIntent":"bogus"}}"#.utf8))),
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
@@ -105,7 +105,7 @@ final class ArchiveSettingsRepairTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.removeItem(at: backups)
         }
-        let viewModel = ArchiveBrowserViewModel(
+        let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             scanOverride: { _ in ScanResult(songs: [], globalWarnings: [], skippedEntries: []) }

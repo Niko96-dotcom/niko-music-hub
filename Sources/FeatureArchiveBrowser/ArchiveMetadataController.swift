@@ -24,47 +24,50 @@ enum MetadataCommitOutcome: Equatable {
     case refused
 }
 
-/// Required immutable integration contract for song-metadata editing.
-///
-/// All callbacks are supplied together at initialization and never rebound.
-/// Snapshot getters return an optional snapshot: `nil` means the host is gone
-/// and snapshot-dependent edits/persistence no-op (no default generation). Gate
-/// closures (`isVaultBlocked`, `canMutateStatus`, `canArchive`) always return
-/// a decision; the view-model factory maps a vanished host to the refusing
-/// value (blocked / false). Void callbacks no-op when the host is gone. This
-/// owner never retains the view model; every capture is weak.
-struct ArchiveMetadataEditingHost {
-    let currentSongs: @MainActor () -> [Song]?
-    let currentScannedSongs: @MainActor () -> [Song]?
-    let currentCollaborators: @MainActor () -> [Collaborator]?
-    let currentRoots: @MainActor () -> [URL]?
-    let currentGeneration: @MainActor () -> UInt64?
-    let currentScanDate: @MainActor () -> Date?
-    let isVaultBlocked: @MainActor (Song) -> Bool
-    let canMutateStatus: @MainActor (Song) -> Bool
-    let canArchive: @MainActor (Song) -> Bool
-    let requestDoneArchive: @MainActor (Song) -> Void
-    let revokeDoneWork: @MainActor (String) -> Void
-    let applyReplacement: @MainActor (Song) -> Void
+/// The library the metadata controller edits: the catalog it reads and replaces
+/// songs in, the roots and generation the delayed index persist is bound to, and
+/// the footer it reports to. `ArchiveLibraryStore` is it in the app; the
+/// owner tests use a fake.
+@MainActor
+protocol ArchiveMetadataLibrary: AnyObject {
+    var songs: [Song] { get }
+    var scannedSongs: [Song] { get }
+    var collaborators: [Collaborator] { get }
+    var roots: [URL] { get }
+    var rootGeneration: UInt64 { get }
+    /// When the last scan ran; nil before the first one.
+    var lastScanDate: Date? { get }
+    /// Writes one edited song into the catalog (by id, no projection).
+    func replaceEditedSong(_ song: Song)
     /// After a repair: a song-details warning on show becomes this one, or
     /// clears when nil. Any other warning stays.
-    let refreshSongDetailsWarning: @MainActor (String?) -> Void
-    let reportWarning: @MainActor (String) -> Void
-    let reportStatus: @MainActor (String) -> Void
-    let reportVaultStatus: @MainActor (String) -> Void
+    func refreshSongDetailsWarning(_ warning: String?)
+    func recordPersistenceWarning(_ warning: String)
+    func setStatusMessage(_ message: String?)
+    func setProjectVaultStatusMessage(_ message: String?)
+}
+
+/// The Project Vault gates of an edit and the Done hand-off. The Vault owner is
+/// it in the app; the owner tests use a fake.
+@MainActor
+protocol ArchiveMetadataVaultGates: AnyObject {
+    func blocksGenericProjectVaultFileActions(for song: Song) -> Bool
+    func canMutateWorkflowStatus(for song: Song) -> Bool
+    func canArchiveInProjectVault(_ song: Song) -> Bool
+    func requestWorkflowDoneArchive(for song: Song)
+    func revokeBoundDoneWork(for songID: String)
 }
 
 /// Single MainActor owner for song-metadata mutation, gating, persistence
 /// ordering, notes/status undo, repair IDs, and delayed index persistence.
 ///
 /// `ArchiveCatalogCoordinator` stays the lower-level merge/store owner; this
-/// coordinator owns the edit-level ordering on top of it. `ArchiveBrowserViewModel`
-/// keeps composition (songs/scanned baseline, collaborators, roots, selection,
-/// preview invalidation, Vault Done capture/revoke, queue) and injects the
-/// narrow weak host once at creation (see the lazy owner factory in
-/// `ArchiveBrowserViewModel`). This owner never retains the view model.
+/// controller owns the edit-level ordering on top of it. Its library and Vault
+/// peers come in through the initializer and are held weakly: when a peer is
+/// gone, every edit fails closed (gates refuse, snapshot-dependent work
+/// no-ops, no default generation).
 @MainActor
-final class ArchiveMetadataEditingCoordinator: ObservableObject {
+final class ArchiveMetadataController: ObservableObject {
     // MARK: - Lower-level catalog (intact, shared integrity)
 
     let catalog: ArchiveCatalogCoordinator
@@ -83,14 +86,20 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
     @Published private(set) var repairSongIDs: Set<String> = []
     private(set) var indexPersistTask: Task<Void, Never>?
 
-    // MARK: - Required immutable host (weak captures, set once)
+    // MARK: - Peers (weak, set once by the initializer)
 
-    private let host: ArchiveMetadataEditingHost
+    private weak var library: (any ArchiveMetadataLibrary)?
+    private weak var vault: (any ArchiveMetadataVaultGates)?
 
-    init(catalog: ArchiveCatalogCoordinator, host: ArchiveMetadataEditingHost) {
+    init(
+        catalog: ArchiveCatalogCoordinator,
+        library: (any ArchiveMetadataLibrary)?,
+        vault: (any ArchiveMetadataVaultGates)?
+    ) {
         self.catalog = catalog
-        self.host = host
-        undoTarget.coordinator = self
+        self.library = library
+        self.vault = vault
+        undoTarget.controller = self
     }
 
     deinit {
@@ -228,7 +237,7 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
         registerUndo: Bool = true,
         mutate: (inout SongUserMetadata, inout Song) -> Void
     ) -> MetadataCommitOutcome {
-        let before = host.currentSongs()?.first(where: { $0.id == song.id }) ?? song
+        let before = library?.songs.first(where: { $0.id == song.id }) ?? song
         let result = mergeAndCommit(for: song, mutate: mutate)
         if registerUndo, result.outcome != .refused, let after = result.merged,
            after.virtualTitle != before.virtualTitle || after.aliases != before.aliases || after.appNote != before.appNote {
@@ -248,7 +257,7 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
         aliases: String,
         appNote: String
     ) {
-        guard let songs = host.currentSongs(),
+        guard let songs = library?.songs,
               let song = songs.first(where: { $0.id == songID }) else { return }
         _ = applySongNotes(for: song, virtualTitle: virtualTitle, aliasesText: aliases, appNote: appNote)
     }
@@ -292,7 +301,7 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
         previousAppNote: String?,
         actionName: String = "Edit Song Notes"
     ) {
-        guard let songs = host.currentSongs(),
+        guard let songs = library?.songs,
               let song = songs.first(where: { $0.id == songID }) else { return }
         let currentTitle = song.virtualTitle
         let currentAliases = song.aliases
@@ -336,22 +345,22 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
         boardPosition: Double? = nil,
         registerUndo: Bool = true
     ) {
-        guard host.canMutateStatus(song) else { return }
-        guard let songs = host.currentSongs() else { return }
+        guard vault?.canMutateWorkflowStatus(for: song) ?? false else { return }
+        guard let songs = library?.songs else { return }
         let current = songs.first(where: { $0.id == song.id }) ?? song
         let previous = current.workflowStatus
         let previousPosition = current.boardPosition
         guard previous != status || (boardPosition != nil && boardPosition != previousPosition) else { return }
         if status == .done, previous != .done {
-            if host.canArchive(song) {
-                host.requestDoneArchive(song)
+            if vault?.canArchiveInProjectVault(song) ?? false {
+                vault?.requestWorkflowDoneArchive(for: song)
                 return
             }
         }
         let outcome = commitWorkflowStatus(status, boardPosition: boardPosition, for: song)
         if previous == .done, status != .done {
             // Revoked even when the save was refused: cancelling pending Done archive work is the fail-safe direction.
-            host.revokeDoneWork(song.id)
+            vault?.revokeBoundDoneWork(for: song.id)
         }
         // A refused commit changed nothing, so there is nothing to undo.
         guard outcome != .refused else { return }
@@ -404,7 +413,7 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
         previousPosition: Double?,
         actionName: String
     ) {
-        guard let songs = host.currentSongs(),
+        guard let songs = library?.songs,
               let song = songs.first(where: { $0.id == songID }) else { return }
         let currentStatus = song.workflowStatus
         let currentPosition = song.boardPosition
@@ -412,12 +421,12 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
         let outcome = commitWorkflowStatus(previousStatus, boardPosition: previousPosition, for: song)
         if leavingDone {
             // Revoked even when the save was refused: cancelling pending Done archive work is the fail-safe direction.
-            host.revokeDoneWork(songID)
+            vault?.revokeBoundDoneWork(for: songID)
         }
         // A refused commit restored nothing, so there is nothing to redo.
         guard outcome != .refused else { return }
-        if leavingDone, let live = host.currentSongs()?.first(where: { $0.id == songID }) {
-            host.reportVaultStatus(FileManager.default.fileExists(atPath: live.folderPath.path)
+        if leavingDone, let live = library?.songs.first(where: { $0.id == songID }) {
+            library?.setProjectVaultStatusMessage(FileManager.default.fileExists(atPath: live.folderPath.path)
                 ? "Undo restored the workflow status."
                 : "Undo restored the workflow status. The Active Projects folder was already archived and removed; use Restore & Open to review the verified archive.")
         }
@@ -454,19 +463,19 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
         rankingRefresh: ArchiveSongMetadataEditor.RankingRefresh = .none,
         mutate: (inout SongUserMetadata, inout Song) -> Void
     ) -> (outcome: MetadataCommitOutcome, merged: Song?) {
-        if host.isVaultBlocked(song) { return (.refused, nil) }
+        if vault?.blocksGenericProjectVaultFileActions(for: song) ?? true { return (.refused, nil) }
         if let blockWarning = catalog.metadataEditBlockWarning(for: song.id) {
-            host.reportWarning(blockWarning)
+            library?.recordPersistenceWarning(blockWarning)
             return (.refused, nil)
         }
-        guard let songs = host.currentSongs() else { return (.refused, nil) }
+        guard let songs = library?.songs else { return (.refused, nil) }
         // `mergedSongAfterEdit` returns nil only when the song is not in the
         // current catalog; the merge itself always yields a song. Nothing can
         // be edited then, so it is a refusal, never "nothing to change".
         guard let merged = ArchiveSongMetadataEditor.mergedSongAfterEdit(
             for: song,
             in: songs,
-            collaborators: host.currentCollaborators() ?? [],
+            collaborators: library?.collaborators ?? [],
             rankingRefresh: rankingRefresh,
             mutate: mutate
         ) else { return (.refused, nil) }
@@ -475,19 +484,19 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
 
     private func commitSongMetadataUpdate(_ updated: Song) -> MetadataCommitOutcome {
         if let blockWarning = catalog.metadataEditBlockWarning(for: updated.id) {
-            host.reportWarning(blockWarning)
+            library?.recordPersistenceWarning(blockWarning)
             syncRepairState()
             return .refused
         }
         let warning = catalog.persistUserMetadata(for: [updated])
         if let warning, catalog.metadataEditBlockWarning(for: updated.id) != nil {
-            host.reportWarning(warning)
+            library?.recordPersistenceWarning(warning)
             syncRepairState()
             return .refused
         }
-        host.applyReplacement(updated)
+        library?.replaceEditedSong(updated)
         if let warning {
-            host.reportWarning(warning)
+            library?.recordPersistenceWarning(warning)
         }
         scheduleDebouncedIndexPersist()
         return warning == nil ? .saved : .savedWithWarning
@@ -500,8 +509,8 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
     }
 
     func scheduleIndexPersist(afterNanoseconds delay: UInt64) {
-        guard let roots = host.currentRoots(), !roots.isEmpty else { return }
-        guard let generation = host.currentGeneration() else { return }
+        guard let roots = library?.roots, !roots.isEmpty else { return }
+        guard let generation = library?.rootGeneration else { return }
         let previous = indexPersistTask
         previous?.cancel()
         indexPersistTask = Task { @MainActor [weak self] in
@@ -510,16 +519,16 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
                 try? await Task.sleep(nanoseconds: delay)
             }
             guard let self, !Task.isCancelled else { return }
-            guard let liveRoots = self.host.currentRoots(), !liveRoots.isEmpty,
-                  self.host.currentGeneration() == generation else { return }
-            guard let liveSongs = self.host.currentScannedSongs() else { return }
-            let scannedAt = self.host.currentScanDate() ?? Date()
+            guard let liveRoots = self.library?.roots, !liveRoots.isEmpty,
+                  self.library?.rootGeneration == generation else { return }
+            guard let liveSongs = self.library?.scannedSongs else { return }
+            let scannedAt = self.library?.lastScanDate ?? Date()
             if let warning = await self.catalog.persistCachedIndexDetached(
                 roots: liveRoots,
                 songs: liveSongs,
                 scannedAt: scannedAt
             ) {
-                self.host.reportWarning(warning)
+                self.library?.recordPersistenceWarning(warning)
             }
         }
     }
@@ -536,7 +545,7 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
     // MARK: - Repair (exact rows, integrity warning, no whole-store per-edit load)
 
     func syncRepairState() {
-        guard host.currentSongs() != nil || host.currentScannedSongs() != nil else { return }
+        guard library != nil else { return }
         let corrupt = catalog.corruptSongIDs()
         // The usual archive has no corrupt row: nothing is present to intersect, and building two id sets
         // of the whole catalog to find that out is the whole cost.
@@ -544,8 +553,8 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
             if !repairSongIDs.isEmpty { repairSongIDs = [] }
             return
         }
-        let scanned = Set((host.currentScannedSongs() ?? []).map(\.id))
-        let visible = Set((host.currentSongs() ?? []).map(\.id))
+        let scanned = Set((library?.scannedSongs ?? []).map(\.id))
+        let visible = Set((library?.songs ?? []).map(\.id))
         let present = scanned.union(visible)
         let ids = corrupt.intersection(present)
         if ids != repairSongIDs {
@@ -567,37 +576,79 @@ final class ArchiveMetadataEditingCoordinator: ObservableObject {
     func repairSongMetadata(songIDs: [String]) {
         guard !songIDs.isEmpty else { return }
         let result = catalog.repairSongMetadata(songIDs: songIDs)
-        let collaboratorsByID = Dictionary(uniqueKeysWithValues: (host.currentCollaborators() ?? []).map { ($0.id, $0) })
+        let collaboratorsByID = Dictionary(uniqueKeysWithValues: (library?.collaborators ?? []).map { ($0.id, $0) })
         var repairedNames: [String] = []
         for songID in songIDs {
             guard let metadata = result.reloaded[songID] else { continue }
-            let current = host.currentSongs()?.first(where: { $0.id == songID })
-                ?? host.currentScannedSongs()?.first(where: { $0.id == songID })
+            let current = library?.songs.first(where: { $0.id == songID })
+                ?? library?.scannedSongs.first(where: { $0.id == songID })
             guard let current else { continue }
             let merged = ArchiveMetadataMerger.merge(
                 scanned: current,
                 metadata: metadata,
                 collaboratorsByID: collaboratorsByID
             )
-            host.applyReplacement(merged)
+            library?.replaceEditedSong(merged)
             repairedNames.append(SongMetadataIntegrityCopy.name(of: merged))
         }
         syncRepairState()
-        host.refreshSongDetailsWarning(catalog.metadataIntegrityWarning())
+        library?.refreshSongDetailsWarning(catalog.metadataIntegrityWarning())
         var parts: [String] = []
         if !repairedNames.isEmpty {
             parts.append(SongMetadataIntegrityCopy.repaired(names: repairedNames, cleared: result.clearedLists))
         }
         if !result.failedSongIDs.isEmpty {
             let failedNames = result.failedSongIDs.map { id in
-                host.currentSongs()?.first(where: { $0.id == id }).map(SongMetadataIntegrityCopy.name(of:))
+                library?.songs.first(where: { $0.id == id }).map(SongMetadataIntegrityCopy.name(of:))
                     ?? SongMetadataIntegrityCopy.folderName(for: id)
             }
             parts.append(SongMetadataIntegrityCopy.repairFailed(names: failedNames))
         }
-        host.reportStatus(parts.joined(separator: " "))
+        library?.setStatusMessage(parts.joined(separator: " "))
         if !repairedNames.isEmpty {
             scheduleIndexPersist(afterNanoseconds: 0)
         }
+    }
+}
+
+/// Applies user-metadata edits and optional preview/CPR ranking refresh after metadata changes.
+enum ArchiveSongMetadataEditor {
+    enum RankingRefresh {
+        case none
+        case previewAuto
+        case cprAuto
+    }
+
+    static func mergedSongAfterEdit(
+        for song: Song,
+        in songs: [Song],
+        collaborators: [Collaborator],
+        rankingRefresh: RankingRefresh = .none,
+        mutate: (inout SongUserMetadata, inout Song) -> Void
+    ) -> Song? {
+        guard var scanned = songs.first(where: { $0.id == song.id }) else { return nil }
+        var metadata = SongUserMetadata.from(song: scanned)
+        mutate(&metadata, &scanned)
+
+        switch rankingRefresh {
+        case .none:
+            break
+        case .previewAuto:
+            let context = PreviewRankingProjectContext.from(projectVersions: scanned.projectVersions)
+            let ranker = PreviewConfidenceRanker()
+            let ranked = ranker.rank(scanned.previewCandidates, projectContext: context)
+            scanned.previewCandidates = ranked
+            scanned.mainPreviewCandidateID = ranker.mainPreviewID(from: ranked)
+        case .cprAuto:
+            let detector = ProjectVersionDetector()
+            scanned.latestCPR = detector.latestCPR(from: scanned.projectVersions)
+        }
+
+        let map = Dictionary(uniqueKeysWithValues: collaborators.map { ($0.id, $0) })
+        return ArchiveMetadataMerger.merge(
+            scanned: scanned,
+            metadata: metadata,
+            collaboratorsByID: map
+        )
     }
 }

@@ -21,14 +21,14 @@ final class ArchiveRescanApplyTests: XCTestCase {
                     projectVersions: [version], previewCandidates: [candidate], mainPreviewCandidateID: candidate.id, latestCPR: version)
     }
 
-    private func makeModel(_ songs: [Song]) -> ArchiveBrowserViewModel {
-        let model = ArchiveBrowserViewModel(context: TestToolContext.make(), archiveRootWatcher: NoopArchiveRootWatcher())
+    private func makeModel(_ songs: [Song]) -> ArchiveLibraryStore {
+        let model = ArchiveLibraryStore(context: TestToolContext.make(), archiveRootWatcher: NoopArchiveRootWatcher())
         model.applyCatalogEdit(.load(songs))
         model.browse.recompute()
         return model
     }
 
-    private func update(_ model: ArchiveBrowserViewModel, songs: [Song]) -> ArchiveCatalogCoordinator.CatalogScanApplyResult {
+    private func update(_ model: ArchiveLibraryStore, songs: [Song]) -> ArchiveCatalogCoordinator.CatalogScanApplyResult {
         model.catalog.applyFullScanResult(result: ScanResult(songs: songs), roots: [], collaborators: [], scannedAt: Date())
     }
 

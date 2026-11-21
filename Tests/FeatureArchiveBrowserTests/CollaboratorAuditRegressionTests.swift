@@ -46,8 +46,8 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         collaboratorStore: (any CollaboratorStoring)? = nil,
         songMetadataStore: (any SongUserMetadataStoring)? = nil,
         scanOverride: (([URL]) async throws -> ScanResult)? = nil
-    ) -> ArchiveBrowserViewModel {
-        ArchiveBrowserViewModel(
+    ) -> ArchiveLibraryStore {
+        ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: songMetadataStore,
             collaboratorStore: collaboratorStore,
@@ -59,7 +59,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
     /// transfer whose source and destination are the song folder, cached like
     /// a real snapshots refresh would. The test then asserts the production
     /// `blocksGenericProjectVaultFileActions` gate itself reports the block.
-    private func blockSongWithVaultTransfer(_ viewModel: ArchiveBrowserViewModel, song: Song) {
+    private func blockSongWithVaultTransfer(_ viewModel: ArchiveLibraryStore, song: Song) {
         let record = ProjectRecord(canonicalTitle: song.effectiveDisplayTitle, locations: [])
         let transfer = VaultTransferRecord(
             projectID: record.id,
@@ -68,7 +68,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
             destinationURL: song.folderPath,
             state: .archiveVerified
         )
-        viewModel.cacheProjectVaultSnapshot(ProjectVaultRuntimeSnapshot(record: record, transfer: transfer))
+        viewModel.vault.cacheProjectVaultSnapshot(ProjectVaultRuntimeSnapshot(record: record, transfer: transfer))
     }
 
     // MARK: - Finding 1: confirmRemoveCollaborator must not delete before safe unassign
@@ -98,7 +98,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         )
         viewModel.applyCatalogEdit(.load([normal, blocked, plain]))
         blockSongWithVaultTransfer(viewModel, song: blocked)
-        XCTAssertTrue(viewModel.blocksGenericProjectVaultFileActions(for: blocked))
+        XCTAssertTrue(viewModel.vault.blocksGenericProjectVaultFileActions(for: blocked))
 
         viewModel.addressBook.requestRemoval(jamie)
         viewModel.confirmRemoveCollaborator()
@@ -209,7 +209,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
             folderPath: folder, originalFolderName: "Persisted Song", displayTitle: "Persisted Song"
         )
         viewModel.applyCatalogEdit(.load([song]))
-        viewModel.assignCollaborators(to: song, collaboratorIDs: [jamie.id])
+        viewModel.metadata.assignCollaborators(to: song, collaboratorIDs: [jamie.id])
         XCTAssertEqual(viewModel.songs.first?.collaboratorIDs, [jamie.id])
         XCTAssertEqual(metadataStore.snapshot[song.id]?.collaboratorIDs, [jamie.id])
 
@@ -308,7 +308,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
             appNote: "keep me"
         )
         viewModel.applyCatalogEdit(.load([song]))
-        viewModel.assignCollaborators(to: song, collaboratorIDs: [jamie.id])
+        viewModel.metadata.assignCollaborators(to: song, collaboratorIDs: [jamie.id])
         XCTAssertEqual(viewModel.songs.first?.collaboratorIDs, [jamie.id])
         XCTAssertEqual(metadataStore.snapshot[song.id]?.collaboratorIDs, [jamie.id])
 
@@ -316,7 +316,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         // confirm-time failure. A warning-string comparison would read the
         // repeated failure as success and delete the row.
         let live = try XCTUnwrap(viewModel.songs.first(where: { $0.id == song.id }))
-        viewModel.assignCollaborators(to: live, collaboratorIDs: [jamie.id])
+        viewModel.metadata.assignCollaborators(to: live, collaboratorIDs: [jamie.id])
         let seededWarning = try XCTUnwrap(viewModel.persistenceWarningMessage)
         XCTAssertTrue(seededWarning.contains("could not be saved"))
 
@@ -363,9 +363,9 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
             appNote: "untouched"
         )
         viewModel.applyCatalogEdit(.load([songA, songB, plain]))
-        viewModel.assignCollaborators(to: songA, collaboratorIDs: [jamie.id])
+        viewModel.metadata.assignCollaborators(to: songA, collaboratorIDs: [jamie.id])
         let liveB = try XCTUnwrap(viewModel.songs.first(where: { $0.id == songB.id }))
-        viewModel.assignCollaborators(to: liveB, collaboratorIDs: [jamie.id])
+        viewModel.metadata.assignCollaborators(to: liveB, collaboratorIDs: [jamie.id])
         XCTAssertEqual(viewModel.songs.first { $0.id == songA.id }?.collaboratorIDs, [jamie.id])
         XCTAssertEqual(viewModel.songs.first { $0.id == songB.id }?.collaboratorIDs, [jamie.id])
         XCTAssertEqual(metadataStore.snapshot[songA.id]?.collaboratorIDs, [jamie.id])

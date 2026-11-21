@@ -3,7 +3,7 @@ import NikoMusicCore
 
 /// The songs the archive browser holds: the scan baseline and the visible list,
 /// with an id index of the visible list. A value with no I/O and no Vault
-/// knowledge; `ArchiveBrowserViewModel.applyCatalogEdit(_:)` is its only writer.
+/// knowledge; `ArchiveLibraryStore.applyCatalogEdit(_:)` is its only writer.
 ///
 /// Every edit reports what it changed (`SongCatalogChange`), so the view model
 /// runs the follow-up work of a change in one place. Equal lists stay as held:

@@ -36,8 +36,8 @@ final class ArchiveListSelectionTests: XCTestCase {
         XCTAssertEqual(viewModel.page.selectedSong?.id, song.id)
     }
 
-    private func makeViewModel(songs: [Song], viewMode: ArchiveViewMode) -> ArchiveBrowserViewModel {
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+    private func makeViewModel(songs: [Song], viewMode: ArchiveViewMode) -> ArchiveLibraryStore {
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         viewModel.applyCatalogEdit(.load(songs))
         if viewMode == .list {
             viewModel.setBrowseLayout(list: true)

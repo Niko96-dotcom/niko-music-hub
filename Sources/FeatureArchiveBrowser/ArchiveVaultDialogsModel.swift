@@ -21,8 +21,8 @@ import ProjectVaultRuntime
 ///   options are loading.
 /// - Once quit has stopped the Vault (ADR-019) it stays stopped for this run.
 ///
-/// The view model runs the captures, the runtime calls and the queue; this model
-/// holds what they present. `ArchiveBrowserViewModel` forwards its publishes.
+/// `ArchiveVaultController` runs the captures, the runtime calls and the queue;
+/// this model holds what they present. The views that present it observe it.
 @MainActor
 final class ArchiveVaultDialogsModel: ObservableObject {
     // MARK: - Archive confirmation and its capture

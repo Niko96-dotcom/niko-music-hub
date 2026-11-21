@@ -20,7 +20,7 @@ final class ArchiveUserFlowTests: XCTestCase {
             ),
             diagnostics: diagnostics
         )
-        let viewModel = ArchiveBrowserViewModel(context: context, runtime: MusicHubRuntimeEnvironment(environment: [
+        let viewModel = ArchiveLibraryStore(context: context, runtime: MusicHubRuntimeEnvironment(environment: [
             MusicHubRuntimeEnvironment.fixtureRootKey: root.path,
             MusicHubRuntimeEnvironment.dryRunOpenKey: "1",
             MusicHubRuntimeEnvironment.disableArchiveWatcherKey: "1",
@@ -52,7 +52,7 @@ final class ArchiveUserFlowTests: XCTestCase {
         XCTAssertTrue(line.contains("Neon Hook") && line.contains(".cpr"), line)
 
         // Scan diagnostics of the scanned fixture.
-        let diagnosticsReport = try XCTUnwrap(viewModel.library.scanDiagnostics)
+        let diagnosticsReport = try XCTUnwrap(viewModel.scanDiagnostics)
         XCTAssertEqual(diagnosticsReport.songCount, 9)
         XCTAssertEqual(diagnosticsReport.songsWithWarningsCount, 1)
         XCTAssertEqual(diagnosticsReport.totalSongWarningCount, 1)

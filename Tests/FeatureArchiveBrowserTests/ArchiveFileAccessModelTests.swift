@@ -13,12 +13,17 @@ final class ArchiveFileAccessModelTests: XCTestCase {
     }
 
     /// The archive state a test controls, and what the owner reported.
-    private final class Host {
+    private final class Host: ArchiveFileAccessLibrary {
         var songs: [Song] = []
         var roots: [URL] = [URL(fileURLWithPath: "/tmp/file-access/Archive", isDirectory: true)]
         var outputFolder = URL(fileURLWithPath: "/tmp/file-access/Output", isDirectory: true)
         var blockedSongIDs: Set<String> = []
         var statuses: [String?] = []
+
+        var displayedOutputFolder: URL { outputFolder }
+        func isVaultBlocked(_ song: Song) -> Bool { blockedSongIDs.contains(song.id) }
+        func vaultBlockReason(for song: Song) -> String? { blockedSongIDs.contains(song.id) ? "Use Restore & Open." : nil }
+        func setStatusMessage(_ message: String?) { statuses.append(message) }
     }
 
     private func makeModel(_ host: Host) -> ArchiveFileAccessModel {
@@ -27,14 +32,7 @@ final class ArchiveFileAccessModelTests: XCTestCase {
             fileActions: TestToolContext.make().fileActions,
             diagnostics: NoDiagnostics(),
             dryRunOpen: true,
-            host: ArchiveFileAccessHost(
-                songs: { host.songs },
-                roots: { host.roots },
-                outputFolder: { host.outputFolder },
-                isVaultBlocked: { host.blockedSongIDs.contains($0.id) },
-                vaultBlockReason: { host.blockedSongIDs.contains($0.id) ? "Use Restore & Open." : nil },
-                reportStatus: { host.statuses.append($0) }
-            )
+            library: host
         )
     }
 

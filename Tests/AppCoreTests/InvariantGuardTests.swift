@@ -65,8 +65,8 @@ final class InvariantGuardTests: XCTestCase {
         "LiveProjectVaultRuntime+Recovery.swift": 1, // fails closed: unreadable settings skip launch recovery
         "AppSettingsObserver.swift": 1, // the display mirror itself; writes load with `try`
         "HubFirstLaunchSetupPolicy.swift": 1, // a damaged blob belongs to a returning user: no Set Up sheet
-        "ArchiveBrowserViewModel+ProjectVault.swift": 2, // probe while the repair notice explains; card context
-        "ArchiveLibraryModel.swift": 2, // first-run probe; access-failure check after a retry
+        "ArchiveVaultController.swift": 2, // probe while the repair notice explains; card context
+        "ArchiveLibraryStore.swift": 2, // first-run probe; access-failure check after a retry
         "ArchiveCatalogCoordinator.swift": 1, // exclusions only hide folders from a read-only scan
     ]
 

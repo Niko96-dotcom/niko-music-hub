@@ -14,28 +14,28 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
-        viewModel.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        viewModel.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
 
-        XCTAssertEqual(viewModel.vaultDialogs.pendingArchiveConfirmation?.trigger, .manual)
+        XCTAssertEqual(viewModel.vault.dialogs.pendingArchiveConfirmation?.trigger, .manual)
         // V3: the dialog carries the exact captured token and agrees it.
-        let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        let pending = try XCTUnwrap(viewModel.vault.dialogs.pendingArchiveConfirmation)
         let bound = try XCTUnwrap(pending.authorization)
         XCTAssertEqual(bound.songID, song.id)
         XCTAssertEqual(bound.trigger, .manual)
         XCTAssertEqual(pending.willRemoveActiveCopy, bound.permitsRemoval)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
 
-        viewModel.confirmPendingArchive()
+        viewModel.vault.confirmPendingArchive()
 
-        let enqueued = [viewModel.projectVaultActiveOperation].compactMap { $0 }
-            + viewModel.projectVaultPendingOperations
+        let enqueued = [viewModel.vault.operations.activeOperation].compactMap { $0 }
+            + viewModel.vault.operations.pendingOperations
         XCTAssertEqual(enqueued.map(\.trigger), [.manual])
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
 
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
     }
 
     func testCancelLeavesActiveAndQueueEmpty() async throws {
@@ -45,15 +45,15 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
-        viewModel.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
-        XCTAssertNotNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
-        viewModel.cancelPendingArchive()
+        viewModel.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
+        XCTAssertNotNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
+        viewModel.vault.cancelPendingArchive()
 
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -63,29 +63,29 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        viewModel.vaultOperations.doneRetryDelay = .milliseconds(20)
+        viewModel.vault.operations.doneRetryDelay = .milliseconds(20)
         let retried = TestEvent()
-        XCTAssertTrue(viewModel.vaultOperations.scheduleRetry(for: song.id) { retried.signal() })
+        XCTAssertTrue(viewModel.vault.operations.scheduleRetry(for: song.id) { retried.signal() })
         try await retried.wait("the first retry")
-        XCTAssertNil(viewModel.projectVaultRetryTasks[song.id])
-        XCTAssertTrue(viewModel.vaultOperations.scheduleRetry(for: song.id) { retried.signal() })
+        XCTAssertNil(viewModel.vault.operations.retryTasks[song.id])
+        XCTAssertTrue(viewModel.vault.operations.scheduleRetry(for: song.id) { retried.signal() })
         try await retried.wait("the second retry", times: 2)
-        XCTAssertNil(viewModel.projectVaultRetryTasks[song.id])
-        viewModel.vaultOperations.doneRetryDelay = .seconds(60)
-        XCTAssertTrue(viewModel.vaultOperations.scheduleRetry(for: song.id) {})
-        XCTAssertEqual(viewModel.projectVaultRetryAttemptCounts[song.id], 3)
-        let staleRetry = try XCTUnwrap(viewModel.projectVaultRetryTasks[song.id])
+        XCTAssertNil(viewModel.vault.operations.retryTasks[song.id])
+        viewModel.vault.operations.doneRetryDelay = .seconds(60)
+        XCTAssertTrue(viewModel.vault.operations.scheduleRetry(for: song.id) {})
+        XCTAssertEqual(viewModel.vault.operations.retryAttemptCounts[song.id], 3)
+        let staleRetry = try XCTUnwrap(viewModel.vault.operations.retryTasks[song.id])
         defer { staleRetry.cancel() }
 
-        viewModel.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
-        viewModel.confirmPendingArchive()
+        viewModel.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
+        viewModel.vault.confirmPendingArchive()
 
-        XCTAssertNil(viewModel.projectVaultRetryTasks[song.id])
-        XCTAssertNil(viewModel.projectVaultRetryAttemptCounts[song.id])
+        XCTAssertNil(viewModel.vault.operations.retryTasks[song.id])
+        XCTAssertNil(viewModel.vault.operations.retryAttemptCounts[song.id])
         XCTAssertTrue(staleRetry.isCancelled)
 
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
     }
 
     func testArchiveNowKeepLocalGatesRemovalToCopyOnlyChrome() async throws {
@@ -96,12 +96,12 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
         // Independent backup stays on, but Keep Local gates removal for this song.
-        viewModel.setProjectKeepLocal(true, for: song)
+        viewModel.vault.setProjectKeepLocal(true, for: song)
 
-        viewModel.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        viewModel.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
 
-        let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        let pending = try XCTUnwrap(viewModel.vault.dialogs.pendingArchiveConfirmation)
         let bound = try XCTUnwrap(pending.authorization)
         XCTAssertEqual(pending.trigger, .manual)
         XCTAssertEqual(pending.willRemoveActiveCopy, false)
@@ -127,8 +127,8 @@ final class ArchiveNowConfirmationTests: XCTestCase {
             "Archive Copy"
         )
 
-        viewModel.confirmPendingArchive()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        viewModel.vault.confirmPendingArchive()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -139,10 +139,10 @@ final class ArchiveNowConfirmationTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
-        viewModel.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        viewModel.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
 
-        let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        let pending = try XCTUnwrap(viewModel.vault.dialogs.pendingArchiveConfirmation)
         let bound = try XCTUnwrap(pending.authorization)
         XCTAssertEqual(pending.willRemoveActiveCopy, true)
         XCTAssertEqual(pending.willRemoveActiveCopy, bound.permitsRemoval)
@@ -164,7 +164,7 @@ final class ArchiveNowConfirmationTests: XCTestCase {
             "Archive"
         )
 
-        viewModel.confirmPendingArchive()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        viewModel.vault.confirmPendingArchive()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
     }
 }

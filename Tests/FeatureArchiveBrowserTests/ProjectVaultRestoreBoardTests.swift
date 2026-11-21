@@ -20,17 +20,17 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         let model = fixture.viewModel(runtime: runtime)
         await model.scan()
         let song = try XCTUnwrap(model.songs.first)
-        model.archiveInProjectVault(song, trigger: .backupCopy)
-        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
-        await model.refreshProjectVaultSnapshots()
+        model.vault.archiveInProjectVault(song, trigger: .backupCopy)
+        try await waitUntil("the Vault queue to finish", on: model) { model.vault.operations.busySongIDs.isEmpty }
+        await model.vault.refreshProjectVaultSnapshots()
 
         // Keep Local stored by catalog project ID alone must still pin the card.
         // The runtime honors it; the card cache must not clear it with a
         // source-path-only check.
         let projectID = try XCTUnwrap(try fixture.catalogStore().loadEntries().first?.record.id)
         try fixture.settingsStore.updateSettings { $0.vault.keepLocalPins.pin(KeepLocalPins.Project(projectIDs: [projectID])) }
-        model.refreshProjectVaultPresentationContext()
-        let presentation = try XCTUnwrap(model.projectVaultPresentation(for: song))
+        model.vault.refreshProjectVaultPresentationContext()
+        let presentation = try XCTUnwrap(model.vault.projectVaultPresentation(for: song))
         XCTAssertTrue(presentation.isKeepLocal)
         XCTAssertEqual(presentation.state, .keepLocal)
         XCTAssertEqual(presentation.primaryAction, .openInCubase)
@@ -44,19 +44,19 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         let model = fixture.viewModel(runtime: runtime)
         await model.scan()
         let song = try XCTUnwrap(model.songs.first)
-        model.archiveInProjectVault(song, trigger: .backupCopy)
-        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
-        await model.refreshProjectVaultSnapshots()
+        model.vault.archiveInProjectVault(song, trigger: .backupCopy)
+        try await waitUntil("the Vault queue to finish", on: model) { model.vault.operations.busySongIDs.isEmpty }
+        await model.vault.refreshProjectVaultSnapshots()
 
         // Archive verification is reported separately from workflow status and
         // the project stays visible without opting into archived projects.
         let ready = try XCTUnwrap(model.songs.first { $0.id == song.id })
-        let presentation = try XCTUnwrap(model.projectVaultPresentation(for: ready))
+        let presentation = try XCTUnwrap(model.vault.projectVaultPresentation(for: ready))
         XCTAssertTrue(presentation.isVerifiedCopy)
         XCTAssertEqual(presentation.state, .active)
         XCTAssertEqual(presentation.statusLabel, "Verified copy")
         XCTAssertEqual(presentation.primaryAction, .openInCubase)
-        XCTAssertFalse(model.vaultObservation.showsArchivedProjects)
+        XCTAssertFalse(model.vault.observation.showsArchivedProjects)
         XCTAssertTrue(model.songs.contains { $0.id == song.id })
 
         // Readiness needs the generation to still exist in the configured
@@ -64,8 +64,8 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         let generation = try XCTUnwrap(try fixture.transferStore().verifiedArchiveGeneration(
             projectID: try fixture.projectID())?.destinationURL)
         try FileManager.default.removeItem(at: generation)
-        await model.refreshProjectVaultSnapshots()
-        let unready = try XCTUnwrap(model.projectVaultPresentation(for: ready))
+        await model.vault.refreshProjectVaultSnapshots()
+        let unready = try XCTUnwrap(model.vault.projectVaultPresentation(for: ready))
         XCTAssertFalse(unready.isVerifiedCopy)
         XCTAssertFalse(unready.isReadyToFreeSpace)
         XCTAssertEqual(unready.statusLabel, "Active")
@@ -141,12 +141,12 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         )
         let removalAuthorization = try await runtime.captureArchiveAuthorization(
             for: removed, trigger: .manual, removingActiveCopy: true, catalogProjectID: nil)
-        model.archiveInProjectVault(removed, authorization: removalAuthorization)
+        model.vault.archiveInProjectVault(removed, authorization: removalAuthorization)
         for name in ["Restore Board Song", "Board Copy", "Board Waiting", "Board Failed"] {
             let song = try XCTUnwrap(model.songs.first { $0.originalFolderName == name })
-            model.archiveInProjectVault(song, trigger: .backupCopy)
+            model.vault.archiveInProjectVault(song, trigger: .backupCopy)
         }
-        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.vault.operations.busySongIDs.isEmpty }
 
         // Pending and error states stay on the normal board: only the
         // completed archive-only project is governed by the toggle.
@@ -162,28 +162,28 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         failed.plantJournalState(.failedRecoverable)
         failed.error = VaultTransferError(origin: .awaitingProviderDurability, reason: .providerUnsynced, message: "test")
         try store.save(failed)
-        await model.refreshProjectVaultSnapshots()
+        await model.vault.refreshProjectVaultSnapshots()
         await model.scan()
 
-        XCTAssertFalse(model.vaultObservation.showsArchivedProjects)
-        XCTAssertEqual(model.archivedProjectCount, 1)
+        XCTAssertFalse(model.vault.observation.showsArchivedProjects)
+        XCTAssertEqual(model.vault.observation.archivedCount, 1)
         let visible = Set(model.songs.map(\.originalFolderName))
         XCTAssertFalse(visible.contains("Board Removed"))
         for name in ["Restore Board Song", "Board Copy", "Board Waiting", "Board Failed"] {
             XCTAssertTrue(visible.contains(name), name)
         }
         let waitingSong = try XCTUnwrap(model.songs.first { $0.originalFolderName == "Board Waiting" })
-        let waitingPresentation = try XCTUnwrap(model.projectVaultPresentation(for: waitingSong))
+        let waitingPresentation = try XCTUnwrap(model.vault.projectVaultPresentation(for: waitingSong))
         XCTAssertEqual(waitingPresentation.state, .archiving)
         XCTAssertEqual(waitingPresentation.statusLabel, "Waiting for upload")
         let failedSong = try XCTUnwrap(model.songs.first { $0.originalFolderName == "Board Failed" })
-        XCTAssertEqual(model.projectVaultPresentation(for: failedSong)?.primaryAction, .retry)
+        XCTAssertEqual(model.vault.projectVaultPresentation(for: failedSong)?.primaryAction, .retry)
 
-        model.setShowArchivedProjects(true)
+        model.vault.setShowArchivedProjects(true)
         let archived = try XCTUnwrap(model.songs.first { $0.originalFolderName == "Board Removed" })
-        XCTAssertEqual(model.projectVaultPresentation(for: archived)?.state, .archived)
-        XCTAssertEqual(model.projectVaultPresentation(for: archived)?.primaryAction, .restoreAndOpen)
-        model.setShowArchivedProjects(false)
+        XCTAssertEqual(model.vault.projectVaultPresentation(for: archived)?.state, .archived)
+        XCTAssertEqual(model.vault.projectVaultPresentation(for: archived)?.primaryAction, .restoreAndOpen)
+        model.vault.setShowArchivedProjects(false)
         XCTAssertFalse(model.songs.contains { $0.originalFolderName == "Board Removed" })
     }
 
@@ -194,25 +194,25 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         let model = fixture.viewModel(runtime: runtime)
         await model.scan()
         let song = try XCTUnwrap(model.songs.first)
-        model.archiveInProjectVault(song, trigger: .backupCopy)
-        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
+        model.vault.archiveInProjectVault(song, trigger: .backupCopy)
+        try await waitUntil("the Vault queue to finish", on: model) { model.vault.operations.busySongIDs.isEmpty }
 
         // A restored-equivalent Done project offers Resume; nothing else
         // changes workflow on the restore path.
-        XCTAssertEqual(model.commitWorkflowStatus(.done, for: song), .saved)
+        XCTAssertEqual(model.metadata.commitWorkflowStatus(.done, for: song), .saved)
         let done = try XCTUnwrap(model.songs.first { $0.id == song.id })
         XCTAssertEqual(done.workflowStatus, .done)
-        XCTAssertTrue(model.canResumeRestoredWork(for: done))
-        model.resumeRestoredWork(for: done)
+        XCTAssertTrue(model.vault.canResumeRestoredWork(for: done))
+        model.vault.resumeRestoredWork(for: done)
         let resumed = try XCTUnwrap(model.songs.first { $0.id == song.id })
         XCTAssertEqual(resumed.workflowStatus, .prod)
-        XCTAssertFalse(model.canResumeRestoredWork(for: resumed))
+        XCTAssertFalse(model.vault.canResumeRestoredWork(for: resumed))
 
         // Archived-only cards stay restore targets, never workflow inputs.
-        model.setShowArchivedProjects(true)
+        model.vault.setShowArchivedProjects(true)
         for candidate in model.songs {
-            if model.projectVaultPresentation(for: candidate)?.state == .archived {
-                XCTAssertFalse(model.canResumeRestoredWork(for: candidate))
+            if model.vault.projectVaultPresentation(for: candidate)?.state == .archived {
+                XCTAssertFalse(model.vault.canResumeRestoredWork(for: candidate))
             }
         }
     }
@@ -234,9 +234,9 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
         let song = try XCTUnwrap(model.songs.first)
         XCTAssertNil(song.workflowStatus)
 
-        model.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: model) { model.vaultDialogs.pendingArchiveConfirmation != nil }
-        let pending = try XCTUnwrap(model.vaultDialogs.pendingArchiveConfirmation)
+        model.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: model) { model.vault.dialogs.pendingArchiveConfirmation != nil }
+        let pending = try XCTUnwrap(model.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertEqual(pending.trigger, .manual)
         XCTAssertEqual(pending.songID, song.id)
         let bound = try XCTUnwrap(pending.authorization)
@@ -244,13 +244,13 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
 
         // Manual confirm consumes the pending itself: no fresh capture, no
         // workflow change, and the manual operation is queued exactly once.
-        model.confirmPendingArchive()
-        XCTAssertNil(model.vaultDialogs.pendingArchiveConfirmation)
+        model.vault.confirmPendingArchive()
+        XCTAssertNil(model.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertNil(model.songs.first { $0.id == song.id }?.workflowStatus)
-        let enqueued = [model.projectVaultActiveOperation].compactMap { $0 }
-            + model.projectVaultPendingOperations
+        let enqueued = [model.vault.operations.activeOperation].compactMap { $0 }
+            + model.vault.operations.pendingOperations
         XCTAssertEqual(enqueued.map(\.trigger), [.manual])
-        try await waitUntil("the Vault queue to finish", on: model) { model.projectVaultBusySongIDs.isEmpty }
+        try await waitUntil("the Vault queue to finish", on: model) { model.vault.operations.busySongIDs.isEmpty }
     }
 
     func testManualCancelKeepsActiveAndQueueEmpty() async throws {
@@ -261,16 +261,16 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
         await model.scan()
         let song = try XCTUnwrap(model.songs.first)
 
-        model.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: model) { model.vaultDialogs.pendingArchiveConfirmation != nil }
-        XCTAssertNotNil(model.vaultDialogs.pendingArchiveConfirmation)
-        model.cancelPendingArchive()
+        model.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: model) { model.vault.dialogs.pendingArchiveConfirmation != nil }
+        XCTAssertNotNil(model.vault.dialogs.pendingArchiveConfirmation)
+        model.vault.cancelPendingArchive()
 
-        XCTAssertNil(model.vaultDialogs.pendingArchiveConfirmation)
+        XCTAssertNil(model.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertNil(model.songs.first { $0.id == song.id }?.workflowStatus)
-        XCTAssertTrue(model.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(model.projectVaultActiveOperation)
-        XCTAssertTrue(model.projectVaultBusySongIDs.isEmpty)
+        XCTAssertTrue(model.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(model.vault.operations.activeOperation)
+        XCTAssertTrue(model.vault.operations.busySongIDs.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -282,23 +282,23 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
         await model.scan()
         let song = try XCTUnwrap(model.songs.first)
 
-        model.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: model) { model.vaultDialogs.pendingArchiveConfirmation != nil }
+        model.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: model) { model.vault.dialogs.pendingArchiveConfirmation != nil }
 
         // Every Done-only choice must ignore a manual pending: the dialog,
         // the workflow status, and the queue all stay untouched.
-        model.confirmWorkflowDoneFreeSpace()
-        XCTAssertNotNil(model.vaultDialogs.pendingArchiveConfirmation)
-        model.confirmWorkflowDoneKeepCopy()
-        XCTAssertNotNil(model.vaultDialogs.pendingArchiveConfirmation)
-        model.confirmWorkflowDoneKeepLocal()
-        XCTAssertNotNil(model.vaultDialogs.pendingArchiveConfirmation)
+        model.vault.confirmWorkflowDoneFreeSpace()
+        XCTAssertNotNil(model.vault.dialogs.pendingArchiveConfirmation)
+        model.vault.confirmWorkflowDoneKeepCopy()
+        XCTAssertNotNil(model.vault.dialogs.pendingArchiveConfirmation)
+        model.vault.confirmWorkflowDoneKeepLocal()
+        XCTAssertNotNil(model.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertNil(model.songs.first { $0.id == song.id }?.workflowStatus)
-        XCTAssertTrue(model.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(model.projectVaultActiveOperation)
+        XCTAssertTrue(model.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(model.vault.operations.activeOperation)
 
-        model.cancelPendingArchive()
-        XCTAssertNil(model.vaultDialogs.pendingArchiveConfirmation)
+        model.vault.cancelPendingArchive()
+        XCTAssertNil(model.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 }
@@ -369,8 +369,8 @@ private final class RestoreBoardFixture {
     }
 
     @MainActor
-    func viewModel(runtime: any ProjectVaultOperating) -> ArchiveBrowserViewModel {
-        ArchiveBrowserViewModel(
+    func viewModel(runtime: any ProjectVaultOperating) -> ArchiveLibraryStore {
+        ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: settingsStore),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime,

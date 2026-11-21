@@ -1,22 +1,24 @@
 import AppCore
+import AppKit
 import Foundation
 import NikoMusicCore
 
-/// What file access reads from the rest of the archive. The view model builds it
-/// with weak captures; the file access model never holds the view model.
-struct ArchiveFileAccessHost {
+/// What file access reads from the rest of the archive. `ArchiveLibraryStore` is
+/// it in the app; the owner tests use a fake.
+@MainActor
+protocol ArchiveFileAccessLibrary: AnyObject {
     /// The visible catalog, to find the song a revealed path belongs to.
-    let songs: @MainActor () -> [Song]
+    var songs: [Song] { get }
     /// The loaded archive roots.
-    let roots: @MainActor () -> [URL]
+    var roots: [URL] { get }
     /// The configured output folder (display settings): new-song drafts live there.
-    let outputFolder: @MainActor () -> URL
+    var displayedOutputFolder: URL { get }
     /// A Project Vault transfer owns the song's folder.
-    let isVaultBlocked: @MainActor (Song) -> Bool
+    func isVaultBlocked(_ song: Song) -> Bool
     /// Why the Vault blocks opening the song, nil when it does not.
-    let vaultBlockReason: @MainActor (Song) -> String?
+    func vaultBlockReason(for song: Song) -> String?
     /// Writes the footer line (an action message).
-    let reportStatus: @MainActor (String?) -> Void
+    func setStatusMessage(_ message: String?)
 }
 
 /// Opening a song's project or preview and revealing a file, with what they
@@ -31,7 +33,8 @@ struct ArchiveFileAccessHost {
 ///   the technical line; a successful open or a new selection dismisses it.
 /// - Dry-run opening hands nothing to a DAW and prints the E2E contract line.
 ///
-/// `ArchiveBrowserViewModel` holds it and forwards its publishes.
+/// `ArchiveLibraryStore` holds it; it holds the store weakly, and with the store
+/// gone every song counts as Vault-blocked and nothing opens.
 @MainActor
 final class ArchiveFileAccessModel: ObservableObject {
     /// NMH-049: nearby open failure recovery (footer `statusMessage` stays the log).
@@ -43,20 +46,25 @@ final class ArchiveFileAccessModel: ObservableObject {
     private let fileActions: any FileActions
     private let diagnostics: Diagnostics
     private let dryRunOpen: Bool
-    private let host: ArchiveFileAccessHost
+    private weak var library: (any ArchiveFileAccessLibrary)?
+
+    /// A Vault transfer owns the song's folder; true once the store is gone.
+    private func isVaultBlocked(_ song: Song) -> Bool {
+        library?.isVaultBlocked(song) ?? true
+    }
 
     init(
         opener: MusicItemOpener,
         fileActions: any FileActions,
         diagnostics: Diagnostics,
         dryRunOpen: Bool,
-        host: ArchiveFileAccessHost
+        library: (any ArchiveFileAccessLibrary)?
     ) {
         self.opener = opener
         self.fileActions = fileActions
         self.diagnostics = diagnostics
         self.dryRunOpen = dryRunOpen
-        self.host = host
+        self.library = library
     }
 
     /// A new selection dismisses the nearby open error, without a publish when
@@ -78,8 +86,8 @@ final class ArchiveFileAccessModel: ObservableObject {
     }
 
     func openLatestCPR(for song: Song) throws {
-        if let reason = host.vaultBlockReason(song) {
-            host.reportStatus(reason)
+        if let reason = library?.vaultBlockReason(for: song) {
+            library?.setStatusMessage(reason)
             openError = reason
             throw MusicItemOpenerError.pathOutsideAllowedRoots(song.folderPath.standardizedFileURL)
         }
@@ -99,12 +107,12 @@ final class ArchiveFileAccessModel: ObservableObject {
                 // NMH-049: a successful open dismisses the nearby open error.
                 openError = nil
             } else {
-                host.reportStatus("No Cubase (.cpr) or Ableton Live (.als) project was found in this song folder.")
+                library?.setStatusMessage("No Cubase (.cpr) or Ableton Live (.als) project was found in this song folder.")
                 openError = nil
             }
         } catch let error as MusicItemOpenerError {
             diagnostics.scoped(to: .archive).log(.error, "Open project failed: \(error.localizedDescription)")
-            host.reportStatus(Self.statusMessage(for: error))
+            library?.setStatusMessage(Self.statusMessage(for: error))
             // NMH-049: nearby recovery keeps the footer as the technical log.
             if case .pathDoesNotExist = error {
                 openError = ArchiveOpenErrorCopy.missingProject
@@ -118,7 +126,7 @@ final class ArchiveFileAccessModel: ObservableObject {
     func openMainPreview(for song: Song) throws {
         guard let id = song.mainPreviewCandidateID,
               let candidate = song.previewCandidates.first(where: { $0.id == id }) else {
-            host.reportStatus("No main preview was found for this song.")
+            library?.setStatusMessage("No main preview was found for this song.")
             return
         }
         let resolved: URL
@@ -126,7 +134,7 @@ final class ArchiveFileAccessModel: ObservableObject {
             resolved = try resolveRevealURL(candidate.filePath, for: song)
         } catch let error as MusicItemOpenerError {
             diagnostics.scoped(to: .archive).log(.error, "Open preview failed: \(error.localizedDescription)")
-            host.reportStatus(Self.statusMessage(for: error))
+            library?.setStatusMessage(Self.statusMessage(for: error))
             openError = Self.statusMessage(for: error)
             throw error
         }
@@ -140,7 +148,7 @@ final class ArchiveFileAccessModel: ObservableObject {
     }
 
     func preferredRevealURL(for song: Song) -> URL? {
-        guard !host.isVaultBlocked(song) else { return nil }
+        guard !isVaultBlocked(song) else { return nil }
         if let latest = song.effectiveLatestCPR?.filePath ?? song.visibleProjectVersions.first?.filePath {
             return latest
         }
@@ -154,17 +162,17 @@ final class ArchiveFileAccessModel: ObservableObject {
             fileActions.revealInFinder(resolved)
         } catch let error as MusicItemOpenerError {
             diagnostics.scoped(to: .archive).log(.error, "Open project failed: \(error.localizedDescription)")
-            host.reportStatus(Self.statusMessage(for: error))
+            library?.setStatusMessage(Self.statusMessage(for: error))
             diagnostics.log(.warning, "Reveal refused: \(error)")
         } catch {
             diagnostics.scoped(to: .archive).log(.error, "Reveal failed: \(error.localizedDescription)")
-            host.reportStatus("Cannot reveal path: \(error.localizedDescription)")
+            library?.setStatusMessage("Cannot reveal path: \(error.localizedDescription)")
         }
     }
 
     func resolveRevealURL(_ url: URL, for song: Song? = nil) throws -> URL {
         let actionSong = song ?? catalogSong(containing: url)
-        if let actionSong, host.isVaultBlocked(actionSong) {
+        if let actionSong, isVaultBlocked(actionSong) {
             throw MusicItemOpenerError.pathOutsideAllowedRoots(url.standardizedFileURL)
         }
         let allowed = song.map { allowedOpenRoots(for: $0) } ?? allowedOpenRoots(includingURL: url)
@@ -183,14 +191,14 @@ final class ArchiveFileAccessModel: ObservableObject {
     /// Archive roots plus the configured output folder (new-song drafts live
     /// there), plus the song's own folder when no Vault transfer owns it.
     func allowedOpenRoots(for song: Song? = nil, includingURL url: URL? = nil) -> [URL] {
-        var allowed = host.roots().map(\.standardizedFileURL)
-        let standardizedOutput = host.outputFolder().standardizedFileURL
+        var allowed = (library?.roots ?? []).map(\.standardizedFileURL)
+        let standardizedOutput = (library?.displayedOutputFolder ?? AppSettings.default.outputFolder.url).standardizedFileURL
         if !allowed.contains(where: { $0.path == standardizedOutput.path }) {
             allowed.append(standardizedOutput)
         }
-        if let song, !host.isVaultBlocked(song) {
+        if let song, !isVaultBlocked(song) {
             appendSongFolderRoot(song.folderPath, to: &allowed)
-        } else if let url, let song = catalogSong(containing: url), !host.isVaultBlocked(song) {
+        } else if let url, let song = catalogSong(containing: url), !isVaultBlocked(song) {
             appendSongFolderRoot(song.folderPath, to: &allowed)
         }
         return allowed
@@ -206,7 +214,7 @@ final class ArchiveFileAccessModel: ObservableObject {
     /// The catalog song whose folder is or contains `url`.
     private func catalogSong(containing url: URL) -> Song? {
         let candidatePath = url.standardizedFileURL.path
-        return host.songs().first { catalogSong in
+        return (library?.songs ?? []).first { catalogSong in
             let folderPath = catalogSong.folderPath.standardizedFileURL.path
             return candidatePath == folderPath || candidatePath.hasPrefix(folderPath + "/")
         }
@@ -222,4 +230,30 @@ final class ArchiveFileAccessModel: ObservableObject {
             return "Path is outside allowed archive roots: \(url.path)"
         }
     }
+}
+
+struct AppKitWorkspaceOpener: WorkspaceOpening {
+    func open(_ url: URL) -> Bool {
+        NSWorkspace.shared.open(url)
+    }
+
+    func revealInFinder(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+}
+
+/// NMH-049 copy: nearby recovery sentences for open/scan failures.
+/// The footer `statusMessage` remains the technical log; these strings are
+/// shown next to the failing action.
+public enum ArchiveOpenErrorCopy {
+    /// Nearby recovery copy for a missing project file (verbatim).
+    public static let missingProject = "This project file is missing. Reveal the song folder or rescan."
+    /// Scan card title (verbatim).
+    public static let scanTitle = "Scan failed"
+    /// Scan card body (verbatim). `scanError` equals this string.
+    public static let scanBody = "The archive scan did not finish. Try again, or check that the folder is still available."
+    /// Scan retry button (verb, verbatim).
+    public static let tryAgain = "Try Again"
+    /// Reveal button shown next to the open error (verbatim).
+    public static let revealSongFolder = "Reveal Song Folder"
 }

@@ -229,7 +229,7 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
         XCTAssertEqual(update.persistenceWarning, "Song details could not be read; nothing was overwritten.")
         XCTAssertFalse(update.shouldPersistUserMetadata, "full scans must not request a metadata persist")
         XCTAssertEqual(update.songs.count, 1)
-        let model = ArchiveBrowserViewModel(
+        let model = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher()
@@ -267,7 +267,7 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
         XCTAssertFalse(update.shouldPersistUserMetadata, "scans never persist metadata; edits use single-row upserts")
         XCTAssertEqual(update.songs.first?.virtualTitle, "Stored Title")
         XCTAssertEqual(update.songs.first?.appNote, "stored note")
-        let model = ArchiveBrowserViewModel(
+        let model = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher()
@@ -334,7 +334,7 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
         XCTAssertFalse(warning.contains(badID), "no raw song IDs in user-facing copy")
         XCTAssertTrue(warning.contains("nothing was overwritten"))
         XCTAssertFalse(update.shouldPersistUserMetadata)
-        let model = ArchiveBrowserViewModel(
+        let model = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,
             archiveRootWatcher: NoopArchiveRootWatcher()

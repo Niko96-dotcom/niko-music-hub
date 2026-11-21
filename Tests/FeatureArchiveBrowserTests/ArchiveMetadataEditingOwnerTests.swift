@@ -6,30 +6,32 @@ import HubTestSupport
 import NikoMusicCore
 import XCTest
 
-/// Focused owner-boundary tests for `ArchiveMetadataEditingCoordinator`.
+/// Focused owner-boundary tests for `ArchiveMetadataController`.
 ///
 /// The broader corruption suite (`SongMetadataRepairTests`,
-/// `ArchiveBrowserViewModelTests` corrupt cases) and the native undo wiring
+/// `ArchiveLibraryStoreTests` corrupt cases) and the native undo wiring
 /// suite (`ArchiveWorkflowUndoWiringTests`) already cover the store backstop
 /// and the window stacks; these tests supplement only the owner boundary:
 /// single-commit normalization, late-corruption refusal, ordinary-failure
-/// visibility, Done revoke, fail-closed host loss, and serialized delayed
+/// visibility, Done revoke, fail-closed peer loss, and serialized delayed
 /// index persistence across a root reset. Deterministic gates only; no long
 /// sleeps.
 @MainActor
 final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     // MARK: - Harness
 
-    /// Mutable host box behind the required immutable host contract. Strong
-    /// captures are fine here (the test retains the box); the vanished-host
-    /// test uses its own weak-capture host.
+    /// The controller holds its peers weakly; each test keeps its boxes alive here.
+    private var retainedBoxes: [OwnerHostBox] = []
+
+    /// Fake library and Vault peer of the controller. The controller holds it
+    /// weakly, so each test retains its box; the vanished-peer test drops it.
     @MainActor
-    private final class OwnerHostBox {
-        var songs: [Song]?
-        var scanned: [Song]?
+    private final class OwnerHostBox: ArchiveMetadataLibrary, ArchiveMetadataVaultGates {
+        var songs: [Song] = []
+        var scanned: [Song] = []
         var collaborators: [Collaborator] = []
-        var roots: [URL]?
-        var generation: UInt64?
+        var roots: [URL] = []
+        var generation: UInt64 = 0
         var scanDate: Date? = Date(timeIntervalSince1970: 1_700_000_000)
         var blockedIDs: Set<String> = []
         var mutableIDs: Set<String>?
@@ -41,26 +43,19 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         var statuses: [String] = []
         var vaultStatuses: [String] = []
 
-        func makeHost() -> ArchiveMetadataEditingHost {
-            ArchiveMetadataEditingHost(
-                currentSongs: { [self] in self.songs },
-                currentScannedSongs: { [self] in self.scanned },
-                currentCollaborators: { [self] in self.collaborators },
-                currentRoots: { [self] in self.roots },
-                currentGeneration: { [self] in self.generation },
-                currentScanDate: { [self] in self.scanDate },
-                isVaultBlocked: { [self] song in self.blockedIDs.contains(song.id) },
-                canMutateStatus: { [self] song in self.mutableIDs?.contains(song.id) ?? true },
-                canArchive: { [self] song in self.archiveableIDs.contains(song.id) },
-                requestDoneArchive: { [self] song in self.requestedDone.append(song.id) },
-                revokeDoneWork: { [self] songID in self.revoked.append(songID) },
-                applyReplacement: { [self] updated in self.replaced.append(updated) },
-                refreshSongDetailsWarning: { _ in },
-                reportWarning: { [self] warning in self.warnings.append(warning) },
-                reportStatus: { [self] message in self.statuses.append(message) },
-                reportVaultStatus: { [self] message in self.vaultStatuses.append(message) }
-            )
-        }
+        var scannedSongs: [Song] { scanned }
+        var rootGeneration: UInt64 { generation }
+        var lastScanDate: Date? { scanDate }
+        func replaceEditedSong(_ song: Song) { replaced.append(song) }
+        func refreshSongDetailsWarning(_ warning: String?) {}
+        func recordPersistenceWarning(_ warning: String) { warnings.append(warning) }
+        func setStatusMessage(_ message: String?) { if let message { statuses.append(message) } }
+        func setProjectVaultStatusMessage(_ message: String?) { if let message { vaultStatuses.append(message) } }
+        func blocksGenericProjectVaultFileActions(for song: Song) -> Bool { blockedIDs.contains(song.id) }
+        func canMutateWorkflowStatus(for song: Song) -> Bool { mutableIDs?.contains(song.id) ?? true }
+        func canArchiveInProjectVault(_ song: Song) -> Bool { archiveableIDs.contains(song.id) }
+        func requestWorkflowDoneArchive(for song: Song) { requestedDone.append(song.id) }
+        func revokeBoundDoneWork(for songID: String) { revoked.append(songID) }
     }
 
     private final class OwnerFakeMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
@@ -154,14 +149,15 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         metadataStore: any SongUserMetadataStoring,
         indexStore: (any ArchiveIndexStoring)? = nil,
         box: OwnerHostBox
-    ) -> ArchiveMetadataEditingCoordinator {
+    ) -> ArchiveMetadataController {
         let catalog = ArchiveCatalogCoordinator(
             archiveIndexStore: indexStore,
             songMetadataStore: metadataStore,
             collaboratorStore: nil,
             diagnostics: CapturingDiagnostics()
         )
-        return ArchiveMetadataEditingCoordinator(catalog: catalog, host: box.makeHost())
+        retainedBoxes.append(box)
+        return ArchiveMetadataController(catalog: catalog, library: box, vault: box)
     }
 
     // MARK: - Single-commit normalization
@@ -271,7 +267,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         song: Song,
         root: URL,
         store: OwnerFakeMetadataStore
-    ) -> (coordinator: ArchiveMetadataEditingCoordinator, box: OwnerHostBox, undo: UndoManager) {
+    ) -> (coordinator: ArchiveMetadataController, box: OwnerHostBox, undo: UndoManager) {
         let box = OwnerHostBox()
         box.songs = [song]
         box.scanned = [song]
@@ -503,7 +499,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         XCTAssertEqual(undo.undoActionName, "Change Workflow Status")
     }
 
-    // MARK: - Fail-closed gates and vanished host
+    // MARK: - Fail-closed gates and vanished peers
 
     func testVaultBlockedGateRefusesEdit() throws {
         let root = try makeTempRoot()
@@ -542,7 +538,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         XCTAssertTrue(box.revoked.isEmpty)
     }
 
-    func testVanishedHostCommandsNoOp() throws {
+    func testVanishedPeersCommandsNoOp() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Gone Song")
         let store = OwnerFakeMetadataStore()
@@ -552,37 +548,18 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         box?.roots = [root]
         box?.generation = 1
         weak let weakBox = box
-        let coordinator: ArchiveMetadataEditingCoordinator = {
-            let catalog = ArchiveCatalogCoordinator(
+        let coordinator = ArchiveMetadataController(
+            catalog: ArchiveCatalogCoordinator(
                 archiveIndexStore: nil,
                 songMetadataStore: store,
                 collaboratorStore: nil,
                 diagnostics: CapturingDiagnostics()
-            )
-            return ArchiveMetadataEditingCoordinator(
-                catalog: catalog,
-                host: ArchiveMetadataEditingHost(
-                    currentSongs: { [weak box] in box?.songs },
-                    currentScannedSongs: { [weak box] in box?.scanned },
-                    currentCollaborators: { [weak box] in box?.collaborators },
-                    currentRoots: { [weak box] in box?.roots },
-                    currentGeneration: { [weak box] in box?.generation },
-                    currentScanDate: { [weak box] in box?.scanDate ?? nil },
-                    isVaultBlocked: { [weak box] _ in box == nil },
-                    canMutateStatus: { [weak box] _ in box != nil },
-                    canArchive: { _ in false },
-                    requestDoneArchive: { _ in },
-                    revokeDoneWork: { _ in XCTFail("vanished host must not revoke") },
-                    applyReplacement: { _ in XCTFail("vanished host must not replace") },
-                    refreshSongDetailsWarning: { _ in },
-                    reportWarning: { _ in },
-                    reportStatus: { _ in },
-                    reportVaultStatus: { _ in }
-                )
-            )
-        }()
+            ),
+            library: box,
+            vault: box
+        )
         box = nil
-        XCTAssertNil(weakBox, "test precondition: host box released")
+        XCTAssertNil(weakBox, "test precondition: peer box released")
 
         coordinator.updateAppNote(for: song, note: "late edit")
         coordinator.updateWorkflowStatus(for: song, status: .prod)
@@ -590,24 +567,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
 
         XCTAssertEqual(store.upsertAllCount, 0)
         XCTAssertNil(coordinator.indexPersistTask, "missing generation must not schedule")
-    }
-
-    func testMissingGenerationSkipsPersistWithoutFakeDefault() throws {
-        let root = try makeTempRoot()
-        let song = makeSong(in: root, named: "Gen Song")
-        let store = OwnerFakeMetadataStore()
-        let indexStore = RecordingIndexStore()
-        let box = OwnerHostBox()
-        box.songs = [song]
-        box.scanned = [song]
-        box.roots = [root]
-        box.generation = nil
-        let coordinator = makeCoordinator(metadataStore: store, indexStore: indexStore, box: box)
-
-        coordinator.scheduleIndexPersist(afterNanoseconds: 0)
-
-        XCTAssertNil(coordinator.indexPersistTask, "nil generation must fail closed, not persist as 0")
-        XCTAssertTrue(indexStore.savedSnapshots.isEmpty)
     }
 
     // MARK: - Serialized delayed persistence across a root reset

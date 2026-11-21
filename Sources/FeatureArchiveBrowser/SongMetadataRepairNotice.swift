@@ -11,17 +11,25 @@ struct SongMetadataRepairNotice: View {
         case all
     }
 
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    /// Actions only; the blocked songs come from the metadata controller.
+    let viewModel: ArchiveLibraryStore
     let scope: Scope
+    @ObservedObject private var metadata: ArchiveMetadataController
+
+    init(viewModel: ArchiveLibraryStore, scope: Scope) {
+        self.viewModel = viewModel
+        self.scope = scope
+        _metadata = ObservedObject(wrappedValue: viewModel.metadata)
+    }
 
     static let repairLabel = "Repair Song Details"
 
     private var songIDs: [String] {
         switch scope {
         case .song(let id):
-            return viewModel.metadataRepairSongIDs.contains(id) ? [id] : []
+            return metadata.repairSongIDs.contains(id) ? [id] : []
         case .all:
-            return viewModel.metadataRepairSongIDs.sorted()
+            return metadata.repairSongIDs.sorted()
         }
     }
 
@@ -30,7 +38,7 @@ struct SongMetadataRepairNotice: View {
         case .song:
             return "Some details for this song couldn't be read, so changes to it are paused."
         case .all:
-            let count = viewModel.metadataRepairSongIDs.count
+            let count = metadata.repairSongIDs.count
             return count == 1
                 ? "Details for 1 song couldn't be read, so changes to it are paused."
                 : "Details for \(CountCopy.count(count, "song")) couldn't be read, so changes to them are paused."
@@ -52,7 +60,7 @@ struct SongMetadataRepairNotice: View {
                     style: .secondary,
                     help: "Keeps every detail that can be read and clears only the lists that can't"
                 ) {
-                    viewModel.repairSongMetadata(songIDs: ids)
+                    metadata.repairSongMetadata(songIDs: ids)
                 }
             }
         }

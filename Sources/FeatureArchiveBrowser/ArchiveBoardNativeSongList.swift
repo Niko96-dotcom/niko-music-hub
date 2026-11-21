@@ -12,7 +12,7 @@ struct ArchiveBoardNativeSongList: NSViewRepresentable {
     let selectedSongID: String?
     let vaultPresentations: [String: ProjectVaultCardPresentation]
     let vaultActivity: [String: String]
-    let viewModel: ArchiveBrowserViewModel
+    let viewModel: ArchiveLibraryStore
     let dropLayout: ArchiveBoardDropLayout
     let colorScheme: ColorScheme
     let reduceMotion: Bool
@@ -43,7 +43,6 @@ struct ArchiveBoardNativeSongList: NSViewRepresentable {
 final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     private let table = ArchiveBoardCardTable()
     private var input: ArchiveBoardNativeSongList?
-    private var scrollObservation: ArchiveBoardScrollObservation?
     /// The preview transport the rows show. The list reads it from the session itself and refreshes
     /// only the rows whose state changed: when every row observed the session, a selection (which a
     /// paused transport follows) ran every realized row on the board again.
@@ -100,23 +99,6 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         super.scrollWheel(with: event)
     }
 
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil { scrollObservation = nil }
-        super.viewWillMove(toWindow: newWindow)
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        observeScrollActivity()
-    }
-
-    private func observeScrollActivity() {
-        scrollObservation = nil
-        if window != nil, let activity = input?.boardScroll?.activity {
-            scrollObservation = ArchiveBoardScrollObservation(scrollView: self, activity: activity)
-        }
-    }
-
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         let height = documentView?.frame.height ?? 0
         let shrank = height < documentHeight - 0.5
@@ -140,7 +122,6 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         let old = input
         let oldRows = rowByID
         input = next
-        if old?.boardScroll !== next.boardScroll { observeScrollActivity() }
         if old?.viewModel !== next.viewModel {
             // Sends the current transport at once; a new owner refreshes every realized row below anyway.
             transportObservation = next.viewModel.previewSession.transportChanges
@@ -239,7 +220,7 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
             if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ArchiveBoardCardCell {
                 cell.setCard(card(at: row), colorScheme: next.colorScheme,
                              interaction: interaction, width: table.tableColumns[0].width,
-                             scrollActivity: next.boardScroll?.activity, reduceMotion: next.reduceMotion)
+                             reduceMotion: next.reduceMotion)
             }
             if contentChanged { changedHeights.insert(row) }
         }
@@ -258,8 +239,7 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
             guard old.row(for: id) != next.row(for: id),
                   let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ArchiveBoardCardCell else { return }
             cell.setCard(card(at: row), colorScheme: input.colorScheme, interaction: interaction,
-                         width: table.tableColumns[0].width, scrollActivity: input.boardScroll?.activity,
-                         reduceMotion: input.reduceMotion)
+                         width: table.tableColumns[0].width, reduceMotion: input.reduceMotion)
         }
     }
 
@@ -273,8 +253,7 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         cell.identifier = Self.cellID
         cell.setCard(card(at: row), colorScheme: input.colorScheme,
                      insertionAnimated: enteringIDs.contains(input.songs[row].id), interaction: interaction,
-                     width: table.tableColumns[0].width, scrollActivity: input.boardScroll?.activity,
-                     reduceMotion: input.reduceMotion)
+                     width: table.tableColumns[0].width, reduceMotion: input.reduceMotion)
         return cell
     }
 
@@ -420,8 +399,7 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
             playback: transport.row(for: song.id),
             vaultPresentation: input.vaultPresentations[song.id],
             vaultActivityMessage: input.vaultActivity[song.id],
-            viewModel: input.viewModel,
-            scrollActivity: input.boardScroll?.activity
+            viewModel: input.viewModel
         )
     }
 }
@@ -514,13 +492,10 @@ final class ArchiveBoardCardCell: NSTableCellView {
 
     func setCard(_ card: ArchiveBoardSongCard, colorScheme: ColorScheme,
                  insertionAnimated: Bool = false, interaction: ArchiveBoardNativeCardInteraction, width: CGFloat,
-                 scrollActivity: ArchiveBoardScrollActivity? = nil, reduceMotion: Bool = false) {
-        if let old = host?.rootView, old.card.song.id != card.song.id || old.card.song.workflowStatus != card.song.workflowStatus {
-            old.scrollActivity?.removeHover(songID: old.card.song.id, laneID: old.card.song.workflowStatus?.rawValue)
-        }
+                 reduceMotion: Bool = false) {
         let content = ArchiveBoardCardContent(card: card, colorScheme: colorScheme,
                                              insertionAnimated: insertionAnimated, interaction: interaction,
-                                             scrollActivity: scrollActivity, reduceMotion: reduceMotion)
+                                             reduceMotion: reduceMotion)
         if let host {
             host.rootView = content
         } else {
@@ -567,7 +542,6 @@ struct ArchiveBoardCardContent: View {
     let colorScheme: ColorScheme
     var insertionAnimated = false
     let interaction: ArchiveBoardNativeCardInteraction
-    var scrollActivity: ArchiveBoardScrollActivity? = nil
     var reduceMotion = false
 
     var body: some View {

@@ -7,7 +7,9 @@ import SwiftUI
 /// Kanban board over the current browse list: one column per workflow stage,
 /// drag a card onto a column to change its status (recorded in status history).
 struct ArchiveBoardView: View {
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    @ObservedObject var viewModel: ArchiveLibraryStore
+    @ObservedObject private var browse: ArchiveBrowseModel
+    private var vaultObserver: ArchiveVaultObserver
     /// Opens the archive-root folder picker (owned by the browser shell).
     let onChooseRoot: () -> Void
 
@@ -24,12 +26,14 @@ struct ArchiveBoardView: View {
     }
 
     init(
-        viewModel: ArchiveBrowserViewModel,
+        viewModel: ArchiveLibraryStore,
         projectionCache: ArchiveBoardProjectionCache,
         onChooseRoot: @escaping () -> Void,
         keyboardFocus: FocusState<ArchiveKeyboardFocus?>.Binding
     ) {
         self.viewModel = viewModel
+        self._browse = ObservedObject(wrappedValue: viewModel.browse)
+        self.vaultObserver = ArchiveVaultObserver(viewModel.vault)
         self.projectionCache = projectionCache
         self.onChooseRoot = onChooseRoot
         self._keyboardFocus = keyboardFocus
@@ -39,11 +43,11 @@ struct ArchiveBoardView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
 
-            if viewModel.library.showsArchiveAccessRecovery {
+            if viewModel.showsArchiveAccessRecovery {
                 EmptyView()
             } else if viewModel.songs.isEmpty {
                 ArchiveBoardEmptyState(
-                    isScanning: viewModel.library.isScanning,
+                    isScanning: viewModel.isScanning,
                     onChooseRoot: onChooseRoot,
                     onOpenListView: { viewModel.setBrowseLayout(list: true) }
                 )
@@ -73,7 +77,7 @@ struct ArchiveBoardView: View {
 
     private var header: some View {
         HubPageHeader("Board") {
-            if viewModel.library.isScanning {
+            if viewModel.isScanning {
                 HStack(spacing: 5) {
                     ProgressView()
                         .controlSize(.mini)
@@ -99,17 +103,17 @@ struct ArchiveBoardView: View {
             )
             .frame(maxWidth: 240)
 
-            if viewModel.canBrowseArchivedProjects {
+            if viewModel.vault.canBrowseArchivedProjects {
                 HubIconButton(
                     systemImage: "archivebox",
-                    accessibilityLabel: viewModel.vaultObservation.showsArchivedProjects ? "Hide archived songs" : "Show archived songs",
-                    help: viewModel.vaultObservation.showsArchivedProjects
+                    accessibilityLabel: viewModel.vault.observation.showsArchivedProjects ? "Hide archived songs" : "Show archived songs",
+                    help: viewModel.vault.observation.showsArchivedProjects
                         ? "Hide archived songs"
-                        : "Show \(viewModel.archivedProjectCount) archived \(CountCopy.noun(for: viewModel.archivedProjectCount, "song"))",
-                    isSelected: viewModel.vaultObservation.showsArchivedProjects,
+                        : "Show \(viewModel.vault.observation.archivedCount) archived \(CountCopy.noun(for: viewModel.vault.observation.archivedCount, "song"))",
+                    isSelected: viewModel.vault.observation.showsArchivedProjects,
                     isToggle: true
                 ) {
-                    viewModel.setShowArchivedProjects(!viewModel.vaultObservation.showsArchivedProjects)
+                    viewModel.vault.setShowArchivedProjects(!viewModel.vault.observation.showsArchivedProjects)
                 }
             }
 
@@ -202,7 +206,6 @@ struct ArchiveBoardCardView: View {
     var onRevealInFinder: (() -> Void)? = nil
     var canRevealInFinder: Bool = false
     var onWorkflowStatusChange: ((ProjectWorkflowStatus?) -> Void)? = nil
-    var scrollActivity: ArchiveBoardScrollActivity? = nil
 
     @State private var isHovered = false
 
@@ -248,9 +251,7 @@ struct ArchiveBoardCardView: View {
                         isLoaded: playback.isLoaded,
                         isEnabled: !playback.captureActive,
                         size: Self.playTarget,
-                        showsGlyph: showsPlayGlyph,
-                        hoverTarget: .play(songID: song.id, laneID: song.workflowStatus?.rawValue),
-                        scrollActivity: scrollActivity
+                        showsGlyph: showsPlayGlyph
                     ) {
                         playPreview()
                     }
@@ -276,7 +277,7 @@ struct ArchiveBoardCardView: View {
                 .fill(HubDesignSystem.Palette.selection.opacity(rowFillOpacity))
                 // The hairline under this row stays outside the pill.
                 .padding(.bottom, 1)
-                .animation(reduceMotion || scrollActivity?.isScrolling == true ? nil : ArchiveBoardMotion.hover,
+                .animation(reduceMotion ? nil : ArchiveBoardMotion.hover,
                            value: rowFillOpacity)
         }
         .contentShape(Rectangle())
@@ -284,9 +285,8 @@ struct ArchiveBoardCardView: View {
         .onTapGesture {
             performInteraction(.singleClick)
         }
-        .onHover {
-            ArchiveBoardScrollActivity.updateHover($0, target: .card(songID: song.id, laneID: song.workflowStatus?.rawValue),
-                                                   isHovered: $isHovered, activity: scrollActivity)
+        .onHover { inside in
+            if isHovered != inside { isHovered = inside }
         }
         .contextMenu {
             SongItemCommands(
@@ -362,5 +362,94 @@ private struct ArchiveBoardCardDragModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Keeps the interaction contract testable without making a gesture recognizer
+/// wait on another recognizer's failure. The single-click gesture owns preview
+/// selection; the simultaneous double-click gesture owns detail navigation.
+enum ArchiveBoardCardInteractionPolicy {
+    enum Activation: Equatable {
+        case singleClick
+        case doubleClick
+        case accessibilityDefault
+        case accessibilityOpenDetail
+    }
+
+    enum Action: Equatable {
+        case select
+        case openDetail
+    }
+
+    static func action(for activation: Activation) -> Action {
+        switch activation {
+        case .singleClick, .accessibilityDefault:
+            .select
+        case .doubleClick, .accessibilityOpenDetail:
+            .openDetail
+        }
+    }
+}
+
+/// The drag image of a board row: the row itself (the same text, marks and
+/// insets at the same width) on the selection pill over the lane's surface,
+/// opaque so it reads over anything while it moves. It has no hover state,
+/// buttons or observed model, so the lifted row doesn't capture an in-flight
+/// hover animation or change its contents while it moves.
+struct ArchiveBoardDragPreview: View {
+    let song: Song
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ArchiveBoardRowText(song: song)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !song.displayScanWarnings().isEmpty {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(HubDesignSystem.Palette.warning)
+            }
+            if song.mainPreviewURL != nil {
+                // The play button's place; a landed row shows no glyph there.
+                Color.clear.frame(width: ArchiveBoardCardView.playTarget, height: ArchiveBoardCardView.playTarget)
+            } else {
+                Image(systemName: "speaker.slash")
+                    .frame(width: ArchiveBoardCardView.playTarget, height: ArchiveBoardCardView.playTarget)
+            }
+        }
+        .padding(ArchiveBoardCardView.rowPadding)
+        .frame(width: ArchiveBoardLaneLayout.rowWidth, alignment: .leading)
+        .background {
+            ZStack {
+                HubDesignSystem.Palette.surface
+                HubDesignSystem.Palette.selection
+            }
+            .clipShape(RoundedRectangle(cornerRadius: HubDesignSystem.Radius.row, style: .continuous))
+            .padding(.bottom, 1)
+        }
+    }
+}
+
+/// Same quiet inset search style as the sidebar — the sidebar is hidden
+/// while the board owns the page, so search must live here too.
+struct ArchiveBoardSearchField: View {
+    let input: ArchiveSearchInput
+    let onEdit: @MainActor @Sendable (String) -> Void
+    let isDisabled: Bool
+    @FocusState.Binding var keyboardFocus: ArchiveKeyboardFocus?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(HubDesignSystem.Palette.textTertiary)
+            ArchiveSearchTextField(
+                input: input,
+                onEdit: onEdit,
+                isDisabled: isDisabled,
+                keyboardFocus: $keyboardFocus
+            )
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 32)
+        .hubSurface(.field, cornerRadius: HubDesignSystem.Radius.row)
     }
 }

@@ -163,9 +163,9 @@ puts the process backstop at the one helper spawn point.
 - `HubTerminationCoordinatorTests` (no work, a running download asks, confirm
   cancels and waits for the unwind, a download cancelled earlier is waited for
   without asking, the deadline, a single reply)
-- `ArchiveBrowserViewModelTests.testVaultRefusesNewOperationsAfterQuitStop`
-- `ArchiveBrowserViewModelTests.testPendingVaultOperationsAppearAsBlockingWork`
-- `ArchiveBrowserViewModelTests.testArchiveScanDoesNotBlockQuit`
+- `ArchiveLibraryStoreTests.testVaultRefusesNewOperationsAfterQuitStop`
+- `ArchiveLibraryStoreTests.testPendingVaultOperationsAppearAsBlockingWork`
+- `ArchiveLibraryStoreTests.testArchiveScanDoesNotBlockQuit`
 - `AudioRecorderViewModelTests.testActiveTakeRegistersUnlistedBlockingWorkAndCancelFinalizesWAV`
 - `HelperToolInstallerTests.testRunningInstallRegistersBlockingWorkUntilFinishedOrCancelled`
 - `DownloaderViewModelTests.testPendingDownloadStartBlocksQuitUntilItsJobIsEnqueued`

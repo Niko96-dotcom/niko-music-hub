@@ -5,11 +5,20 @@ import SwiftUI
 
 /// Project Vault status and collaborators tucked under a collapsible Library section.
 struct ArchiveSidebarMorePanel: View {
-    @ObservedObject var viewModel: ArchiveBrowserViewModel
+    let viewModel: ArchiveLibraryStore
     @Binding var isExpanded: Bool
     @ObservedObject var sidebarUI: ArchiveSidebarUIState
+    /// The Vault health row reads it.
+    @ObservedObject private var vaultObservation: ArchiveVaultObservation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
+
+    init(viewModel: ArchiveLibraryStore, isExpanded: Binding<Bool>, sidebarUI: ArchiveSidebarUIState) {
+        self.viewModel = viewModel
+        _isExpanded = isExpanded
+        self.sidebarUI = sidebarUI
+        _vaultObservation = ObservedObject(wrappedValue: viewModel.vault.observation)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -42,7 +51,7 @@ struct ArchiveSidebarMorePanel: View {
                     isExpanded: $sidebarUI.vaultRowExpanded
                 ) {
                     SidebarProjectVaultStatusView(
-                        health: viewModel.projectVaultHealth,
+                        health: vaultObservation.health,
                         openVaultSettings: openVaultSettings
                     )
                 }

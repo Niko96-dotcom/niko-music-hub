@@ -3,17 +3,17 @@ import Foundation
 import NikoMusicCore
 import SwiftUI
 
-/// Weak proxy that breaks the coordinator → UndoManager → target → coordinator
+/// Weak proxy that breaks the controller → UndoManager → target → controller
 /// retain cycle.
 ///
 /// `UndoManager.registerUndo(withTarget:)` retains its target until the stack
-/// is cleared. Registering with the coordinator itself would therefore pin it
-/// forever. The coordinator owns both the stack and this target; the stack
+/// is cleared. Registering with the controller itself would therefore pin it
+/// forever. The controller owns both the stack and this target; the stack
 /// retains only the target, which points back weakly. The target never retains
-/// the view model.
+/// its peers.
 @MainActor
 final class ArchiveWorkflowUndoTarget: NSObject {
-    weak var coordinator: ArchiveMetadataEditingCoordinator?
+    weak var controller: ArchiveMetadataController?
 
     func undoWorkflowStatus(
         songID: String,
@@ -21,7 +21,7 @@ final class ArchiveWorkflowUndoTarget: NSObject {
         previousPosition: Double?,
         actionName: String
     ) {
-        coordinator?.undoWorkflowStatus(
+        controller?.undoWorkflowStatus(
             songID: songID,
             previousStatus: previousStatus,
             previousPosition: previousPosition,
@@ -36,7 +36,7 @@ final class ArchiveWorkflowUndoTarget: NSObject {
         previousAppNote: String?,
         actionName: String
     ) {
-        coordinator?.undoMetadata(
+        controller?.undoMetadata(
             songID: songID,
             previousVirtualTitle: previousVirtualTitle,
             previousAliases: previousAliases,
@@ -60,7 +60,7 @@ final class ArchiveWorkflowUndoTarget: NSObject {
 /// `EnvironmentValues.undoManager` is get-only, so it cannot be wired instead.
 @MainActor
 final class ArchiveWorkflowUndoChainResponder: NSResponder, NSMenuItemValidation, NSUserInterfaceValidations {
-    weak var viewModel: ArchiveBrowserViewModel?
+    weak var viewModel: ArchiveLibraryStore?
     var isActive = false
     weak var hostWindow: NSWindow?
     /// Test seam: nil means "ask the hosted/key window".
@@ -69,7 +69,7 @@ final class ArchiveWorkflowUndoChainResponder: NSResponder, NSMenuItemValidation
     var scopedUndoManager: UndoManager? {
         guard isActive, let viewModel else { return nil }
         guard !isTextEditing else { return nil }
-        return viewModel.workflowUndoManager
+        return viewModel.metadata.effectiveUndoManager
     }
 
     private var isTextEditing: Bool {
@@ -143,13 +143,13 @@ final class ArchiveWorkflowUndoChainResponder: NSResponder, NSMenuItemValidation
 /// the chain with it.
 @MainActor
 final class ArchiveWorkflowUndoBridgeView: NSView {
-    weak var viewModel: ArchiveBrowserViewModel?
+    weak var viewModel: ArchiveLibraryStore?
     var isActive = false
     let chainResponder = ArchiveWorkflowUndoChainResponder()
     private weak var attachedWindow: NSWindow?
     private weak var savedNextResponder: NSResponder?
 
-    init(viewModel: ArchiveBrowserViewModel?, isActive: Bool) {
+    init(viewModel: ArchiveLibraryStore?, isActive: Bool) {
         self.viewModel = viewModel
         self.isActive = isActive
         super.init(frame: .zero)
@@ -173,13 +173,13 @@ final class ArchiveWorkflowUndoBridgeView: NSView {
         super.viewWillMove(toWindow: newWindow)
     }
 
-    func sync(viewModel: ArchiveBrowserViewModel?, isActive: Bool) {
+    func sync(viewModel: ArchiveLibraryStore?, isActive: Bool) {
         if self.viewModel !== viewModel {
             // Never leave a stale binding on a view model we no longer serve.
             // Scrub its registrations from the old window manager first so a
             // later window undo cannot revert this pane while another tool
             // shows (the shell keeps panes mounted and only flips isActive).
-            self.viewModel?.unbindWindowUndoManager()
+            self.viewModel?.metadata.unbindWindowUndoManager()
         }
         self.viewModel = viewModel
         self.isActive = isActive
@@ -222,7 +222,7 @@ final class ArchiveWorkflowUndoBridgeView: NSView {
         // so a later window undo cannot revert this pane (or cancel a Project
         // Vault transfer) while another tool shows. Only our target is
         // removed; other targets (e.g. text editing) are left intact.
-        viewModel?.unbindWindowUndoManager()
+        viewModel?.metadata.unbindWindowUndoManager()
     }
 
     /// Primary native route: bind the window's EXISTING undo manager (when
@@ -232,9 +232,9 @@ final class ArchiveWorkflowUndoBridgeView: NSView {
     private func bindWindowUndoManager() {
         guard let viewModel else { return }
         if isActive, let windowManager = window?.undoManager {
-            viewModel.bindWindowUndoManager(windowManager)
+            viewModel.metadata.bindWindowUndoManager(windowManager)
         } else {
-            viewModel.unbindWindowUndoManager()
+            viewModel.metadata.unbindWindowUndoManager()
         }
     }
 
@@ -263,14 +263,14 @@ final class ArchiveWorkflowUndoBridgeView: NSView {
     private func detachFromStaleWindow() {
         if attachedWindow != nil { detach() }
         chainResponder.hostWindow = nil
-        viewModel?.unbindWindowUndoManager()
+        viewModel?.metadata.unbindWindowUndoManager()
     }
 }
 
 /// SwiftUI entry point. Applied as a `.background` so it never affects layout,
 /// focus, or the design-contract keylines.
 struct ArchiveWorkflowUndoBridge: NSViewRepresentable {
-    let viewModel: ArchiveBrowserViewModel
+    let viewModel: ArchiveLibraryStore
     let isActive: Bool
 
     func makeNSView(context: Context) -> ArchiveWorkflowUndoBridgeView {

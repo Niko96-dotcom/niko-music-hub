@@ -131,12 +131,12 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
-        viewModel.archiveInProjectVault(song, trigger: .manual)
+        viewModel.vault.archiveInProjectVault(song, trigger: .manual)
         try await waitUntil("the identity review", on: viewModel) {
-            viewModel.vaultDialogs.identityReviewPresentation != nil && viewModel.projectVaultBusySongIDs.isEmpty
+            viewModel.vault.dialogs.identityReviewPresentation != nil && viewModel.vault.operations.busySongIDs.isEmpty
         }
 
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertEqual(presentation.title, song.effectiveDisplayTitle)
         XCTAssertEqual(
             presentation.message,
@@ -149,31 +149,31 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         // V2: identity resolution itself NEVER archives. A still-resolving
         // initiating song earns a fresh explicit Archive Now confirmation.
         // V3: that fresh confirmation captures its bound authorization first.
-        viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        viewModel.vault.resolvePresentedIdentityReview(as: .keepSeparate)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
 
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
-        XCTAssertTrue(viewModel.identityReviewViewModel.pendingReviews.isEmpty)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
+        XCTAssertTrue(viewModel.vault.identityReviewViewModel.pendingReviews.isEmpty)
         XCTAssertEqual(
             try fixture.catalogStore().loadReviews().first { $0.id == presentation.review.id }?.resolution,
             .keepSeparate
         )
         let confirmation = try XCTUnwrap(
-            viewModel.vaultDialogs.pendingArchiveConfirmation,
+            viewModel.vault.dialogs.pendingArchiveConfirmation,
             "explicit Link/Keep Separate flow requires fresh Archive Now confirmation"
         )
         _ = try XCTUnwrap(confirmation.authorization, "V3 fresh confirmation must carry its captured token")
         XCTAssertEqual(confirmation.trigger, .manual)
         XCTAssertEqual(confirmation.songID, song.id)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
 
-        viewModel.confirmPendingArchive()
+        viewModel.vault.confirmPendingArchive()
 
         try await waitUntil("the confirmed archive to finish", on: viewModel) {
-            viewModel.vaultDialogs.pendingArchiveConfirmation == nil && viewModel.projectVaultBusySongIDs.isEmpty
+            viewModel.vault.dialogs.pendingArchiveConfirmation == nil && viewModel.vault.operations.busySongIDs.isEmpty
         }
         let transfers = try fixture.transferStore().allTransferRecords()
         XCTAssertFalse(transfers.isEmpty, viewModel.statusMessage ?? "confirmed archive produced no transfer")
@@ -209,11 +209,11 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         ))
 
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
 
-        viewModel.presentPendingIdentityReviewsIfNeeded()
+        viewModel.vault.presentPendingIdentityReviewsIfNeeded()
 
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertEqual(presentation.review.id, review.id)
         XCTAssertEqual(presentation.title, "Friends Workflow Song")
         // V2 stable identity: entries carry no locations, so no song binds by
@@ -223,16 +223,16 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
             "persisted review must not bind an unrelated same-title song by title"
         )
         XCTAssertNil(presentation.trigger)
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
 
-        viewModel.cancelPresentedIdentityReview()
+        viewModel.vault.cancelPresentedIdentityReview()
 
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
-        XCTAssertEqual(viewModel.identityReviewViewModel.pendingReviews.map(\.id), [review.id])
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
+        XCTAssertEqual(viewModel.vault.identityReviewViewModel.pendingReviews.map(\.id), [review.id])
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
         XCTAssertEqual(try fixture.catalogStore().loadReviews().first?.resolution, .pending)
     }
@@ -275,26 +275,26 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.folderPath.path))
 
-        viewModel.presentPendingIdentityReviewsIfNeeded()
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        viewModel.vault.presentPendingIdentityReviewsIfNeeded()
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertEqual(presentation.review.id, review.id)
         XCTAssertNil(presentation.trigger, "persisted review carries no authorization")
         XCTAssertNil(
             presentation.song,
             "stable identity must not bind the unrelated same-title song by title"
         )
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
 
-        viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
+        viewModel.vault.resolvePresentedIdentityReview(as: .keepSeparate)
 
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertNil(
-            viewModel.vaultDialogs.pendingArchiveConfirmation,
+            viewModel.vault.dialogs.pendingArchiveConfirmation,
             "persisted review resolution must not bypass explicit Archive Now/Done confirmation"
         )
-        let queuedManualArchive = viewModel.projectVaultBusySongIDs.contains(unrelated.id)
-            || viewModel.projectVaultActiveOperation?.songID == unrelated.id
-            || viewModel.projectVaultPendingOperations.contains(where: { $0.songID == unrelated.id })
+        let queuedManualArchive = viewModel.vault.operations.busySongIDs.contains(unrelated.id)
+            || viewModel.vault.operations.activeOperation?.songID == unrelated.id
+            || viewModel.vault.operations.pendingOperations.contains(where: { $0.songID == unrelated.id })
         XCTAssertFalse(
             queuedManualArchive,
             "pending persisted review resolution alone queued a manual archive for an unrelated same-title song without confirmation"
@@ -339,18 +339,18 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         await viewModel.scan()
         XCTAssertEqual(viewModel.songs.count, 2, "expected fixture plus second project, got \(viewModel.songs.map(\.originalFolderName))")
 
-        viewModel.presentPendingIdentityReviewsIfNeeded()
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        viewModel.vault.presentPendingIdentityReviewsIfNeeded()
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertNil(
             presentation.song,
             "title-only overlap across two scanned songs must not bind either song"
         )
         XCTAssertNil(presentation.trigger)
 
-        viewModel.resolvePresentedIdentityReview(as: .link)
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
+        viewModel.vault.resolvePresentedIdentityReview(as: .link)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
     }
 
@@ -401,20 +401,20 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         await viewModel.scan()
         let stable = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
-        viewModel.presentPendingIdentityReviewsIfNeeded()
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        viewModel.vault.presentPendingIdentityReviewsIfNeeded()
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertEqual(presentation.song?.id, stable.id, "stable location/id must resolve the scanned song")
         XCTAssertNil(presentation.trigger, "persisted review carries no authorization even when stable")
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
 
-        viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
+        viewModel.vault.resolvePresentedIdentityReview(as: .keepSeparate)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertNil(
-            viewModel.vaultDialogs.pendingArchiveConfirmation,
+            viewModel.vault.dialogs.pendingArchiveConfirmation,
             "stable persisted resolution alone must not invent Archive Now/Done authorization"
         )
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
     }
 
@@ -435,18 +435,18 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
 
-        viewModel.presentPendingIdentityReviewsIfNeeded()
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        viewModel.vault.presentPendingIdentityReviewsIfNeeded()
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertEqual(presentation.title, "this project")
         XCTAssertNil(presentation.song, "unknown IDs are failed resolution, never a title match")
         XCTAssertNil(presentation.trigger)
 
-        viewModel.resolvePresentedIdentityReview(as: .link)
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation, "failed resolution must not trigger a new archive")
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
+        viewModel.vault.resolvePresentedIdentityReview(as: .link)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation, "failed resolution must not trigger a new archive")
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
     }
 
@@ -467,18 +467,18 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
 
-        viewModel.presentPendingIdentityReviewsIfNeeded()
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        viewModel.vault.presentPendingIdentityReviewsIfNeeded()
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertNil(presentation.trigger, "persisted review carries no authorization")
         XCTAssertNil(presentation.song, "unknown IDs never bind by title")
 
-        viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
+        viewModel.vault.resolvePresentedIdentityReview(as: .keepSeparate)
 
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation, "persisted review must not invent confirmation")
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation, "persisted review must not invent confirmation")
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
         XCTAssertEqual(
             try fixture.catalogStore().loadReviews().first { $0.id == review.id }?.resolution,
@@ -503,23 +503,23 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
-        viewModel.archiveInProjectVault(song, trigger: .manual)
+        viewModel.vault.archiveInProjectVault(song, trigger: .manual)
         try await waitUntil("the identity review", on: viewModel) {
-            viewModel.vaultDialogs.identityReviewPresentation != nil && viewModel.projectVaultBusySongIDs.isEmpty
+            viewModel.vault.dialogs.identityReviewPresentation != nil && viewModel.vault.operations.busySongIDs.isEmpty
         }
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertEqual(presentation.trigger, .manual)
 
         // Project disappears before the decision: stable binding is lost.
         try FileManager.default.removeItem(at: fixture.project)
 
-        viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
+        viewModel.vault.resolvePresentedIdentityReview(as: .keepSeparate)
 
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation, "lost binding must not earn fresh confirmation or auto-archive")
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation, "lost binding must not earn fresh confirmation or auto-archive")
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
         XCTAssertEqual(
             try fixture.catalogStore().loadReviews().first { $0.id == presentation.review.id }?.resolution,
@@ -547,24 +547,24 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
 
         // Done without a removal choice backs up at once; the backup stops at
         // the identity question.
-        viewModel.requestWorkflowDoneArchive(for: song)
+        viewModel.vault.requestWorkflowDoneArchive(for: song)
         try await waitUntil("the identity review", on: viewModel) {
-            viewModel.vaultDialogs.identityReviewPresentation != nil && viewModel.projectVaultBusySongIDs.isEmpty
+            viewModel.vault.dialogs.identityReviewPresentation != nil && viewModel.vault.operations.busySongIDs.isEmpty
         }
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertEqual(presentation.trigger, .workflowDone)
         XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .done)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
 
         // Resolving it captures a fresh token and backs up without asking again.
-        viewModel.resolvePresentedIdentityReview(as: .link)
+        viewModel.vault.resolvePresentedIdentityReview(as: .link)
         try await waitUntil("the backup after the review", on: viewModel) {
-            viewModel.projectVaultBusySongIDs.isEmpty
+            viewModel.vault.operations.busySongIDs.isEmpty
                 && (try? fixture.transferStore().allTransferRecords().isEmpty) == false
         }
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .done)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
@@ -591,32 +591,32 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         let browser = fixture.viewModel(runtime: try fixture.runtime())
         await browser.scan()
         let song = try XCTUnwrap(browser.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        browser.archiveInProjectVault(song, trigger: .manual)
+        browser.vault.archiveInProjectVault(song, trigger: .manual)
         try await waitUntil("the identity review", on: browser) {
-            browser.vaultDialogs.identityReviewPresentation != nil && browser.projectVaultBusySongIDs.isEmpty
+            browser.vault.dialogs.identityReviewPresentation != nil && browser.vault.operations.busySongIDs.isEmpty
         }
-        let presentedID = try XCTUnwrap(browser.vaultDialogs.identityReviewPresentation?.review.id)
-        browser.identityReviewViewModel.persistenceOverride = { _, _ in throw NSError(domain: "nmh-test", code: 1) }
+        let presentedID = try XCTUnwrap(browser.vault.dialogs.identityReviewPresentation?.review.id)
+        browser.vault.identityReviewViewModel.persistenceOverride = { _, _ in throw NSError(domain: "nmh-test", code: 1) }
 
-        browser.resolvePresentedIdentityReview(as: .keepSeparate)
+        browser.vault.resolvePresentedIdentityReview(as: .keepSeparate)
 
-        XCTAssertNotNil(browser.vaultDialogs.identityReviewPresentation, "persistence failure must stay visible")
-        XCTAssertEqual(browser.identityReviewViewModel.pendingReviews.map(\.id), [presentedID])
-        XCTAssertNil(browser.vaultDialogs.pendingArchiveConfirmation)
-        XCTAssertTrue(browser.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(browser.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(browser.projectVaultActiveOperation)
+        XCTAssertNotNil(browser.vault.dialogs.identityReviewPresentation, "persistence failure must stay visible")
+        XCTAssertEqual(browser.vault.identityReviewViewModel.pendingReviews.map(\.id), [presentedID])
+        XCTAssertNil(browser.vault.dialogs.pendingArchiveConfirmation)
+        XCTAssertTrue(browser.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(browser.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(browser.vault.operations.activeOperation)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
 
-        browser.identityReviewViewModel.persistenceOverride = nil
-        browser.resolvePresentedIdentityReview(as: .keepSeparate)
-        try await waitUntil("the archive confirmation", on: browser) { browser.vaultDialogs.pendingArchiveConfirmation != nil }
+        browser.vault.identityReviewViewModel.persistenceOverride = nil
+        browser.vault.resolvePresentedIdentityReview(as: .keepSeparate)
+        try await waitUntil("the archive confirmation", on: browser) { browser.vault.dialogs.pendingArchiveConfirmation != nil }
 
-        XCTAssertNil(browser.vaultDialogs.identityReviewPresentation)
-        XCTAssertEqual(browser.vaultDialogs.pendingArchiveConfirmation?.trigger, .manual)
-        XCTAssertEqual(browser.vaultDialogs.pendingArchiveConfirmation?.songID, song.id)
-        XCTAssertNotNil(browser.vaultDialogs.pendingArchiveConfirmation?.authorization)
-        browser.cancelPendingArchive()
+        XCTAssertNil(browser.vault.dialogs.identityReviewPresentation)
+        XCTAssertEqual(browser.vault.dialogs.pendingArchiveConfirmation?.trigger, .manual)
+        XCTAssertEqual(browser.vault.dialogs.pendingArchiveConfirmation?.songID, song.id)
+        XCTAssertNotNil(browser.vault.dialogs.pendingArchiveConfirmation?.authorization)
+        browser.vault.cancelPendingArchive()
     }
 
     func testBackupCopyResolutionPreservesCopyOnlyScope() async throws {
@@ -631,30 +631,30 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
-        viewModel.archiveInProjectVault(song, trigger: .backupCopy)
+        viewModel.vault.archiveInProjectVault(song, trigger: .backupCopy)
         try await waitUntil("the identity review", on: viewModel) {
-            viewModel.vaultDialogs.identityReviewPresentation != nil && viewModel.projectVaultBusySongIDs.isEmpty
+            viewModel.vault.dialogs.identityReviewPresentation != nil && viewModel.vault.operations.busySongIDs.isEmpty
         }
-        XCTAssertEqual(viewModel.vaultDialogs.identityReviewPresentation?.trigger, .backupCopy)
+        XCTAssertEqual(viewModel.vault.dialogs.identityReviewPresentation?.trigger, .backupCopy)
 
-        viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
+        viewModel.vault.resolvePresentedIdentityReview(as: .keepSeparate)
 
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertNil(
-            viewModel.vaultDialogs.pendingArchiveConfirmation,
+            viewModel.vault.dialogs.pendingArchiveConfirmation,
             "backup-copy resolution must not escalate to an Archive Now confirmation"
         )
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
         XCTAssertTrue(viewModel.statusMessage?.contains("Create Backup Copy") == true)
         XCTAssertTrue(viewModel.statusMessage?.contains("Active project stays") == true)
 
         let current = try XCTUnwrap(viewModel.songs.first { $0.id == song.id })
-        XCTAssertTrue(viewModel.canArchiveInProjectVault(current))
-        viewModel.archiveInProjectVault(current, trigger: .backupCopy)
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        XCTAssertTrue(viewModel.vault.canArchiveInProjectVault(current))
+        viewModel.vault.archiveInProjectVault(current, trigger: .backupCopy)
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
         XCTAssertFalse(try fixture.transferStore().allTransferRecords().isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
@@ -728,19 +728,19 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
             viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent },
             "fixture song must be scanned so the nil binding is meaningful"
         )
-        viewModel.presentPendingIdentityReviewsIfNeeded()
-        let presentation = try XCTUnwrap(viewModel.vaultDialogs.identityReviewPresentation)
+        viewModel.vault.presentPendingIdentityReviewsIfNeeded()
+        let presentation = try XCTUnwrap(viewModel.vault.dialogs.identityReviewPresentation)
         XCTAssertNil(
             presentation.song,
             "stale fallback path must not authorize another project when the bookmark resolves elsewhere"
         )
         XCTAssertNil(presentation.trigger)
 
-        viewModel.resolvePresentedIdentityReview(as: .keepSeparate)
-        XCTAssertNil(viewModel.vaultDialogs.identityReviewPresentation)
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty)
+        viewModel.vault.resolvePresentedIdentityReview(as: .keepSeparate)
+        XCTAssertNil(viewModel.vault.dialogs.identityReviewPresentation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
         XCTAssertEqual(
             try fixture.catalogStore().loadReviews().first { $0.id == review.id }?.resolution,

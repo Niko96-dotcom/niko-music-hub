@@ -11,7 +11,7 @@ import XCTest
 /// The recorder and the archive preview share one recording signal, the context's.
 /// Both sides are built by their own production wiring: the recorder by
 /// `AudioRecorderViewModel.make(context:capturePort:)` with a fake capture
-/// port instead of CoreAudio, the archive by `ArchiveBrowserViewModel(context:)`.
+/// port instead of CoreAudio, the archive by `ArchiveLibraryStore(context:)`.
 @MainActor
 final class AudioCaptureActivityWiringTests: XCTestCase {
     func testRecordingInTheRecorderPausesArchivePreview() async throws {
@@ -21,7 +21,7 @@ final class AudioCaptureActivityWiringTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let song = try Self.makeSong(in: folder)
         let context = Self.makeContext(outputFolder: folder.appendingPathComponent("Takes", isDirectory: true))
-        let archive = ArchiveBrowserViewModel(context: context)
+        let archive = ArchiveLibraryStore(context: context)
         let session = archive.previewSession
         defer { session.clear() }
 

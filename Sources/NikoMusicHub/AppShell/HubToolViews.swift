@@ -13,7 +13,7 @@ import SwiftUI
 @MainActor
 struct HubToolViews {
     let context: ToolContext
-    let archiveViewModel: ArchiveBrowserViewModel
+    let archiveViewModel: ArchiveLibraryStore
     let router: QuickAccessRouter
     let sessions: HubToolSessions
 

@@ -35,7 +35,7 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
     private struct Harness {
         let fixture: FriendsWorkflowFixture
         let runtime: BoundArchiveAuthorizationTests.DeterministicBoundVaultRuntime
-        let viewModel: ArchiveBrowserViewModel
+        let viewModel: ArchiveLibraryStore
         let store: FakeMetadataStore
         let undoManager: UndoManager
         let song: Song
@@ -51,9 +51,9 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let undoManager = UndoManager()
-        viewModel.bindInjectedUndoManager(undoManager)
-        viewModel.requestWorkflowDoneArchive(for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        viewModel.metadata.bindInjectedUndoManager(undoManager)
+        viewModel.vault.requestWorkflowDoneArchive(for: song)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
         return Harness(
             fixture: fixture,
             runtime: runtime,
@@ -74,13 +74,13 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         line: UInt = #line
     ) async throws {
         let viewModel = harness.viewModel
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation, "the dialog is consumed", file: file, line: line)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation, "the dialog is consumed", file: file, line: line)
         XCTAssertNil(
             viewModel.songs.first { $0.id == harness.song.id }?.workflowStatus,
             "a refused Done must leave the visible status alone", file: file, line: line
         )
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty, "no archive queued", file: file, line: line)
-        XCTAssertNil(viewModel.projectVaultActiveOperation, "no archive running", file: file, line: line)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty, "no archive queued", file: file, line: line)
+        XCTAssertNil(viewModel.vault.operations.activeOperation, "no archive running", file: file, line: line)
         XCTAssertFalse(harness.undoManager.canUndo, "no Undo for a change that never happened", file: file, line: line)
         let settings = try harness.fixture.settingsStore.loadSettings()
         XCTAssertTrue(settings.vault.keepLocalPins.storedForm.isEmpty, "no Keep Local write", file: file, line: line)
@@ -91,8 +91,8 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         )
         // The confirmation is synchronous: a transfer reaches the runtime only through
         // the Vault queue or a delayed retry, and both are empty, so none comes later.
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty, "no Vault work held", file: file, line: line)
-        XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty, "no delayed retry", file: file, line: line)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty, "no Vault work held", file: file, line: line)
+        XCTAssertTrue(viewModel.vault.operations.retryTasks.isEmpty, "no delayed retry", file: file, line: line)
         XCTAssertTrue(harness.runtime.authCalls.isEmpty, "no archive call", file: file, line: line)
         XCTAssertTrue(harness.runtime.copyCalls.isEmpty, "no copy call", file: file, line: line)
         XCTAssertTrue(FileManager.default.fileExists(atPath: harness.fixture.project.path), file: file, line: line)
@@ -104,34 +104,34 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         let harness = try await makeHarnessWithPendingDone()
         injectLateCorruption(harness)
 
-        harness.viewModel.confirmPendingArchive()
+        harness.viewModel.vault.confirmPendingArchive()
 
         try await assertRefusedNothingHappened(harness)
     }
 
     func testConfirmWorkflowDoneFreeSpaceStopsWhenDoneCommitIsRefused() async throws {
         let harness = try await makeHarnessWithPendingDone()
-        XCTAssertEqual(harness.viewModel.vaultDialogs.pendingArchiveConfirmation?.willRemoveActiveCopy, true)
+        XCTAssertEqual(harness.viewModel.vault.dialogs.pendingArchiveConfirmation?.willRemoveActiveCopy, true)
         injectLateCorruption(harness)
 
-        harness.viewModel.confirmWorkflowDoneFreeSpace()
+        harness.viewModel.vault.confirmWorkflowDoneFreeSpace()
 
         try await assertRefusedNothingHappened(harness)
     }
 
     func testConfirmWorkflowDoneKeepCopyWithTokenStopsWhenDoneCommitIsRefused() async throws {
         let harness = try await makeHarnessWithPendingDone()
-        XCTAssertNotNil(harness.viewModel.vaultDialogs.pendingArchiveConfirmation?.authorization)
+        XCTAssertNotNil(harness.viewModel.vault.dialogs.pendingArchiveConfirmation?.authorization)
         injectLateCorruption(harness)
 
-        harness.viewModel.confirmWorkflowDoneKeepCopy()
+        harness.viewModel.vault.confirmWorkflowDoneKeepCopy()
 
         try await assertRefusedNothingHappened(harness)
     }
 
     func testConfirmWorkflowDoneKeepCopyWithoutTokenStopsWhenDoneCommitIsRefused() async throws {
         let harness = try await makeHarnessWithPendingDone()
-        let dialogs = harness.viewModel.vaultDialogs
+        let dialogs = harness.viewModel.vault.dialogs
         dialogs.presentConfirmation(
             ProjectVaultArchiveConfirmation(
                 songID: harness.song.id,
@@ -145,7 +145,7 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         )
         injectLateCorruption(harness)
 
-        harness.viewModel.confirmWorkflowDoneKeepCopy()
+        harness.viewModel.vault.confirmWorkflowDoneKeepCopy()
 
         try await assertRefusedNothingHappened(harness)
     }
@@ -154,7 +154,7 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         let harness = try await makeHarnessWithPendingDone()
         injectLateCorruption(harness)
 
-        harness.viewModel.confirmWorkflowDoneKeepLocal()
+        harness.viewModel.vault.confirmWorkflowDoneKeepLocal()
 
         try await assertRefusedNothingHappened(harness)
     }
@@ -165,7 +165,7 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         let harness = try await makeHarnessWithPendingDone()
         harness.store.failUpsertAll = ForcedError.forced
 
-        harness.viewModel.confirmPendingArchive()
+        harness.viewModel.vault.confirmPendingArchive()
 
         let viewModel = harness.viewModel
         XCTAssertEqual(
@@ -173,8 +173,8 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
             "the visible change happened"
         )
         XCTAssertEqual(harness.undoManager.undoActionName, "Mark Done", "the visible change stays undoable")
-        XCTAssertTrue(viewModel.projectVaultPendingOperations.isEmpty, "no archive queued")
-        XCTAssertNil(viewModel.projectVaultActiveOperation)
+        XCTAssertTrue(viewModel.vault.operations.pendingOperations.isEmpty, "no archive queued")
+        XCTAssertNil(viewModel.vault.operations.activeOperation)
         XCTAssertEqual(
             viewModel.statusMessage?.contains("Done couldn't be saved, so nothing was archived. No project files were changed."),
             true,
@@ -182,8 +182,8 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         )
         // A transfer reaches the runtime only through the Vault queue or a delayed
         // retry, and both are empty, so none comes later.
-        XCTAssertTrue(viewModel.projectVaultBusySongIDs.isEmpty)
-        XCTAssertTrue(viewModel.projectVaultRetryTasks.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty)
+        XCTAssertTrue(viewModel.vault.operations.retryTasks.isEmpty)
         XCTAssertTrue(harness.runtime.authCalls.isEmpty)
         XCTAssertTrue(harness.runtime.copyCalls.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: harness.fixture.project.path))
@@ -193,7 +193,7 @@ final class WorkflowDoneMetadataRefusalTests: XCTestCase {
         let harness = try await makeHarnessWithPendingDone()
         harness.store.failUpsertAll = ForcedError.forced
 
-        harness.viewModel.confirmWorkflowDoneKeepLocal()
+        harness.viewModel.vault.confirmWorkflowDoneKeepLocal()
 
         XCTAssertEqual(harness.undoManager.undoActionName, "Mark Done")
         let settings = try harness.fixture.settingsStore.loadSettings()

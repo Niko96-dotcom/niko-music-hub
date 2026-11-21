@@ -17,7 +17,7 @@ import NikoMusicCore
 ///   safely unassigned the collaborator from every song.
 ///
 /// Without a store (previews, some tests) the list stays empty and nothing is
-/// written. `ArchiveBrowserViewModel` holds it and forwards its publishes.
+/// written. `ArchiveLibraryStore` holds it; the views that show the list observe it.
 @MainActor
 final class ArchiveAddressBookModel: ObservableObject {
     @Published private(set) var collaborators: [Collaborator] = []

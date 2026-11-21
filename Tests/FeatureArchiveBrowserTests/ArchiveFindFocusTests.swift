@@ -182,7 +182,7 @@ final class ArchiveFindFocusTests: XCTestCase {
 @MainActor
 private final class FindPane {
     let context = TestToolContext.make()
-    let model: ArchiveBrowserViewModel
+    let model: ArchiveLibraryStore
     private let window: NSWindow
     private var host: NSHostingView<PaneRoot>?
     private var observations: [NSKeyValueObservation] = []
@@ -199,7 +199,7 @@ private final class FindPane {
         width: CGFloat = 1100,
         openingTheDetailFirst: Bool = false
     ) throws {
-        model = ArchiveBrowserViewModel(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
+        model = ArchiveLibraryStore(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
         // The fixture archive's songs enable the search field; with a folder and songs the pane's
         // first appearance neither clears nor rescans the catalog.
         try CubaseFixtures.ensureGenerated()
@@ -320,7 +320,7 @@ private final class KeyTestWindow: NSWindow {
 
 private struct PaneRoot: View {
     let context: ToolContext
-    let model: ArchiveBrowserViewModel
+    let model: ArchiveLibraryStore
     let isActiveTool: Bool
 
     var body: some View {

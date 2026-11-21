@@ -18,10 +18,10 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
 
-        viewModel.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        viewModel.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
 
-        let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        let pending = try XCTUnwrap(viewModel.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertEqual(pending.trigger, .manual)
         XCTAssertFalse(pending.willRemoveActiveCopy, "no removal prompt while review is required")
         let bound = try XCTUnwrap(pending.authorization)
@@ -31,8 +31,8 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
             ProjectVaultConfirmationCopy.keepLocalReviewRequiredArchiveNowMessage
         )
 
-        viewModel.confirmPendingArchive()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.projectVaultBusySongIDs.isEmpty }
+        viewModel.vault.confirmPendingArchive()
+        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -51,10 +51,10 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         XCTAssertThrowsError(try fixture.settingsStore.loadSettings(), "precondition: saved settings are unreadable")
         let refusal = try XCTUnwrap(ArchiveWriteGuardError.settingsUnreadable.errorDescription)
 
-        viewModel.requestArchiveNow(for: song)
+        viewModel.vault.requestArchiveNow(for: song)
         try await waitUntil("the refusal in the footer", on: viewModel) { viewModel.statusBaseMessage == refusal }
 
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -68,12 +68,12 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
 
         // No removal while review is required, so Done opens no dialog: it
         // marks Done and backs up, and the folder stays.
-        viewModel.requestWorkflowDoneArchive(for: song)
+        viewModel.vault.requestWorkflowDoneArchive(for: song)
         try await waitUntil("the song marked Done and backed up", on: viewModel) {
             viewModel.songs.first { $0.id == song.id }?.workflowStatus == .done
-                && viewModel.projectVaultBusySongIDs.isEmpty
+                && viewModel.vault.operations.busySongIDs.isEmpty
         }
-        XCTAssertNil(viewModel.vaultDialogs.pendingArchiveConfirmation, "no free-space removal while review is required")
+        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation, "no free-space removal while review is required")
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
@@ -88,12 +88,12 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         // Done Reviewing: clear the flag, keep the pins.
         try fixture.settingsStore.updateSettings { $0.vault.keepLocalReviewRequired = false }
 
-        viewModel.requestArchiveNow(for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vaultDialogs.pendingArchiveConfirmation != nil }
+        viewModel.vault.requestArchiveNow(for: song)
+        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
 
-        let pending = try XCTUnwrap(viewModel.vaultDialogs.pendingArchiveConfirmation)
+        let pending = try XCTUnwrap(viewModel.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertTrue(pending.willRemoveActiveCopy, "normal removal rules return after Done Reviewing")
         XCTAssertEqual(pending.authorization?.maximumDestructiveness, .mayRemoveActiveCopy)
-        viewModel.cancelPendingArchive()
+        viewModel.vault.cancelPendingArchive()
     }
 }

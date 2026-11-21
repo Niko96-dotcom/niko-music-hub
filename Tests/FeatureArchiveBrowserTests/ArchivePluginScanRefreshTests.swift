@@ -29,7 +29,7 @@ final class ArchivePluginScanRefreshTests: XCTestCase {
 
     /// The selected song's plug-in list; the analysis owner publishes it through the view model.
     private func waitForPlugins(
-        _ viewModel: ArchiveBrowserViewModel,
+        _ viewModel: ArchiveLibraryStore,
         file: StaticString = #filePath,
         line: UInt = #line
     ) async throws -> CPRPluginSummary? {
@@ -69,7 +69,7 @@ final class ArchivePluginScanRefreshTests: XCTestCase {
             projectVersions: [unrelatedV1], latestCPR: unrelatedV1
         )
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         viewModel.applyCatalogEdit(.load([selected, unrelated]))
         viewModel.selectSongOnBoard(selected)
         viewModel.page.pluginsSectionExpanded = true
@@ -135,7 +135,7 @@ final class ArchivePluginScanRefreshTests: XCTestCase {
             projectVersions: [unrelatedV1], latestCPR: unrelatedV1
         )
 
-        let viewModel = ArchiveBrowserViewModel(context: TestToolContext.make())
+        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
         viewModel.applyCatalogEdit(.load([selected, unrelated]))
         viewModel.selectSongOnBoard(selected)
         viewModel.page.pluginsSectionExpanded = true

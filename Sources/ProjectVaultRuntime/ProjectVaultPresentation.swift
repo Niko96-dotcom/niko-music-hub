@@ -167,7 +167,7 @@ public struct ProjectVaultCardPresentation: Equatable, Sendable {
 
     /// Archive-only cards are restore targets, not workflow inputs, and a folder
     /// the Vault holds keeps its status. The cards (menu, drag, VoiceOver) and
-    /// `ArchiveBrowserViewModel.canMutateWorkflowStatus(for:)` read this one rule.
+    /// `ArchiveLibraryStore.canMutateWorkflowStatus(for:)` read this one rule.
     public var allowsWorkflowMutation: Bool {
         guard !blocksFileActions else { return false }
         switch state {
