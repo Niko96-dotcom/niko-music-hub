@@ -92,7 +92,6 @@ final class ProjectVaultRecoveryLifecycleTests: XCTestCase {
             activeRoot: activeRoot,
             archiveRoot: archiveRoot,
             activeRootID: recovered.settings.vault.activeRootID ?? UUID(),
-            resolver: recoveredTransfers,
             store: recoveredTransfers,
             projectionStore: recoveredTransfers,
             provider: LocalFolderArchiveStorage(root: archiveRoot),

@@ -102,7 +102,6 @@ public actor LiveProjectVaultRuntime: ProjectVaultOperating {
             activeRoot: configuration.active.url,
             archiveRoot: configuration.archive.url,
             activeRootID: configuration.active.id,
-            resolver: transferStore,
             store: transferStore,
             projectionStore: transferStore,
             provider: provider,

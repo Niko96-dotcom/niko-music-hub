@@ -136,7 +136,6 @@ public actor LocalVaultRestoreEngine {
     private let activeRoot: URL
     private let archiveRoot: URL?
     private let activeRootID: UUID
-    private let resolver: any VaultArchiveGenerationResolving
     private let store: any VaultRestoreStoring
     private let projectionStore: (any VaultProjectionSupplementStoring)?
     private let provider: any ArchiveStorageProvider
@@ -154,7 +153,6 @@ public actor LocalVaultRestoreEngine {
         activeRoot: URL,
         archiveRoot: URL? = nil,
         activeRootID: UUID,
-        resolver: any VaultArchiveGenerationResolving,
         store: any VaultRestoreStoring,
         projectionStore: (any VaultProjectionSupplementStoring)? = nil,
         provider: any ArchiveStorageProvider,
@@ -173,7 +171,6 @@ public actor LocalVaultRestoreEngine {
         self.activeRoot = activeRoot.standardizedFileURL.resolvingSymlinksInPath()
         self.archiveRoot = archiveRoot?.standardizedFileURL.resolvingSymlinksInPath()
         self.activeRootID = activeRootID
-        self.resolver = resolver
         self.store = store
         self.projectionStore = projectionStore
         self.provider = provider
@@ -204,7 +201,7 @@ public actor LocalVaultRestoreEngine {
         projectID: ProjectID, destinationRelativePath: String, selectedProjectRelativePath: String?
     ) throws -> (destination: URL, archive: VaultTransferRecord, manifest: VaultManifest) {
         let destination = try destinationURL(relativePath: destinationRelativePath)
-        guard let archive = try resolver.verifiedArchiveGeneration(projectID: projectID) else {
+        guard let archive = try store.verifiedArchiveGeneration(projectID: projectID) else {
             throw LocalVaultRestoreError.archiveGenerationNotFound
         }
         guard [.archiveVerified, .archivedLocal, .archivedOnlineOnly].contains(archive.state) else {

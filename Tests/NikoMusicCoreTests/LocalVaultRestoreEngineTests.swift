@@ -16,7 +16,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         try store.save(fixture.archiveRecord)
         let events = VaultRestoreEventLog()
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store, store: store, projectionStore: store,
+            activeRootID: fixture.activeRootID, store: store, projectionStore: store,
             provider: provider, catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
             writeAdmission: { _, _ in throw VaultWriteAdmissionError.postponed(.insufficientArchiveCapacity) })
@@ -39,7 +39,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         try store.save(fixture.archiveRecord)
         let events = VaultRestoreEventLog()
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store, store: store, projectionStore: store,
+            activeRootID: fixture.activeRootID, store: store, projectionStore: store,
             provider: LocalFolderArchiveStorage(root: fixture.archive), catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
             writeAdmission: allowRestoreWrites)
@@ -72,7 +72,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let events = VaultRestoreEventLog()
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store, store: store, projectionStore: store,
+            activeRootID: fixture.activeRootID, store: store, projectionStore: store,
             provider: provider, catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: workspace), writeAdmission: allowRestoreWrites)
         do {
@@ -99,8 +99,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         defer { fixture.remove() }
         let archiveBefore = try fixture.snapshot(at: fixture.generation)
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: StepFailingRestoreStore(), projectionStore: nil,
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: StepFailingRestoreStore()),
+            projectionStore: nil,
             provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: VaultRestoreEventLog()),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: VaultRestoreEventLog())),
@@ -122,8 +122,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let events = VaultRestoreEventLog()
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let interrupted = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
             faultInjector: { point, _ in
                 if point == .verifyingActiveStaging { throw VaultTransferInterruption() }
@@ -142,8 +142,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         )
 
         let recovery = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: allowRestoreWrites)
         let filesBefore = try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent())
@@ -186,8 +186,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let projectID = projectID ?? fixture.projectID
         let events = VaultRestoreEventLog()
         let interrupted = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store,
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: store,
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
             faultInjector: { reached, _ in
@@ -243,8 +243,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let catalog = VaultRestoreCatalogSpy(events: events)
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let recovery = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store,
-            store: store, projectionStore: store, provider: provider,
+            activeRootID: fixture.activeRootID, store: store,
+            projectionStore: store, provider: provider,
             catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: { _, _ in XCTFail("No write may be admitted while a restore row is unreadable") })
 
@@ -283,8 +283,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let events = VaultRestoreEventLog()
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let recovery = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store,
-            store: RestoreStoreReturningRecordsBesideAnUnreadableRow(base: store, unreadableRow: unreadable),
+            activeRootID: fixture.activeRootID, store: RestoreStoreReturningRecordsBesideAnUnreadableRow(base: store, unreadableRow: unreadable),
             projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: { _, _ in XCTFail("No write may be admitted while a restore row is unreadable") })
@@ -316,8 +315,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let events = VaultRestoreEventLog()
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store,
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: store,
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: allowRestoreWrites)
 
@@ -363,8 +362,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             // The last hook before `promote`: after the journal reads of the
             // claim, the retry and the launch reconcile, and after every await.
             let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-                activeRootID: fixture.activeRootID, resolver: store,
-                store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+                activeRootID: fixture.activeRootID, store: store,
+                projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
                 catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
                 faultInjector: { reached, _ in
                     guard reached == .promotingActiveCopy else { return }
@@ -417,8 +416,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             XCTAssertTrue(workspace.opened.isEmpty, flow)
 
             let readable = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-                activeRootID: fixture.activeRootID, resolver: store,
-                store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+                activeRootID: fixture.activeRootID, store: store,
+                projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
                 catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
                 writeAdmission: allowRestoreWrites)
             let completed = await readable.recoverAtLaunch()
@@ -473,8 +472,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let catalog = VaultRestoreCatalogSpy(events: events)
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store,
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: store,
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
             faultInjector: { reached, _ in
                 guard reached == .promotingActiveCopy else { return }
@@ -503,8 +502,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
 
         try UndecodableVaultJournalRow.deleteRestore(id: unreadableID, databaseURL: fixture.databaseURL)
         let readable = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store,
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: store,
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: allowRestoreWrites)
         let completed = await readable.recoverAtLaunch()
@@ -521,8 +520,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let events = VaultRestoreEventLog()
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let interrupted = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
             faultInjector: { point, _ in
                 if point == .verifyingActiveStaging { throw VaultTransferInterruption() }
@@ -543,8 +542,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         )
 
         let recovery = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: allowRestoreWrites)
         let reportResult = await recovery.recoverAtLaunchReport()
@@ -678,8 +677,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let catalog = VaultRestoreCatalogSpy(events: events)
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: store,
-            store: store, projectionStore: store, provider: provider,
+            activeRootID: fixture.activeRootID, store: store,
+            projectionStore: store, provider: provider,
             catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: { _, _ in XCTFail("No write may be admitted for a held restore") })
 
@@ -742,8 +741,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let events = VaultRestoreEventLog()
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
             faultInjector: { point, _ in
                 if point == .openingInCubase { throw VaultTransferInterruption() }
@@ -764,8 +763,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         XCTAssertEqual(decoded.selectedProjectRelativePath, "Versions/Chosen.als")
         XCTAssertTrue(workspace.opened.isEmpty)
         let retry = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: allowRestoreWrites)
         let completed = try await retry.retryRestore(id: pending.id)
@@ -786,7 +785,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         ))
         let engine = LocalVaultRestoreEngine(
             activeRoot: fixture.active, archiveRoot: fixture.archive, activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord), store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: provider, catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: workspace), writeAdmission: allowRestoreWrites
         )
@@ -819,8 +818,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
                 activeRoot: fixture.active,
                 archiveRoot: fixture.archive,
                 activeRootID: fixture.activeRootID,
-                resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-                store: store,
+                store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
                 provider: LocalFolderArchiveStorage(root: fixture.archive),
                 catalog: VaultRestoreCatalogSpy(events: events),
                 projectOpener: SafeVaultProjectOpener(workspace: workspace),
@@ -851,8 +849,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: provider,
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -894,8 +891,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: archivedLocal),
-            store: store,
+            store: VaultRestoreResolver(record: archivedLocal, store: store),
             provider: provider,
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -940,8 +936,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: archivedLocal),
-            store: store,
+            store: VaultRestoreResolver(record: archivedLocal, store: store),
             provider: provider,
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -992,8 +987,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: onlineOnly),
-            store: store,
+            store: VaultRestoreResolver(record: onlineOnly, store: store),
             provider: provider,
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1038,8 +1032,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: provider,
             catalog: catalog,
             projectOpener: SafeVaultProjectOpener(workspace: workspace),
@@ -1110,8 +1103,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: onlineOnly),
-            store: store,
+            store: VaultRestoreResolver(record: onlineOnly, store: store),
             provider: provider,
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1154,8 +1146,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: onlineOnly),
-            store: store,
+            store: VaultRestoreResolver(record: onlineOnly, store: store),
             provider: VaultRestoreProviderSpy(events: events, supportsMaterialization: true),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1191,8 +1182,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: VaultRestoreProviderSpy(events: events, supportsMaterialization: false),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1244,8 +1234,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: escapedRecord),
-            store: store,
+            store: VaultRestoreResolver(record: escapedRecord, store: store),
             provider: provider,
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1278,8 +1267,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: VaultRestoreProviderSpy(events: events, supportsMaterialization: false),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1318,8 +1306,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: VaultRestoreProviderSpy(events: events),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1359,8 +1346,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: provider,
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1396,8 +1382,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: onlineOnly),
-            store: store,
+            store: VaultRestoreResolver(record: onlineOnly, store: store),
             provider: VaultRestoreProviderSpy(events: events, supportsMaterialization: true),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1430,8 +1415,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: onlineOnly),
-            store: store,
+            store: VaultRestoreResolver(record: onlineOnly, store: store),
             provider: provider,
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1473,8 +1457,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: VaultRestoreProviderSpy(events: events, supportsMaterialization: false),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1525,8 +1508,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: VaultRestoreProviderSpy(events: events, supportsMaterialization: false),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1561,8 +1543,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
                 activeRoot: fixture.active,
                 archiveRoot: fixture.archive,
                 activeRootID: fixture.activeRootID,
-                resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-                store: store,
+                store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
                 provider: VaultRestoreProviderSpy(events: VaultRestoreEventLog()),
                 catalog: VaultRestoreCatalogSpy(events: VaultRestoreEventLog()),
                 projectOpener: SafeVaultProjectOpener(
@@ -1627,8 +1608,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: onlineOnly),
-            store: store,
+            store: VaultRestoreResolver(record: onlineOnly, store: store),
             provider: provider,
             catalog: catalog,
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1674,8 +1654,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: onlineOnly),
-            store: store,
+            store: VaultRestoreResolver(record: onlineOnly, store: store),
             provider: provider,
             catalog: catalog,
             projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
@@ -1720,8 +1699,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: onlineOnlyRecord),
-            store: store,
+            store: VaultRestoreResolver(record: onlineOnlyRecord, store: store),
             provider: VaultRestoreProviderSpy(events: events),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: workspace),
@@ -1753,8 +1731,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: onlineOnly),
-            store: store,
+            store: VaultRestoreResolver(record: onlineOnly, store: store),
             provider: provider,
             catalog: catalog,
             projectOpener: opener,
@@ -1797,8 +1774,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store,
+            store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
             provider: VaultRestoreProviderSpy(events: events),
             catalog: catalog,
             projectOpener: SafeVaultProjectOpener(workspace: workspace),
@@ -1863,7 +1839,6 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: store,
             store: store,
             projectionStore: store,
             provider: provider,
@@ -1948,7 +1923,6 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: store,
             store: store,
             projectionStore: store,
             provider: provider,
@@ -2013,7 +1987,6 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: store,
             store: store,
             projectionStore: store,
             provider: OfflineRestoreProviderSpy(),
@@ -2047,8 +2020,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let events = VaultRestoreEventLog()
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events), projectOpener: SafeVaultProjectOpener(workspace: workspace),
             faultInjector: { point, _ in
                 if point == .openingInCubase { hook.arm() }
@@ -2117,7 +2090,6 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: store,
             store: store,
             projectionStore: store,
             provider: provider,
@@ -2209,7 +2181,6 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID,
-            resolver: store,
             store: store,
             projectionStore: store,
             provider: provider,
@@ -2277,8 +2248,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
                 activeRoot: fixture.active,
                 archiveRoot: fixture.archive,
                 activeRootID: fixture.activeRootID,
-                resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-                store: store,
+                store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
                 projectionStore: store,
                 provider: VaultRestoreProviderSpy(
                     events: events,
@@ -2310,8 +2280,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
                 activeRoot: fixture.active,
                 archiveRoot: fixture.archive,
                 activeRootID: fixture.activeRootID,
-                resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-                store: store,
+                store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
                 projectionStore: store,
                 provider: VaultRestoreProviderSpy(
                     events: events,
@@ -2367,8 +2336,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
                     activeRoot: fixture.active,
                     archiveRoot: fixture.archive,
                     activeRootID: fixture.activeRootID,
-                    resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-                    store: store,
+                    store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
                     projectionStore: store,
                     provider: VaultRestoreProviderSpy(
                         events: interruptedEvents,
@@ -2452,8 +2420,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
                     activeRoot: fixture.active,
                     archiveRoot: fixture.archive,
                     activeRootID: fixture.activeRootID,
-                    resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-                    store: store,
+                    store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
                     projectionStore: store,
                     provider: VaultRestoreProviderSpy(
                         events: recoveryEvents,
@@ -2524,8 +2491,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         let workspace = VaultRestoreWorkspaceSpy(events: events)
         let cancelled = LocalVaultRestoreEngine(
             activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: workspace),
             faultInjector: { point, _ in
@@ -2552,8 +2519,8 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         XCTAssertTrue(workspace.opened.isEmpty)
         let retry = LocalVaultRestoreEngine(
             activeRoot: fixture.active, archiveRoot: fixture.archive,
-            activeRootID: fixture.activeRootID, resolver: VaultRestoreResolver(record: fixture.archiveRecord),
-            store: store, projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            activeRootID: fixture.activeRootID, store: VaultRestoreResolver(record: fixture.archiveRecord, store: store),
+            projectionStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
             catalog: VaultRestoreCatalogSpy(events: events),
             projectOpener: SafeVaultProjectOpener(workspace: workspace),
             writeAdmission: allowRestoreWrites)
@@ -2581,15 +2548,15 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         func engine() -> LocalVaultRestoreEngine {
             LocalVaultRestoreEngine(
                 activeRoot: fixture.active, archiveRoot: fixture.archive,
-                activeRootID: fixture.activeRootID, resolver: store,
-                store: store, projectionStore: store,
-                provider: FileProviderArchiveStorage(root: fixture.archive, service: service),
+                activeRootID: fixture.activeRootID, store: store,
+                projectionStore: store,
+                provider: service.storage(root: fixture.archive),
                 catalog: VaultRestoreCatalogSpy(events: events),
                 projectOpener: SafeVaultProjectOpener(workspace: workspace),
                 writeAdmission: allowRestoreWrites)
         }
 
-        await service.cancelNextMaterialize()
+        service.cancelNextMaterialize()
         do {
             _ = try await engine().restoreAndOpen(projectID: fixture.projectID, destinationRelativePath: "Restored")
             XCTFail("a cancelled download must not finish the restore")
@@ -2605,12 +2572,12 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             stopped.error,
             "Restore stopped. The Vault copy is kept. Copied files remain available for retry or review."
         )
-        let attemptsAfterStop = await service.materializeAttempts
+        let attemptsAfterStop = service.materializeAttempts
         XCTAssertEqual(attemptsAfterStop, 1)
 
         _ = await engine().recoverAtLaunch()
 
-        let attemptsAfterLaunch = await service.materializeAttempts
+        let attemptsAfterLaunch = service.materializeAttempts
         XCTAssertEqual(attemptsAfterLaunch, 1, "launch recovery must not restart a stopped download")
         XCTAssertTrue(workspace.opened.isEmpty, "launch recovery must not open a stopped restore")
         let afterLaunch = try XCTUnwrap(try store.restoreRecord(id: stopped.id))
@@ -2643,14 +2610,14 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         func engine(admission: @escaping LocalVaultTransferEngine.WriteAdmission = allowRestoreWrites) -> LocalVaultRestoreEngine {
             LocalVaultRestoreEngine(
                 activeRoot: fixture.active, archiveRoot: fixture.archive,
-                activeRootID: fixture.activeRootID, resolver: store,
-                store: store, projectionStore: store,
-                provider: FileProviderArchiveStorage(root: fixture.archive, service: service),
+                activeRootID: fixture.activeRootID, store: store,
+                projectionStore: store,
+                provider: service.storage(root: fixture.archive),
                 catalog: VaultRestoreCatalogSpy(events: events),
                 projectOpener: SafeVaultProjectOpener(workspace: workspace),
                 writeAdmission: admission)
         }
-        await service.cancelNextMaterialize()
+        service.cancelNextMaterialize()
         do {
             _ = try await engine().restoreAndOpen(projectID: fixture.projectID, destinationRelativePath: "Restored")
             XCTFail("a cancelled download must not finish the restore")
@@ -2676,37 +2643,42 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
     }
 }
 
-/// A File Provider whose files read as online-only until one materialize
-/// succeeds; `cancelNextMaterialize` makes the next download stop the way the
-/// system service does when its task is cancelled.
-private actor CancellingMaterializeService: FileProviderArchiveServicing {
+/// A File Provider system whose files read as online-only until one download
+/// request succeeds; `cancelNextMaterialize` makes the next download request
+/// stop the way the system service does when its task is cancelled.
+private final class CancellingMaterializeService: @unchecked Sendable {
+    private let lock = NSLock()
     private var cancelsNext = false
     private var materialized = false
-    private(set) var materializeAttempts = 0
+    private var storedMaterializeAttempts = 0
 
-    func cancelNextMaterialize() { cancelsNext = true }
+    var materializeAttempts: Int { lock.withLock { storedMaterializeAttempts } }
 
-    func inspect(root: URL) throws {}
+    func cancelNextMaterialize() { lock.withLock { cancelsNext = true } }
 
-    func currentLocality(
-        root: URL,
-        expectedItems: [FileProviderExpectedItem]
-    ) throws -> ArchiveStorageLocality {
-        materialized ? .fullyLocalCurrent : .materializationRequired
+    /// The real storage and service over this system.
+    func storage(root: URL) -> FileProviderArchiveStorage {
+        FileProviderArchiveStorage(root: root, service: SystemFileProviderArchiveService(system: FileProviderSystemSeam(
+            isUbiquitousItem: { _ in true },
+            promisedMetadata: { [self] url, _ in
+                let size = try XCTUnwrap(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                let materialized = lock.withLock { materialized }
+                return .init(type: .regularFile, size: Int64(size), status: materialized ? .current : .notDownloaded)
+            },
+            startDownloading: { [self] _ in
+                try lock.withLock {
+                    storedMaterializeAttempts += 1
+                    if cancelsNext {
+                        cancelsNext = false
+                        throw CancellationError()
+                    }
+                    materialized = true
+                }
+            },
+            uploadState: { _ in .init(isRegularFile: true, isUploaded: true) },
+            evict: { _ in }
+        )))
     }
-
-    func waitForChanges(root: URL) throws {}
-
-    func materialize(root: URL, expectedItems: [FileProviderExpectedItem]) throws {
-        materializeAttempts += 1
-        if cancelsNext {
-            cancelsNext = false
-            throw CancellationError()
-        }
-        materialized = true
-    }
-
-    func evict(root: URL) throws {}
 }
 
 private let allowRestoreWrites: LocalVaultTransferEngine.WriteAdmission = { _, operation in
@@ -2878,6 +2850,9 @@ private actor BlockingRestoreAdmission {
 }
 
 private struct StepFailingRestoreStore: VaultRestoreStoring, Sendable {
+    func verifiedArchiveGeneration(projectID: ProjectID) throws -> VaultTransferRecord? {
+        throw SQLiteArchiveDatabase.StoreError.step("injected SQLITE_CORRUPT")
+    }
     func saveRestore(_ record: VaultRestoreRecord) throws {}
     func restoreRecord(id: UUID) throws -> VaultRestoreRecord? {
         throw SQLiteArchiveDatabase.StoreError.step("injected SQLITE_CORRUPT")
@@ -2895,6 +2870,9 @@ private struct RestoreStoreReturningRecordsBesideAnUnreadableRow: VaultRestoreSt
     let base: SQLiteVaultTransferStore
     let unreadableRow: VaultJournalUnreadableRow
 
+    func verifiedArchiveGeneration(projectID: ProjectID) throws -> VaultTransferRecord? {
+        try base.verifiedArchiveGeneration(projectID: projectID)
+    }
     func saveRestore(_ record: VaultRestoreRecord) throws { try base.saveRestore(record) }
     func restoreRecord(id: UUID) throws -> VaultRestoreRecord? { try base.restoreRecord(id: id) }
     func recoverableRestoreRecords() throws -> [VaultRestoreRecord] { try base.recoverableRestoreRecords() }
@@ -2903,11 +2881,26 @@ private struct RestoreStoreReturningRecordsBesideAnUnreadableRow: VaultRestoreSt
     }
 }
 
-private struct VaultRestoreResolver: VaultArchiveGenerationResolving {
+/// The restore journal of `store` with a fixed answer for the verified generation, so a
+/// test hands the engine a generation record the journal does not hold. Every journal
+/// call goes to `store`, also the ones the protocol has a default for.
+private struct VaultRestoreResolver: VaultRestoreStoring {
     let record: VaultTransferRecord?
+    let store: any VaultRestoreStoring
 
     func verifiedArchiveGeneration(projectID: ProjectID) throws -> VaultTransferRecord? {
         record?.projectID == projectID ? record : nil
+    }
+
+    func saveRestore(_ record: VaultRestoreRecord) throws { try store.saveRestore(record) }
+    func claimRestore(_ record: VaultRestoreRecord) throws -> VaultRestoreClaimResult { try store.claimRestore(record) }
+    func restoreRecord(id: UUID) throws -> VaultRestoreRecord? { try store.restoreRecord(id: id) }
+    func recoverableRestoreRecords() throws -> [VaultRestoreRecord] { try store.recoverableRestoreRecords() }
+    func reconcileRestoreRecordsForRecovery() throws -> [VaultRestoreRecord] {
+        try store.reconcileRestoreRecordsForRecovery()
+    }
+    func reconcileRestoreRecordsForRecoveryReport() throws -> VaultJournalReadReport<VaultRestoreRecord> {
+        try store.reconcileRestoreRecordsForRecoveryReport()
     }
 }
 

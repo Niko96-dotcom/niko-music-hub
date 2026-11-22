@@ -185,10 +185,10 @@ final class VaultArchiveLayoutTests: XCTestCase {
         defer { fixture.remove() }
         let archived = try await (try fixture.engine()).archive(projectID: fixture.projectID, sourceURL: fixture.source)
         let service = PortableMetadataService()
-        let provider = FileProviderArchiveStorage(root: fixture.archive, service: service)
+        let provider = service.storage(root: fixture.archive)
         let locality = try await provider.currentLocality(at: archived.destinationURL, manifest: XCTUnwrap(archived.manifest))
         XCTAssertEqual(locality, .fullyLocalCurrent)
-        let paths = await service.paths
+        let paths = service.paths
         XCTAssertEqual(paths.count, fixture.files.count)
         XCTAssertTrue(paths.contains { $0.contains("~nmh1-") })
         XCTAssertFalse(paths.contains { $0.contains("vocals DRYC /") || $0.contains("\r") })
@@ -267,7 +267,7 @@ private struct PortableArchiveFixture {
 
     func restore() async throws -> VaultRestoreRecord {
         let engine = LocalVaultRestoreEngine(activeRoot: active, archiveRoot: archive, activeRootID: UUID(),
-            resolver: store, store: store, provider: PortableTestProvider(root: archive),
+            store: store, provider: PortableTestProvider(root: archive),
             catalog: PortableCatalog(), projectOpener: SafeVaultProjectOpener(workspace: nil),
             writeAdmission: { _, operation in try await operation() })
         return try await engine.restoreAndOpen(projectID: projectID, destinationRelativePath: "Restored")
@@ -324,17 +324,26 @@ private struct PortableTestProvider: ArchiveStorageProvider {
     }
 }
 
-private actor PortableMetadataService: FileProviderArchiveServicing {
-    var paths: [String] = []
-    func inspect(root: URL) async throws {}
-    func waitForChanges(root: URL) async throws {}
-    func materialize(root: URL, expectedItems: [FileProviderExpectedItem]) async throws {}
-    func evict(root: URL) async throws {}
-    func currentLocality(root: URL, expectedItems: [FileProviderExpectedItem]) async throws -> ArchiveStorageLocality {
-        paths = expectedItems.map { $0.url.path }
-        for item in expectedItems {
-            XCTAssertTrue(FileManager.default.fileExists(atPath: item.url.path))
-        }
-        return .fullyLocalCurrent
+/// A File Provider system where every file that exists is current. It records the
+/// paths the service asks promised metadata for.
+private final class PortableMetadataService: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedPaths: [String] = []
+
+    var paths: [String] { lock.withLock { storedPaths } }
+
+    func storage(root: URL) -> FileProviderArchiveStorage {
+        FileProviderArchiveStorage(root: root, service: SystemFileProviderArchiveService(system: FileProviderSystemSeam(
+            isUbiquitousItem: { _ in true },
+            promisedMetadata: { [self] url, _ in
+                lock.withLock { storedPaths.append(url.path) }
+                XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+                let size = try XCTUnwrap(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                return .init(type: .regularFile, size: Int64(size), status: .current)
+            },
+            startDownloading: { url in XCTFail("unexpected download of \(url.path)") },
+            uploadState: { _ in .init(isRegularFile: true, isUploaded: true) },
+            evict: { url in XCTFail("unexpected eviction of \(url.path)") }
+        )))
     }
 }

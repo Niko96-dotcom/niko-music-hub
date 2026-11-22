@@ -3,74 +3,96 @@ import Foundation
 import XCTest
 @testable import NikoMusicCore
 
-private actor StubFileProviderArchiveService: FileProviderArchiveServicing {
+/// A File Provider system for the storage tests. It records every call, and `behavior`
+/// names the one answer that differs from a provider where everything is current.
+private final class StubFileProviderSystem: @unchecked Sendable {
     enum Behavior: Sendable {
         case available
-        case inspectionUnavailable
-        case durabilityUnavailable
-        case uploadTimeout
-        case cancelled
-        case materializationUnavailable
-        case materializeCancelled
+        case notUbiquitous
+        case notDownloaded
+        case metadataUnavailable
+        case uploadPending
+        case uploadFailed
         case evictionUnavailable
     }
 
-    let behavior: Behavior
-    let locality: ArchiveStorageLocality
-    private(set) var inspectedRoots: [URL] = []
-    private(set) var localityRequests: [(root: URL, expectedFiles: [URL])] = []
-    private(set) var durabilityRoots: [URL] = []
-    private(set) var materializationRequests: [(root: URL, expectedFiles: [URL])] = []
-    private(set) var evictedRoots: [URL] = []
+    private let behavior: Behavior
+    private let lock = NSLock()
+    private var storedInspectedRoots: [URL] = []
+    private var storedMetadataURLs: [URL] = []
+    private var storedDownloadURLs: [URL] = []
+    private var storedUploadURLs: [URL] = []
+    private var storedEvictedRoots: [URL] = []
 
-    init(
-        _ behavior: Behavior = .available,
-        locality: ArchiveStorageLocality = .fullyLocalCurrent
-    ) {
+    init(_ behavior: Behavior = .available) {
         self.behavior = behavior
-        self.locality = locality
     }
 
-    func inspect(root: URL) throws {
-        inspectedRoots.append(root)
-        if behavior == .inspectionUnavailable {
-            throw FileProviderArchiveStorageError.lookupUnavailable
-        }
-    }
+    var inspectedRoots: [URL] { lock.withLock { storedInspectedRoots } }
+    var metadataURLs: [URL] { lock.withLock { storedMetadataURLs } }
+    var downloadURLs: [URL] { lock.withLock { storedDownloadURLs } }
+    var uploadURLs: [URL] { lock.withLock { storedUploadURLs } }
+    var evictedRoots: [URL] { lock.withLock { storedEvictedRoots } }
 
-    func currentLocality(
-        root: URL,
-        expectedItems: [FileProviderExpectedItem]
-    ) throws -> ArchiveStorageLocality {
-        localityRequests.append((root, expectedItems.map(\.url)))
-        if behavior == .inspectionUnavailable {
-            throw FileProviderArchiveStorageError.lookupUnavailable
-        }
-        return locality
+    /// The storage under test: the real service over this system, with one readiness probe.
+    func storage(root: URL) -> FileProviderArchiveStorage {
+        FileProviderArchiveStorage(root: root, service: SystemFileProviderArchiveService(
+            pollPolicy: .init(timeout: .seconds(10), initialBackoff: .milliseconds(1),
+                maximumBackoff: .milliseconds(1), maximumReadinessProbes: 1),
+            system: FileProviderSystemSeam(
+                isUbiquitousItem: { [self] url in
+                    lock.withLock { storedInspectedRoots.append(url) }
+                    return behavior != .notUbiquitous
+                },
+                promisedMetadata: { [self] url, _ in
+                    lock.withLock { storedMetadataURLs.append(url) }
+                    if behavior == .metadataUnavailable { throw FileProviderArchiveStorageError.lookupUnavailable }
+                    // A file that is not downloaded becomes current once its download was requested.
+                    let waitsForDownload = behavior == .notDownloaded
+                        && !lock.withLock { storedDownloadURLs.contains(url) }
+                    return .init(type: .regularFile, size: 42, status: waitsForDownload ? .notDownloaded : .current)
+                },
+                startDownloading: { [self] url in lock.withLock { storedDownloadURLs.append(url) } },
+                uploadState: { [self] url in
+                    lock.withLock { storedUploadURLs.append(url) }
+                    return .init(isRegularFile: true, isUploaded: behavior != .uploadPending,
+                        hasUploadingError: behavior == .uploadFailed)
+                },
+                evict: { [self] url in
+                    lock.withLock { storedEvictedRoots.append(url) }
+                    if behavior == .evictionUnavailable { throw FileProviderArchiveStorageError.lookupUnavailable }
+                }
+            )
+        ))
     }
+}
 
-    func waitForChanges(root: URL) throws {
-        durabilityRoots.append(root)
-        if behavior == .uploadTimeout { throw FileProviderArchiveStorageError.operationTimedOut }
-        if behavior == .cancelled { throw CancellationError() }
-        if behavior == .durabilityUnavailable {
-            throw FileProviderArchiveStorageError.lookupUnavailable
-        }
-    }
-
-    func materialize(root: URL, expectedItems: [FileProviderExpectedItem]) throws {
-        materializationRequests.append((root, expectedItems.map(\.url)))
-        if behavior == .materializationUnavailable {
-            throw FileProviderArchiveStorageError.lookupUnavailable
-        }
-        if behavior == .materializeCancelled { throw CancellationError() }
-    }
-
-    func evict(root: URL) throws {
-        evictedRoots.append(root)
-        if behavior == .evictionUnavailable {
-            throw FileProviderArchiveStorageError.lookupUnavailable
-        }
+private extension FileProviderSystemSeam {
+    /// A system that answers only promised metadata and, when given, downloads. Any other
+    /// call fails the test.
+    static func stub(
+        promisedMetadata: @escaping @Sendable (URL, NSFileCoordinator.ReadingOptions) throws -> FileProviderPromisedItemMetadata,
+        downloader: StubFileProviderDownloader? = nil
+    ) -> FileProviderSystemSeam {
+        FileProviderSystemSeam(
+            isUbiquitousItem: { url in
+                XCTFail("unexpected inspection of \(url.path)")
+                return false
+            },
+            promisedMetadata: promisedMetadata,
+            startDownloading: { url in
+                guard let downloader else { return XCTFail("unexpected download of \(url.path)") }
+                try downloader.startDownloading(at: url)
+            },
+            uploadState: { url in
+                XCTFail("unexpected upload check of \(url.path)")
+                throw FileProviderArchiveStorageError.lookupUnavailable
+            },
+            evict: { url in
+                XCTFail("unexpected eviction of \(url.path)")
+                throw FileProviderArchiveStorageError.lookupUnavailable
+            }
+        )
     }
 }
 
@@ -87,7 +109,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
             .metadata(.init(type: .regularFile, size: 42, status: .current)),
         ]])
         let downloader = StubFileProviderDownloader()
-        let service = SystemFileProviderArchiveService(promisedMetadataCoordinator: coordinator, downloader: downloader)
+        let service = SystemFileProviderArchiveService(system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
         let before = try await service.currentLocality(root: root, expectedItems: [item])
         XCTAssertEqual(before, .materializationRequired)
         try await service.materialize(root: root, expectedItems: [item])
@@ -98,10 +120,10 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         let item = FileProviderExpectedItem(url: root.appendingPathComponent("Song.cpr"),
             expectedType: .regularFile, expectedByteCount: 42)
         let downloader = StubFileProviderDownloader()
-        let wrong = SystemFileProviderArchiveService(promisedMetadataCoordinator:
+        let wrong = SystemFileProviderArchiveService(system: .stub(promisedMetadata:
             StubFileProviderMetadataCoordinator(metadataByPath: [item.url.path:
-                .init(type: .regularFile, size: 43, status: .current, hasDownloadingError: true)]),
-            downloader: downloader)
+                .init(type: .regularFile, size: 43, status: .current, hasDownloadingError: true)]).metadata,
+            downloader: downloader))
         do {
             try await wrong.materialize(root: root, expectedItems: [item])
             XCTFail("A stale download error must not excuse changed file identity")
@@ -113,9 +135,9 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         let stillFailed = SystemFileProviderArchiveService(
             pollPolicy: .init(timeout: .seconds(1), initialBackoff: .milliseconds(1),
                 maximumBackoff: .milliseconds(1), maximumReadinessProbes: 1),
-            promisedMetadataCoordinator: StubFileProviderMetadataCoordinator(metadataByPath: [item.url.path:
-                .init(type: .regularFile, size: 42, status: .current, hasDownloadingError: true)]),
-            downloader: downloader)
+            system: .stub(promisedMetadata: StubFileProviderMetadataCoordinator(metadataByPath: [item.url.path:
+                .init(type: .regularFile, size: 42, status: .current, hasDownloadingError: true)]).metadata,
+                downloader: downloader))
         do {
             try await stillFailed.materialize(root: root, expectedItems: [item])
             XCTFail("A new request alone is not download success")
@@ -128,17 +150,17 @@ final class FileProviderArchiveStorageTests: XCTestCase {
             .isRegularFileKey: true, .fileSizeKey: 42,
             .ubiquitousItemDownloadingErrorKey: NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError),
         ])
-        let accessor = FoundationFileProviderPromisedItemAccessor(
+        let metadata = try FileProviderPromisedItemMetadata.read(
+            at: root.appendingPathComponent("Song.cpr"),
             checkPromisedItemIsReachable: sdk.checkReachable, getPromisedItemResourceValue: sdk.resourceValue)
-        let metadata = try accessor.metadata(at: root.appendingPathComponent("Song.cpr"))
         XCTAssertEqual(metadata.type, .regularFile)
         XCTAssertEqual(metadata.size, 42)
         XCTAssertTrue(metadata.hasDownloadingError)
     }
 
     func testAvailableProviderReportsPublicCapabilities() async throws {
-        let service = StubFileProviderArchiveService()
-        let storage = FileProviderArchiveStorage(root: root, service: service)
+        let system = StubFileProviderSystem()
+        let storage = system.storage(root: root)
 
         let capabilities = try await storage.capabilities()
 
@@ -150,15 +172,11 @@ final class FileProviderArchiveStorageTests: XCTestCase {
                 supportsEviction: true
             )
         )
-        let inspectedRoots = await service.inspectedRoots
-        XCTAssertEqual(inspectedRoots, [root.standardizedFileURL])
+        XCTAssertEqual(system.inspectedRoots, [root.standardizedFileURL])
     }
 
     func testUnavailableProviderStatusFailsClosed() async {
-        let storage = FileProviderArchiveStorage(
-            root: root,
-            service: StubFileProviderArchiveService(.inspectionUnavailable)
-        )
+        let storage = StubFileProviderSystem(.notUbiquitous).storage(root: root)
 
         do {
             _ = try await storage.capabilities()
@@ -169,8 +187,8 @@ final class FileProviderArchiveStorageTests: XCTestCase {
     }
 
     func testCurrentLocalityUsesProviderMetadataWithoutMaterializing() async throws {
-        let service = StubFileProviderArchiveService(locality: .materializationRequired)
-        let storage = FileProviderArchiveStorage(root: root, service: service)
+        let system = StubFileProviderSystem(.notDownloaded)
+        let storage = system.storage(root: root)
         let manifest = VaultManifest(entries: [
             .init(
                 relativePath: "Nested/Song.cpr",
@@ -189,17 +207,13 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         ])
 
         let locality = try await storage.currentLocality(at: root, manifest: manifest)
-        let localityRequests = await service.localityRequests
-        let materializationRequests = await service.materializationRequests
 
         XCTAssertEqual(locality, .materializationRequired)
-        XCTAssertEqual(localityRequests.count, 1)
-        XCTAssertEqual(localityRequests.first?.root, root.standardizedFileURL)
         XCTAssertEqual(
-            localityRequests.first?.expectedFiles,
+            system.metadataURLs,
             [root.appendingPathComponent("Nested/Song.cpr").standardizedFileURL]
         )
-        XCTAssertTrue(materializationRequests.isEmpty)
+        XCTAssertTrue(system.downloadURLs.isEmpty)
     }
 
     func testSystemLocalityCurrentForEveryExpectedFileIsFullyLocalCurrent() async throws {
@@ -222,9 +236,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         )
         let downloader = StubFileProviderDownloader()
         let service = SystemFileProviderArchiveService(
-            promisedMetadataCoordinator: coordinator,
-            downloader: downloader
-        )
+            system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
 
         let locality = try await service.currentLocality(
             root: root,
@@ -265,7 +277,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
             metadataByPath: [:],
             failingPaths: [expected.path]
         )
-        let service = SystemFileProviderArchiveService(promisedMetadataCoordinator: coordinator)
+        let service = SystemFileProviderArchiveService(system: .stub(promisedMetadata: coordinator.metadata))
 
         do {
             _ = try await service.currentLocality(
@@ -298,16 +310,16 @@ final class FileProviderArchiveStorageTests: XCTestCase {
                 .ubiquitousItemDownloadingStatusKey: URLUbiquitousItemDownloadingStatus.current,
             ]
         )
-        let accessor = FoundationFileProviderPromisedItemAccessor(
-            checkPromisedItemIsReachable: sdk.checkReachable,
-            getPromisedItemResourceValue: sdk.resourceValue
-        )
-        let coordinator = FoundationFileProviderMetadataCoordinator(promisedItemAccessor: accessor)
-
-        let metadata = try coordinator.metadata(
+        let metadata = try FileProviderPromisedItemMetadata.coordinatedRead(
             at: item,
             options: [.immediatelyAvailableMetadataOnly]
-        )
+        ) { coordinatedURL in
+            try FileProviderPromisedItemMetadata.read(
+                at: coordinatedURL,
+                checkPromisedItemIsReachable: sdk.checkReachable,
+                getPromisedItemResourceValue: sdk.resourceValue
+            )
+        }
 
         XCTAssertEqual(
             metadata,
@@ -341,9 +353,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         ])
         let downloader = StubFileProviderDownloader()
         let service = SystemFileProviderArchiveService(
-            promisedMetadataCoordinator: coordinator,
-            downloader: downloader
-        )
+            system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
 
         do {
             _ = try await service.currentLocality(root: root, expectedItems: [item])
@@ -365,9 +375,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         ])
         let downloader = StubFileProviderDownloader()
         let service = SystemFileProviderArchiveService(
-            promisedMetadataCoordinator: coordinator,
-            downloader: downloader
-        )
+            system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
 
         do {
             _ = try await service.currentLocality(root: root, expectedItems: [item])
@@ -395,9 +403,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         ])
         let preflightDownloader = StubFileProviderDownloader()
         let preflightService = SystemFileProviderArchiveService(
-            promisedMetadataCoordinator: preflightCoordinator,
-            downloader: preflightDownloader
-        )
+            system: .stub(promisedMetadata: preflightCoordinator.metadata, downloader: preflightDownloader))
 
         await XCTAssertThrowsErrorAsync(
             try await preflightService.materialize(root: root, expectedItems: [first, later]),
@@ -419,9 +425,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
                 maximumBackoff: .milliseconds(1),
                 maximumReadinessProbes: 2
             ),
-            promisedMetadataCoordinator: pollingCoordinator,
-            downloader: pollingDownloader
-        )
+            system: .stub(promisedMetadata: pollingCoordinator.metadata, downloader: pollingDownloader))
         await XCTAssertThrowsErrorAsync(
             try await pollingService.materialize(root: root, expectedItems: [first]),
             equals: FileProviderArchiveStorageError.expectedFileSizeMismatch(first.url, expected: 42, actual: 43)
@@ -446,9 +450,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         ])
         let preflightDownloader = StubFileProviderDownloader()
         let preflightService = SystemFileProviderArchiveService(
-            promisedMetadataCoordinator: preflightCoordinator,
-            downloader: preflightDownloader
-        )
+            system: .stub(promisedMetadata: preflightCoordinator.metadata, downloader: preflightDownloader))
 
         await XCTAssertThrowsErrorAsync(
             try await preflightService.materialize(root: root, expectedItems: [first, later]),
@@ -470,9 +472,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
                 maximumBackoff: .milliseconds(1),
                 maximumReadinessProbes: 2
             ),
-            promisedMetadataCoordinator: pollingCoordinator,
-            downloader: pollingDownloader
-        )
+            system: .stub(promisedMetadata: pollingCoordinator.metadata, downloader: pollingDownloader))
         await XCTAssertThrowsErrorAsync(
             try await pollingService.materialize(root: root, expectedItems: [first]),
             equals: FileProviderArchiveStorageError.expectedItemMismatch
@@ -500,9 +500,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
             ])
             let downloader = StubFileProviderDownloader()
             let service = SystemFileProviderArchiveService(
-                promisedMetadataCoordinator: coordinator,
-                downloader: downloader
-            )
+                system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
             do {
                 _ = try await service.currentLocality(root: root, expectedItems: [item])
                 XCTFail("invalid promised metadata must fail closed: \(outcome)")
@@ -532,9 +530,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
                     maximumBackoff: .milliseconds(1),
                     maximumReadinessProbes: 2
                 ),
-                promisedMetadataCoordinator: pollingCoordinator,
-                downloader: pollingDownloader
-            )
+                system: .stub(promisedMetadata: pollingCoordinator.metadata, downloader: pollingDownloader))
             do {
                 try await pollingService.materialize(root: root, expectedItems: [item])
                 XCTFail("polling \(label) drift must fail closed")
@@ -579,9 +575,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
                 maximumBackoff: .milliseconds(1),
                 maximumReadinessProbes: 1
             ),
-            promisedMetadataCoordinator: coordinator,
-            downloader: downloader
-        )
+            system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
 
         try await service.materialize(root: root, expectedItems: expected)
 
@@ -607,7 +601,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
                 expected.path: .init(type: .regularFile, size: 42, status: status),
             ]
         )
-        let service = SystemFileProviderArchiveService(promisedMetadataCoordinator: coordinator)
+        let service = SystemFileProviderArchiveService(system: .stub(promisedMetadata: coordinator.metadata))
 
         let locality = try await service.currentLocality(
             root: root,
@@ -630,7 +624,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         let coordinator = StubFileProviderMetadataCoordinator(
             metadataByPath: [expected.path: metadata]
         )
-        let service = SystemFileProviderArchiveService(promisedMetadataCoordinator: coordinator)
+        let service = SystemFileProviderArchiveService(system: .stub(promisedMetadata: coordinator.metadata))
 
         do {
             _ = try await service.currentLocality(
@@ -650,45 +644,84 @@ final class FileProviderArchiveStorageTests: XCTestCase {
     }
 
     func testDurabilityRequiresSuccessfulProviderBarrier() async throws {
-        let service = StubFileProviderArchiveService()
-        let storage = FileProviderArchiveStorage(root: root, service: service)
+        let tree = try makeProviderTree()
+        defer { try? FileManager.default.removeItem(at: tree) }
+        let system = StubFileProviderSystem()
+        let storage = system.storage(root: tree)
 
-        let durability = try await storage.waitUntilDurable(root)
-        let durabilityRoots = await service.durabilityRoots
+        let durability = try await storage.waitUntilDurable(tree)
         XCTAssertEqual(durability, .syncedToProvider)
-        XCTAssertEqual(durabilityRoots, [root.standardizedFileURL])
+        XCTAssertEqual(system.inspectedRoots, [tree])
+        XCTAssertEqual(system.uploadURLs.map(\.lastPathComponent), ["Song.cpr"])
     }
 
-    func testUploadTimeoutRemainsPendingAndCancellationStaysCancellation() async {
-        for behavior in [StubFileProviderArchiveService.Behavior.uploadTimeout, .cancelled] {
-            let storage = FileProviderArchiveStorage(root: root, service: StubFileProviderArchiveService(behavior))
+    func testUploadTimeoutRemainsPendingAndCancellationStaysCancellation() async throws {
+        let tree = try makeProviderTree()
+        defer { try? FileManager.default.removeItem(at: tree) }
+
+        let pending = StubFileProviderSystem(.uploadPending).storage(root: tree)
+        do {
+            _ = try await pending.waitUntilDurable(tree)
+            XCTFail("Pending upload must never claim durability")
+        } catch {
+            XCTAssertEqual(error as? FileProviderArchiveStorageError, .uploadPending)
+        }
+
+        // Every file is uploaded here, so only the cancelled task can stop the wait.
+        let uploaded = StubFileProviderSystem().storage(root: tree)
+        let cancelledWait = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await uploaded.waitUntilDurable(tree)
+        }
+        do {
+            _ = try await cancelledWait.value
+            XCTFail("Cancelled upload must never claim durability")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+    }
+
+    func testAmbiguousDurabilityNeverClaimsProviderSync() async throws {
+        let tree = try makeProviderTree()
+        defer { try? FileManager.default.removeItem(at: tree) }
+        for behavior in [StubFileProviderSystem.Behavior.notUbiquitous, .uploadFailed] {
             do {
-                _ = try await storage.waitUntilDurable(root)
-                XCTFail("Pending or cancelled upload must never claim durability")
+                _ = try await StubFileProviderSystem(behavior).storage(root: tree).waitUntilDurable(tree)
+                XCTFail("ambiguous durability must fail closed: \(behavior)")
             } catch {
-                if behavior == .cancelled { XCTAssertTrue(error is CancellationError) }
-                else { XCTAssertEqual(error as? FileProviderArchiveStorageError, .uploadPending) }
+                XCTAssertEqual(error as? FileProviderArchiveStorageError, .durabilityUnavailable, "\(behavior)")
             }
         }
     }
 
-    func testAmbiguousDurabilityNeverClaimsProviderSync() async {
-        let storage = FileProviderArchiveStorage(
-            root: root,
-            service: StubFileProviderArchiveService(.durabilityUnavailable)
+    func testTreeWithoutARegularFileIsNeverDurable() async throws {
+        let tree = try makeProviderTree()
+        defer { try? FileManager.default.removeItem(at: tree) }
+        try FileManager.default.removeItem(at: tree.appendingPathComponent("Song.cpr"))
+        try FileManager.default.createDirectory(at: tree.appendingPathComponent("Audio"), withIntermediateDirectories: false)
+        let system = FileProviderSystemSeam(
+            isUbiquitousItem: { _ in true },
+            promisedMetadata: { _, _ in throw FileProviderArchiveStorageError.lookupUnavailable },
+            startDownloading: { _ in },
+            uploadState: { _ in .init(isRegularFile: false, isUploaded: true) },
+            evict: { _ in }
         )
-
+        let storage = FileProviderArchiveStorage(root: tree, service: SystemFileProviderArchiveService(
+            pollPolicy: .init(timeout: .seconds(10), initialBackoff: .milliseconds(1),
+                maximumBackoff: .milliseconds(1), maximumReadinessProbes: 1),
+            system: system
+        ))
         do {
-            _ = try await storage.waitUntilDurable(root)
-            XCTFail("ambiguous durability must fail closed")
+            _ = try await storage.waitUntilDurable(tree)
+            XCTFail("a tree with no uploaded file is no evidence of an upload")
         } catch {
-            XCTAssertEqual(error as? FileProviderArchiveStorageError, .durabilityUnavailable)
+            XCTAssertEqual(error as? FileProviderArchiveStorageError, .uploadPending)
         }
     }
 
     func testManifestBoundMaterializationRequestsOnlyExpectedFilesAndFailureIsVisible() async throws {
-        let service = StubFileProviderArchiveService()
-        let storage = FileProviderArchiveStorage(root: root, service: service)
+        let system = StubFileProviderSystem(.notDownloaded)
+        let storage = system.storage(root: root)
         let manifest = VaultManifest(entries: [
             .init(
                 relativePath: "Expected/Song.cpr",
@@ -699,24 +732,16 @@ final class FileProviderArchiveStorageTests: XCTestCase {
             ),
         ])
         try await storage.materialize(root, manifest: manifest)
-        let materializationRequests = await service.materializationRequests
-        XCTAssertEqual(materializationRequests.count, 1)
-        XCTAssertEqual(materializationRequests.first?.root, root.standardizedFileURL)
-        XCTAssertEqual(
-            materializationRequests.first?.expectedFiles,
-            [root.appendingPathComponent("Expected/Song.cpr").standardizedFileURL]
-        )
+        let expected = root.appendingPathComponent("Expected/Song.cpr").standardizedFileURL
+        XCTAssertEqual(system.inspectedRoots, [root.standardizedFileURL])
+        XCTAssertEqual(system.downloadURLs, [expected])
+        XCTAssertEqual(Set(system.metadataURLs), [expected])
         XCTAssertFalse(
-            materializationRequests.first?.expectedFiles.contains(
-                root.appendingPathComponent("Unexpected/online-only.wav")
-            ) ?? true,
+            system.downloadURLs.contains(root.appendingPathComponent("Unexpected/online-only.wav")),
             "an unexpected provider placeholder must never be requested"
         )
 
-        let unavailable = FileProviderArchiveStorage(
-            root: root,
-            service: StubFileProviderArchiveService(.materializationUnavailable)
-        )
+        let unavailable = StubFileProviderSystem(.metadataUnavailable).storage(root: root)
         do {
             try await unavailable.materialize(root, manifest: manifest)
             XCTFail("failed materialization must remain a restore failure")
@@ -726,8 +751,8 @@ final class FileProviderArchiveStorageTests: XCTestCase {
     }
 
     func testManifestMaterializeRethrowsCancellation() async throws {
-        let service = StubFileProviderArchiveService(.materializeCancelled)
-        let storage = FileProviderArchiveStorage(root: root, service: service)
+        let system = StubFileProviderSystem(.notDownloaded)
+        let storage = system.storage(root: root)
         let manifest = VaultManifest(entries: [
             .init(
                 relativePath: "Expected/Song.cpr",
@@ -737,33 +762,41 @@ final class FileProviderArchiveStorageTests: XCTestCase {
                 sha256: "fixture"
             ),
         ])
-        do {
+        let cancelledDownload = Task { [root] in
+            withUnsafeCurrentTask { $0?.cancel() }
             try await storage.materialize(root, manifest: manifest)
+        }
+        do {
+            try await cancelledDownload.value
             XCTFail("a cancelled download must not finish")
         } catch {
             XCTAssertTrue(error is CancellationError, "a stopped download is not a provider failure: \(error)")
         }
-        let materializationRequests = await service.materializationRequests
-        XCTAssertEqual(materializationRequests.count, 1)
+        XCTAssertEqual(system.metadataURLs.count, 1)
+        XCTAssertTrue(system.downloadURLs.isEmpty, "a cancelled task starts no download")
     }
 
     func testEvictionFailureClearlyDegradesToUnsupported() async throws {
-        let service = StubFileProviderArchiveService(.evictionUnavailable)
-        let storage = FileProviderArchiveStorage(root: root, service: service)
+        let system = StubFileProviderSystem(.evictionUnavailable)
 
-        let result = try await storage.evictIfSupported(root)
-        let evictedRoots = await service.evictedRoots
+        let result = try await system.storage(root: root).evictIfSupported(root)
         XCTAssertEqual(result, .unsupported)
-        XCTAssertEqual(evictedRoots, [root.standardizedFileURL])
+        XCTAssertEqual(system.evictedRoots, [root.standardizedFileURL])
     }
 
     func testSuccessfulEvictionReportsEvicted() async throws {
-        let storage = FileProviderArchiveStorage(
-            root: root,
-            service: StubFileProviderArchiveService()
-        )
-        let result = try await storage.evictIfSupported(root)
+        let result = try await StubFileProviderSystem().storage(root: root).evictIfSupported(root)
         XCTAssertEqual(result, .evicted)
+    }
+
+    /// A real folder with one project file, for the upload check, which walks the tree.
+    private func makeProviderTree() throws -> URL {
+        let tree = FileManager.default.temporaryDirectory
+            .appendingPathComponent("provider-tree-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL.resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: tree, withIntermediateDirectories: true)
+        try Data("project".utf8).write(to: tree.appendingPathComponent("Song.cpr"))
+        return tree
     }
 
     func testReadinessPollingUsesBoundedExponentialBackoff() async throws {
@@ -891,7 +924,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
     }
 }
 
-private final class StubFileProviderMetadataCoordinator: FileProviderPromisedMetadataCoordinating, @unchecked Sendable {
+private final class StubFileProviderMetadataCoordinator: @unchecked Sendable {
     struct Request {
         let url: URL
         let options: NSFileCoordinator.ReadingOptions
@@ -924,7 +957,7 @@ private final class StubFileProviderMetadataCoordinator: FileProviderPromisedMet
     }
 }
 
-private final class StubFileProviderDownloader: FileProviderDownloading, @unchecked Sendable {
+private final class StubFileProviderDownloader: @unchecked Sendable {
     private let lock = NSLock()
     private var storedRequestedURLs: [URL] = []
 
@@ -958,7 +991,7 @@ private final class StubPromisedItemSDK: @unchecked Sendable {
     }
 }
 
-private final class SequencedPromisedMetadataCoordinator: FileProviderPromisedMetadataCoordinating, @unchecked Sendable {
+private final class SequencedPromisedMetadataCoordinator: @unchecked Sendable {
     enum Outcome: Sendable, CustomStringConvertible {
         case metadata(FileProviderPromisedItemMetadata)
         case failure(FileProviderArchiveStorageError)

@@ -195,11 +195,9 @@ public struct VaultRestoreRecord: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-public protocol VaultArchiveGenerationResolving: Sendable {
-    func verifiedArchiveGeneration(projectID: ProjectID) throws -> VaultTransferRecord?
-}
-
 public protocol VaultRestoreStoring: Sendable {
+    /// The verified Vault generation a restore of this project copies from, or nil.
+    func verifiedArchiveGeneration(projectID: ProjectID) throws -> VaultTransferRecord?
     func saveRestore(_ record: VaultRestoreRecord) throws
     func claimRestore(_ record: VaultRestoreRecord) throws -> VaultRestoreClaimResult
     func restoreRecord(id: UUID) throws -> VaultRestoreRecord?

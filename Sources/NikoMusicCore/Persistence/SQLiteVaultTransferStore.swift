@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultArchiveGenerationResolving, VaultRestoreStoring, VaultProjectionSupplementStoring, Sendable {
+public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultRestoreStoring, VaultProjectionSupplementStoring, Sendable {
     private let database: SQLiteArchiveDatabase
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()

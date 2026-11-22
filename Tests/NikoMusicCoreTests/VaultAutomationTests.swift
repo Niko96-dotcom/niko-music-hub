@@ -212,10 +212,10 @@ final class VaultAutomationTests: XCTestCase {
         let running = folder.appendingPathComponent("running")
         let runner = FoundationVaultActivityCommandRunner()
         let task = Task {
-            // The command marks that it runs, then becomes `sleep 10` in the same process.
+            // The command writes its process ID, then becomes `sleep 10` in the same process.
             await runner.status(
                 executable: shell,
-                arguments: ["-c", ": > \"$1\"; exec /bin/sleep 10", "sh", running.path],
+                arguments: ["-c", "echo $$ > \"$1.part\"; mv \"$1.part\" \"$1\"; exec /bin/sleep 10", "sh", running.path],
                 timeout: 10
             )
         }
@@ -226,6 +226,183 @@ final class VaultAutomationTests: XCTestCase {
         let result = await task.value
         XCTAssertEqual(result, .cancelled)
         XCTAssertLessThan(cancelledAt.duration(to: .now), .seconds(1))
+        let mapped = await openFileStatus(for: result)
+        XCTAssertEqual(mapped, .uncertain("probe-cancelled"))
+        try await waitUntilReaped(try processID(in: running))
+    }
+
+    func testActivityCommandCancelledBeforeItStartsLaunchesNothing() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let launched = folder.appendingPathComponent("launched")
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await FoundationVaultActivityCommandRunner().status(
+                executable: "/bin/sh", arguments: ["-c", ": > \"$1\"", "sh", launched.path], timeout: 10
+            )
+        }
+
+        let result = await task.value
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: launched.path))
+    }
+
+    func testActivityCommandOutputAboveTheLimitIsUncertain() async {
+        let limit = FoundationVaultActivityCommandRunner.maximumOutputBytes
+        let runner = FoundationVaultActivityCommandRunner()
+
+        let above = await runner.status(executable: "/bin/sh", arguments: ["-c", "yes | head -c \(limit + 1)"], timeout: 10)
+        XCTAssertEqual(above, .failed)
+        let mapped = await openFileStatus(for: above)
+        XCTAssertEqual(mapped, .uncertain("probe-failed"))
+
+        // A tool that never stops writing is stopped at the limit, not at the time limit.
+        let startedAt = ContinuousClock.now
+        let endless = await runner.status(executable: "/usr/bin/yes", arguments: [], timeout: 10)
+        XCTAssertEqual(endless, .failed)
+        XCTAssertLessThan(startedAt.duration(to: .now), .seconds(5))
+
+        // Output of exactly the limit arrives whole: no byte is lost at the end of the pipe.
+        let atLimit = await runner.status(executable: "/bin/sh", arguments: ["-c", "yes | head -c \(limit)"], timeout: 10)
+        XCTAssertEqual(atLimit, .exited(0, output: String(repeating: "y\n", count: limit / 2)))
+    }
+
+    func testActivityCommandDrainsAStandardErrorFloodWithoutHanging() async {
+        let runner = FoundationVaultActivityCommandRunner()
+        // 8 MB is far above a pipe's buffer: a tool whose diagnostics nobody reads would block.
+        let flood = await runner.status(executable: "/bin/sh", arguments: ["-c", "yes | head -c 8000000 >&2"], timeout: 10)
+        XCTAssertEqual(flood, .exited(0, output: "", hasDiagnostics: true))
+        let mapped = await openFileStatus(for: flood)
+        XCTAssertEqual(mapped, .uncertain("probe-failed-0"))
+
+        // Both pipes at once: the output is whole while the diagnostics flood.
+        let both = await runner.status(
+            executable: "/bin/sh",
+            arguments: ["-c", "yes | head -c 8000000 >&2 & yes | head -c 600000; wait"],
+            timeout: 10
+        )
+        XCTAssertEqual(both, .exited(0, output: String(repeating: "y\n", count: 300_000), hasDiagnostics: true))
+    }
+
+    func testActivityCommandThatPrintsAndNeverExitsTimesOutAndIsReaped() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let running = folder.appendingPathComponent("running")
+
+        // The command prints a whole own-directory record, then becomes `sleep 30` in the same process.
+        let result = await FoundationVaultActivityCommandRunner().status(
+            executable: "/bin/sh",
+            arguments: ["-c", "echo $$ > \"$1\"; printf 'p%s\\nf4\\ntDIR\\n' \"$2\"; exec /bin/sleep 30",
+                        "sh", running.path, "\(ProcessInfo.processInfo.processIdentifier)"],
+            timeout: 2
+        )
+
+        XCTAssertEqual(result, .timedOut, "output of a tool that did not end is not a result")
+        let mapped = await openFileStatus(for: result)
+        XCTAssertEqual(mapped, .uncertain("probe-timed-out"))
+        try await waitUntilReaped(try processID(in: running))
+    }
+
+    func testActivityCommandWhoseOutputPipeStaysOpenAfterExitTimesOut() async {
+        // The tool exits at once, but its background child keeps the pipes open: the
+        // output has no end, so it is not complete.
+        let result = await FoundationVaultActivityCommandRunner().status(
+            executable: "/bin/sh", arguments: ["-c", "/bin/sleep 5 & exit 0"], timeout: 0.3
+        )
+        XCTAssertEqual(result, .timedOut)
+    }
+
+    func testActivityCommandReportsASignalAsAFailedExitNeverZeroOrOne() async {
+        let runner = FoundationVaultActivityCommandRunner()
+        // SIGHUP is signal 1: it must not read as lsof's "nothing open" exit 1.
+        let hangup = await runner.status(executable: "/bin/sh", arguments: ["-c", "kill -HUP $$"], timeout: 10)
+        XCTAssertEqual(hangup, .exited(129))
+        let mapped = await openFileStatus(for: hangup)
+        XCTAssertEqual(mapped, .uncertain("probe-failed-129"))
+
+        let killed = await runner.status(executable: "/bin/sh", arguments: ["-c", "echo p1; kill -KILL $$"], timeout: 10)
+        XCTAssertEqual(killed, .exited(137, output: "p1\n"))
+    }
+
+    func testActivityCommandFailsClosedOnUnreadableOutputAndFailedLaunch() async throws {
+        let runner = FoundationVaultActivityCommandRunner()
+        let notText = await runner.status(executable: "/bin/sh", arguments: ["-c", "printf '\\377\\376\\n'"], timeout: 10)
+        XCTAssertEqual(notText, .failed)
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let notAProgram = folder.appendingPathComponent("tool")
+        try Data("not a program".utf8).write(to: notAProgram)
+        XCTAssertEqual(chmod(notAProgram.path, 0o755), 0)
+        let failedLaunch = await runner.status(executable: notAProgram.path, arguments: [], timeout: 10)
+        XCTAssertEqual(failedLaunch, .failed)
+        let missing = await runner.status(executable: folder.appendingPathComponent("missing").path, arguments: [], timeout: 10)
+        XCTAssertEqual(missing, .unavailable)
+    }
+
+    func testTruncatedFinalRecordIsUncertainNeverClear() async {
+        // The runner hands over the bytes as written, also without a last newline.
+        let cutOff = await FoundationVaultActivityCommandRunner().status(
+            executable: "/bin/sh", arguments: ["-c", "printf 'p1\\nf4\\ntDIR'"], timeout: 10
+        )
+        XCTAssertEqual(cutOff, .exited(0, output: "p1\nf4\ntDIR"))
+
+        let own = "p\(ProcessInfo.processInfo.processIdentifier)\nf4\ntDIR"
+        let cases: [(VaultActivityCommandStatus, VaultActivityStatus)] = [
+            (.exited(0, output: own + "\n"), .clear),
+            (.exited(1, output: own + "\n"), .clear),
+            // The last field has no newline: lsof was cut off, so the list is not complete.
+            (.exited(0, output: own), .uncertain("probe-truncated")),
+            (.exited(1, output: own), .uncertain("probe-truncated")),
+            // Cut off at a line end: the record is incomplete and reads as busy.
+            (.exited(0, output: "p\(ProcessInfo.processInfo.processIdentifier)\nf4\n"), .busy),
+            (.exited(0, output: own + "\nf5\n"), .busy),
+            // Another process's handle counts, cut off or not.
+            (.exited(0, output: "p1\nf4\ntREG"), .busy),
+        ]
+        for (status, expected) in cases {
+            let result = await openFileStatus(for: status)
+            XCTAssertEqual(result, expected, "\(status)")
+        }
+    }
+
+    func testEveryRunnerFailureIsUncertainNeverClear() async {
+        let own = "p\(ProcessInfo.processInfo.processIdentifier)\nf4\ntDIR\n"
+        let cases: [(VaultActivityCommandStatus, VaultActivityStatus)] = [
+            (.failed, .uncertain("probe-failed")),
+            (.cancelled, .uncertain("probe-cancelled")),
+            (.timedOut, .uncertain("probe-timed-out")),
+            (.unavailable, .uncertain("probe-unavailable")),
+            (.exited(0), .uncertain("probe-empty-success")),
+            (.exited(2), .uncertain("probe-failed-2")),
+            (.exited(2, output: own), .uncertain("probe-failed-2")),
+            (.exited(129), .uncertain("probe-failed-129")),
+            (.exited(137, output: own), .uncertain("probe-failed-137")),
+            (.exited(0, output: own, hasDiagnostics: true), .uncertain("probe-failed-0")),
+        ]
+        for (status, expected) in cases {
+            let result = await openFileStatus(for: status)
+            XCTAssertEqual(result, expected, "\(status)")
+        }
+    }
+
+    func testActivityCommandRunsLeaveNoOpenDescriptors() async {
+        let runner = FoundationVaultActivityCommandRunner()
+        func openDescriptors() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? -1 }
+        // One run first, so anything the first launch opens for good is counted before.
+        _ = await runner.status(executable: "/usr/bin/true", arguments: [], timeout: 10)
+        let before = openDescriptors()
+        for _ in 0..<20 {
+            _ = await runner.status(executable: "/bin/sh", arguments: ["-c", "echo out; echo diagnostics >&2"], timeout: 10)
+            _ = await runner.status(executable: "/bin/sleep", arguments: ["10"], timeout: 0.01)
+            _ = await runner.status(executable: "/usr/bin/yes", arguments: [], timeout: 10)
+        }
+        // A cancelled read source closes its descriptor on the run's queue, just after the run returned.
+        let after = openDescriptors()
+        XCTAssertLessThan(after - before, 10, "60 runs with a leak of one descriptor each would leave 60")
     }
 
     func testWriteActivityProbeTimesOutFailClosedBeforeRecursiveScan() async throws {
@@ -245,6 +422,32 @@ final class VaultAutomationTests: XCTestCase {
 
     private var candidateID: ProjectID {
         ProjectID(rawValue: UUID(uuidString: "55555555-5555-5555-5555-555555555555")!)
+    }
+
+    /// What the open-file probe makes of one result of its command.
+    private func openFileStatus(for status: VaultActivityCommandStatus) async -> VaultActivityStatus {
+        await SystemVaultAutomationActivityProbe(
+            commandRunner: FixedVaultActivityCommandRunner(status: status),
+            activeUseProbeTimeout: 1
+        ).openFileStatus(in: URL(fileURLWithPath: "/fixture"))
+    }
+
+    private func processID(in file: URL) throws -> pid_t {
+        let text = try String(contentsOf: file, encoding: .utf8)
+        return try XCTUnwrap(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), text)
+    }
+
+    /// Returns once no process has this ID. A child that ended but was not reaped (a
+    /// zombie) still answers signal 0, so this fails for one. The kernel has no event for
+    /// the reaping of another owner's child, so this is the one wait here that looks again.
+    private func waitUntilReaped(_ processID: pid_t, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(eventWaitTimeout))
+        while !(kill(processID, 0) == -1 && errno == ESRCH) {
+            guard ContinuousClock.now < deadline else {
+                return XCTFail("process \(processID) was not ended and reaped", file: file, line: line)
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 }
 

@@ -86,7 +86,7 @@ enum VaultObservedEdges {
 
 /// The real SQLite journal, plus a log of every saved change of a transfer
 /// state or a restore phase as a (from, to) edge. A creation is not an edge.
-final class VaultEdgeRecordingStore: VaultTransferStoring, VaultRestoreStoring, VaultArchiveGenerationResolving,
+final class VaultEdgeRecordingStore: VaultTransferStoring, VaultRestoreStoring,
     VaultProjectionSupplementStoring, @unchecked Sendable {
     let base: SQLiteVaultTransferStore
     private let lock = NSLock()

@@ -12,17 +12,6 @@ public enum FileProviderArchiveStorageError: Error, Equatable, Sendable {
     case operationTimedOut
 }
 
-protocol FileProviderArchiveServicing: Sendable {
-    func inspect(root: URL) async throws
-    func currentLocality(
-        root: URL,
-        expectedItems: [FileProviderExpectedItem]
-    ) async throws -> ArchiveStorageLocality
-    func waitForChanges(root: URL) async throws
-    func materialize(root: URL, expectedItems: [FileProviderExpectedItem]) async throws
-    func evict(root: URL) async throws
-}
-
 enum FileProviderPromisedItemType: Equatable, Sendable {
     case regularFile
     case directory
@@ -46,45 +35,16 @@ struct FileProviderPromisedItemMetadata: Equatable, Sendable {
     let size: Int64?
     let status: FileProviderPromisedItemStatus
     var hasDownloadingError = false
-}
 
-protocol FileProviderPromisedMetadataCoordinating: Sendable {
-    func metadata(
+    /// Reads the promised values of one item. The two defaults are the system's calls.
+    static func read(
         at url: URL,
-        options: NSFileCoordinator.ReadingOptions
-    ) throws -> FileProviderPromisedItemMetadata
-}
-
-protocol FileProviderDownloading: Sendable {
-    func startDownloading(at url: URL) throws
-}
-
-struct FoundationFileProviderDownloader: FileProviderDownloading, Sendable {
-    @SendableFileManager private var fileManager: FileManager
-
-    init(fileManager: FileManager = .default) {
-        _fileManager = SendableFileManager(fileManager)
-    }
-
-    func startDownloading(at url: URL) throws {
-        try fileManager.startDownloadingUbiquitousItem(at: url)
-    }
-}
-
-struct FoundationFileProviderPromisedItemAccessor: Sendable {
-    typealias Reachability = @Sendable (URL) throws -> Void
-    typealias ResourceValue = @Sendable (URL, URLResourceKey) throws -> Any?
-
-    private let checkReachability: Reachability
-    private let resourceValue: ResourceValue
-
-    init(
-        checkPromisedItemIsReachable: @escaping Reachability = { url in
+        checkPromisedItemIsReachable checkReachability: (URL) throws -> Void = { url in
             guard try url.checkPromisedItemIsReachable() else {
                 throw FileProviderArchiveStorageError.lookupUnavailable
             }
         },
-        getPromisedItemResourceValue: @escaping ResourceValue = { url, key in
+        getPromisedItemResourceValue resourceValue: (URL, URLResourceKey) throws -> Any? = { url, key in
             let values = try url.promisedItemResourceValues(forKeys: [key])
             switch key {
             case .isDirectoryKey: return values.isDirectory
@@ -95,12 +55,7 @@ struct FoundationFileProviderPromisedItemAccessor: Sendable {
             default: throw FileProviderArchiveStorageError.lookupUnavailable
             }
         }
-    ) {
-        self.checkReachability = checkPromisedItemIsReachable
-        self.resourceValue = getPromisedItemResourceValue
-    }
-
-    func metadata(at url: URL) throws -> FileProviderPromisedItemMetadata {
+    ) throws -> FileProviderPromisedItemMetadata {
         try checkReachability(url)
 
         let isDirectory = try resourceValue(url, .isDirectoryKey) as? Bool
@@ -142,36 +97,77 @@ struct FoundationFileProviderPromisedItemAccessor: Sendable {
             hasDownloadingError: downloadingError != nil
         )
     }
-}
 
-struct FoundationFileProviderMetadataCoordinator: FileProviderPromisedMetadataCoordinating, Sendable {
-    private let promisedItemAccessor: FoundationFileProviderPromisedItemAccessor
-
-    init(
-        promisedItemAccessor: FoundationFileProviderPromisedItemAccessor = .init()
-    ) {
-        self.promisedItemAccessor = promisedItemAccessor
-    }
-
-    func metadata(
+    /// Runs `read` inside a coordinated read of `url`. A coordination error is `lookupUnavailable`.
+    static func coordinatedRead(
         at url: URL,
-        options: NSFileCoordinator.ReadingOptions
+        options: NSFileCoordinator.ReadingOptions,
+        read: (URL) throws -> FileProviderPromisedItemMetadata = { try FileProviderPromisedItemMetadata.read(at: $0) }
     ) throws -> FileProviderPromisedItemMetadata {
         let coordinator = NSFileCoordinator(filePresenter: nil)
         var coordinationError: NSError?
-        var accessorError: Error?
+        var readError: Error?
         var result: FileProviderPromisedItemMetadata?
         coordinator.coordinate(readingItemAt: url, options: options, error: &coordinationError) { coordinatedURL in
             do {
-                result = try promisedItemAccessor.metadata(at: coordinatedURL)
+                result = try read(coordinatedURL)
             } catch {
-                accessorError = error
+                readError = error
             }
         }
         if coordinationError != nil { throw FileProviderArchiveStorageError.lookupUnavailable }
-        if let accessorError { throw accessorError }
+        if let readError { throw readError }
         guard let result else { throw FileProviderArchiveStorageError.lookupUnavailable }
         return result
+    }
+}
+
+/// What the system reports about the upload of one item.
+struct FileProviderUploadState: Equatable, Sendable {
+    let isRegularFile: Bool?
+    let isUploaded: Bool?
+    var hasUploadingError = false
+}
+
+/// Every call the File Provider adapter makes into the system, as one value. Production
+/// is `.foundation()`; a test replaces the calls it steers. What follows from an answer
+/// is decided in `SystemFileProviderArchiveService`, not here.
+struct FileProviderSystemSeam: Sendable {
+    static let uploadKeys: Set<URLResourceKey> = [
+        .isRegularFileKey,
+        .ubiquitousItemIsUploadedKey,
+        .ubiquitousItemUploadingErrorKey
+    ]
+
+    /// The item exists and the system lists it as a ubiquitous item.
+    var isUbiquitousItem: @Sendable (URL) -> Bool
+    /// The promised-item metadata of one file, read under file coordination.
+    var promisedMetadata: @Sendable (URL, NSFileCoordinator.ReadingOptions) throws -> FileProviderPromisedItemMetadata
+    var startDownloading: @Sendable (URL) throws -> Void
+    /// The `uploadKeys` values of one enumerated item.
+    var uploadState: @Sendable (URL) throws -> FileProviderUploadState
+    var evict: @Sendable (URL) throws -> Void
+
+    static func foundation(fileManager: FileManager = .default) -> FileProviderSystemSeam {
+        let fileManager = SendableFileManager(fileManager)
+        return FileProviderSystemSeam(
+            isUbiquitousItem: { url in
+                fileManager.value.fileExists(atPath: url.path) && fileManager.value.isUbiquitousItem(at: url)
+            },
+            promisedMetadata: { url, options in
+                try FileProviderPromisedItemMetadata.coordinatedRead(at: url, options: options)
+            },
+            startDownloading: { url in try fileManager.value.startDownloadingUbiquitousItem(at: url) },
+            uploadState: { url in
+                let values = try url.resourceValues(forKeys: uploadKeys)
+                return FileProviderUploadState(
+                    isRegularFile: values.isRegularFile,
+                    isUploaded: values.ubiquitousItemIsUploaded,
+                    hasUploadingError: values.ubiquitousItemUploadingError != nil
+                )
+            },
+            evict: { url in try fileManager.value.evictUbiquitousItem(at: url) }
+        )
     }
 }
 
@@ -183,13 +179,13 @@ struct FoundationFileProviderMetadataCoordinator: FileProviderPromisedMetadataCo
 /// `NSFileProviderManager` domain.
 public struct FileProviderArchiveStorage: ArchiveStorageProvider, Sendable {
     private let root: URL
-    private let service: any FileProviderArchiveServicing
+    private let service: SystemFileProviderArchiveService
 
     public init(root: URL) {
         self.init(root: root, service: SystemFileProviderArchiveService())
     }
 
-    init(root: URL, service: any FileProviderArchiveServicing) {
+    init(root: URL, service: SystemFileProviderArchiveService) {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
         self.service = service
     }
@@ -394,26 +390,25 @@ enum FileProviderReadinessPoller {
     }
 }
 
-struct SystemFileProviderArchiveService: FileProviderArchiveServicing, Sendable {
+/// The decisions of the File Provider adapter over the answers of `FileProviderSystemSeam`.
+struct SystemFileProviderArchiveService: Sendable {
+    /// Walks the tree for the upload check; every other system call goes through `system`.
     @SendableFileManager private var fileManager: FileManager
     private let pollPolicy: FileProviderPollPolicy
-    private let promisedMetadataCoordinator: any FileProviderPromisedMetadataCoordinating
-    private let downloader: any FileProviderDownloading
+    private let system: FileProviderSystemSeam
 
     init(
         fileManager: FileManager = .default,
         pollPolicy: FileProviderPollPolicy = .production,
-        promisedMetadataCoordinator: any FileProviderPromisedMetadataCoordinating = FoundationFileProviderMetadataCoordinator(),
-        downloader: (any FileProviderDownloading)? = nil
+        system: FileProviderSystemSeam? = nil
     ) {
         _fileManager = SendableFileManager(fileManager)
         self.pollPolicy = pollPolicy
-        self.promisedMetadataCoordinator = promisedMetadataCoordinator
-        self.downloader = downloader ?? FoundationFileProviderDownloader(fileManager: fileManager)
+        self.system = system ?? .foundation(fileManager: fileManager)
     }
 
     func inspect(root: URL) async throws {
-        guard fileManager.fileExists(atPath: root.path), fileManager.isUbiquitousItem(at: root) else {
+        guard system.isUbiquitousItem(root) else {
             throw FileProviderArchiveStorageError.lookupUnavailable
         }
     }
@@ -463,7 +458,7 @@ struct SystemFileProviderArchiveService: FileProviderArchiveServicing, Sendable 
         }
         for item in pendingItems {
             try checkOperationContinues(until: deadline)
-            try downloader.startDownloading(at: item.url)
+            try system.startDownloading(item.url)
         }
         try await FileProviderReadinessPoller.pollUntilReady(
             policy: pollPolicy,
@@ -478,7 +473,7 @@ struct SystemFileProviderArchiveService: FileProviderArchiveServicing, Sendable 
     }
 
     func evict(root: URL) async throws {
-        try fileManager.evictUbiquitousItem(at: root)
+        try system.evict(root)
     }
 
     private func validatedMetadata(
@@ -490,10 +485,7 @@ struct SystemFileProviderArchiveService: FileProviderArchiveServicing, Sendable 
             }
             let metadata: FileProviderPromisedItemMetadata
             do {
-                metadata = try promisedMetadataCoordinator.metadata(
-                    at: item.url,
-                    options: .immediatelyAvailableMetadataOnly
-                )
+                metadata = try system.promisedMetadata(item.url, .immediatelyAvailableMetadataOnly)
             } catch let error as FileProviderArchiveStorageError {
                 throw error
             } catch {
@@ -543,27 +535,22 @@ struct SystemFileProviderArchiveService: FileProviderArchiveServicing, Sendable 
         mode: ReadinessMode,
         deadline: ContinuousClock.Instant
     ) throws -> Bool {
-        let keys: Set<URLResourceKey> = [
-            .isRegularFileKey,
-            .ubiquitousItemIsUploadedKey,
-            .ubiquitousItemUploadingErrorKey
-        ]
         var sawRegularFile = false
         do {
             try Self.forEachItem(
                 fileManager: fileManager,
                 at: root,
-                keys: keys,
+                keys: FileProviderSystemSeam.uploadKeys,
                 shouldContinue: { try checkOperationContinues(until: deadline) }
             ) { url in
                 try checkOperationContinues(until: deadline)
-                let values = try url.resourceValues(forKeys: keys)
+                let values = try system.uploadState(url)
                 guard values.isRegularFile == true else { return }
                 sawRegularFile = true
                 switch mode {
                 case .uploaded:
-                    if values.ubiquitousItemUploadingError != nil { throw FileProviderArchiveStorageError.durabilityUnavailable }
-                    if values.ubiquitousItemIsUploaded != true { throw ReadinessPending.itemNotReady }
+                    if values.hasUploadingError { throw FileProviderArchiveStorageError.durabilityUnavailable }
+                    if values.isUploaded != true { throw ReadinessPending.itemNotReady }
                 }
             }
         } catch is ReadinessPending {
