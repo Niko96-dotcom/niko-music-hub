@@ -1,5 +1,4 @@
-import AppCore
-import FeatureStemSeparation
+import NikoMusicHubKit
 import Foundation
 
 final class MockStemSeparationBackend: StemSeparationBackend, @unchecked Sendable {

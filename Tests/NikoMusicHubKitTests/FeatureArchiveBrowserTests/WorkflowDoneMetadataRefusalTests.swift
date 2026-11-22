@@ -1,10 +1,8 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
-@testable import FeatureArchiveBrowser
 import Foundation
 import HubTestSupport
 import NikoMusicCore
-import ProjectVaultRuntime
 import XCTest
 
 /// A Done confirmation must stop when its metadata step does not land: a

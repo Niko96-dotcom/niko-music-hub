@@ -1,6 +1,5 @@
-import AppCore
+@testable import NikoMusicHubKit
 import XCTest
-@testable import FeatureAudioRecorder
 
 final class RecorderIntegrationTests: XCTestCase {
     func testIncompatibleMacOSShowsMessage() async throws {

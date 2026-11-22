@@ -1,5 +1,4 @@
-import AppCore
-import FeatureStemSeparation
+import NikoMusicHubKit
 import Foundation
 import HubTestSupport
 import XCTest

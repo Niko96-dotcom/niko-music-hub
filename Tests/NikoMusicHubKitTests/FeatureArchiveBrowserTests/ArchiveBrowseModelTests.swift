@@ -1,5 +1,5 @@
 import NikoMusicCore
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import XCTest
 
 /// The browse owner on its own, over a song list the test controls: the empty query never

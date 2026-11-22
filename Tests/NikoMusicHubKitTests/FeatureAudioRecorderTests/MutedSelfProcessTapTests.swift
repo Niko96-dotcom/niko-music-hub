@@ -1,7 +1,7 @@
 import CoreAudio
 import CoreTestSupport
 import XCTest
-@testable import FeatureAudioRecorder
+@testable import NikoMusicHubKit
 
 /// The live probe tap against a fake HAL: a stuck Core Audio call must never leave the
 /// app muted, and blocking lookups must never run on a Swift concurrency thread.

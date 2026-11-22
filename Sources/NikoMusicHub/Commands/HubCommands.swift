@@ -1,8 +1,7 @@
-import AppCore
+import NikoMusicHubKit
 import AppKit
 import AppUpdates
 import Combine
-import FeatureArchiveBrowser
 import NikoMusicCore
 import SwiftUI
 

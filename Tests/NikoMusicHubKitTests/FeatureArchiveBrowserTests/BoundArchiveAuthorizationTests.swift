@@ -1,9 +1,7 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
-@testable import FeatureArchiveBrowser
 import Foundation
 import NikoMusicCore
-import ProjectVaultRuntime
 import XCTest
 
 /// Bound-authorization UI consumer. Uses the real view-model queue

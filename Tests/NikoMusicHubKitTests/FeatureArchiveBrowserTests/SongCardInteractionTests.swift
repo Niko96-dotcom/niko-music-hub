@@ -1,9 +1,8 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AppKit
 import NikoMusicCore
 import SwiftUI
 import XCTest
-@testable import FeatureArchiveBrowser
 
 @MainActor
 final class SongCardInteractionTests: XCTestCase {

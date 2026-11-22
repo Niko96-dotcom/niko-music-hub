@@ -1,8 +1,7 @@
-import AppCore
+import NikoMusicHubKit
 import Foundation
 import HubTestSupport
 import NikoMusicCore
-import ProjectVaultRuntime
 import XCTest
 
 final class VaultSettingsTests: XCTestCase {

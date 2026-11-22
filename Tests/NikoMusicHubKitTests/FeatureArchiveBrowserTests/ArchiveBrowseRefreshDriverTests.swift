@@ -1,7 +1,7 @@
 import Combine
 import CoreTestSupport
 import NikoMusicCore
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import XCTest
 
 @MainActor

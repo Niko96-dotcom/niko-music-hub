@@ -1,7 +1,6 @@
-import AppCore
+import NikoMusicHubKit
 import AppKit
 import AppUpdates
-import ProjectVaultRuntime
 import SwiftUI
 
 /// The Settings scene's window, found by the identifier SwiftUI gives it

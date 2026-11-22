@@ -1,8 +1,7 @@
-import AppCore
+@testable import NikoMusicHubKit
 import Foundation
 import SQLite3
 import XCTest
-@testable import FeatureArchiveBrowser
 import NikoMusicCore
 
 /// D2: corrupt song-metadata rows get an explicit Repair that salvages the

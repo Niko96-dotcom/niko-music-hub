@@ -1,8 +1,7 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AVFAudio
 import ScreenCaptureKit
 import XCTest
-@testable import FeatureAudioRecorder
 
 final class RecorderPermissionTests: XCTestCase {
     func testIncompatibleMacOSVersion() {

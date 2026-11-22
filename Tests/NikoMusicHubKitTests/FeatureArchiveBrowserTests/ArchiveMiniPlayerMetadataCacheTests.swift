@@ -1,6 +1,6 @@
 import CoreTestSupport
 import Foundation
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import XCTest
 
 @MainActor

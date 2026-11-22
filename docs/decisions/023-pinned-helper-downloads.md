@@ -4,7 +4,7 @@
 `HelperToolPinsTests`, `YtDlpSigningKeyTests`, `HelperToolPinsSourceTests`)  
 **Date:** 2026-10-27  
 **Deciders:** Niko Music Hub owner (approved the proposal on 2026-10-27) + implementation  
-**Scope:** `Sources/AppCore/HelperTools/`, `script/update-helper-pins.py`, the helper installer tests
+**Scope:** `Sources/NikoMusicHubKit/AppCore/HelperTools/`, `script/update-helper-pins.py`, the helper installer tests
 
 ## Context
 

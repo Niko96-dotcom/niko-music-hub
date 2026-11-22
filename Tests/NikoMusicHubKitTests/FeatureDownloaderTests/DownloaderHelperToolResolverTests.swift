@@ -1,5 +1,4 @@
-@testable import FeatureDownloader
-import AppCore
+@testable import NikoMusicHubKit
 import XCTest
 
 final class DownloaderHelperToolResolverTests: XCTestCase {

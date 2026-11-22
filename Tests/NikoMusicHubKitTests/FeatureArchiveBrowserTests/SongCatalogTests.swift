@@ -1,4 +1,4 @@
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import Foundation
 import NikoMusicCore
 import XCTest

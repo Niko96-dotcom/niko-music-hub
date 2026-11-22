@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import XCTest
 
 /// The closed tool list: identity, sidebar order and sections, titles, Esc, ⌘ digits, launch

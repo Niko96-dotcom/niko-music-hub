@@ -1,4 +1,4 @@
-import FeatureAudioConverter
+import NikoMusicHubKit
 import XCTest
 
 final class AudioConverterHandoffTests: XCTestCase {

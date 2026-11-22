@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import SwiftUI
 
 /// Owns one built tool pane per visited `HubTool`.

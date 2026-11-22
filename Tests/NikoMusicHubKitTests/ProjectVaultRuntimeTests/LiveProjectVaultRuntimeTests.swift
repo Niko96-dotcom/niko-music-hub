@@ -1,10 +1,9 @@
-@testable import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
 import Darwin
 import Foundation
 import HubTestSupport
 import NikoMusicCore
-@testable import ProjectVaultRuntime
 import SQLite3
 import XCTest
 

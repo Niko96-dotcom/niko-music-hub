@@ -1,4 +1,4 @@
-@testable import FeatureDownloader
+@testable import NikoMusicHubKit
 import Darwin
 import Foundation
 import XCTest

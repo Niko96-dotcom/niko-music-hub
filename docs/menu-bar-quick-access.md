@@ -43,4 +43,4 @@ when lifecycle and permission safety for remote job dispatch are designed.
 The menu bar routing is implemented as a headless `QuickAccessRouter` model layer that
 receives typed commands (`QuickAccessCommand`) from the menu and drives `AppShellView`
 state. It does not construct tool views and does not interact with the output-handoff
-allowlist (HAND-04). See `Sources/AppCore/QuickAccess/` for the routing contract.
+allowlist (HAND-04). See `Sources/NikoMusicHubKit/AppCore/QuickAccess/` for the routing contract.

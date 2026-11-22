@@ -111,7 +111,7 @@ if [[ -n "$PREVIOUS_VERSION" ]]; then
   GREP_STATUS=0
   # Excluded: historical changelog, test and fixture strings, the settings upgrade-path note,
   # and the accepted chrome decision record.
-  STALE_HITS="$(git -C "$ROOT" grep -n -F "$PREVIOUS_VERSION" -- . ':!CHANGELOG.md' ':!Tests' ':!Fixtures' ':!Sources/AppCore/Settings/AppSettings.swift' ':!docs/decisions/018-codex-chrome-material.md')" || GREP_STATUS=$?
+  STALE_HITS="$(git -C "$ROOT" grep -n -F "$PREVIOUS_VERSION" -- . ':!CHANGELOG.md' ':!Tests' ':!Fixtures' ':!Sources/NikoMusicHubKit/AppCore/Settings/AppSettings.swift' ':!docs/decisions/018-codex-chrome-material.md')" || GREP_STATUS=$?
   if [[ "$GREP_STATUS" -gt 1 ]]; then
     echo "release version violation: git grep for previous version $PREVIOUS_VERSION failed (exit $GREP_STATUS)" >&2
     exit 1

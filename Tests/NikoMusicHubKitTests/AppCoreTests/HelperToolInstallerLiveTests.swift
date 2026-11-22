@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import XCTest
 
 /// Real downloads from the upstream release hosts. Opt-in only:

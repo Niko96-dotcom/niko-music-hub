@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import SwiftUI
 
 /// Labeled navigation sidebar (reference pattern: every tool is an icon + NAME + pill

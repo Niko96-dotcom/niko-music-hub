@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import Foundation
 
 // The shared shell fakes (settings store, inbox store, job runner, file actions, diagnostics, process runner)

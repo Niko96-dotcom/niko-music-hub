@@ -1,7 +1,6 @@
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import Foundation
 import NikoMusicCore
-import ProjectVaultRuntime
 import XCTest
 
 /// The Vault dialogs owner on its own: only the current capture presents its dialog, cancelling

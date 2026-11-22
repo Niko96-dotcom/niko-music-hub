@@ -1,4 +1,4 @@
-import FeatureStemSeparation
+import NikoMusicHubKit
 import Foundation
 import XCTest
 

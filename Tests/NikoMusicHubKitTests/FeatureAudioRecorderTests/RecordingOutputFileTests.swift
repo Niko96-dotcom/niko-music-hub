@@ -1,6 +1,5 @@
-import AppCore
+@testable import NikoMusicHubKit
 import XCTest
-@testable import FeatureAudioRecorder
 
 final class RecordingOutputFileTests: XCTestCase {
     /// An override keeps its WAV casing, becomes `.wav` otherwise (MP3 normalized, trailing dots and outer

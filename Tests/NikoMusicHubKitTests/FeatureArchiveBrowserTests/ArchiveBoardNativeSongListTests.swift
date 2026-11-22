@@ -1,9 +1,7 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AppKit
 import NikoMusicCore
-import ProjectVaultRuntime
 import SwiftUI
-@testable import FeatureArchiveBrowser
 import XCTest
 
 @MainActor

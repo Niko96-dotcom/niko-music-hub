@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import XCTest
 
 /// The shipped pins name one exact build each: an https link with its version in the path and a full SHA-256.

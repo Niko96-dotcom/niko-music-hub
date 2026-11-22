@@ -1,7 +1,5 @@
-import AppCore
+@testable import NikoMusicHubKit
 import NikoMusicCore
-@testable import FeatureArchiveBrowser
-import ProjectVaultRuntime
 import XCTest
 
 @MainActor

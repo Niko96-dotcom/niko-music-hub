@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 
 @MainActor
 final class ArchiveBoardDropHostTests: XCTestCase {

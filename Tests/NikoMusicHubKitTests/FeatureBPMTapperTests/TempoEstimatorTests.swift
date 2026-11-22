@@ -1,4 +1,4 @@
-import FeatureBPMTapper
+import NikoMusicHubKit
 import XCTest
 
 final class TempoEstimatorTests: XCTestCase {

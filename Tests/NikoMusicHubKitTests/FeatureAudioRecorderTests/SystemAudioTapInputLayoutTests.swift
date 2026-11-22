@@ -3,7 +3,7 @@ import AudioToolbox
 import CoreAudio
 import CoreTestSupport
 import XCTest
-@testable import FeatureAudioRecorder
+@testable import NikoMusicHubKit
 
 /// The private aggregate carries the output device's own input streams (an audio
 /// interface's mics) ahead of the tap. On a Universal Audio Thunderbolt the IO proc sees

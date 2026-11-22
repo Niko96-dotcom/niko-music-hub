@@ -1,5 +1,4 @@
-import AppCore
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import Foundation
 import HubTestSupport
 

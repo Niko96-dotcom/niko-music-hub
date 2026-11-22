@@ -1,7 +1,6 @@
-import AppCore
+@testable import NikoMusicHubKit
 import Foundation
 import NikoMusicCore
-@testable import ProjectVaultRuntime
 import XCTest
 
 /// NMH-055: Settings vault diagnostics export uses a dated default name (no silent

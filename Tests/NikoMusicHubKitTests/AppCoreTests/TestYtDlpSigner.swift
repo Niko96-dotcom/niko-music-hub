@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import CryptoKit
 import Foundation
 import Security

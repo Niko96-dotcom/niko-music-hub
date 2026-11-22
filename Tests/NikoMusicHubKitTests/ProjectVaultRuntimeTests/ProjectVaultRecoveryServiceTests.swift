@@ -1,9 +1,8 @@
-@testable import AppCore
+@testable import NikoMusicHubKit
 import CryptoKit
 import Foundation
 import HubTestSupport
 import NikoMusicCore
-@testable import ProjectVaultRuntime
 import XCTest
 
 /// Recovery-service integration tests using disposable fixtures only.

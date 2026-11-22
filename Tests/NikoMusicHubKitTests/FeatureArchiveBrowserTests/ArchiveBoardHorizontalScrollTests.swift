@@ -2,7 +2,7 @@ import AppKit
 import NikoMusicCore
 import SwiftUI
 import XCTest
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 
 @MainActor
 final class ArchiveBoardHorizontalScrollTests: XCTestCase {

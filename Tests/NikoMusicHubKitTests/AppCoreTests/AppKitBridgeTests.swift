@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import AppCore
+@testable import NikoMusicHubKit
 
 /// Contract for the SwiftUI → AppKit bridges: SwiftUI owns the state, AppKit
 /// objects stay inside the representable, and no window is held globally.

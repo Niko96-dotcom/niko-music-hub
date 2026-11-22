@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreTestSupport
 import XCTest
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 
 @MainActor
 final class ArchivePreviewSeekRelativeTests: XCTestCase {

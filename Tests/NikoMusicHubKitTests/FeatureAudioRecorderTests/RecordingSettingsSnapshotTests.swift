@@ -1,10 +1,9 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
 import Foundation
 import HubTestSupport
 import NikoMusicCore
 import XCTest
-@testable import FeatureAudioRecorder
 
 /// Recording start reads ONE throwing settings snapshot for the destination and
 /// its protected roots. Unreadable settings must refuse the start instead of

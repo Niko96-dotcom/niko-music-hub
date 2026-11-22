@@ -21,44 +21,16 @@ let package = Package(
     ],
     products: [
         .library(
-            name: "AppCore",
-            targets: ["AppCore"]
-        ),
-        .library(
             name: "NikoMusicCore",
             targets: ["NikoMusicCore"]
         ),
         .library(
-            name: "ProjectVaultRuntime",
-            targets: ["ProjectVaultRuntime"]
+            name: "NikoMusicHubKit",
+            targets: ["NikoMusicHubKit"]
         ),
         .library(
             name: "AppUpdates",
             targets: ["AppUpdates"]
-        ),
-        .library(
-            name: "FeatureBPMTapper",
-            targets: ["FeatureBPMTapper"]
-        ),
-        .library(
-            name: "FeatureAudioConverter",
-            targets: ["FeatureAudioConverter"]
-        ),
-        .library(
-            name: "FeatureAudioRecorder",
-            targets: ["FeatureAudioRecorder"]
-        ),
-        .library(
-            name: "FeatureDownloader",
-            targets: ["FeatureDownloader"]
-        ),
-        .library(
-            name: "FeatureArchiveBrowser",
-            targets: ["FeatureArchiveBrowser"]
-        ),
-        .library(
-            name: "FeatureStemSeparation",
-            targets: ["FeatureStemSeparation"]
         ),
         .executable(
             name: "NikoMusicHub",
@@ -72,79 +44,39 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "AppCore",
-            dependencies: ["NikoMusicCore"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .target(
-            name: "ProjectVaultRuntime",
-            dependencies: ["AppCore", "NikoMusicCore"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .target(
-            name: "AppUpdates",
-            dependencies: [
-                "AppCore",
-                .product(name: "Sparkle", package: "Sparkle")
-            ],
-            swiftSettings: strictSwiftSettings
-        ),
-        .target(
             name: "NikoMusicCore",
             swiftSettings: strictSwiftSettings,
             linkerSettings: [
                 .linkedLibrary("sqlite3")
             ]
         ),
+        // The shell kit, the Project Vault runtime and every feature, one subfolder per former
+        // module. No Sparkle here: only AppUpdates links it.
         .target(
-            name: "FeatureBPMTapper",
-            dependencies: ["AppCore", "NikoMusicCore"],
+            name: "NikoMusicHubKit",
+            dependencies: ["NikoMusicCore"],
             swiftSettings: strictSwiftSettings
         ),
         .target(
-            name: "FeatureAudioConverter",
-            dependencies: ["AppCore", "NikoMusicCore"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .target(
-            name: "FeatureAudioRecorder",
-            dependencies: ["AppCore", "NikoMusicCore"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .target(
-            name: "FeatureDownloader",
-            dependencies: ["AppCore", "NikoMusicCore"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .target(
-            name: "FeatureArchiveBrowser",
-            dependencies: ["AppCore", "NikoMusicCore", "ProjectVaultRuntime"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .target(
-            name: "FeatureStemSeparation",
-            dependencies: ["AppCore", "FeatureDownloader", "NikoMusicCore"],
+            name: "AppUpdates",
+            dependencies: [
+                "NikoMusicHubKit",
+                .product(name: "Sparkle", package: "Sparkle")
+            ],
             swiftSettings: strictSwiftSettings
         ),
         .executableTarget(
             name: "NikoMusicHub",
             dependencies: [
-                "AppCore",
-                "AppUpdates",
                 "NikoMusicCore",
-                "ProjectVaultRuntime",
-                "FeatureArchiveBrowser",
-                "FeatureBPMTapper",
-                "FeatureAudioConverter",
-                "FeatureAudioRecorder",
-                "FeatureDownloader",
-                "FeatureStemSeparation"
+                "NikoMusicHubKit",
+                "AppUpdates"
             ],
             swiftSettings: strictSwiftSettings
         ),
         // Helpers the test targets share (fixtures, fakes, waits). Not products: only test
         // targets depend on them. CoreTestSupport needs only NikoMusicCore; HubTestSupport
-        // adds the AppCore shell kit.
+        // adds NikoMusicHubKit.
         .target(
             name: "CoreTestSupport",
             dependencies: ["NikoMusicCore"],
@@ -153,13 +85,13 @@ let package = Package(
         ),
         .target(
             name: "HubTestSupport",
-            dependencies: ["CoreTestSupport", "AppCore", "NikoMusicCore"],
+            dependencies: ["CoreTestSupport", "NikoMusicHubKit", "NikoMusicCore"],
             path: "Tests/HubTestSupport",
             swiftSettings: strictSwiftSettings
         ),
         .testTarget(
             name: "AppUpdatesTests",
-            dependencies: ["AppUpdates", "AppCore"],
+            dependencies: ["AppUpdates", "NikoMusicHubKit"],
             swiftSettings: strictSwiftSettings
         ),
         .testTarget(
@@ -167,15 +99,10 @@ let package = Package(
             dependencies: ["NikoMusicCore", "CoreTestSupport"],
             swiftSettings: strictSwiftSettings
         ),
-        // The tests of the shell kit, the Vault runtime and every feature, one subfolder per
-        // former test target.
+        // The tests of NikoMusicHubKit, one subfolder per former test target.
         .testTarget(
             name: "NikoMusicHubKitTests",
-            dependencies: [
-                "AppCore", "NikoMusicCore", "ProjectVaultRuntime", "FeatureArchiveBrowser", "FeatureAudioConverter",
-                "FeatureAudioRecorder", "FeatureBPMTapper", "FeatureDownloader", "FeatureStemSeparation",
-                "CoreTestSupport", "HubTestSupport"
-            ],
+            dependencies: ["NikoMusicHubKit", "NikoMusicCore", "CoreTestSupport", "HubTestSupport"],
             resources: [
                 .process("FeatureStemSeparationTests/Fixtures")
             ],

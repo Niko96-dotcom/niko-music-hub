@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import SwiftUI
 
 /// Rows for the Settings Updates pane (NMH-015 / NMH-105).

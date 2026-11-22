@@ -1,8 +1,7 @@
-import AppCore
+import NikoMusicHubKit
 import Foundation
 import HubTestSupport
 import NikoMusicCore
-import ProjectVaultRuntime
 import XCTest
 
 /// D1: corrupt settings fail closed on load, and an explicit Repair Settings

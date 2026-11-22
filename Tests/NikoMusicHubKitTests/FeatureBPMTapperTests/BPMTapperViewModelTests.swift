@@ -1,6 +1,5 @@
-import AppCore
+@testable import NikoMusicHubKit
 import XCTest
-@testable import FeatureBPMTapper
 
 @MainActor
 final class BPMTapperViewModelTests: XCTestCase {

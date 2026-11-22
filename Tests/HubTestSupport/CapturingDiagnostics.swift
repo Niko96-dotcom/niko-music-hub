@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import Foundation
 
 /// Records diagnostic lines for unit tests.

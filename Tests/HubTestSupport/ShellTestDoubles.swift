@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import Combine
 import CoreTestSupport
 import Foundation

@@ -1,5 +1,5 @@
 import NikoMusicCore
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import XCTest
 
 /// The page owner on its own: a root change keeps the layout the person chose but

@@ -1,7 +1,6 @@
 import AVFAudio
-import AppCore
+@testable import NikoMusicHubKit
 import XCTest
-@testable import FeatureAudioRecorder
 
 final class WAVRecorderWriterTests: XCTestCase {
     func testWAVWriterCreatesFileInThePresetFormat() throws {

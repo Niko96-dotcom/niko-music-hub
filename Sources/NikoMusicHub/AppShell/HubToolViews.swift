@@ -1,10 +1,4 @@
-import AppCore
-import FeatureArchiveBrowser
-import FeatureAudioConverter
-import FeatureAudioRecorder
-import FeatureBPMTapper
-import FeatureDownloader
-import FeatureStemSeparation
+import NikoMusicHubKit
 import SwiftUI
 
 /// Builds each tool's pane and title-bar control: the one place that names every feature module.

@@ -1,8 +1,7 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
 import Foundation
 import XCTest
-@testable import FeatureAudioRecorder
 
 final class CoreAudioTapAdapterStateTests: XCTestCase {
     func testThresholdBurstTriggersExactlyOneStopAndOneStreamFinish() async throws {

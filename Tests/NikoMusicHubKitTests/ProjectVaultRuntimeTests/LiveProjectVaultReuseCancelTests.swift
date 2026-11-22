@@ -1,8 +1,7 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
 import Foundation
 import NikoMusicCore
-@testable import ProjectVaultRuntime
 import XCTest
 
 final class LiveProjectVaultReuseCancelTests: XCTestCase {

@@ -1,10 +1,9 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AppKit
 import CoreTestSupport
 import NikoMusicCore
 import SwiftUI
 import XCTest
-@testable import FeatureArchiveBrowser
 
 /// A publish of the archive view model redraws the archive page, and the board's lanes only when their own
 /// inputs changed. Each lane is a hosting view of its own inside the board's AppKit scroller. While the pane's

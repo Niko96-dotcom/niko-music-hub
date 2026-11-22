@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import XCTest
 
 /// The yt-dlp signing key against a real release: yt-dlp 2026.10.26's `SHA2-256SUMS` (SHA-256

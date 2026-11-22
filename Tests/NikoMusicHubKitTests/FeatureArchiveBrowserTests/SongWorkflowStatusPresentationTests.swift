@@ -1,5 +1,5 @@
 import NikoMusicCore
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import XCTest
 
 /// How a song's workflow status reads: the board card's move actions and the status history rows.

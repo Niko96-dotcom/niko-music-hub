@@ -1,6 +1,6 @@
 # BPM tapper algorithm
 
-Short reference for `TempoEstimator` in `Sources/FeatureBPMTapper/TempoEstimator.swift`.
+Short reference for `TempoEstimator` in `Sources/NikoMusicHubKit/FeatureBPMTapper/TempoEstimator.swift`.
 
 ## The estimate
 

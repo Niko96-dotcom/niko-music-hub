@@ -32,7 +32,7 @@ listed in the [documentation index](README.md).
 | Composition root | `AppComposition.make()` in [AppComposition.swift](../Sources/NikoMusicHub/AppComposition.swift) | Builds every store and service, the archive view model and `HubToolViews` (the pane switch) once, before any scene |
 | Scenes | `NikoMusicHubApp.body` | Main window (`AppShellView`), Settings (`HubSettingsRoot`), Help window, `MenuBarExtra`, menu command groups (`Sources/NikoMusicHub/Commands/`) |
 | AppKit delegate | `AppDelegate` in the same file | Quit contract ([ADR 019](decisions/019-running-work-and-quit.md)), Dock menu, Dock-icon reopen, DEBUG smoke commands |
-| Launch switches | [MusicHubRuntimeEnvironment.swift](../Sources/AppCore/Environment/MusicHubRuntimeEnvironment.swift) | The `NIKO_MUSIC_HUB_*` variables (fixture root, dry-run open, settings suite, E2E smoke, dev tool), read once at composition |
+| Launch switches | [MusicHubRuntimeEnvironment.swift](../Sources/NikoMusicHubKit/AppCore/Environment/MusicHubRuntimeEnvironment.swift) | The `NIKO_MUSIC_HUB_*` variables (fixture root, dry-run open, settings suite, E2E smoke, dev tool), read once at composition |
 | Gates and dev loop | `script/ci.sh`, `script/e2e_user_smoke.sh`, `script/dev.sh` | See [Tests and gates](#tests-and-gates-observed) and [local-dev-flow.md](local-dev-flow.md) |
 | Release | `script/release-all.sh` | See [release.md](release.md) |
 

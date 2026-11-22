@@ -1,5 +1,4 @@
-import AppCore
-import FeatureAudioConverter
+import NikoMusicHubKit
 import HubTestSupport
 import NikoMusicCore
 import XCTest

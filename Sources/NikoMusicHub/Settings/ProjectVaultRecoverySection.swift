@@ -1,6 +1,5 @@
-import AppCore
+import NikoMusicHubKit
 import AppKit
-import ProjectVaultRuntime
 import SwiftUI
 
 /// Recovery-copy section for the Project Vault settings pane.

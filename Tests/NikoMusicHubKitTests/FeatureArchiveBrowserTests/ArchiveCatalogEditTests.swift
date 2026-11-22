@@ -1,6 +1,5 @@
-import AppCore
+@testable import NikoMusicHubKit
 import Combine
-@testable import FeatureArchiveBrowser
 import Foundation
 import NikoMusicCore
 import XCTest

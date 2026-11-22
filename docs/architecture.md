@@ -23,7 +23,7 @@ The targets, what each owns and the declared dependencies are in the
   import it; `AppCore` never does ([ADR 022](decisions/022-appcore-scope-and-vault-runtime-target.md)).
 - Feature modules stay independent except the documented Stem Separation → Downloader exception.
 - Guarded ([ADR 020](decisions/020-module-boundary-checks.md)): the product builds pass `--explicit-target-dependency-import-check error`, and `ModuleBoundarySourceTests` pins Core's framework imports, the feature→feature edges and the Vault runtime's imports and importers. A new edge changes this document and that test in the same commit.
-- Composition: [`AppComposition`](../Sources/NikoMusicHub/AppComposition.swift) registers all features; the archive is the default home. Shared tool wiring flows through [`ToolContext`](../Sources/AppCore/Services/ToolContext.swift).
+- Composition: [`AppComposition`](../Sources/NikoMusicHub/AppComposition.swift) registers all features; the archive is the default home. Shared tool wiring flows through [`ToolContext`](../Sources/NikoMusicHubKit/AppCore/Services/ToolContext.swift).
 
 ## Existing feature dependency: Stem Separation → Downloader
 
@@ -32,7 +32,7 @@ Downloader shows a URL-derived title before provider lookup, then replaces it wi
 Verified 2026-09-19: `Package.swift` explicitly makes `FeatureStemSeparation`
 depend on `FeatureDownloader`. This is a narrow exception to feature independence:
 the YouTube input adapter in
-[`YouTubeStemSeparationWorkflow.swift`](../Sources/FeatureStemSeparation/YouTubeStemSeparationWorkflow.swift)
+[`YouTubeStemSeparationWorkflow.swift`](../Sources/NikoMusicHubKit/FeatureStemSeparation/YouTubeStemSeparationWorkflow.swift)
 uses `DownloaderUseCase` and its request types to obtain an audio file. The
 composition in `StemSeparationViewModel.make(context:)` supplies the existing yt-dlp implementation
 and health checker. The separation workflow itself depends on
@@ -118,11 +118,11 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 
 ### `FeatureArchiveBrowser` (SwiftUI feature)
 
-- [`ArchiveBrowserView.swift`](../Sources/FeatureArchiveBrowser/ArchiveBrowserView.swift): the pane the app layer mounts for `HubTool.archiveBrowser`, with its title-bar control `ArchiveLayoutToggle`.
-- Four owners, each a `@MainActor` `ObservableObject` (or, for the Vault, a class whose three parts are): [`ArchiveLibraryStore`](../Sources/FeatureArchiveBrowser/ArchiveLibraryStore.swift) (the scan list and loaded roots, their access, first run, scanning and incremental updates, the song catalog and its writer `applyCatalogEdit(_:)`, browse and selection, the footer, the root reset and the jobs-strip scan row; it builds the other three and wires them in its initializer), [`ArchiveMetadataController`](../Sources/FeatureArchiveBrowser/ArchiveMetadataController.swift) (song-metadata mutation ordering, Undo, the repair gate), [`ArchivePreviewSession`](../Sources/FeatureArchiveBrowser/ArchivePreviewSession.swift) (playback) and [`ArchiveVaultController`](../Sources/FeatureArchiveBrowser/ArchiveVaultController.swift) (the Vault's observation, queue and dialogs, and the archive, restore, Keep Local and Done intents). The peers reach the store through weak references; nothing forwards another owner's publishes, so a view observes each owner it reads.
-- Coordinators: [`ArchiveScanOrchestrator`](../Sources/FeatureArchiveBrowser/ArchiveScanOrchestrator.swift), [`ArchiveCatalogCoordinator`](../Sources/FeatureArchiveBrowser/ArchiveCatalogCoordinator.swift), [`ProjectVaultOperationCoordinator`](../Sources/FeatureArchiveBrowser/ProjectVaultOperationCoordinator.swift), [`ArchiveVaultObservation`](../Sources/FeatureArchiveBrowser/ArchiveVaultObservation.swift) (Vault observation/presentation).
-- Parts of the store, each an `ObservableObject` the views observe directly: [`ArchiveSongAnalysisModel`](../Sources/FeatureArchiveBrowser/ArchiveSongAnalysisModel.swift) (BPM/key of the main preview and the project's plug-ins, and the rules that keep those caches true to the catalog), [`ArchiveBrowseModel`](../Sources/FeatureArchiveBrowser/ArchiveBrowseModel.swift) (browse inputs, the filtered list, the search index and debounce), [`ArchivePageModel`](../Sources/FeatureArchiveBrowser/ArchivePageModel.swift) (the page, the selected song, the route), [`ArchiveAddressBookModel`](../Sources/FeatureArchiveBrowser/ArchiveAddressBookModel.swift) (the collaborator list and a removal waiting for confirmation), [`ArchiveFileAccessModel`](../Sources/FeatureArchiveBrowser/ArchiveFileAccessModel.swift) (opening and revealing, with the open error and the last dry-run path). Parts of the Vault owner: `ArchiveVaultObservation`, `ProjectVaultOperationCoordinator` and [`ArchiveVaultDialogsModel`](../Sources/FeatureArchiveBrowser/ArchiveVaultDialogsModel.swift) (the Vault dialogs the page presents and the bound-authorization capture before the archive dialog).
-- Playback: [`ArchivePreviewSession`](../Sources/FeatureArchiveBrowser/ArchivePreviewSession.swift), held by the store (see [Archive preview playback](#archive-preview-playback)).
+- [`ArchiveBrowserView.swift`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveBrowserView.swift): the pane the app layer mounts for `HubTool.archiveBrowser`, with its title-bar control `ArchiveLayoutToggle`.
+- Four owners, each a `@MainActor` `ObservableObject` (or, for the Vault, a class whose three parts are): [`ArchiveLibraryStore`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveLibraryStore.swift) (the scan list and loaded roots, their access, first run, scanning and incremental updates, the song catalog and its writer `applyCatalogEdit(_:)`, browse and selection, the footer, the root reset and the jobs-strip scan row; it builds the other three and wires them in its initializer), [`ArchiveMetadataController`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveMetadataController.swift) (song-metadata mutation ordering, Undo, the repair gate), [`ArchivePreviewSession`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchivePreviewSession.swift) (playback) and [`ArchiveVaultController`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveVaultController.swift) (the Vault's observation, queue and dialogs, and the archive, restore, Keep Local and Done intents). The peers reach the store through weak references; nothing forwards another owner's publishes, so a view observes each owner it reads.
+- Coordinators: [`ArchiveScanOrchestrator`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveScanOrchestrator.swift), [`ArchiveCatalogCoordinator`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveCatalogCoordinator.swift), [`ProjectVaultOperationCoordinator`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ProjectVaultOperationCoordinator.swift), [`ArchiveVaultObservation`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveVaultObservation.swift) (Vault observation/presentation).
+- Parts of the store, each an `ObservableObject` the views observe directly: [`ArchiveSongAnalysisModel`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveSongAnalysisModel.swift) (BPM/key of the main preview and the project's plug-ins, and the rules that keep those caches true to the catalog), [`ArchiveBrowseModel`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveBrowseModel.swift) (browse inputs, the filtered list, the search index and debounce), [`ArchivePageModel`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchivePageModel.swift) (the page, the selected song, the route), [`ArchiveAddressBookModel`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveAddressBookModel.swift) (the collaborator list and a removal waiting for confirmation), [`ArchiveFileAccessModel`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveFileAccessModel.swift) (opening and revealing, with the open error and the last dry-run path). Parts of the Vault owner: `ArchiveVaultObservation`, `ProjectVaultOperationCoordinator` and [`ArchiveVaultDialogsModel`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveVaultDialogsModel.swift) (the Vault dialogs the page presents and the bound-authorization capture before the archive dialog).
+- Playback: [`ArchivePreviewSession`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchivePreviewSession.swift), held by the store (see [Archive preview playback](#archive-preview-playback)).
 - Views: `ArchiveBrowserView`, `SongDetailView`, board/list subviews (see `docs/design-contract.md`; do not regress).
 - A board lane is an `NSTableView` (`ArchiveBoardNativeSongList`) with reusable rows; each row hosts the unchanged
   SwiftUI `ArchiveBoardSongCard`. AppKit owns the document height, so a fling to the end always realizes the last card.
@@ -170,15 +170,15 @@ The Project Vault runtime, over `AppCore` and `NikoMusicCore`; no SwiftUI, no Ap
 
 ## Project Vault operation ownership
 
-- [`ProjectVaultOperationCoordinator`](../Sources/FeatureArchiveBrowser/ProjectVaultOperationCoordinator.swift) is the single MainActor owner for queue state, the running task/stop flag, per-request batch accounting, delayed retry tasks/attempts, and capacity postponement. It exposes intentional operations (`enqueue`, `cancelQueued`, `cancelAllPending`, `confirmStopActiveTransfer`, `revokeDoneWork`, `cancelDoneRetry`/`cancelPendingRetry`, `scheduleRetry`, `noteSuccessfulTransfer`, capacity note/release) and read-only state.
-- [`ArchiveVaultController`](../Sources/FeatureArchiveBrowser/ArchiveVaultController.swift) holds it as `operations` and injects narrow callbacks (status setter/base, root IDs, presentation refresh, shell-job publish, vault logging, drain-to-recovery). All coordinator captures of the controller are weak. Views that show the queue observe the coordinator itself.
+- [`ProjectVaultOperationCoordinator`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ProjectVaultOperationCoordinator.swift) is the single MainActor owner for queue state, the running task/stop flag, per-request batch accounting, delayed retry tasks/attempts, and capacity postponement. It exposes intentional operations (`enqueue`, `cancelQueued`, `cancelAllPending`, `confirmStopActiveTransfer`, `revokeDoneWork`, `cancelDoneRetry`/`cancelPendingRetry`, `scheduleRetry`, `noteSuccessfulTransfer`, capacity note/release) and read-only state.
+- [`ArchiveVaultController`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveVaultController.swift) holds it as `operations` and injects narrow callbacks (status setter/base, root IDs, presentation refresh, shell-job publish, vault logging, drain-to-recovery). All coordinator captures of the controller are weak. Views that show the queue observe the coordinator itself.
 - The Done revocation bridge (`revokeBoundDoneWork` in `ArchiveVaultController`) cancels the song's capture and dialog in `ArchiveVaultDialogsModel` and delegates queue/retry/stop mutations to `revokeDoneWork`.
 - Successful Undo from Done refreshes the footer even when archiving was paused and no queued request exists. Refused metadata commits retain their warning and do not report success.
 - Queue execution stays serial with duplicate prevention by song and canonical project identity, captured root revalidation before dispatch, truthful per-request stop/cancel counts, bounded Done retries (at most 3, same token downgraded copy-only), postponed non-retryable capacity until explicit reset, and shell-job publication/lifetime cancellation preserved.
 
 ## Project Vault observation ownership
 
-[`ArchiveVaultObservation`](../Sources/FeatureArchiveBrowser/ArchiveVaultObservation.swift) owns the prepared settings context, provider health, runtime snapshots and canonical path index, immutable card cache, archived count, and automatic-recovery task/deadline/backoff.
+[`ArchiveVaultObservation`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveVaultObservation.swift) owns the prepared settings context, provider health, runtime snapshots and canonical path index, immutable card cache, archived count, and automatic-recovery task/deadline/backoff.
 
 - Settings enter through `refreshContext(settings:songs:)`. Card reads use the prepared map without loading settings. `rebuildCards(for:)` derives the map before comparing values.
 - Normal refresh uses `stageSnapshots(_:)`, projects the catalog, then refreshes cards. A changed catalog also prebuilds cards in `applyCatalogEdit(_:)` before publishing songs. The operation-scoped phase poller uses `applyPolledSnapshots(_:songs:)`, which reuses staging and publishes a changed snapshot once; unchanged snapshots are a no-op.
@@ -199,7 +199,7 @@ failure gate; no conflicting record is overwritten. Ordinary loads remain read-o
 scans never upsert metadata values. Snapshot rows whose stored keys predate this identity
 must be rewritten before the unchanged-row memo is enabled.
 
-[`ArchiveMetadataController`](../Sources/FeatureArchiveBrowser/ArchiveMetadataController.swift) owns edit validation and persistence ordering, notes/status undo, repair-song IDs, and delayed index persistence. It holds no catalog copy. Its two peers come in through the initializer as typed protocols (`ArchiveMetadataLibrary`, implemented by `ArchiveLibraryStore`; `ArchiveMetadataVaultGates`, implemented by `ArchiveVaultController`) and are held weakly; a missing peer fails every edit closed.
+[`ArchiveMetadataController`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveMetadataController.swift) owns edit validation and persistence ordering, notes/status undo, repair-song IDs, and delayed index persistence. It holds no catalog copy. Its two peers come in through the initializer as typed protocols (`ArchiveMetadataLibrary`, implemented by `ArchiveLibraryStore`; `ArchiveMetadataVaultGates`, implemented by `ArchiveVaultController`) and are held weakly; a missing peer fails every edit closed.
 
 - Notes and ordinary workflow commands pass through the per-song integrity gate and authoritative metadata persistence before requesting a catalog replacement. Late corruption refuses replacement; ordinary storage failure retains the visible edit with a warning. `ArchiveCatalogCoordinator` retains the store and integrity-reporting machinery.
 - Every notes commit (title, aliases, note, the three-field save, the draft flush) and every ordinary status commit registers its own Undo in the editing owner: only when it was not refused and a value changed, with the values the catalog held before. Views only keep their drafts and read the outcome.
@@ -230,7 +230,7 @@ The metadata extension retains the user-created-folder flow, plus preview/playba
 ## Archive page state
 
 The Archive Browser's page (`viewMode`: board, board detail, list; `listShowsDetail` for the compact list's
-detail) and the selected song belong to [`ArchivePageModel`](../Sources/FeatureArchiveBrowser/ArchivePageModel.swift),
+detail) and the selected song belong to [`ArchivePageModel`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchivePageModel.swift),
 held as `ArchiveLibraryStore.page`. Views read the page through it and state intent on the view model, never
 writing it: `openSongDetail(_:)`, `showBoard()` (back from the detail, keeping the selection),
 `setBrowseLayout(list:)`, `clearSelection(stopPlayback:)` and `restoreNavigationRoute(_:)`. The
@@ -251,7 +251,7 @@ the block again live, for snapshots newer than the last card rebuild.
 
 ## Archive song catalog
 
-[`SongCatalog`](../Sources/FeatureArchiveBrowser/SongCatalog.swift) holds the songs the Archive Browser knows: the
+[`SongCatalog`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/SongCatalog.swift) holds the songs the Archive Browser knows: the
 scan baseline (`scannedSongs`, which the index persist writes), the visible list (`songs`: the baseline plus
 archive-only Vault projections when "Show archived" is on) and an id index. It is a value with no I/O. Every edit
 reports a `SongCatalogChange`: the changed songs with their old values and the removed songs.
@@ -274,7 +274,7 @@ reports a `SongCatalogChange`: the changed songs with their old values and the r
 
 ## Archive preview playback
 
-[`ArchivePreviewSession`](../Sources/FeatureArchiveBrowser/ArchivePreviewSession.swift) owns the archive's playback:
+[`ArchivePreviewSession`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchivePreviewSession.swift) owns the archive's playback:
 the loaded song and preview, the paused-transport rule (a pause re-arms the selected song), the recording pause and
 the headphone-unplug pause. Its `ArchivePreviewPlayer` is the only AVFoundation player in the archive, so one preview
 plays at a time by construction; no coordinator sits between players.
@@ -298,7 +298,7 @@ plays at a time by construction; no coordinator sits between players.
   transport rules themselves are in
   [design-contract.md § Archive selection and persistent preview player](design-contract.md#archive-selection-and-persistent-preview-player).
 - The session pauses on the app's recording signal, `ToolContext.audioCaptureActivity`. `AppComposition.make()` builds
-  the one [`AudioCaptureActivity`](../Sources/AppCore/AudioCaptureActivity.swift); the archive view model hands it to
+  the one [`AudioCaptureActivity`](../Sources/NikoMusicHubKit/AppCore/AudioCaptureActivity.swift); the archive view model hands it to
   its session, and `AudioRecorderViewModel.make(context:capturePort:)` hands it to the recorder view model, which
   holds it from the start of a take until its file is finalized. The session only observes it
   (`ArchivePreviewOutputOnlySourceTests` keeps `setActive(` out of the archive's sources). `AudioCaptureActivityWiringTests`
@@ -323,7 +323,7 @@ plays at a time by construction; no coordinator sits between players.
 ## Archive scan list
 
 The folders the Archive Browser scans live only in the stored settings (`AppSettings.musicRoots`).
-[`ArchiveScanList`](../Sources/AppCore/Settings/ArchiveScanList.swift) (AppCore) owns their rules; it edits settings
+[`ArchiveScanList`](../Sources/NikoMusicHubKit/AppCore/Settings/ArchiveScanList.swift) (AppCore) owns their rules; it edits settings
 values and never a file.
 
 - `scannedRoots(in:)`: which stored roots the archive scans (enabled Scan-only roots, plus the Vault Active root while
@@ -399,7 +399,7 @@ The outside programs the tools run (yt-dlp, FFmpeg, ffprobe, demucs-mlx) are fou
 
 ## Archive footer ownership
 
-[`ArchiveFooterStatus`](../Sources/FeatureArchiveBrowser/ArchiveFooterStatus.swift) is the one owner of what the
+[`ArchiveFooterStatus`](../Sources/NikoMusicHubKit/FeatureArchiveBrowser/ArchiveFooterStatus.swift) is the one owner of what the
 Archive Browser footer shows: at most one message and one warning, joined by one space.
 
 - A message comes from a source. An **action** message (something the person did) always replaces the message and
@@ -499,7 +499,7 @@ where the source text can show them.
 
 ## Tool self-description
 
-The app has a closed set of tools: [`HubTool`](../Sources/AppCore/Features/HubTool.swift), one enum case per tool.
+The app has a closed set of tools: [`HubTool`](../Sources/NikoMusicHubKit/AppCore/Features/HubTool.swift), one enum case per tool.
 Shared shell code reads what it needs from the case's properties (`title`, `systemImage`, `section`,
 `handlesEscape`, `commandDigit`). It does not compare tool IDs to order, route or label anything.
 
@@ -583,7 +583,7 @@ Return and Esc on a tool page have one owner each (2026-10-24, finding #10 of th
 
 ## Keep Local pins
 
-[`KeepLocalPins`](../Sources/AppCore/Settings/KeepLocalPins.swift) is the one owner of Keep Local: whether a project is
+[`KeepLocalPins`](../Sources/NikoMusicHubKit/AppCore/Settings/KeepLocalPins.swift) is the one owner of Keep Local: whether a project is
 pinned, which keys a pin writes and which keys unpin removes. [ADR 021](decisions/021-keep-local-pin-format.md) has the
 decision.
 
@@ -718,7 +718,7 @@ saved in `vault_restores`) each change only through one table.
 
 ## Tool output destination
 
-A tool run writes only into a [`ToolOutputDestination`](../Sources/AppCore/Settings/ToolOutputDestination.swift): the
+A tool run writes only into a [`ToolOutputDestination`](../Sources/NikoMusicHubKit/AppCore/Settings/ToolOutputDestination.swift): the
 output folder and the `ToolOutputGuard` that admits it, read from one settings snapshot. `load(from:)` reads settings
 with `try`; unreadable settings refuse the run and each tool shows its own sentence. A destination stays bound to its
 snapshot, so a settings change during a run cannot move the rest of the run.
@@ -738,7 +738,7 @@ snapshot, so a settings change during a run cannot move the rest of the run.
 
 ## Output Inbox model
 
-The app has one view of the Output Inbox, [`OutputInboxModel`](../Sources/AppCore/OutputInbox/OutputInboxModel.swift)
+The app has one view of the Output Inbox, [`OutputInboxModel`](../Sources/NikoMusicHubKit/AppCore/OutputInbox/OutputInboxModel.swift)
 (AppCore). `AppComposition` builds it once and `ToolContext.outputInbox` holds it. Writers use `outputInbox.store`;
 the Output Inbox panel reads `items` and `lastError`; a tool page reads its own rows with `items(from:limit:)`
 (Audio Recorder 5, Stem Separation none). Views observe the model directly, so a list change does not pass through a
@@ -865,7 +865,7 @@ try ReadOnlyArchivePolicy().enforceNoWrite(at: outputURL, archiveRoots: archiveR
 ```
 
 Tool output folders (converter, downloader, recorder, stems, and the Settings output picker)
-are admitted through [`ToolOutputGuard(settings:)`](../Sources/AppCore/Settings/ToolOutputGuard.swift)
+are admitted through [`ToolOutputGuard(settings:)`](../Sources/NikoMusicHubKit/AppCore/Settings/ToolOutputGuard.swift)
 (a tool run gets it from its [`ToolOutputDestination`](#tool-output-destination)),
 which protects every configured music root, whatever its role or the Vault switch. It is
 deliberately not the browse list (`archiveRoots`), which hides Vault roots while Vault is off;

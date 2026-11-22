@@ -1,6 +1,5 @@
 import AVFoundation
-import AppCore
-import FeatureAudioConverter
+import NikoMusicHubKit
 import XCTest
 
 final class WAVOutputVerifierTests: XCTestCase {

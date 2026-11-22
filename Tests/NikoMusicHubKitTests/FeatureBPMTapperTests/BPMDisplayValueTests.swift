@@ -1,4 +1,4 @@
-import FeatureBPMTapper
+import NikoMusicHubKit
 import XCTest
 
 /// The values the tapper shows: each adjustment's BPM and name, and the readout's spoken label and value.

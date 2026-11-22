@@ -1,4 +1,4 @@
-@testable import FeatureDownloader
+@testable import NikoMusicHubKit
 import XCTest
 
 final class DownloadFormatSelectionTests: XCTestCase {

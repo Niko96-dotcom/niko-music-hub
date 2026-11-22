@@ -1,10 +1,9 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AppKit
 import CoreTestSupport
 import NikoMusicCore
 import SwiftUI
 import XCTest
-@testable import FeatureArchiveBrowser
 
 /// Find (⌘F, ⌥⌘F, Search Archive…) reaches the archive through the router, not a notification and not a
 /// main-queue turn: the command leaves one request pending (`archiveSearchFocusPending`) and selects the

@@ -1,6 +1,6 @@
 import NikoMusicCore
 import XCTest
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 
 /// What a song card and its item menu show: the play affordance, the spoken summary and the command order and copy.
 final class SongCardPresentationTests: XCTestCase {

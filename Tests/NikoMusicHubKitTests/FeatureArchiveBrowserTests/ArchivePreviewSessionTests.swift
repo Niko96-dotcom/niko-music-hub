@@ -1,9 +1,8 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AVFoundation
 import CoreTestSupport
 import NikoMusicCore
 import XCTest
-@testable import FeatureArchiveBrowser
 
 @MainActor
 final class ArchivePreviewSessionTests: XCTestCase {

@@ -1,7 +1,6 @@
 import AVFoundation
-import AppCore
+import NikoMusicHubKit
 import CoreTestSupport
-import FeatureAudioConverter
 import HubTestSupport
 import XCTest
 

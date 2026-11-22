@@ -1,6 +1,6 @@
 import XCTest
 import NikoMusicCore
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 
 /// Filtering, folder labels and paging of a song's preview candidates.
 final class ArchivePreviewCandidateFilterTests: XCTestCase {

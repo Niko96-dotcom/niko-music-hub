@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import NikoMusicCore
 import SwiftUI
 

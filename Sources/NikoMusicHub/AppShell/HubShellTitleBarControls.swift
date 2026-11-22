@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import SwiftUI
 
 /// Window-level controls aligned with the traffic-light row (Cursor-style):

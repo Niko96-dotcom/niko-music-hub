@@ -1,8 +1,7 @@
-import AppCore
+import NikoMusicHubKit
 import CoreTestSupport
 import Foundation
 import NikoMusicCore
-import ProjectVaultRuntime
 import XCTest
 
 final class ProjectVaultRecoveryPresentationTests: XCTestCase {

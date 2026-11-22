@@ -1,6 +1,5 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
-@testable import FeatureDownloader
 import Foundation
 
 final class FakeDownloadStallClock: DownloadStallClock, @unchecked Sendable {

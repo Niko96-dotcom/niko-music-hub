@@ -1,10 +1,9 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AVFAudio
 import Combine
 import CoreTestSupport
 import HubTestSupport
 import XCTest
-@testable import FeatureAudioRecorder
 
 @MainActor
 final class AudioRecorderViewModelTests: XCTestCase {

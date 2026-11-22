@@ -1,8 +1,7 @@
-import AppCore
+@testable import NikoMusicHubKit
 import Foundation
 import NikoMusicCore
 import XCTest
-@testable import FeatureArchiveBrowser
 
 @MainActor
 final class RootLevelSongCatalogTests: XCTestCase {

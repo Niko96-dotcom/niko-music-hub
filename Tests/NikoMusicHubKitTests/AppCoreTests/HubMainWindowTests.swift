@@ -1,4 +1,4 @@
-@testable import AppCore
+@testable import NikoMusicHubKit
 import XCTest
 
 /// The main window's title, and how the Dock reveals it.

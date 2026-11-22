@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import XCTest
 
 @MainActor

@@ -1,6 +1,6 @@
 import NikoMusicCore
 import XCTest
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 
 final class ArchiveSongSelectionNavigatorTests: XCTestCase {
     func testArrowDownMovesToNextFilteredSong() {

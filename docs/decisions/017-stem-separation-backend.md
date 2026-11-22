@@ -49,6 +49,6 @@ Use **`demucs-mlx`** as the first supported stem-separation backend.
 
 ## References
 
-- `Sources/FeatureDownloader/YtDlpHealthChecker.swift` (health-check pattern)
-- `Sources/FeatureAudioConverter/FFmpegHealthChecker.swift` (health-check pattern)
-- `Sources/AppCore/Services/ExternalProcessRunning.swift` (process-running contract)
+- `Sources/NikoMusicHubKit/FeatureDownloader/YtDlpHealthChecker.swift` (health-check pattern)
+- `Sources/NikoMusicHubKit/FeatureAudioConverter/FFmpegHealthChecker.swift` (health-check pattern)
+- `Sources/NikoMusicHubKit/AppCore/Services/ExternalProcessRunning.swift` (process-running contract)

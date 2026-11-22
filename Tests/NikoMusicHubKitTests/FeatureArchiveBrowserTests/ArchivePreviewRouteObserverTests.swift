@@ -1,10 +1,9 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AVFoundation
 import CoreTestSupport
 import Foundation
 import NikoMusicCore
 import XCTest
-@testable import FeatureArchiveBrowser
 
 /// NMH-137: headphone unplug pauses preview without clearing the persistent session.
 /// Hardware unplug and Cmd-H hide remain `runtime only`; this covers the testable hook.

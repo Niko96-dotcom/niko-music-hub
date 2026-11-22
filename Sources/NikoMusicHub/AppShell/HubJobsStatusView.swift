@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import SwiftUI
 
 /// Production-shell running-job row. Lives in the sidebar, outside the tool pane cache.

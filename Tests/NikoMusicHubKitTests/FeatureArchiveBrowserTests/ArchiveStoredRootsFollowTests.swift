@@ -1,10 +1,8 @@
-import AppCore
+@testable import NikoMusicHubKit
 import Combine
 import CoreTestSupport
-@testable import FeatureArchiveBrowser
 import Foundation
 import NikoMusicCore
-import ProjectVaultRuntime
 import XCTest
 
 /// Settings, Set Up and the Project Vault pane save to the store and call

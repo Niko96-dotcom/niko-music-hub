@@ -1,11 +1,10 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AppKit
 import Combine
 import CoreTestSupport
 import NikoMusicCore
 import SwiftUI
 import XCTest
-@testable import FeatureArchiveBrowser
 
 /// The archive's keyboard shortcuts (Esc, Return, Space, arrows) need keyboard
 /// focus in the archive pane. A click on a card claims it; a page change that

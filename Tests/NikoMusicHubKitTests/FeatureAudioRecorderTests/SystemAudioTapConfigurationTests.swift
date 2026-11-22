@@ -1,6 +1,6 @@
 import CoreAudio
 import XCTest
-@testable import FeatureAudioRecorder
+@testable import NikoMusicHubKit
 
 final class SystemAudioTapConfigurationTests: XCTestCase {
     func testGlobalTapCapturesAllProcessesByExcludingNone() {

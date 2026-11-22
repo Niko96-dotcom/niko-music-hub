@@ -1,9 +1,7 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
 import Foundation
-import ProjectVaultRuntime
 import XCTest
-@testable import FeatureArchiveBrowser
 import NikoMusicCore
 
 /// R3/R4: the archive pane after a settings repair, and while settings are

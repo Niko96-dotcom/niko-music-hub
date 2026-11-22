@@ -1,8 +1,7 @@
-import AppCore
+import NikoMusicHubKit
 import AppKit
 import Combine
 import NikoMusicCore
-import ProjectVaultRuntime
 import SwiftUI
 import UniformTypeIdentifiers
 

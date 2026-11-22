@@ -1,6 +1,6 @@
 import CoreTestSupport
 import XCTest
-@testable import FeatureAudioRecorder
+@testable import NikoMusicHubKit
 
 /// Drives the probe's ordering, warm-up, and deadline with a fake tap and tone that run on
 /// a 10 ms clock. No Core Audio object is created.

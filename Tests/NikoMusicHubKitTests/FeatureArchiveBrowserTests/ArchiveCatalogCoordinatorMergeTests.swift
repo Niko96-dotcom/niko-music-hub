@@ -1,9 +1,8 @@
-import AppCore
+@testable import NikoMusicHubKit
 import Foundation
 import HubTestSupport
 import SQLite3
 import XCTest
-@testable import FeatureArchiveBrowser
 import NikoMusicCore
 
 @MainActor

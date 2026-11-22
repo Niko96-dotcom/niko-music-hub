@@ -1,6 +1,6 @@
 import Combine
 import CoreTestSupport
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import Foundation
 import XCTest
 

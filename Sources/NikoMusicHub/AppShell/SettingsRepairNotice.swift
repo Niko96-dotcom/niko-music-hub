@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import SwiftUI
 
 /// Main-window notice for settings that no longer decode. Rendered in the same

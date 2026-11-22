@@ -1,5 +1,4 @@
-import AppCore
-import FeatureBPMTapper
+import NikoMusicHubKit
 import XCTest
 
 final class BPMHistoryStoreTests: XCTestCase {

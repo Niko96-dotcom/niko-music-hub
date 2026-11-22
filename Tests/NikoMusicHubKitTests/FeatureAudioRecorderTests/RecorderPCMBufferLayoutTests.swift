@@ -2,7 +2,7 @@ import AVFAudio
 import AudioToolbox
 import CoreAudio
 import XCTest
-@testable import FeatureAudioRecorder
+@testable import NikoMusicHubKit
 
 /// Deterministic coverage for `RecorderPCMBufferLayout`, the pure frame-count derivation
 /// used to assign explicit `frameLength` to no-copy capture buffers. These tests use

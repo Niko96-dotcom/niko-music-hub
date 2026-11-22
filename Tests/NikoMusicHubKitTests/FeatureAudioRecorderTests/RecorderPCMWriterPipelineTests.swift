@@ -1,7 +1,6 @@
-import AppCore
+@testable import NikoMusicHubKit
 import AVFAudio
 import XCTest
-@testable import FeatureAudioRecorder
 
 final class RecorderPCMWriterPipelineTests: XCTestCase {
     func testFirstWriteErrorIsReportedOnceImmediately() throws {

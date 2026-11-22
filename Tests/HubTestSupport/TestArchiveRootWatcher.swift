@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import Foundation
 
 /// Test double that invokes the watcher callback with explicit changed paths.

@@ -5,7 +5,7 @@ Finds the newest FFmpeg/ffprobe macOS arm64 release build on ffmpeg.martin-riedl
 the newest demucs-mlx on PyPI, or the versions you name. It checks each download against its publisher:
 the host's own SHA-256 file, the FFmpeg Developer ID team, each tool's version output. It locks demucs-mlx and
 every package it needs with the new uv, checks that yt-dlp still signs with the key in YtDlpSigningKey.swift,
-and only then rewrites Sources/AppCore/HelperTools/HelperToolPins.swift. Nothing else changes.
+and only then rewrites Sources/NikoMusicHubKit/AppCore/HelperTools/HelperToolPins.swift. Nothing else changes.
 
 Usage: script/update-helper-pins.py [--ffmpeg BUILD] [--uv VERSION] [--demucs-mlx VERSION]
   BUILD is the build's folder on the host, for example 1789931890_9.0.2.
@@ -27,8 +27,8 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PINS = os.path.join(ROOT, "Sources/AppCore/HelperTools/HelperToolPins.swift")
-SIGNING_KEY = os.path.join(ROOT, "Sources/AppCore/HelperTools/YtDlpSigningKey.swift")
+PINS = os.path.join(ROOT, "Sources/NikoMusicHubKit/AppCore/HelperTools/HelperToolPins.swift")
+SIGNING_KEY = os.path.join(ROOT, "Sources/NikoMusicHubKit/AppCore/HelperTools/YtDlpSigningKey.swift")
 FFMPEG_HOST = "https://ffmpeg.martin-riedl.de"
 FFMPEG_TEAM = "KU3N25YGLU"
 UV_ASSET = "uv-aarch64-apple-darwin.tar.gz"

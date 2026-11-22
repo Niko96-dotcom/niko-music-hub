@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import XCTest
 
 final class AppBuildIdentityTests: XCTestCase {

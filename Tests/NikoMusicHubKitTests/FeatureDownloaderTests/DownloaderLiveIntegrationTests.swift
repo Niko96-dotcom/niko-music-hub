@@ -1,5 +1,4 @@
-@testable import FeatureDownloader
-import AppCore
+@testable import NikoMusicHubKit
 import XCTest
 
 /// Opt-in live downloader verification (UAT-02). Skipped unless `NIKO_MUSIC_HUB_LIVE_DOWNLOADER=1`.

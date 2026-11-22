@@ -1,7 +1,6 @@
-import AppCore
+import NikoMusicHubKit
 import AppKit
 import AppUpdates
-import ProjectVaultRuntime
 import SwiftUI
 
 @main

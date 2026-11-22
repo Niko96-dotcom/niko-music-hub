@@ -35,7 +35,7 @@ archive feature).
    shared settings model and stays in `AppCore`, or the shell reaches it through a protocol `AppCore`
    owns, and only when that protocol has a production and a test adapter.
 3. The Project Vault runtime passes that test and is the target `ProjectVaultRuntime`
-   (`Sources/ProjectVaultRuntime/`, tests in `Tests/ProjectVaultRuntimeTests/`). It also holds
+   (`Sources/NikoMusicHubKit/ProjectVaultRuntime/`, tests in `Tests/ProjectVaultRuntimeTests/`). It also holds
    `VaultRootManager`, the Active/Archive root pairing rule, whose only caller is the app target.
    API names are unchanged; callers gained an `import`.
 4. The two shell-kit edges go away without a new protocol:

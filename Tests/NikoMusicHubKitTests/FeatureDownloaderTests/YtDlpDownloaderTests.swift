@@ -1,7 +1,6 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
 import Darwin
-@testable import FeatureDownloader
 import HubTestSupport
 import XCTest
 

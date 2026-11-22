@@ -1,8 +1,7 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
 import NikoMusicCore
 import XCTest
-@testable import FeatureArchiveBrowser
 
 @MainActor
 final class AbletonArchiveFlowTests: XCTestCase {

@@ -1,5 +1,5 @@
 import NikoMusicCore
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import XCTest
 
 final class ArchiveBrowseProjectionTests: XCTestCase {

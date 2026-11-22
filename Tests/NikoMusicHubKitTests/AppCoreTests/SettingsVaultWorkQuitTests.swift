@@ -1,4 +1,4 @@
-@testable import AppCore
+@testable import NikoMusicHubKit
 import XCTest
 
 /// ADR-019 for work that registers no cancel, such as the Settings ▸ Project Vault recovery copy

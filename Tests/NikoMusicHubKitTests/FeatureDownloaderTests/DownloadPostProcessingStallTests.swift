@@ -1,6 +1,5 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
-@testable import FeatureDownloader
 import XCTest
 
 /// yt-dlp goes quiet while ffmpeg post-processes a finished download

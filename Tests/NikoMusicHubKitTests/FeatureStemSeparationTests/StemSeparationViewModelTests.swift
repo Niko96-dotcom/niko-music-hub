@@ -1,6 +1,5 @@
-import AppCore
+@testable import NikoMusicHubKit
 import CoreTestSupport
-@testable import FeatureStemSeparation
 import Foundation
 import HubTestSupport
 import XCTest

@@ -1,5 +1,5 @@
 import NikoMusicCore
-@testable import FeatureArchiveBrowser
+@testable import NikoMusicHubKit
 import XCTest
 
 /// NMH-090: the address book can remove collaborators only after confirmation.

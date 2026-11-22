@@ -1,4 +1,4 @@
-@testable import AppCore
+@testable import NikoMusicHubKit
 import CoreServices
 import CoreTestSupport
 import Foundation

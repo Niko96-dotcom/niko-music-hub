@@ -1,4 +1,4 @@
-import AppCore
+import NikoMusicHubKit
 import HubTestSupport
 import SwiftUI
 import XCTest

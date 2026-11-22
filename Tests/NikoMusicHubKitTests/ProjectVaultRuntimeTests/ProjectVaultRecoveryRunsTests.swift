@@ -1,7 +1,6 @@
-import AppCore
+@testable import NikoMusicHubKit
 import Foundation
 import os
-@testable import ProjectVaultRuntime
 import XCTest
 
 /// The Settings ▸ Project Vault runs (ADR-019): the recovery copy runs off the main actor, holds its
