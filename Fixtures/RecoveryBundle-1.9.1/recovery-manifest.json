@@ -1,9 +1,0 @@
-{
-  "createdAt" : 1795306496.777147,
-  "files" : {
-    "app-settings.json" : "333bee850a84291296dc6b985472d02f71b16ae69d02d80473a61edd3d10e542",
-    "archive-database.sqlite" : "1decd51a90762fcf739a2fd63001d5c16a4f7bf38c7423ff3b694eb5ec91b18d"
-  },
-  "note" : "METADATA backup only. Vault file content must be backed up separately; not a replacement-Mac proof. Re-point paths and re-grant sandbox bookmarks on restore. Contains no deletion authorization. Recovered settings disable automation (isEnabled=false, automationEmergencyStop=true).",
-  "version" : 1
-}

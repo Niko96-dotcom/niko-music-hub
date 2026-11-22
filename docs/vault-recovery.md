@@ -18,15 +18,9 @@ the Active copy and how restores behave is described in
   (`isEnabled=false`, `automationEmergencyStop=true`). Root UUIDs, paths, and Keep Local marks are
   preserved.
 - A manifest recording the bundle version and file checksums. Import
-  validates the manifest, the settings checksum, and the settings schema
-  before writing anything. It then hashes and integrity-checks the database
-  as the staged copy inside the new library folder and moves that exact file
-  into place without replacing anything. The file in place must be that same
-  file and hash the same again before the import counts as done; export ends
-  the same way. A copy that does not verify is refused, its originals are
-  left untouched, and nothing staged is kept. A database file with a `-wal`,
-  `-shm` or `-journal` beside it, also one that appears while it is copied,
-  is refused.
+  validates the manifest, checksums, settings schema, and database integrity
+  before writing anything; a copy that does not verify is refused and its
+  originals are left untouched.
 
 ## What it never does
 
@@ -36,9 +30,7 @@ the Active copy and how restores behave is described in
   isolated library and never overwrites an occupied directory.
 - Never deletes anything: failed exports/imports remove only files the
   operation itself staged, and a damaged original is kept for manual DAW
-  recovery. A file that already has its final name is taken back only while
-  that name still holds the very file the operation wrote; anything else
-  found there is left, and the failure names the path.
+  recovery.
 - Never exposes internals in normal copy: verification failures report that
   the copy did not verify, not checksums.
 

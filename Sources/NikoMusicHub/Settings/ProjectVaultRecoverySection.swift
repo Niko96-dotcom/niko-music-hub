@@ -183,30 +183,43 @@ struct ProjectVaultRecoverySection: View {
     /// User-facing failure copy. Backend errors can carry checksums and paths;
     /// those internals are never surfaced.
     private func friendlyRecoveryError(_ error: Error) -> String {
-        switch error as? ProjectVaultRecoveryError {
-        case .bundleNotFound:
-            return "That folder is not a recovery copy. Choose the exported recovery folder."
-        case .manifestInvalid, .settingsSchemaInvalid, .unsupportedVersion:
-            return "That recovery copy cannot be read by this version. It was left untouched."
-        case .checksumMismatch, .databaseIntegrityFailed:
-            return "That recovery copy did not verify, so nothing was changed. Keep the original files."
-        case .bundleOccupied, .recoveryDestinationOccupied:
-            return "That location is already in use. Nothing was replaced."
-        case .vaultBusy:
-            return "Project Vault is busy with another operation. Try again when it’s done. Nothing was changed."
-        case .settingsUnreadable:
-            return "The current settings could not be read, so a new export cannot be made. Nothing was changed."
-        case .destinationInsideMusicRoot:
-            return "The chosen location is inside one of your music folders (Active, Archive or library). "
-                + "Choose a folder outside your music folders. Nothing was changed."
-        case .recoveredSuiteUnavailable:
-            return "A separate recovered library could not be prepared. Nothing was changed."
-        case .recoveredSettingsNotSaved:
-            return "The recovered settings could not be saved, so the recovered library was not opened. "
-                + "The recovery copy was left untouched."
-        case .databaseBackupFailed, .ioFailed, nil:
-            return "The recovery action could not finish. Nothing was replaced."
+        if let bundle = error as? ProjectVaultRecoveryBundle.BundleError {
+            switch bundle {
+            case .bundleNotFound:
+                return "That folder is not a recovery copy. Choose the exported recovery folder."
+            case .manifestInvalid, .settingsSchemaInvalid, .unsupportedVersion:
+                return "That recovery copy cannot be read by this version. It was left untouched."
+            case .checksumMismatch, .databaseIntegrityFailed:
+                return "That recovery copy did not verify, so nothing was changed. Keep the original files."
+            case .bundleOccupied, .recoveryDestinationOccupied:
+                return "That location is already in use. Nothing was replaced."
+            case .databaseBackupFailed, .ioFailed:
+                return "The recovery action could not finish. Nothing was replaced."
+            }
         }
+        if let service = error as? ProjectVaultRecoveryServiceError {
+            switch service {
+            case .databaseUnavailable:
+                return "The current catalog is unavailable, so a new export cannot be made."
+            case .vaultBusy:
+                return "Project Vault is busy with another operation. Try again when it’s done. Nothing was changed."
+            case .settingsUnreadable:
+                return "The current settings could not be read, so a new export cannot be made. Nothing was changed."
+            case .destinationInsideMusicRoot:
+                return "The chosen location is inside one of your music folders (Active, Archive or library). "
+                    + "Choose a folder outside your music folders. Nothing was changed."
+            case .recoveredSuiteUnavailable:
+                return "A separate recovered library could not be prepared. Nothing was changed."
+            case .recoveryDestinationOccupied:
+                return "That location is already in use. Nothing was replaced."
+            case .recoveredSettingsNotSaved:
+                return "The recovered settings could not be saved, so the recovered library was not opened. "
+                    + "The recovery copy was left untouched."
+            case .ioFailed:
+                return "The recovery action could not finish. Nothing was replaced."
+            }
+        }
+        return "The recovery action could not finish. Nothing was replaced."
     }
 
     private static func defaultBundleName() -> String {

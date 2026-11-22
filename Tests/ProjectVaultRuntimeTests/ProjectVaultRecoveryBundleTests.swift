@@ -3,11 +3,10 @@ import CryptoKit
 import Foundation
 import HubTestSupport
 import NikoMusicCore
-@testable import ProjectVaultRuntime
+import ProjectVaultRuntime
 import XCTest
 
-/// Recovery-bundle format tests (`ProjectVaultRecoveryService.writeBundle` and
-/// `stageBundle`) using disposable fixtures only.
+/// Recovery-bundle service tests using disposable fixtures only.
 ///
 /// Archive-content verification stays the responsibility of the existing
 /// restore runtime; these tests cover metadata round-trips, forced automation
@@ -47,13 +46,14 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
             )
         )
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(database: database, settings: settings, to: bundleURL)
+        try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("archive-database.sqlite").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("app-settings.json").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("recovery-manifest.json").path))
 
         let recoveryDestination = root.appendingPathComponent("recovered", isDirectory: true)
-        let result = try ProjectVaultRecoveryService.stageBundle(from: bundleURL, into: recoveryDestination)
+        let result = try ProjectVaultRecoveryBundle.importBundle(from: bundleURL, to: recoveryDestination)
+        XCTAssertEqual(result.bundleVersion, ProjectVaultRecoveryBundle.bundleVersion)
         // Automation forced off and paused; only the three stable switches change.
         XCTAssertFalse(result.settings.vault.isEnabled)
         XCTAssertTrue(result.settings.vault.automationEmergencyStop)
@@ -64,7 +64,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         XCTAssertEqual(result.settings.musicRoots.map(\.id), [active.id, archive.id])
         XCTAssertEqual(result.settings.musicRoots.map(\.pathFallback), [active.pathFallback, archive.pathFallback])
         // Staged database carries the full snapshot and workflow metadata.
-        let stagedDatabase = try SQLiteArchiveDatabase(databaseURL: result.database.url)
+        let stagedDatabase = try SQLiteArchiveDatabase(databaseURL: result.databaseURL)
         XCTAssertEqual(try SQLiteArchiveIndexStore(database: stagedDatabase).loadLatest(), snapshot)
         XCTAssertEqual(
             try SQLiteSongUserMetadataStore(database: stagedDatabase).loadAll()["/tmp/Roundtrip"]?.workflowStatus,
@@ -92,9 +92,9 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         )
         settings.vault.keepPreviousGenerationDays = 14
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(database: database, settings: settings, to: bundleURL)
-        let result = try ProjectVaultRecoveryService.stageBundle(
-            from: bundleURL, into: root.appendingPathComponent("recovered", isDirectory: true)
+        try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
+        let result = try ProjectVaultRecoveryBundle.importBundle(
+            from: bundleURL, to: root.appendingPathComponent("recovered", isDirectory: true)
         )
         XCTAssertFalse(result.settings.vault.isEnabled)
         XCTAssertTrue(result.settings.vault.automationEmergencyStop)
@@ -112,7 +112,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         var settings = fixtureSettings(root: root)
         settings.vault.keepPreviousGenerationDays = 21
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(database: database, settings: settings, to: bundleURL)
+        try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
         let removedKeys = ["automaticArchiving", "inactivityDays", "minimumFreeSpaceGiB", "launchAtLogin"]
         let settingsURL = bundleURL.appendingPathComponent("app-settings.json")
         func vaultObject(_ url: URL) throws -> [String: Any] {
@@ -135,8 +135,8 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]).write(to: settingsURL, options: [.atomic])
         try rewriteManifestChecksums(bundleURL: bundleURL)
 
-        let result = try ProjectVaultRecoveryService.stageBundle(
-            from: bundleURL, into: root.appendingPathComponent("recovered", isDirectory: true)
+        let result = try ProjectVaultRecoveryBundle.importBundle(
+            from: bundleURL, to: root.appendingPathComponent("recovered", isDirectory: true)
         )
         XCTAssertFalse(result.settings.vault.isEnabled)
         XCTAssertTrue(result.settings.vault.automationEmergencyStop)
@@ -160,17 +160,17 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         _ = try SQLiteArchiveIndexStore(database: database)
         let settings = fixtureSettings(root: root)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(database: database, settings: settings, to: bundleURL)
+        try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
 
         let settingsURL = bundleURL.appendingPathComponent("app-settings.json")
         let originalData = try Data(contentsOf: settingsURL)
         try (originalData + Data([0x20])).write(to: settingsURL, options: [.atomic])
         let recoveryDestination = root.appendingPathComponent("recovered", isDirectory: true)
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.stageBundle(from: bundleURL, into: recoveryDestination)
+            try ProjectVaultRecoveryBundle.importBundle(from: bundleURL, to: recoveryDestination)
         ) { error in
-            guard let bundleError = error as? ProjectVaultRecoveryError else {
-                return XCTFail("expected ProjectVaultRecoveryError, got \(error)")
+            guard let bundleError = error as? ProjectVaultRecoveryBundle.BundleError else {
+                return XCTFail("expected BundleError, got \(error)")
             }
             guard case .checksumMismatch = bundleError else {
                 return XCTFail("expected checksumMismatch, got \(bundleError)")
@@ -189,7 +189,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
         _ = try SQLiteArchiveIndexStore(database: database)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(
+        try ProjectVaultRecoveryBundle.exportBundle(
             database: database, settings: fixtureSettings(root: root), to: bundleURL
         )
         // Break the schema but repair the checksum so the failure is a schema
@@ -200,10 +200,10 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
 
         let recoveryDestination = root.appendingPathComponent("recovered", isDirectory: true)
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.stageBundle(from: bundleURL, into: recoveryDestination)
+            try ProjectVaultRecoveryBundle.importBundle(from: bundleURL, to: recoveryDestination)
         ) { error in
-            guard let bundleError = error as? ProjectVaultRecoveryError else {
-                return XCTFail("expected ProjectVaultRecoveryError, got \(error)")
+            guard let bundleError = error as? ProjectVaultRecoveryBundle.BundleError else {
+                return XCTFail("expected BundleError, got \(error)")
             }
             guard case .settingsSchemaInvalid = bundleError else {
                 return XCTFail("expected settingsSchemaInvalid, got \(bundleError)")
@@ -221,12 +221,12 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         _ = try SQLiteArchiveIndexStore(database: database)
         let settings = fixtureSettings(root: root)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(database: database, settings: settings, to: bundleURL)
+        try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
         // Second export to the same occupied bundle path fails; first bundle intact.
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.writeBundle(database: database, settings: settings, to: bundleURL)
+            try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
         ) { error in
-            XCTAssertTrue(error is ProjectVaultRecoveryError)
+            XCTAssertTrue(error is ProjectVaultRecoveryBundle.BundleError)
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("recovery-manifest.json").path))
 
@@ -234,18 +234,18 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         let linkURL = root.appendingPathComponent("bundle-link", isDirectory: true)
         try FileManager.default.createSymbolicLink(atPath: linkURL.path, withDestinationPath: bundleURL.path)
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.writeBundle(database: database, settings: settings, to: linkURL)
+            try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: linkURL)
         )
 
         // Non-empty recovery destination rejected and left unchanged.
         let recoveryDestination = root.appendingPathComponent("recovered", isDirectory: true)
-        _ = try ProjectVaultRecoveryService.stageBundle(from: bundleURL, into: recoveryDestination)
+        _ = try ProjectVaultRecoveryBundle.importBundle(from: bundleURL, to: recoveryDestination)
         let stagedCount = try FileManager.default.contentsOfDirectory(atPath: recoveryDestination.path).count
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.stageBundle(from: bundleURL, into: recoveryDestination)
+            try ProjectVaultRecoveryBundle.importBundle(from: bundleURL, to: recoveryDestination)
         ) { error in
-            guard let bundleError = error as? ProjectVaultRecoveryError else {
-                return XCTFail("expected ProjectVaultRecoveryError, got \(error)")
+            guard let bundleError = error as? ProjectVaultRecoveryBundle.BundleError else {
+                return XCTFail("expected BundleError, got \(error)")
             }
             guard case .recoveryDestinationOccupied = bundleError else {
                 return XCTFail("expected recoveryDestinationOccupied, got \(bundleError)")
@@ -258,9 +258,9 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         let fileDestination = root.appendingPathComponent("recovered-file", isDirectory: false)
         try Data("x".utf8).write(to: fileDestination)
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.stageBundle(from: bundleURL, into: fileDestination)
+            try ProjectVaultRecoveryBundle.importBundle(from: bundleURL, to: fileDestination)
         ) { error in
-            guard let bundleError = error as? ProjectVaultRecoveryError,
+            guard let bundleError = error as? ProjectVaultRecoveryBundle.BundleError,
                   case .recoveryDestinationOccupied = bundleError
             else { return XCTFail("expected recoveryDestinationOccupied, got \(error)") }
         }
@@ -277,7 +277,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
             roots: ["/archive"], songs: [], scannedAt: Date(timeIntervalSince1970: 1_700_000_002)
         ))
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(
+        try ProjectVaultRecoveryBundle.exportBundle(
             database: database, settings: fixtureSettings(root: root), to: bundleURL
         )
         let listingBefore = try FileManager.default.contentsOfDirectory(atPath: bundleURL.path).sorted()
@@ -285,8 +285,8 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("archive-database.sqlite-wal").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("archive-database.sqlite-shm").path))
 
-        _ = try ProjectVaultRecoveryService.stageBundle(
-            from: bundleURL, into: root.appendingPathComponent("recovered", isDirectory: true)
+        _ = try ProjectVaultRecoveryBundle.importBundle(
+            from: bundleURL, to: root.appendingPathComponent("recovered", isDirectory: true)
         )
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: bundleURL.path).sorted(), listingBefore)
         XCTAssertEqual(try bundleHashes(bundleURL: bundleURL), hashesBefore)
@@ -302,18 +302,18 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
         _ = try SQLiteArchiveIndexStore(database: database)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(
+        try ProjectVaultRecoveryBundle.exportBundle(
             database: database, settings: fixtureSettings(root: root), to: bundleURL
         )
         // Unexpected WAL sidecar is rejected without touching originals.
         let sidecarURL = bundleURL.appendingPathComponent("archive-database.sqlite-wal", isDirectory: false)
         try Data("unexpected".utf8).write(to: sidecarURL)
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.stageBundle(
-                from: bundleURL, into: root.appendingPathComponent("recovered", isDirectory: true)
+            try ProjectVaultRecoveryBundle.importBundle(
+                from: bundleURL, to: root.appendingPathComponent("recovered", isDirectory: true)
             )
         ) { error in
-            guard let bundleError = error as? ProjectVaultRecoveryError,
+            guard let bundleError = error as? ProjectVaultRecoveryBundle.BundleError,
                   case .databaseIntegrityFailed = bundleError
             else { return XCTFail("expected databaseIntegrityFailed, got \(error)") }
         }
@@ -329,8 +329,8 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         try savedData.write(to: outsideURL)
         try FileManager.default.createSymbolicLink(atPath: databaseURL.path, withDestinationPath: outsideURL.path)
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.stageBundle(
-                from: bundleURL, into: root.appendingPathComponent("recovered2", isDirectory: true)
+            try ProjectVaultRecoveryBundle.importBundle(
+                from: bundleURL, to: root.appendingPathComponent("recovered2", isDirectory: true)
             )
         )
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("recovered2").path))
@@ -343,14 +343,14 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
         _ = try SQLiteArchiveIndexStore(database: database)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(
+        try ProjectVaultRecoveryBundle.exportBundle(
             database: database, settings: fixtureSettings(root: root), to: bundleURL
         )
         // Missing manifest fails closed without creating recovery output.
         try FileManager.default.removeItem(at: bundleURL.appendingPathComponent("recovery-manifest.json"))
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.stageBundle(
-                from: bundleURL, into: root.appendingPathComponent("recovered-missing", isDirectory: true)
+            try ProjectVaultRecoveryBundle.importBundle(
+                from: bundleURL, to: root.appendingPathComponent("recovered-missing", isDirectory: true)
             )
         )
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("recovered-missing").path))
@@ -362,7 +362,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         let intactDatabase = try SQLiteArchiveDatabase(databaseURL: intactRoot.appendingPathComponent("source.sqlite"))
         _ = try SQLiteArchiveIndexStore(database: intactDatabase)
         let intactBundle = intactRoot.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(
+        try ProjectVaultRecoveryBundle.exportBundle(
             database: intactDatabase, settings: fixtureSettings(root: intactRoot), to: intactBundle
         )
         let databaseURL = intactBundle.appendingPathComponent("archive-database.sqlite")
@@ -372,11 +372,11 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         try bytes.write(to: databaseURL, options: [.atomic])
         try rewriteManifestChecksums(bundleURL: intactBundle)
         XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.stageBundle(
-                from: intactBundle, into: intactRoot.appendingPathComponent("recovered", isDirectory: true)
+            try ProjectVaultRecoveryBundle.importBundle(
+                from: intactBundle, to: intactRoot.appendingPathComponent("recovered", isDirectory: true)
             )
         ) { error in
-            guard let bundleError = error as? ProjectVaultRecoveryError,
+            guard let bundleError = error as? ProjectVaultRecoveryBundle.BundleError,
                   case .databaseIntegrityFailed = bundleError
             else { return XCTFail("expected databaseIntegrityFailed, got \(error)") }
         }
@@ -393,9 +393,9 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         var settings = fixtureSettings(root: root)
         settings.vault.lastSuccessfulVerificationAt = Date(timeIntervalSince1970: 1_700_000_000.123456)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryService.writeBundle(database: database, settings: settings, to: bundleURL)
-        let result = try ProjectVaultRecoveryService.stageBundle(
-            from: bundleURL, into: root.appendingPathComponent("recovered", isDirectory: true)
+        try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
+        let result = try ProjectVaultRecoveryBundle.importBundle(
+            from: bundleURL, to: root.appendingPathComponent("recovered", isDirectory: true)
         )
         XCTAssertEqual(
             try XCTUnwrap(result.settings.vault.lastSuccessfulVerificationAt).timeIntervalSince1970,
@@ -453,8 +453,8 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         let databaseData = try Data(contentsOf: bundleURL.appendingPathComponent("archive-database.sqlite"))
         let settingsData = try Data(contentsOf: bundleURL.appendingPathComponent("app-settings.json"))
         let files = [
-            ProjectVaultRecoveryService.databaseFileName: sha256Hex(databaseData),
-            ProjectVaultRecoveryService.settingsFileName: sha256Hex(settingsData),
+            ProjectVaultRecoveryBundle.databaseFileName: sha256Hex(databaseData),
+            ProjectVaultRecoveryBundle.settingsFileName: sha256Hex(settingsData),
         ]
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
         object["files"] = files
