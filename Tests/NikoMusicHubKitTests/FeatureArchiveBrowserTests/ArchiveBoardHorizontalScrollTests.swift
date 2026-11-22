@@ -194,9 +194,8 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 300),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: ArchiveBoardLanesView(
-            columns: columns, viewModel: model, compactEmptyStages: false, onInteract: {}
-        ))
+        let activity = ToolActivity()
+        let host = NSHostingView(rootView: ActiveToolLanes(activity: activity, columns: columns, model: model))
         window.contentView = host
         window.orderFront(nil)
         defer { window.close() }
@@ -222,6 +221,18 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         // Proves a negative: without the stop, the next step comes after 280 ms.
         try await Task.sleep(for: .milliseconds(450))
         XCTAssertEqual(clip.bounds.minX, settled, accuracy: 0.5, "the board kept moving after the drag ended")
+
+        // Another tool is shown while a new drag is held at the edge: the archive pane stays
+        // mounted and AppKit may send no end of the drag. The board must stop, and a late
+        // drag location must not start it again.
+        third.locationChanged(100 + settled)
+        activity.isActive = false
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+        let whenInactive = clip.bounds.minX
+        third.locationChanged(100 + whenInactive)
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(clip.bounds.minX, whenInactive, accuracy: 0.5, "the board kept moving while another tool was shown")
     }
 
     func testDragOriginsUseLiveClipOffsetAndScrollTargetsAreClamped() {
@@ -261,6 +272,24 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
             ),
             viewModel: fixture.model, onInteract: onInteract, locationChanged: { _, _ in }, ended: {}
         )
+    }
+
+    @MainActor
+    private final class ToolActivity: ObservableObject {
+        @Published var isActive = true
+    }
+
+    /// The production lanes view with the shell's active-tool flag, in a fixed layout direction.
+    private struct ActiveToolLanes: View {
+        @ObservedObject var activity: ToolActivity
+        let columns: [ArchiveBoardColumn]
+        let model: ArchiveLibraryStore
+
+        var body: some View {
+            ArchiveBoardLanesView(columns: columns, viewModel: model, compactEmptyStages: false, onInteract: {})
+                .environment(\.hubToolIsActive, activity.isActive)
+                .environment(\.layoutDirection, .leftToRight)
+        }
     }
 
     private struct Fixture {

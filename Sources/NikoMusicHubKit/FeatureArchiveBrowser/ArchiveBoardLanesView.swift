@@ -6,6 +6,9 @@ struct ArchiveBoardLanesView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
+    /// The archive pane stays mounted while another tool is shown, so the board is hidden
+    /// without a disappear and without the end of a drag that is over it.
+    @Environment(\.hubToolIsActive) private var isActiveTool
 
     let columns: [ArchiveBoardColumn]
     @ObservedObject var viewModel: ArchiveLibraryStore
@@ -46,6 +49,9 @@ struct ArchiveBoardLanesView: View {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDisappear { edgeAutoScroller.stop() }
+        .onChange(of: isActiveTool) { _, isActive in
+            if !isActive { edgeAutoScroller.stop() }
+        }
     }
 
     /// A drag location is local to the lane receiving the card. Combine
@@ -55,6 +61,10 @@ struct ArchiveBoardLanesView: View {
         columnID: String,
         localX: CGFloat
     ) {
+        guard isActiveTool else {
+            edgeAutoScroller.stop()
+            return
+        }
         let origins = scrolling.columnOrigins()
         guard let pointerX = scrolling.pointerX(columnID: columnID, localX: localX) else { return }
         let leadingIndex = leadingVisibleColumnIndex(origins)
