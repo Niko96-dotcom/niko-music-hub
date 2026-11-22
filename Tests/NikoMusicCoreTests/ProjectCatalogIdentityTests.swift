@@ -10,14 +10,17 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         let reconciler = ProjectCatalogReconciler()
         let initial = try reconciler.reconcile(
             existing: [],
-            observations: [observation(rootID: activeRootID, path: "Neon Sky", kind: .active)],
+            observation: observation(rootID: activeRootID, path: "Neon Sky", kind: .active),
             observedAt: Date(timeIntervalSince1970: 1_000)
         )
         let original = try XCTUnwrap(initial.entries.first)
 
+        // The Active folder is gone after the move, and the catalog knows it.
+        var afterMove = initial.entries
+        afterMove[0].record.locations[0].availability = .missing
         let moved = try reconciler.reconcile(
-            existing: initial.entries,
-            observations: [observation(rootID: archiveRootID, path: "2026/Neon Sky", kind: .archive)],
+            existing: afterMove,
+            observation: observation(rootID: archiveRootID, path: "2026/Neon Sky", kind: .archive),
             observedAt: observedAt
         )
 
@@ -77,12 +80,12 @@ final class ProjectCatalogIdentityTests: XCTestCase {
 
     func testDeliveryTitleRefreshPreservesProjectIDAndSurvivesOlderArchiveLabels() throws {
         let reconciler = ProjectCatalogReconciler()
-        let first = try reconciler.reconcile(existing: [], observations: [observation(rootID: activeRootID, path: "Working Session", kind: .active)])
+        let first = try reconciler.reconcile(existing: [], observation: observation(rootID: activeRootID, path: "Working Session", kind: .active))
         let originalID = try XCTUnwrap(first.entries.first?.record.id)
         var active = observation(rootID: activeRootID, path: "Working Session", kind: .active)
         active.canonicalTitle = "NEW SONG"
         let refreshed = try reconciler.reconcile(existing: first.entries, observations: [active,
-            observation(rootID: archiveRootID, path: "Working Session", kind: .archive)], markUnobservedMissing: false)
+            observation(rootID: archiveRootID, path: "Working Session", kind: .archive)])
         let record = try XCTUnwrap(refreshed.entries.first?.record)
         XCTAssertEqual(refreshed.entries.count, 1)
         XCTAssertEqual(record.id, originalID)
@@ -119,8 +122,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         let incremental = try reconciler.reconcile(
             existing: first.entries,
             existingReviews: [resolvedReview],
-            observations: [observation(rootID: activeRootID, path: "Neon Sky", kind: .active)],
-            markUnobservedMissing: false,
+            observation: observation(rootID: activeRootID, path: "Neon Sky", kind: .active),
             observedAt: observedAt
         )
 
@@ -141,8 +143,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
 
         XCTAssertThrowsError(try reconciler.reconcile(
             existing: duplicates,
-            observations: [observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence)],
-            markUnobservedMissing: false,
+            observation: observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence),
             observedAt: observedAt
         )) { error in
             XCTAssertEqual(
@@ -180,8 +181,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
             let existing = [entry(id: "bbbbbbbb-0000-0000-0000-000000000001", path: "Mirror", evidence: stored)]
             XCTAssertThrowsError(try reconciler.reconcile(
                 existing: existing,
-                observations: [observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: fresh)],
-                markUnobservedMissing: false,
+                observation: observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: fresh),
                 observedAt: observedAt
             ), label) { error in
                 XCTAssertEqual(
@@ -200,8 +200,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
 
         let result = try reconciler.reconcile(
             existing: existing,
-            observations: [observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence)],
-            markUnobservedMissing: false,
+            observation: observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence),
             observedAt: observedAt
         )
 
@@ -221,8 +220,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         // Observed at a third location: both copies match, so neither may be chosen.
         XCTAssertThrowsError(try reconciler.reconcile(
             existing: copies,
-            observations: [observation(rootID: archiveRootID, path: "2026/Mirror", kind: .archive, evidence: evidence)],
-            markUnobservedMissing: false,
+            observation: observation(rootID: archiveRootID, path: "2026/Mirror", kind: .archive, evidence: evidence),
             observedAt: observedAt
         )) { error in
             XCTAssertEqual(
@@ -233,8 +231,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         // Observed at the first copy's own location: still ambiguous while another copy matches.
         XCTAssertThrowsError(try reconciler.reconcile(
             existing: copies,
-            observations: [observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence)],
-            markUnobservedMissing: false,
+            observation: observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence),
             observedAt: observedAt
         )) { error in
             XCTAssertEqual(
@@ -258,7 +255,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
 
         let moved = try reconciler.reconcile(
             existing: existing,
-            observations: [observation(rootID: archiveRootID, path: "2026/Winter", kind: .archive, evidence: wholeSecond)],
+            observation: observation(rootID: archiveRootID, path: "2026/Winter", kind: .archive, evidence: wholeSecond),
             observedAt: observedAt
         )
 
@@ -292,8 +289,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         let merged = try reconciler.reconcile(
             existing: existing,
             existingReviews: [keepSeparate, pending],
-            observations: [observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence)],
-            markUnobservedMissing: false,
+            observation: observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence),
             observedAt: observedAt
         )
         XCTAssertEqual(merged.reviews, [keepSeparate, pending])
@@ -302,11 +298,10 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         XCTAssertThrowsError(try reconciler.reconcile(
             existing: existing,
             existingReviews: [keepSeparate, pending],
-            observations: [observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: ProjectIdentityEvidence(
+            observation: observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: ProjectIdentityEvidence(
                 folderName: "Mirror",
                 cubaseFiles: [ProjectFileIdentity(name: "Mirror-05.cpr", byteCount: 1, modifiedAt: observedAt)]
-            ))],
-            markUnobservedMissing: false,
+            )),
             observedAt: observedAt
         ))
     }
@@ -331,8 +326,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         let result = try reconciler.reconcile(
             existing: existing,
             existingReviews: [review],
-            observations: [observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: fresh)],
-            markUnobservedMissing: false,
+            observation: observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: fresh),
             observedAt: observedAt
         )
 
@@ -369,8 +363,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         let result = try reconciler.reconcile(
             existing: existing,
             existingReviews: [review],
-            observations: [observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: fresh)],
-            markUnobservedMissing: false,
+            observation: observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: fresh),
             observedAt: observedAt
         )
 
@@ -401,8 +394,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         let result = try reconciler.reconcile(
             existing: duplicates,
             existingReviews: [review],
-            observations: [observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence)],
-            markUnobservedMissing: false,
+            observation: observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence),
             observedAt: observedAt
         )
 
@@ -445,8 +437,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         XCTAssertThrowsError(try reconciler.reconcile(
             existing: copies,
             existingReviews: [link],
-            observations: [observed],
-            markUnobservedMissing: false,
+            observation: observed,
             observedAt: observedAt
         )) { error in
             XCTAssertEqual(
@@ -465,8 +456,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         let result = try reconciler.reconcile(
             existing: copies,
             existingReviews: [link, separate],
-            observations: [observed],
-            markUnobservedMissing: false,
+            observation: observed,
             observedAt: observedAt
         )
 
@@ -505,8 +495,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         XCTAssertThrowsError(try reconciler.reconcile(
             existing: duplicates,
             existingReviews: [separate(first, second)],
-            observations: [observed],
-            markUnobservedMissing: false,
+            observation: observed,
             observedAt: observedAt
         )) { error in
             XCTAssertEqual(
@@ -518,8 +507,7 @@ final class ProjectCatalogIdentityTests: XCTestCase {
         let result = try reconciler.reconcile(
             existing: duplicates,
             existingReviews: [separate(first, second), separate(first, third), separate(second, third)],
-            observations: [observed],
-            markUnobservedMissing: false,
+            observation: observed,
             observedAt: observedAt
         )
 
@@ -529,6 +517,99 @@ final class ProjectCatalogIdentityTests: XCTestCase {
             result.metadataMigrations["root://\(activeRootID.uuidString.lowercased())/Mirror"],
             third
         )
+    }
+
+    /// A wrong confident match can authorize Project Vault work on the wrong folder. Each row is
+    /// a folder that looks like a stored project without proof: the reconciler refuses, or it
+    /// creates a separate entry (with a pending review where the names match) and leaves the
+    /// stored entries as they were. Only a shared content hash or the exact file set binds.
+    func testAmbiguousFoldersAreNeverBoundToAStoredProject() throws {
+        enum Expected {
+            case refused(ProjectCatalogReconciler.Ambiguity)
+            /// A new entry; `reviewed` are the stored projects its pending reviews ask about.
+            case separate(reviewed: [ProjectID])
+        }
+        func uuid(_ number: Int) -> String { "abababab-0000-4000-8000-00000000000\(number)" }
+        func id(_ number: Int) -> ProjectID { ProjectID(rawValue: UUID(uuidString: uuid(number))!) }
+        func evidence(_ folder: String, _ file: String, _ bytes: Int64, savedAfter seconds: TimeInterval = 0) -> ProjectIdentityEvidence {
+            ProjectIdentityEvidence(
+                folderName: folder,
+                cubaseFiles: [ProjectFileIdentity(name: file, byteCount: bytes, modifiedAt: Date(timeIntervalSince1970: 1_000 + seconds))],
+                inventoryVersion: 1
+            )
+        }
+        let mirror = evidence("Mirror", "Mirror.cpr", 100)
+        // A forward save of `mirror`: accepted as the same project only at its own Active folder.
+        let mirrorSaved = evidence("Mirror", "Mirror.cpr", 120, savedAfter: 2)
+        let otherProject = evidence("Mirror", "Other.cpr", 7)
+        let twoCopies = [entry(id: uuid(1), path: "Mirror", evidence: mirror), entry(id: uuid(2), path: "Mirror copy", evidence: mirror)]
+        let stored = [entry(id: uuid(1), path: "Mirror", evidence: mirror)]
+
+        let rows: [(name: String, existing: [ProjectCatalogEntry], observed: ProjectCatalogObservation, expected: Expected)] = [
+            ("two entries claim the folder",
+             [entry(id: uuid(1), path: "Mirror", evidence: mirror), entry(id: uuid(2), path: "Mirror", evidence: mirror)],
+             observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: mirror),
+             .refused(.duplicateLocation([id(1), id(2)]))),
+            ("two entries match the files, seen at a third place",
+             twoCopies,
+             observation(rootID: archiveRootID, path: "2026/Mirror", kind: .archive, evidence: mirror),
+             .refused(.multipleStrongMatches([id(1), id(2)]))),
+            ("two entries match the files, seen at the first one's folder",
+             twoCopies,
+             observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: mirror),
+             .refused(.multipleStrongMatches([id(1), id(2)]))),
+            ("a path reused by a different project",
+             [entry(id: uuid(1), path: "Mirror", evidence: otherProject)],
+             observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: mirror),
+             .refused(.locationEvidenceMismatch(id(1)))),
+            ("moved and renamed, saved since",
+             stored,
+             observation(rootID: activeRootID, path: "2026/Night Drive", kind: .active, evidence: evidence("Night Drive", "Mirror.cpr", 120, savedAfter: 2)),
+             .separate(reviewed: [])),
+            ("moved under the same folder name, saved since",
+             stored,
+             observation(rootID: activeRootID, path: "2026/Mirror", kind: .active, evidence: mirrorSaved),
+             .separate(reviewed: [id(1)])),
+            ("the same folder name in another root",
+             stored,
+             observation(rootID: archiveRootID, path: "Mirror", kind: .archive, evidence: mirrorSaved),
+             .separate(reviewed: [id(1)])),
+            ("renamed by letter case only, saved since",
+             stored,
+             observation(rootID: activeRootID, path: "mirror", kind: .active, evidence: evidence("mirror", "Mirror.cpr", 120, savedAfter: 2)),
+             .separate(reviewed: [id(1)])),
+            ("two stored folders share the name",
+             [entry(id: uuid(1), path: "2025/Mirror", evidence: mirror), entry(id: uuid(2), path: "2026/Mirror", evidence: otherProject)],
+             observation(rootID: activeRootID, path: "2027/Mirror", kind: .active, evidence: mirrorSaved),
+             .separate(reviewed: [id(1), id(2)])),
+        ]
+
+        for row in rows {
+            let outcome = Result {
+                try ProjectCatalogReconciler().reconcile(existing: row.existing, observation: row.observed, observedAt: observedAt)
+            }
+            switch (row.expected, outcome) {
+            case (.refused(let ambiguity), .failure(let error)):
+                XCTAssertEqual(error as? ProjectCatalogReconciler.Ambiguity, ambiguity, row.name)
+            case (.separate(let reviewed), .success(let result)):
+                XCTAssertEqual(Array(result.entries.dropLast()), row.existing, "\(row.name): the stored entries stay as they were")
+                let created = try XCTUnwrap(result.entries.last, row.name)
+                XCTAssertEqual(result.entries.count, row.existing.count + 1, row.name)
+                XCTAssertFalse(row.existing.map(\.record.id).contains(created.record.id), row.name)
+                XCTAssertEqual(created.record.locations.map(\.relativePath), [row.observed.location.relativePath], row.name)
+                XCTAssertEqual(
+                    result.metadataMigrations,
+                    ["root://\(row.observed.location.rootID.uuidString.lowercased())/\(row.observed.location.relativePath)": created.record.id],
+                    row.name
+                )
+                XCTAssertEqual(result.reviews.map(\.existingProjectID), reviewed, row.name)
+                XCTAssertTrue(result.reviews.allSatisfy { $0.resolution == .pending && $0.candidateProjectID == created.record.id }, row.name)
+            case (.refused, .success(let result)):
+                XCTFail("\(row.name): bound to \(result.metadataMigrations) instead of refusing")
+            case (.separate, .failure(let error)):
+                XCTFail("\(row.name): refused with \(error)")
+            }
+        }
     }
 
     private func preciseEvidence() -> ProjectIdentityEvidence {
@@ -574,5 +655,31 @@ final class ProjectCatalogIdentityTests: XCTestCase {
                 selectedContentHashes: ["fixture-content-hash"]
             )
         )
+    }
+}
+
+extension ProjectCatalogReconciler {
+    /// Several folders seen one after the other: each result is the next observation's catalog.
+    func reconcile(
+        existing: [ProjectCatalogEntry],
+        existingReviews: [ProjectIdentityReview] = [],
+        observations: [ProjectCatalogObservation],
+        observedAt: Date = Date()
+    ) throws -> ProjectCatalogReconciliation {
+        var result = ProjectCatalogReconciliation(entries: existing, reviews: existingReviews, metadataMigrations: [:])
+        for observation in observations {
+            let next = try reconcile(
+                existing: result.entries,
+                existingReviews: result.reviews,
+                observation: observation,
+                observedAt: observedAt
+            )
+            result = ProjectCatalogReconciliation(
+                entries: next.entries,
+                reviews: next.reviews,
+                metadataMigrations: result.metadataMigrations.merging(next.metadataMigrations) { _, new in new }
+            )
+        }
+        return result
     }
 }

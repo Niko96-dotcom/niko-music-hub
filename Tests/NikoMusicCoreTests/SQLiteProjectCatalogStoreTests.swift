@@ -166,8 +166,7 @@ final class SQLiteProjectCatalogStoreTests: XCTestCase {
         XCTAssertThrowsError(try ProjectCatalogReconciler().reconcile(
             existing: entries,
             existingReviews: try catalogStore.loadReviews(),
-            observations: [ProjectCatalogObservation(canonicalTitle: "Fixture Song", location: location, evidence: fresh)],
-            markUnobservedMissing: false
+            observation: ProjectCatalogObservation(canonicalTitle: "Fixture Song", location: location, evidence: fresh)
         ))
         XCTAssertEqual(try rawRows(database), rawBefore)
     }
@@ -196,12 +195,11 @@ final class SQLiteProjectCatalogStoreTests: XCTestCase {
             let merged = try ProjectCatalogReconciler().reconcile(
                 existing: try store.loadEntries(),
                 existingReviews: try store.loadReviews(),
-                observations: [ProjectCatalogObservation(
+                observation: ProjectCatalogObservation(
                     canonicalTitle: "Neon Sky",
                     location: ProjectLocation(rootID: rootID, relativePath: "Neon Sky", kind: .active),
                     evidence: evidence
-                )],
-                markUnobservedMissing: false,
+                ),
                 observedAt: observedAt
             )
             try store.apply(merged)

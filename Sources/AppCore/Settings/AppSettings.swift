@@ -105,7 +105,6 @@ public struct VaultSettings: Equatable, Codable, Sendable {
     public var automationEmergencyStop: Bool
     public var independentBackupConfirmed: Bool
     public var lastSuccessfulVerificationAt: Date?
-    public var lastRestoreDrillAt: Date?
     /// App metadata only. Paths are stable scan identifiers; pinning never writes
     /// into or changes a project folder. Stored under the key
     /// `keepLocalProjectIDs` as the array of strings older builds read (ADR 021).
@@ -130,7 +129,6 @@ public struct VaultSettings: Equatable, Codable, Sendable {
         automationEmergencyStop: Bool = false,
         independentBackupConfirmed: Bool = false,
         lastSuccessfulVerificationAt: Date? = nil,
-        lastRestoreDrillAt: Date? = nil,
         keepLocalPins: KeepLocalPins = KeepLocalPins(),
         keepLocalReviewRequired: Bool = false
     ) {
@@ -146,7 +144,6 @@ public struct VaultSettings: Equatable, Codable, Sendable {
         self.automationEmergencyStop = automationEmergencyStop
         self.independentBackupConfirmed = independentBackupConfirmed
         self.lastSuccessfulVerificationAt = lastSuccessfulVerificationAt
-        self.lastRestoreDrillAt = lastRestoreDrillAt
         self.keepLocalPins = keepLocalPins
         self.keepLocalReviewRequired = keepLocalReviewRequired
     }
@@ -181,12 +178,14 @@ public struct VaultSettings: Equatable, Codable, Sendable {
 
     /// Settings written by 1.8.1 and earlier also hold `automaticArchiving`,
     /// `inactivityDays`, `minimumFreeSpaceGiB` and `launchAtLogin` (the
-    /// removed background-archiving switch). The decoder ignores those keys.
+    /// removed background-archiving switch), and settings up to 1.9.1 hold
+    /// `lastRestoreDrillAt` (the removed test restore). The decoder ignores
+    /// those keys, whatever their value, and the next save drops them.
     private enum CodingKeys: String, CodingKey {
         case isEnabled, activeRootID, archiveRootID
         case transferFreeSpaceReserveGiB, keepPreviousGenerationDays
         case rolloutStage, spaceIntent, automationEmergencyStop, independentBackupConfirmed
-        case lastSuccessfulVerificationAt, lastRestoreDrillAt
+        case lastSuccessfulVerificationAt
         case keepLocalPins = "keepLocalProjectIDs"
         case keepLocalReviewRequired
     }
@@ -243,7 +242,6 @@ public struct VaultSettings: Equatable, Codable, Sendable {
             independentBackupConfirmed = false
         }
         lastSuccessfulVerificationAt = try values.decodeIfPresent(Date.self, forKey: .lastSuccessfulVerificationAt)
-        lastRestoreDrillAt = try values.decodeIfPresent(Date.self, forKey: .lastRestoreDrillAt)
         if values.contains(.keepLocalPins) {
             keepLocalPins = try values.decode(KeepLocalPins.self, forKey: .keepLocalPins)
         } else {

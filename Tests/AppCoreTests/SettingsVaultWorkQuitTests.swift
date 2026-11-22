@@ -1,8 +1,8 @@
 @testable import AppCore
 import XCTest
 
-/// ADR-019 for work that registers no cancel, such as the Settings ▸ Project Vault recovery copy and test
-/// restore (`claimExtraJob`). Quit asks about it and says the truth: this work cannot stop part-way, so a
+/// ADR-019 for work that registers no cancel, such as the Settings ▸ Project Vault recovery copy
+/// (`claimExtraJob`). Quit asks about it and says the truth: this work cannot stop part-way, so a
 /// confirmed quit cancels nothing there, waits for it up to the deadline and then ends it unfinished.
 /// Until 2026-11-09 it ran unregistered and quit cut it off without asking.
 @MainActor
@@ -10,18 +10,16 @@ final class SettingsVaultWorkQuitTests: XCTestCase {
     func testWorkWithoutACancelAsksAndSaysQuitWaitsForIt() {
         let center = ShellJobStatusCenter(jobRunner: JobRunner())
         XCTAssertTrue(center.claimExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: ShellJobStatusCopy.exportingRecoveryCopy))
-        XCTAssertTrue(center.claimExtraJob(sourceID: ShellJobExtraSourceID.restoreDrill, status: ShellJobStatusCopy.testingRestore))
         let coordinator = HubTerminationCoordinator(jobStatusCenter: center)
 
         XCTAssertEqual(center.jobs, [], "Settings shows this progress itself; the jobs strip lists none of it")
-        XCTAssertEqual(center.quitBlockingWork.map(\.id), ["recovery-copy", "restore-drill"])
-        XCTAssertEqual(center.quitBlockingWork.map(\.stopsAtQuit), [false, false])
+        XCTAssertEqual(center.quitBlockingWork.map(\.id), ["recovery-copy"])
+        XCTAssertEqual(center.quitBlockingWork.map(\.stopsAtQuit), [false])
         guard case .ask(let prompt) = coordinator.decision() else {
-            return XCTFail("A recovery copy and a test restore must ask before quitting")
+            return XCTFail("A recovery copy must ask before quitting")
         }
         XCTAssertEqual(prompt.message, """
         Exporting a recovery copy
-        Testing a restore
 
         This work cannot stop part-way. Quitting waits up to 5 seconds for it to finish, then ends it unfinished.
         """)
@@ -30,7 +28,6 @@ final class SettingsVaultWorkQuitTests: XCTestCase {
         XCTAssertEqual(prompt.keepOpenButton, "Keep Music Hub Open")
 
         center.setExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: nil)
-        center.setExtraJob(sourceID: ShellJobExtraSourceID.restoreDrill, status: nil)
         XCTAssertEqual(coordinator.decision(), .terminateNow, "finished work no longer holds quit")
     }
 

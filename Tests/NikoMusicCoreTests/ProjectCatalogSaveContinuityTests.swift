@@ -38,7 +38,7 @@ final class ProjectCatalogSaveContinuityTests: XCTestCase {
         for fresh in [evidence([file("Song.cpr", 120, 2)]),
                       evidence([file("Song.cpr", 100, 2)]),
                       evidence([file("Song.cpr", 100, 0), file("Song v2.cpr", 120, 2)])] {
-            let result = try reconcile([prior], fresh, markMissing: false)
+            let result = try reconcile([prior], fresh)
             XCTAssertEqual(result.entries[0].record.id, prior.record.id)
             XCTAssertEqual(result.entries[0].evidence, fresh)
         }
@@ -87,7 +87,7 @@ final class ProjectCatalogSaveContinuityTests: XCTestCase {
         XCTAssertEqual(result.entries[0].record.id, prior.record.id)
         XCTAssertEqual(result.entries[0].evidence.cubaseFiles, fresh.cubaseFiles)
         // Superseded file attributes must no longer nominate the saved project at a new path.
-        let separate = try reconcile(result.entries, old, path: "Old copy", markMissing: false)
+        let separate = try reconcile(result.entries, old, path: "Old copy")
         XCTAssertEqual(separate.entries.count, 2)
         let createdThenSaved = try ProjectCatalogReconciler().reconcile(existing: [], observations: [observation(old), observation(fresh)])
         XCTAssertEqual(createdThenSaved.entries.count, 1)
@@ -101,7 +101,7 @@ final class ProjectCatalogSaveContinuityTests: XCTestCase {
         var review = ProjectIdentityReview(existingProjectID: prior.record.id, candidateProjectID: ProjectID(),
                                            reason: ProjectCatalogReconciler.Ambiguity.locationEvidenceMismatch(prior.record.id).description)
         review.resolution = .link
-        let linked = try ProjectCatalogReconciler().reconcile(existing: [prior], existingReviews: [review], observations: [observation(fresh)])
+        let linked = try ProjectCatalogReconciler().reconcile(existing: [prior], existingReviews: [review], observation: observation(fresh))
         XCTAssertEqual(linked.entries[0].evidence.cubaseFiles, fresh.cubaseFiles)
         let moved = try reconcile(linked.entries, fresh, path: "Renamed")
         XCTAssertEqual(moved.entries.map(\.record.id), [prior.record.id])
@@ -124,7 +124,7 @@ final class ProjectCatalogSaveContinuityTests: XCTestCase {
     }
 
     private func reconcile(_ entries: [ProjectCatalogEntry], _ evidence: ProjectIdentityEvidence, path: String = "Song",
-                           kind: LocationKind = .active, markMissing: Bool = true) throws -> ProjectCatalogReconciliation {
-        try ProjectCatalogReconciler().reconcile(existing: entries, observations: [observation(evidence, path: path, kind: kind)], markUnobservedMissing: markMissing)
+                           kind: LocationKind = .active) throws -> ProjectCatalogReconciliation {
+        try ProjectCatalogReconciler().reconcile(existing: entries, observation: observation(evidence, path: path, kind: kind))
     }
 }

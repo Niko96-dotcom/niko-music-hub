@@ -29,7 +29,8 @@ final class ProjectVaultDiagnosticsExporterUniqueNameTests: XCTestCase {
             try ProjectVaultDiagnosticsExporter.export(
                 settings: settings,
                 health: health,
-                to: destination
+                to: destination,
+                admittedBy: ToolOutputGuard(settings: settings)
             )
         ) { error in
             XCTAssertEqual(error as? ProjectVaultDiagnosticsExportError, .destinationInsideMusicRoot)
@@ -65,7 +66,9 @@ final class ProjectVaultDiagnosticsExporterUniqueNameTests: XCTestCase {
 
         for destination in refused {
             XCTAssertThrowsError(
-                try ProjectVaultDiagnosticsExporter.export(settings: settings, health: health, to: destination),
+                try ProjectVaultDiagnosticsExporter.export(
+                    settings: settings, health: health, to: destination, admittedBy: ToolOutputGuard(settings: settings)
+                ),
                 destination.path
             ) { error in
                 XCTAssertEqual(error as? ProjectVaultDiagnosticsExportError, .destinationInsideMusicRoot)
@@ -74,7 +77,9 @@ final class ProjectVaultDiagnosticsExporterUniqueNameTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("diag.txt").path))
 
         let besideTheRoot = sibling.appendingPathComponent("diag.txt")
-        try ProjectVaultDiagnosticsExporter.export(settings: settings, health: health, to: besideTheRoot)
+        try ProjectVaultDiagnosticsExporter.export(
+            settings: settings, health: health, to: besideTheRoot, admittedBy: ToolOutputGuard(settings: settings)
+        )
         XCTAssertTrue(FileManager.default.fileExists(atPath: besideTheRoot.path))
     }
 
@@ -118,7 +123,9 @@ final class ProjectVaultDiagnosticsExporterUniqueNameTests: XCTestCase {
 
         for destination in refused {
             XCTAssertThrowsError(
-                try ProjectVaultDiagnosticsExporter.export(settings: settings, health: health, to: destination),
+                try ProjectVaultDiagnosticsExporter.export(
+                    settings: settings, health: health, to: destination, admittedBy: ToolOutputGuard(settings: settings)
+                ),
                 destination.path
             ) { error in
                 XCTAssertEqual(error as? ProjectVaultDiagnosticsExportError, .destinationInsideMusicRoot)
@@ -129,12 +136,72 @@ final class ProjectVaultDiagnosticsExporterUniqueNameTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: missingOutside.path))
 
         let legitimate = outside.appendingPathComponent("diag.txt")    // (e)
-        try ProjectVaultDiagnosticsExporter.export(settings: settings, health: health, to: legitimate)
+        try ProjectVaultDiagnosticsExporter.export(
+            settings: settings, health: health, to: legitimate, admittedBy: ToolOutputGuard(settings: settings)
+        )
         XCTAssertTrue(
             try String(contentsOf: legitimate, encoding: .utf8)
                 .hasPrefix("Niko Music Hub — Project Vault diagnostics")
         )
         XCTAssertEqual(try Self.tree(at: root), treeBefore)
+    }
+
+    /// An archive folder renamed in Finder keeps its bookmark but not its stored path. The
+    /// export is checked against the roots every tool output is checked against, so the
+    /// renamed folder stays refused, and the check comes before anything is created: no
+    /// folder and no file. The same destination is written once the guard has no such root.
+    func testExportIntoARenamedRootIsRefusedBeforeAnythingIsCreated() throws {
+        struct MovedBookmarks: SecurityScopedBookmarkResolving {
+            let locations: [Data: URL]
+            func resolveBookmark(_ data: Data) throws -> URL { throw SecurityScopedBookmarkError.staleBookmark }
+            func currentLocation(ofBookmark data: Data) -> URL? { locations[data] }
+        }
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("nmh-diag-renamed-\(UUID().uuidString)", isDirectory: true)
+        let renamed = base.appendingPathComponent("Archive 2026", isDirectory: true)
+        try fm.createDirectory(at: renamed, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let bookmark = Data("archive".utf8)
+        var settings = AppSettings()
+        settings.musicRoots = [StoredMusicRoot(
+            role: .archive,
+            url: base.appendingPathComponent("Archive", isDirectory: true),
+            securityScopedBookmark: bookmark
+        )]
+        let health = ProjectVaultHealth(
+            providerStatus: .availableLocal,
+            lastSuccessfulVerificationAt: nil,
+            hasIndependentBackup: false
+        )
+        let outputGuard = ToolOutputGuard(settings: settings, bookmarks: MovedBookmarks(locations: [bookmark: renamed]))
+        let newFolder = renamed.appendingPathComponent("Support", isDirectory: true)
+        let destinations = [
+            renamed.appendingPathComponent("diag.txt"),
+            newFolder.appendingPathComponent("diag.txt"),
+            base.appendingPathComponent("Archive", isDirectory: true).appendingPathComponent("diag.txt"),
+        ]
+
+        for destination in destinations {
+            XCTAssertThrowsError(
+                try ProjectVaultDiagnosticsExporter.export(
+                    settings: settings, health: health, to: destination, admittedBy: outputGuard
+                ),
+                destination.path
+            ) { error in
+                XCTAssertEqual(error as? ProjectVaultDiagnosticsExportError, .destinationInsideMusicRoot)
+            }
+        }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: renamed.path), [], "no file and no new folder in the renamed root")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: base.path), ["Archive 2026"], "the stored path's folder was not created")
+
+        // The refusal is the guard's: a guard without the bookmark's location admits the
+        // same destination, and the export creates the missing folder itself.
+        let withoutBookmarkLocation = ToolOutputGuard(settings: settings, bookmarks: MovedBookmarks(locations: [:]))
+        try ProjectVaultDiagnosticsExporter.export(
+            settings: settings, health: health, to: destinations[1], admittedBy: withoutBookmarkLocation
+        )
+        XCTAssertTrue(fm.fileExists(atPath: destinations[1].path))
     }
 
     /// Every entry below `root` (links not followed) with its kind and, for a link,

@@ -236,690 +236,351 @@ public struct ProjectCatalogReconciler: Sendable {
 
     public init() {}
 
-    /// Matching order per observation. Location means the same root and the identical
-    /// relative path string; evidence means the existing high-confidence rule (a shared
-    /// content hash, or the exact same set of file identities).
+    /// Binds one observed folder to a catalog entry. Location means the same root and the
+    /// identical relative path string; evidence means the high-confidence rule (a shared
+    /// content hash, or the exact same set of file identities). A folder name never binds.
     /// 1. Two or more entries at the location: ambiguous.
     /// 2. One entry at the location: reuse its single strong match, or a forward save
     ///    evolution at that Active location when no other entry strongly matches.
     /// 3. No entry at the location: one strong match merges (a moved folder); several are
     ///    ambiguous; none creates a new entry and, for matching names, a review.
-    /// Ambiguity throws so a caller cannot persist a half-decided result.
+    /// A resolved review decides the ambiguity it names. Any other ambiguity throws, so a
+    /// caller cannot persist a half-decided result. `metadataMigrations` maps the observed
+    /// location, and every entry a Link folded away, to its project.
     public func reconcile(
         existing: [ProjectCatalogEntry],
         existingReviews: [ProjectIdentityReview] = [],
-        observations: [ProjectCatalogObservation],
-        markUnobservedMissing: Bool = true,
+        observation: ProjectCatalogObservation,
         observedAt: Date = Date()
     ) throws -> ProjectCatalogReconciliation {
-        var entries = existing.map { entry in
-            var copy = entry
-            if markUnobservedMissing {
-                copy.record.locations = copy.record.locations.map { location in
-                    var missing = location
-                    missing.availability = .missing
-                    return missing
-                }
-            }
-            return copy
-        }
-        var reviews = existingReviews
+        var pass = Pass(
+            existing: existing,
+            entries: existing,
+            reviews: existingReviews,
+            observation: observation,
+            observedAt: observedAt
+        )
+        try pass.run()
+        return ProjectCatalogReconciliation(entries: pass.entries, reviews: pass.reviews, metadataMigrations: pass.migrations)
+    }
+
+    /// One observation against the catalog. Every lookup scans `entries` in order, so an
+    /// ambiguity names its entries, and a Link folds them, in catalog order.
+    private struct Pass {
+        /// The catalog as it was handed in, before a confirmed Link folded entries.
+        let existing: [ProjectCatalogEntry]
+        var entries: [ProjectCatalogEntry]
+        var reviews: [ProjectIdentityReview]
+        let observation: ProjectCatalogObservation
+        let observedAt: Date
         var migrations: [String: ProjectID] = [:]
-        var indexes = LookupIndexes()
-        indexes.reviewPairs = Set(reviews.map { Set([$0.existingProjectID, $0.candidateProjectID]) })
-        for (index, entry) in entries.enumerated() {
-            indexes.register(entry, at: index)
+
+        private var location: ProjectLocation { observation.location }
+
+        private var legacyPath: String {
+            "root://\(location.rootID.uuidString.lowercased())/\(location.relativePath)"
         }
 
-        for observation in observations {
-            // Indexed candidate lookup preserving EXACT identity policy.
-            // Location: identical (rootID, relativePath). Evidence: shared content
-            // hash OR exact file-identity set (never title). Results are sorted by
-            // entries order so ambiguity payloads and order-dependent merges match
-            // the original full scans exactly.
-            let locationKey = LocationKey(rootID: observation.location.rootID, relativePath: observation.location.relativePath)
-            var sameLocation = indexes.sameLocationIndexes(for: locationKey)
-            var strongMatches = indexes.strongMatchIndexes(for: observation.evidence)
-            // A review names two projects. In a conflict of three or more, the
-            // pairs a person already linked are merged first; the rest is decided
-            // only by reviews that cover it (see `duplicateDecision`), never by a
-            // decision about two of them.
-            while true {
+        mutating func run() throws {
+            var sameLocation: [Int]
+            var strongMatches: [Int]
+            // A review names two projects. In a conflict of three or more, the pairs a
+            // person already linked are merged first; the rest is decided only by reviews
+            // that cover it (see `duplicateDecision`), never by a decision about two of them.
+            var mergedLinks: Bool
+            repeat {
+                sameLocation = entries.indices.filter { entries[$0].locationIndex(of: location) != nil }
+                strongMatches = entries.indices.filter {
+                    entries[$0].evidence.isHighConfidenceMatch(with: observation.evidence)
+                }
                 let conflicting = conflictingIndexes(sameLocation: sameLocation, strongMatches: strongMatches)
-                guard conflicting.count > 2,
-                      mergeConfirmedLinks(
-                          among: conflicting.map { entries[$0].record.id },
-                          reviews: reviews,
-                          entries: &entries,
-                          indexes: &indexes,
-                          migrations: &migrations
-                      )
-                else { break }
-                sameLocation = indexes.sameLocationIndexes(for: locationKey)
-                strongMatches = indexes.strongMatchIndexes(for: observation.evidence)
-            }
+                mergedLinks = conflicting.count > 2
+                    && mergeConfirmedLinks(among: conflicting.map { entries[$0].record.id })
+            } while mergedLinks
 
             if sameLocation.count > 1 {
-                let conflictingIDs = sameLocation.map { entries[$0].record.id }
-                if let decision = duplicateDecision(for: conflictingIDs, in: reviews) {
-                    applyDuplicateDecision(
-                        decision,
-                        observation: observation,
-                        entries: &entries,
-                        indexes: &indexes,
-                        migrations: &migrations,
-                        observedAt: observedAt
-                    )
-                    continue
-                }
-                throw Ambiguity.duplicateLocation(conflictingIDs)
+                let ids = sameLocation.map { entries[$0].record.id }
+                guard let decision = duplicateDecision(for: ids) else { throw Ambiguity.duplicateLocation(ids) }
+                applyDuplicateDecision(decision, claimingIDs: ids)
+                return
             }
-            if let index = sameLocation.first {
-                if !strongMatches.contains(index) {
-                    if let decision = mismatchDecision(
-                        for: entries[index].record.id,
-                        entries: entries,
-                        reviews: reviews
-                    ) {
-                        applyMismatchDecision(
-                            decision,
-                            observation: observation,
-                            existingIndex: index,
-                            entries: &entries,
-                            indexes: &indexes,
-                            migrations: &migrations,
-                            observedAt: observedAt
-                        )
-                        continue
-                    }
-                    if observation.location.kind == .active,
-                       (existing.first(where: { $0.record.id == entries[index].record.id }) ?? entries[index]).record.locations.contains(where: {
-                           $0.rootID == observation.location.rootID && $0.relativePath == observation.location.relativePath
-                               && $0.kind == .active && $0.availability != .missing
-                       }),
-                       strongMatches.isEmpty,
-                       observation.evidence.isSaveEvolution(of: entries[index].evidence) {
-                        mergeIndexed(observation, at: index, entries: &entries, indexes: &indexes, observedAt: observedAt)
-                        migrations[legacyPath(for: observation.location)] = entries[index].record.id
-                        continue
-                    }
-                    throw Ambiguity.locationEvidenceMismatch(entries[index].record.id)
+            let locationIndex = sameLocation.first
+            if let index = locationIndex, !strongMatches.contains(index) {
+                let id = entries[index].record.id
+                if let decision = mismatchDecision(for: id) {
+                    applyMismatchDecision(decision, existingIndex: index)
+                } else if strongMatches.isEmpty, isSaveEvolution(at: index) {
+                    accept(at: index)
+                } else {
+                    throw Ambiguity.locationEvidenceMismatch(id)
                 }
-                if strongMatches.count > 1 {
-                    let conflictingIDs = strongMatches.map { entries[$0].record.id }
-                    if let decision = duplicateDecision(for: conflictingIDs, in: reviews) {
-                        applyMultipleMatchDecision(
-                            decision,
-                            observation: observation,
-                            locationIndex: index,
-                            matchIDs: conflictingIDs,
-                            entries: &entries,
-                            indexes: &indexes,
-                            migrations: &migrations,
-                            observedAt: observedAt
-                        )
-                        continue
-                    }
-                    throw Ambiguity.multipleStrongMatches(conflictingIDs)
-                }
-                mergeIndexed(observation, at: index, entries: &entries, indexes: &indexes, observedAt: observedAt)
-                migrations[legacyPath(for: observation.location)] = entries[index].record.id
-                continue
-            }
-
-            if strongMatches.count == 1, let index = strongMatches.first {
-                mergeIndexed(observation, at: index, entries: &entries, indexes: &indexes, observedAt: observedAt)
-                migrations[legacyPath(for: observation.location)] = entries[index].record.id
-                continue
+                return
             }
             if strongMatches.count > 1 {
-                let conflictingIDs = strongMatches.map { entries[$0].record.id }
-                if let decision = duplicateDecision(for: conflictingIDs, in: reviews) {
-                    applyMultipleMatchDecision(
-                        decision,
-                        observation: observation,
-                        locationIndex: nil,
-                        matchIDs: conflictingIDs,
-                        entries: &entries,
-                        indexes: &indexes,
-                        migrations: &migrations,
-                        observedAt: observedAt
-                    )
-                    continue
-                }
-                throw Ambiguity.multipleStrongMatches(conflictingIDs)
+                let ids = strongMatches.map { entries[$0].record.id }
+                guard let decision = duplicateDecision(for: ids) else { throw Ambiguity.multipleStrongMatches(ids) }
+                applyMultipleMatchDecision(decision, locationIndex: locationIndex, matchIDs: ids)
+                return
             }
-
-            let newEntry = ProjectCatalogEntry(
-                record: ProjectRecord(canonicalTitle: observation.canonicalTitle, locations: [observation.location]),
-                evidence: observation.evidence
-            )
-            entries.append(newEntry)
-            migrations[legacyPath(for: observation.location)] = newEntry.record.id
-
-            // Weak name lookup is indexed but exact: normalized folder-name
-            // equality only, in entries order, excluding the just-appended entry
-            // (which is not yet registered, matching the original dropLast()).
-            // Same-batch previously merged/created entries ARE registered, so
-            // same-batch newly merged evidence stays visible.
-            if !observation.evidence.normalizedFolderName.isEmpty,
-               let folderIDs = indexes.folderNameToIDs[observation.evidence.normalizedFolderName] {
-                let weakIndices = folderIDs.compactMap { indexes.idToIndex[$0] }.sorted()
-                for weakIndex in weakIndices {
-                    let weak = entries[weakIndex]
-                    appendReviewIfNeeded(ProjectIdentityReview(
-                        existingProjectID: weak.record.id,
-                        candidateProjectID: newEntry.record.id,
-                        reason: "The names match, but the files don’t clearly show it’s the same project."
-                    ), to: &reviews, pairs: &indexes.reviewPairs)
-                }
+            if let index = locationIndex ?? strongMatches.first {
+                accept(at: index)
+                return
             }
-            indexes.register(newEntry, at: entries.count - 1)
+            createEntry()
         }
 
-        return ProjectCatalogReconciliation(entries: entries, reviews: reviews, metadataMigrations: migrations)
-    }
+        // MARK: Questions
 
-    // MARK: - Indexed lookup state
-
-    /// Exact-match indexes only. No approximate matching, no caps, no global cache:
-    /// every map key uses the same equality the original scans used, and every
-    /// mutation path below keeps the maps synchronized (correctness over speed).
-    private struct LocationKey: Hashable, Sendable {
-        let rootID: UUID
-        let relativePath: String
-    }
-
-    private struct LookupIndexes: Sendable {
-        var idToIndex: [ProjectID: Int] = [:]
-        var locationToIDs: [LocationKey: Set<ProjectID>] = [:]
-        var hashToIDs: [String: Set<ProjectID>] = [:]
-        var filesToIDs: [Set<ProjectFileIdentity>: Set<ProjectID>] = [:]
-        var folderNameToIDs: [String: Set<ProjectID>] = [:]
-        var reviewPairs: Set<Set<ProjectID>> = []
-
-        /// Entries claiming the exact location, in entries order.
-        func sameLocationIndexes(for key: LocationKey) -> [Int] {
-            guard let ids = locationToIDs[key] else { return [] }
-            return ids.compactMap { idToIndex[$0] }.sorted()
+        /// The entries an observation cannot be assigned between: several at its
+        /// location, else several strong matches (when the claimed location, if any,
+        /// is one of them). Mirrors the order of checks in `run`.
+        private func conflictingIndexes(sameLocation: [Int], strongMatches: [Int]) -> [Int] {
+            if sameLocation.count > 1 { return sameLocation }
+            if let index = sameLocation.first, !strongMatches.contains(index) { return [] }
+            return strongMatches.count > 1 ? strongMatches : []
         }
 
-        /// Entries with a shared content hash or the exact file-identity set, in entries order.
-        func strongMatchIndexes(for evidence: ProjectIdentityEvidence) -> [Int] {
-            var ids = Set<ProjectID>()
-            for hash in evidence.selectedContentHashes {
-                if let hit = hashToIDs[hash] {
-                    ids.formUnion(hit)
-                }
-            }
-            if !evidence.cubaseFiles.isEmpty,
-               let hit = filesToIDs[evidence.cubaseFiles] {
-                ids.formUnion(hit)
-            }
-            return ids.compactMap { idToIndex[$0] }.sorted()
+        /// Save continuity never crosses folders: the entry already held the observed folder
+        /// as a present Active location in the catalog as handed in, and the fresh files
+        /// continue its stored ones.
+        private func isSaveEvolution(at index: Int) -> Bool {
+            let entry = entries[index]
+            guard location.kind == .active,
+                  let stored = existing.first(where: { $0.record.id == entry.record.id }),
+                  stored.record.locations.contains(where: {
+                      $0.rootID == location.rootID && $0.relativePath == location.relativePath
+                          && $0.kind == .active && $0.availability != .missing
+                  })
+            else { return false }
+            return observation.evidence.isSaveEvolution(of: entry.evidence)
         }
 
-        mutating func register(_ entry: ProjectCatalogEntry, at index: Int) {
-            let id = entry.record.id
-            idToIndex[id] = index
-            for location in entry.record.locations {
-                let key = LocationKey(rootID: location.rootID, relativePath: location.relativePath)
-                locationToIDs[key, default: []].insert(id)
-            }
-            for hash in entry.evidence.selectedContentHashes {
-                hashToIDs[hash, default: []].insert(id)
-            }
-            if !entry.evidence.cubaseFiles.isEmpty {
-                filesToIDs[entry.evidence.cubaseFiles, default: []].insert(id)
-            }
-            if !entry.evidence.normalizedFolderName.isEmpty {
-                folderNameToIDs[entry.evidence.normalizedFolderName, default: []].insert(id)
+        /// A Keep Separate / Link row about two already-cataloged projects must not
+        /// silently resolve a later evidence mismatch at one of those folders.
+        private func mismatchDecision(for existingID: ProjectID) -> ProjectIdentityReview? {
+            let catalogIDs = Set(entries.map(\.record.id))
+            let mismatchReason = Ambiguity.locationEvidenceMismatch(existingID).description
+            return reviews.first { review in
+                review.resolution != .pending
+                    && review.existingProjectID == existingID
+                    && !catalogIDs.contains(review.candidateProjectID)
+                    && review.reason == mismatchReason
             }
         }
 
-        mutating func unregister(id: ProjectID, evidence: ProjectIdentityEvidence, locations: [ProjectLocation]) {
-            idToIndex.removeValue(forKey: id)
-            for location in locations {
-                let key = LocationKey(rootID: location.rootID, relativePath: location.relativePath)
-                if var set = locationToIDs[key] {
-                    set.remove(id)
-                    if set.isEmpty {
-                        locationToIDs.removeValue(forKey: key)
-                    } else {
-                        locationToIDs[key] = set
-                    }
-                }
-            }
-            for hash in evidence.selectedContentHashes {
-                if var set = hashToIDs[hash] {
-                    set.remove(id)
-                    if set.isEmpty {
-                        hashToIDs.removeValue(forKey: hash)
-                    } else {
-                        hashToIDs[hash] = set
-                    }
-                }
-            }
-            if !evidence.cubaseFiles.isEmpty {
-                if var set = filesToIDs[evidence.cubaseFiles] {
-                    set.remove(id)
-                    if set.isEmpty {
-                        filesToIDs.removeValue(forKey: evidence.cubaseFiles)
-                    } else {
-                        filesToIDs[evidence.cubaseFiles] = set
-                    }
-                }
-            }
-            if !evidence.normalizedFolderName.isEmpty {
-                if var set = folderNameToIDs[evidence.normalizedFolderName] {
-                    set.remove(id)
-                    if set.isEmpty {
-                        folderNameToIDs.removeValue(forKey: evidence.normalizedFolderName)
-                    } else {
-                        folderNameToIDs[evidence.normalizedFolderName] = set
-                    }
-                }
-            }
-        }
-
-        /// Synchronize after an accepted observation. The file-set key is replaced;
-        /// content hashes grow and locations are only added/updated in place.
-        mutating func noteMerged(
-            id: ProjectID,
-            at index: Int,
-            oldEvidence: ProjectIdentityEvidence,
-            oldLocations: [ProjectLocation],
-            newEntry: ProjectCatalogEntry
-        ) {
-            idToIndex[id] = index
-            if oldEvidence.cubaseFiles != newEntry.evidence.cubaseFiles {
-                if !oldEvidence.cubaseFiles.isEmpty {
-                    if var set = filesToIDs[oldEvidence.cubaseFiles] {
-                        set.remove(id)
-                        if set.isEmpty {
-                            filesToIDs.removeValue(forKey: oldEvidence.cubaseFiles)
-                        } else {
-                            filesToIDs[oldEvidence.cubaseFiles] = set
-                        }
-                    }
-                }
-                if !newEntry.evidence.cubaseFiles.isEmpty {
-                    filesToIDs[newEntry.evidence.cubaseFiles, default: []].insert(id)
-                }
-            }
-            let addedHashes = newEntry.evidence.selectedContentHashes.subtracting(oldEvidence.selectedContentHashes)
-            for hash in addedHashes {
-                hashToIDs[hash, default: []].insert(id)
-            }
-            let oldKeys = Set(oldLocations.map { LocationKey(rootID: $0.rootID, relativePath: $0.relativePath) })
-            for location in newEntry.record.locations {
-                let key = LocationKey(rootID: location.rootID, relativePath: location.relativePath)
-                if !oldKeys.contains(key) {
-                    locationToIDs[key, default: []].insert(id)
-                }
-            }
-        }
-
-        mutating func rebuildIDToIndex(for entries: [ProjectCatalogEntry]) {
-            idToIndex.removeAll(keepingCapacity: true)
-            idToIndex.reserveCapacity(entries.count)
-            for (index, entry) in entries.enumerated() {
-                idToIndex[entry.record.id] = index
-            }
-        }
-    }
-
-    private func mergeIndexed(
-        _ observation: ProjectCatalogObservation,
-        at index: Int,
-        entries: inout [ProjectCatalogEntry],
-        indexes: inout LookupIndexes,
-        observedAt: Date
-    ) {
-        let oldEvidence = entries[index].evidence
-        let oldLocations = entries[index].record.locations
-        merge(observation, into: &entries[index], observedAt: observedAt)
-        indexes.noteMerged(
-            id: entries[index].record.id,
-            at: index,
-            oldEvidence: oldEvidence,
-            oldLocations: oldLocations,
-            newEntry: entries[index]
-        )
-    }
-
-    private func appendReviewIfNeeded(
-        _ review: ProjectIdentityReview,
-        to reviews: inout [ProjectIdentityReview],
-        pairs: inout Set<Set<ProjectID>>
-    ) {
-        let pair = Set([review.existingProjectID, review.candidateProjectID])
-        guard !pairs.contains(pair) else { return }
-        pairs.insert(pair)
-        reviews.append(review)
-    }
-
-    /// A Keep Separate / Link row about two already-cataloged projects must not
-    /// silently resolve a later evidence mismatch at one of those folders.
-    private func mismatchDecision(
-        for existingID: ProjectID,
-        entries: [ProjectCatalogEntry],
-        reviews: [ProjectIdentityReview]
-    ) -> ProjectIdentityReview? {
-        let catalogIDs = Set(entries.map(\.record.id))
-        let mismatchReason = Ambiguity.locationEvidenceMismatch(existingID).description
-        return reviews.first { review in
-            review.resolution != .pending
-                && review.existingProjectID == existingID
-                && !catalogIDs.contains(review.candidateProjectID)
-                && review.reason == mismatchReason
-        }
-    }
-
-    /// The entries an observation cannot be assigned between: several at its
-    /// location, else several strong matches (when the claimed location, if any,
-    /// is one of them). Mirrors the order of checks in `reconcile`.
-    private func conflictingIndexes(sameLocation: [Int], strongMatches: [Int]) -> [Int] {
-        if sameLocation.count > 1 { return sameLocation }
-        if let index = sameLocation.first, !strongMatches.contains(index) { return [] }
-        return strongMatches.count > 1 ? strongMatches : []
-    }
-
-    /// Merges the pairs among `ids` that a person resolved as Link, each candidate
-    /// into its existing entry (or into whatever that entry was merged into
-    /// earlier in this pass). Returns whether anything was merged.
-    private func mergeConfirmedLinks(
-        among ids: [ProjectID],
-        reviews: [ProjectIdentityReview],
-        entries: inout [ProjectCatalogEntry],
-        indexes: inout LookupIndexes,
-        migrations: inout [String: ProjectID]
-    ) -> Bool {
-        let conflicting = Set(ids)
-        var merged = false
-        for review in reviews where review.resolution == .link
-            && conflicting.isSuperset(of: [review.existingProjectID, review.candidateProjectID]) {
-            guard let keeper = currentID(for: review.existingProjectID, indexes: indexes, migrations: migrations),
-                  let source = currentID(for: review.candidateProjectID, indexes: indexes, migrations: migrations),
-                  keeper != source
-            else { continue }
-            mergeLinkedMatches(ids: [keeper, source], into: keeper, entries: &entries, indexes: &indexes, migrations: &migrations)
-            merged = true
-        }
-        return merged
-    }
-
-    /// Follows merges made earlier in this pass: an ID whose entry was folded
-    /// into another resolves to that entry's ID; an unknown ID resolves to nil.
-    private func currentID(
-        for id: ProjectID,
-        indexes: LookupIndexes,
-        migrations: [String: ProjectID]
-    ) -> ProjectID? {
-        var current = id
-        var seen: Set<ProjectID> = []
-        while indexes.idToIndex[current] == nil {
-            guard seen.insert(current).inserted, let next = migrations[current.description] else { return nil }
-            current = next
-        }
-        return current
-    }
-
-    /// A review decides exactly the two projects it names. A conflict of two is
-    /// decided by their review. A conflict of three or more (confirmed links are
-    /// already merged) is decided only once every pair in it was kept separate;
-    /// a decision about two of them never merges or unclaims the others, which
-    /// the person has not seen.
-    private func duplicateDecision(
-        for conflictingIDs: [ProjectID],
-        in reviews: [ProjectIdentityReview]
-    ) -> ProjectIdentityReview? {
-        let conflicting = Set(conflictingIDs)
-        if let exact = reviews.first(where: { review in
-            review.resolution != .pending
-                && Set([review.existingProjectID, review.candidateProjectID]) == conflicting
-        }) {
-            return exact
-        }
-        guard conflicting.count > 2 else { return nil }
-        let separate = reviews.filter { review in
-            review.resolution == .keepSeparate
-                && conflicting.isSuperset(of: [review.existingProjectID, review.candidateProjectID])
-        }
-        let decidedPairs = Set(separate.map { Set([$0.existingProjectID, $0.candidateProjectID]) })
-        for (offset, first) in conflictingIDs.enumerated() {
-            for second in conflictingIDs[(offset + 1)...] where !decidedPairs.contains([first, second]) {
-                return nil
-            }
-        }
-        // Keep Separate hands the folder to the candidate; prefer the one no
-        // review turned down as the existing side.
-        let turnedDown = Set(separate.map(\.existingProjectID))
-        return separate.first { !turnedDown.contains($0.candidateProjectID) } ?? separate.first
-    }
-
-    private func applyMismatchDecision(
-        _ review: ProjectIdentityReview,
-        observation: ProjectCatalogObservation,
-        existingIndex: Int,
-        entries: inout [ProjectCatalogEntry],
-        indexes: inout LookupIndexes,
-        migrations: inout [String: ProjectID],
-        observedAt: Date
-    ) {
-        switch review.resolution {
-        case .pending:
-            return
-        case .link:
-            mergeIndexed(observation, at: existingIndex, entries: &entries, indexes: &indexes, observedAt: observedAt)
-            migrations[legacyPath(for: observation.location)] = entries[existingIndex].record.id
-        case .keepSeparate:
-            unclaim(observation.location, from: &entries[existingIndex])
-            adoptCandidate(
-                review.candidateProjectID,
-                observation: observation,
-                entries: &entries,
-                indexes: &indexes,
-                migrations: &migrations,
-                observedAt: observedAt
-            )
-        }
-    }
-
-    private func applyDuplicateDecision(
-        _ review: ProjectIdentityReview,
-        observation: ProjectCatalogObservation,
-        entries: inout [ProjectCatalogEntry],
-        indexes: inout LookupIndexes,
-        migrations: inout [String: ProjectID],
-        observedAt: Date
-    ) {
-        switch review.resolution {
-        case .pending:
-            return
-        case .keepSeparate:
-            for index in entries.indices where entries[index].record.id != review.candidateProjectID {
-                unclaim(observation.location, from: &entries[index])
-            }
-            adoptCandidate(
-                review.candidateProjectID,
-                observation: observation,
-                entries: &entries,
-                indexes: &indexes,
-                migrations: &migrations,
-                observedAt: observedAt
-            )
-        case .link:
-            // Indexed read of the claiming set; sorted by entries order to
-            // preserve the original compactMap order for downstream merges.
-            let locationKey = LocationKey(rootID: observation.location.rootID, relativePath: observation.location.relativePath)
-            let claimingIDs: [ProjectID] = {
-                guard let ids = indexes.locationToIDs[locationKey] else { return [] }
-                let ordered = ids.compactMap { (id: ProjectID) -> (Int, ProjectID)? in
-                    guard let idx = indexes.idToIndex[id] else { return nil }
-                    return (idx, id)
-                }.sorted { $0.0 < $1.0 }.map { $0.1 }
-                return ordered
-            }()
-            mergeLinkedMatches(ids: claimingIDs, into: review.existingProjectID, entries: &entries, indexes: &indexes, migrations: &migrations)
-            if let index = indexes.idToIndex[review.existingProjectID] {
-                mergeIndexed(observation, at: index, entries: &entries, indexes: &indexes, observedAt: observedAt)
-                migrations[legacyPath(for: observation.location)] = review.existingProjectID
-            }
-        }
-    }
-
-    private func applyMultipleMatchDecision(
-        _ review: ProjectIdentityReview,
-        observation: ProjectCatalogObservation,
-        locationIndex: Int?,
-        matchIDs: [ProjectID],
-        entries: inout [ProjectCatalogEntry],
-        indexes: inout LookupIndexes,
-        migrations: inout [String: ProjectID],
-        observedAt: Date
-    ) {
-        switch review.resolution {
-        case .pending:
-            return
-        case .keepSeparate:
-            if let locationIndex {
-                mergeIndexed(observation, at: locationIndex, entries: &entries, indexes: &indexes, observedAt: observedAt)
-                migrations[legacyPath(for: observation.location)] = entries[locationIndex].record.id
-            } else {
-                let created = ProjectCatalogEntry(
-                    record: ProjectRecord(canonicalTitle: observation.canonicalTitle, locations: [observation.location]),
-                    evidence: observation.evidence
-                )
-                var entry = created
-                merge(observation, into: &entry, observedAt: observedAt)
-                entries.append(entry)
-                indexes.register(entry, at: entries.count - 1)
-                migrations[legacyPath(for: observation.location)] = entry.record.id
-            }
-        case .link:
-            mergeLinkedMatches(ids: matchIDs, into: review.existingProjectID, entries: &entries, indexes: &indexes, migrations: &migrations)
-            if let index = indexes.idToIndex[review.existingProjectID] {
-                mergeIndexed(observation, at: index, entries: &entries, indexes: &indexes, observedAt: observedAt)
-                migrations[legacyPath(for: observation.location)] = review.existingProjectID
-            }
-        }
-    }
-
-    private func adoptCandidate(
-        _ candidateID: ProjectID,
-        observation: ProjectCatalogObservation,
-        entries: inout [ProjectCatalogEntry],
-        indexes: inout LookupIndexes,
-        migrations: inout [String: ProjectID],
-        observedAt: Date
-    ) {
-        if let index = indexes.idToIndex[candidateID] {
-            mergeIndexed(observation, at: index, entries: &entries, indexes: &indexes, observedAt: observedAt)
-        } else {
-            var created = ProjectCatalogEntry(
-                record: ProjectRecord(
-                    id: candidateID,
-                    canonicalTitle: observation.canonicalTitle,
-                    locations: [observation.location]
-                ),
-                evidence: observation.evidence
-            )
-            merge(observation, into: &created, observedAt: observedAt)
-            entries.append(created)
-            indexes.register(created, at: entries.count - 1)
-        }
-        migrations[legacyPath(for: observation.location)] = candidateID
-    }
-
-    private func mergeLinkedMatches(
-        ids: [ProjectID],
-        into keeperID: ProjectID,
-        entries: inout [ProjectCatalogEntry],
-        indexes: inout LookupIndexes,
-        migrations: inout [String: ProjectID]
-    ) {
-        guard var keeper = entries.first(where: { $0.record.id == keeperID }) else { return }
-        let oldKeeperEvidence = keeper.evidence
-        let oldKeeperLocations = keeper.record.locations
-        var removed: [(id: ProjectID, evidence: ProjectIdentityEvidence, locations: [ProjectLocation])] = []
-        for sourceID in ids where sourceID != keeperID {
-            guard let source = entries.first(where: { $0.record.id == sourceID }) else { continue }
-            mergeEntry(source, into: &keeper)
-            migrations[sourceID.description] = keeperID
-            removed.append((id: sourceID, evidence: source.evidence, locations: source.record.locations))
-        }
-        for item in removed {
-            indexes.unregister(id: item.id, evidence: item.evidence, locations: item.locations)
-        }
-        entries.removeAll { ids.contains($0.record.id) && $0.record.id != keeperID }
-        indexes.rebuildIDToIndex(for: entries)
-        if let index = indexes.idToIndex[keeperID] {
-            entries[index] = keeper
-            indexes.noteMerged(
-                id: keeperID,
-                at: index,
-                oldEvidence: oldKeeperEvidence,
-                oldLocations: oldKeeperLocations,
-                newEntry: keeper
-            )
-        } else {
-            entries.append(keeper)
-            indexes.register(keeper, at: entries.count - 1)
-        }
-    }
-
-    private func mergeEntry(_ source: ProjectCatalogEntry, into target: inout ProjectCatalogEntry) {
-        for location in source.record.locations {
-            if let index = target.record.locations.firstIndex(where: {
-                $0.rootID == location.rootID && $0.relativePath == location.relativePath
+        /// A review decides exactly the two projects it names. A conflict of two is
+        /// decided by their review. A conflict of three or more (confirmed links are
+        /// already merged) is decided only once every pair in it was kept separate;
+        /// a decision about two of them never merges or unclaims the others, which
+        /// the person has not seen.
+        private func duplicateDecision(for conflictingIDs: [ProjectID]) -> ProjectIdentityReview? {
+            let conflicting = Set(conflictingIDs)
+            if let exact = reviews.first(where: { review in
+                review.resolution != .pending
+                    && Set([review.existingProjectID, review.candidateProjectID]) == conflicting
             }) {
-                if target.record.locations[index].availability == .missing, location.availability != .missing {
-                    target.record.locations[index] = location
+                return exact
+            }
+            guard conflicting.count > 2 else { return nil }
+            let separate = reviews.filter { review in
+                review.resolution == .keepSeparate
+                    && conflicting.isSuperset(of: [review.existingProjectID, review.candidateProjectID])
+            }
+            let decidedPairs = Set(separate.map { Set([$0.existingProjectID, $0.candidateProjectID]) })
+            for (offset, first) in conflictingIDs.enumerated() {
+                for second in conflictingIDs[(offset + 1)...] where !decidedPairs.contains([first, second]) {
+                    return nil
                 }
-            } else {
-                target.record.locations.append(location)
+            }
+            // Keep Separate hands the folder to the candidate; prefer the one no
+            // review turned down as the existing side.
+            let turnedDown = Set(separate.map(\.existingProjectID))
+            return separate.first { !turnedDown.contains($0.candidateProjectID) } ?? separate.first
+        }
+
+        /// Follows merges made earlier in this pass: an ID whose entry was folded
+        /// into another resolves to that entry's ID; an unknown ID resolves to nil.
+        private func currentID(for id: ProjectID) -> ProjectID? {
+            var current = id
+            var seen: Set<ProjectID> = []
+            while !entries.contains(where: { $0.record.id == current }) {
+                guard seen.insert(current).inserted, let next = migrations[current.description] else { return nil }
+                current = next
+            }
+            return current
+        }
+
+        // MARK: Decisions a person made
+
+        /// Several entries claim the observed folder.
+        private mutating func applyDuplicateDecision(_ review: ProjectIdentityReview, claimingIDs: [ProjectID]) {
+            switch review.resolution {
+            case .pending:
+                return
+            case .keepSeparate:
+                for index in entries.indices where entries[index].record.id != review.candidateProjectID {
+                    unclaim(at: index)
+                }
+                adopt(review.candidateProjectID)
+            case .link:
+                link(claimingIDs, into: review.existingProjectID)
             }
         }
-        target.evidence.cubaseFiles.formUnion(source.evidence.cubaseFiles)
-        target.evidence.selectedContentHashes.formUnion(source.evidence.selectedContentHashes)
-    }
 
-    private func unclaim(_ location: ProjectLocation, from entry: inout ProjectCatalogEntry) {
-        guard let index = entry.record.locations.firstIndex(where: {
-            $0.rootID == location.rootID && $0.relativePath == location.relativePath
-        }) else { return }
-        entry.record.locations[index].availability = .missing
-    }
+        /// One entry claims the observed folder, and its evidence does not match.
+        private mutating func applyMismatchDecision(_ review: ProjectIdentityReview, existingIndex: Int) {
+            switch review.resolution {
+            case .pending:
+                return
+            case .link:
+                accept(at: existingIndex)
+            case .keepSeparate:
+                unclaim(at: existingIndex)
+                adopt(review.candidateProjectID)
+            }
+        }
 
-    private func merge(_ observation: ProjectCatalogObservation, into entry: inout ProjectCatalogEntry, observedAt: Date) {
-        // Display identity may evolve with the current full-song delivery.
-        // File evidence owns the ProjectID; older archive labels cannot undo
-        // the title learned from the active project.
-        if observation.location.kind == .active,
-           !observation.canonicalTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            entry.record.canonicalTitle = observation.canonicalTitle
+        /// The evidence matches several entries; `locationIndex` is the one at the observed folder.
+        private mutating func applyMultipleMatchDecision(
+            _ review: ProjectIdentityReview,
+            locationIndex: Int?,
+            matchIDs: [ProjectID]
+        ) {
+            switch review.resolution {
+            case .pending:
+                return
+            case .keepSeparate:
+                if let locationIndex {
+                    accept(at: locationIndex)
+                } else {
+                    adopt(ProjectID())
+                }
+            case .link:
+                link(matchIDs, into: review.existingProjectID)
+            }
         }
-        let sameLocation = entry.record.locations.firstIndex {
-            $0.rootID == observation.location.rootID && $0.relativePath == observation.location.relativePath
-        }
-        var location = observation.location
-        location.lastSeenAt = observedAt
-        location.availability = observation.location.availability
-        if let sameLocation {
-            entry.record.locations[sameLocation] = location
-        } else {
-            entry.record.locations.append(location)
-        }
-        entry.record.lastVerifiedAt = observedAt
-        // This is a current snapshot. Unioning old and new sizes/times makes no later
-        // observation match it, so moving the project would silently fork its identity.
-        entry.evidence.cubaseFiles = observation.evidence.cubaseFiles
-        entry.evidence.inventoryVersion = observation.evidence.inventoryVersion
-        entry.evidence.selectedContentHashes.formUnion(observation.evidence.selectedContentHashes)
-    }
 
-    private func legacyPath(for location: ProjectLocation) -> String {
-        "root://\(location.rootID.uuidString.lowercased())/\(location.relativePath)"
+        /// Merges the pairs among `ids` that a person resolved as Link, each candidate
+        /// into its existing entry (or into whatever that entry was merged into
+        /// earlier in this pass). Returns whether anything was merged.
+        private mutating func mergeConfirmedLinks(among ids: [ProjectID]) -> Bool {
+            let conflicting = Set(ids)
+            var merged = false
+            for review in reviews where review.resolution == .link
+                && conflicting.isSuperset(of: [review.existingProjectID, review.candidateProjectID]) {
+                guard let keeper = currentID(for: review.existingProjectID),
+                      let source = currentID(for: review.candidateProjectID),
+                      keeper != source
+                else { continue }
+                fold([source], into: keeper)
+                merged = true
+            }
+            return merged
+        }
+
+        // MARK: Changes
+
+        /// Binds the observation to `entries[index]`.
+        private mutating func accept(at index: Int) {
+            var entry = entries[index]
+            // Display identity may evolve with the current full-song delivery.
+            // File evidence owns the ProjectID; older archive labels cannot undo
+            // the title learned from the active project.
+            if location.kind == .active,
+               !observation.canonicalTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                entry.record.canonicalTitle = observation.canonicalTitle
+            }
+            var seen = location
+            seen.lastSeenAt = observedAt
+            if let held = entry.locationIndex(of: location) {
+                entry.record.locations[held] = seen
+            } else {
+                entry.record.locations.append(seen)
+            }
+            entry.record.lastVerifiedAt = observedAt
+            // This is a current snapshot. Unioning old and new sizes/times makes no later
+            // observation match it, so moving the project would silently fork its identity.
+            entry.evidence.cubaseFiles = observation.evidence.cubaseFiles
+            entry.evidence.inventoryVersion = observation.evidence.inventoryVersion
+            entry.evidence.selectedContentHashes.formUnion(observation.evidence.selectedContentHashes)
+            entries[index] = entry
+            migrations[legacyPath] = entry.record.id
+        }
+
+        /// Binds the observation to the entry with `id`, which is created when the catalog has none.
+        private mutating func adopt(_ id: ProjectID) {
+            if let index = entries.firstIndex(where: { $0.record.id == id }) {
+                accept(at: index)
+            } else {
+                entries.append(ProjectCatalogEntry(
+                    record: ProjectRecord(id: id, canonicalTitle: observation.canonicalTitle, locations: [location]),
+                    evidence: observation.evidence
+                ))
+                accept(at: entries.count - 1)
+            }
+        }
+
+        /// No entry holds the folder or matches its files: a new project. A matching folder
+        /// name only nominates a review; the ID is new, so no stored review names the pair yet.
+        private mutating func createEntry() {
+            let created = ProjectCatalogEntry(
+                record: ProjectRecord(canonicalTitle: observation.canonicalTitle, locations: [location]),
+                evidence: observation.evidence
+            )
+            migrations[legacyPath] = created.record.id
+            let name = observation.evidence.normalizedFolderName
+            for entry in entries where !name.isEmpty && entry.evidence.normalizedFolderName == name {
+                reviews.append(ProjectIdentityReview(
+                    existingProjectID: entry.record.id,
+                    candidateProjectID: created.record.id,
+                    reason: "The names match, but the files don’t clearly show it’s the same project."
+                ))
+            }
+            entries.append(created)
+        }
+
+        /// Folds `ids` into `keeperID`, then binds the observation to the keeper.
+        private mutating func link(_ ids: [ProjectID], into keeperID: ProjectID) {
+            fold(ids, into: keeperID)
+            if let index = entries.firstIndex(where: { $0.record.id == keeperID }) {
+                accept(at: index)
+            }
+        }
+
+        /// Moves the locations and evidence of `ids` into the keeper, removes their entries
+        /// and records where each went.
+        private mutating func fold(_ ids: [ProjectID], into keeperID: ProjectID) {
+            guard let keeperIndex = entries.firstIndex(where: { $0.record.id == keeperID }) else { return }
+            var keeper = entries[keeperIndex]
+            for sourceID in ids where sourceID != keeperID {
+                guard let source = entries.first(where: { $0.record.id == sourceID }) else { continue }
+                for location in source.record.locations {
+                    if let held = keeper.locationIndex(of: location) {
+                        if keeper.record.locations[held].availability == .missing, location.availability != .missing {
+                            keeper.record.locations[held] = location
+                        }
+                    } else {
+                        keeper.record.locations.append(location)
+                    }
+                }
+                keeper.evidence.cubaseFiles.formUnion(source.evidence.cubaseFiles)
+                keeper.evidence.selectedContentHashes.formUnion(source.evidence.selectedContentHashes)
+                migrations[sourceID.description] = keeperID
+            }
+            entries[keeperIndex] = keeper
+            entries.removeAll { ids.contains($0.record.id) && $0.record.id != keeperID }
+        }
+
+        private mutating func unclaim(at index: Int) {
+            guard let held = entries[index].locationIndex(of: location) else { return }
+            entries[index].record.locations[held].availability = .missing
+        }
+    }
+}
+
+private extension ProjectCatalogEntry {
+    /// The entry's location at the same root and the identical relative path string.
+    func locationIndex(of place: ProjectLocation) -> Int? {
+        record.locations.firstIndex { $0.rootID == place.rootID && $0.relativePath == place.relativePath }
     }
 }

@@ -178,10 +178,11 @@ enum SettingsSalvage {
     /// | keepLocalProjectIDs (pins)    | readable pins kept + removal paused         |
     /// | keepLocalReviewRequired       | true when pins/blob unreadable, else kept   |
     /// | reserve / retention days      | defaults                                    |
-    /// | verification / drill dates    | nil (never)                                 |
+    /// | verification date             | nil (never)                                 |
     ///
     /// Keys of the removed background-archiving switch (`automaticArchiving`,
-    /// `inactivityDays`, `minimumFreeSpaceGiB`, `launchAtLogin`) are ignored.
+    /// `inactivityDays`, `minimumFreeSpaceGiB`, `launchAtLogin`) and of the removed
+    /// test restore (`lastRestoreDrillAt`) are ignored.
     static func salvageVault(
         _ object: [String: Any]
     ) -> (vault: VaultSettings, resetFields: [String], removalPaused: Bool) {
@@ -247,9 +248,6 @@ enum SettingsSalvage {
         }
         optionalField("lastSuccessfulVerificationAt", "Project Vault last check date", Date.self) {
             vault.lastSuccessfulVerificationAt = $0
-        }
-        optionalField("lastRestoreDrillAt", "Project Vault last restore test date", Date.self) {
-            vault.lastRestoreDrillAt = $0
         }
         // The durable review obligation: missing means no repair ever
         // flagged the pins (false); a stored true survives every repair;

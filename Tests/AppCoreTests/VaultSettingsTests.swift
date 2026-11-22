@@ -253,7 +253,6 @@ final class VaultSettingsTests: XCTestCase {
         XCTAssertNil(empty.activeRootID)
         XCTAssertNil(empty.archiveRootID)
         XCTAssertNil(empty.lastSuccessfulVerificationAt)
-        XCTAssertNil(empty.lastRestoreDrillAt)
 
         let nulled = try JSONDecoder().decode(
             VaultSettings.self,
@@ -262,7 +261,57 @@ final class VaultSettingsTests: XCTestCase {
         XCTAssertNil(nulled.activeRootID)
         XCTAssertNil(nulled.archiveRootID)
         XCTAssertNil(nulled.lastSuccessfulVerificationAt)
-        XCTAssertNil(nulled.lastRestoreDrillAt)
+    }
+
+    func testSettingsWithTheRemovedTestRestoreDateLoadWithoutRepairAndKeepEveryOtherValue() throws {
+        // Settings up to 1.9.1 hold `lastRestoreDrillAt`, the date of the removed test
+        // restore. It loads without a repair whatever its value (a date, null, or a value
+        // that was never a date), every other value stays, and the next save drops it.
+        let activeID = UUID()
+        let archiveID = UUID()
+        let verifiedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        for drillDate in ["721692800.5", "null", #""2026-11-01T10:00:00Z""#, #"{"junk":true}"#] {
+            let vault = #"""
+            {"isEnabled":true,"activeRootID":"\#(activeID.uuidString)","archiveRootID":"\#(archiveID.uuidString)",\#
+            "transferFreeSpaceReserveGiB":9,"keepPreviousGenerationDays":14,"rolloutStage":"friends",\#
+            "spaceIntent":"freeSpace","automationEmergencyStop":true,"independentBackupConfirmed":true,\#
+            "lastSuccessfulVerificationAt":\#(verifiedAt.timeIntervalSinceReferenceDate),\#
+            "lastRestoreDrillAt":\#(drillDate),\#
+            "keepLocalProjectIDs":["song-a"],"keepLocalReviewRequired":true}
+            """#
+            let defaults = try makeDefaults()
+            defaults.set(Data(#"{"appearance":"dark","vault":\#(vault)}"#.utf8), forKey: "nikoMusicHub.settings")
+            let store = UserDefaultsSettingsStore(userDefaults: defaults)
+
+            let loaded = try store.loadSettings()
+            XCTAssertEqual(loaded.appearance, .dark, drillDate)
+            XCTAssertEqual(
+                loaded.vault,
+                VaultSettings(
+                    isEnabled: true,
+                    activeRootID: activeID,
+                    archiveRootID: archiveID,
+                    transferFreeSpaceReserveGiB: 9,
+                    keepPreviousGenerationDays: 14,
+                    rolloutStage: .friends,
+                    spaceIntent: .freeSpace,
+                    automationEmergencyStop: true,
+                    independentBackupConfirmed: true,
+                    lastSuccessfulVerificationAt: verifiedAt,
+                    keepLocalPins: KeepLocalPins(storedForm: ["song-a"]),
+                    keepLocalReviewRequired: true
+                ),
+                drillDate
+            )
+
+            try store.updateSettings { $0.appearance = .light }
+            let saved = try XCTUnwrap(defaults.data(forKey: "nikoMusicHub.settings"))
+            let savedVault = try XCTUnwrap(
+                (JSONSerialization.jsonObject(with: saved) as? [String: Any])?["vault"] as? [String: Any]
+            )
+            XCTAssertNil(savedVault["lastRestoreDrillAt"], drillDate)
+            XCTAssertEqual(try store.loadSettings().vault, loaded.vault, drillDate)
+        }
     }
 
     func testSettingsWithTheRemovedArchivingSwitchLoadWithoutRepairAndKeepEveryOtherValue() throws {

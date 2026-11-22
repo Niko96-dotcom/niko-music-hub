@@ -23,7 +23,6 @@ public enum ProjectVaultDiagnosticsExporter {
             "provider_status=\(health.providerStatus.rawValue)",
             "independent_backup_confirmed=\(vault.independentBackupConfirmed)",
             "last_successful_verification=\(vault.lastSuccessfulVerificationAt.map(iso.string(from:)) ?? "never")",
-            "last_restore_drill=\(vault.lastRestoreDrillAt.map(iso.string(from:)) ?? "never")",
             "transfer_free_space_reserve_gib=\(vault.transferFreeSpaceReserveGiB)",
             "keep_previous_generation_days=\(vault.keepPreviousGenerationDays)",
             "keep_local_projects=\(vault.keepLocalPins.storedKeyCount)",
@@ -31,19 +30,28 @@ public enum ProjectVaultDiagnosticsExporter {
         ].joined(separator: "\n") + "\n"
     }
 
-    /// Refuses a destination equal to or inside any music root, by
-    /// `ReadOnlyArchivePolicy`: by its own spelling (a symlink leaf inside a root
-    /// is refused even when it points outside) and by its resolved path (an outside
-    /// path that leads into a root through a symlink, also with a missing tail).
-    public static func export(settings: AppSettings, health: ProjectVaultHealth, to destination: URL) throws {
+    /// Refuses a destination equal to or inside any music root, then creates its
+    /// folder and writes. `outputGuard` is the caller's guard from settings loaded
+    /// with `try`, so the roots are the ones every tool output is checked against:
+    /// each root's stored path and where its bookmark points now (a root renamed in
+    /// Finder). It refuses by the destination's own spelling (a symlink leaf inside a
+    /// root is refused even when it points outside) and by its resolved path (an
+    /// outside path that leads into a root through a symlink, also with a missing
+    /// tail). The check comes first: a refused export creates no folder and no file.
+    public static func export(
+        settings: AppSettings,
+        health: ProjectVaultHealth,
+        to destination: URL,
+        admittedBy outputGuard: ToolOutputGuard
+    ) throws {
+        let folder = destination.deletingLastPathComponent()
         do {
-            try ReadOnlyArchivePolicy().enforceNoWrite(
-                at: destination,
-                archiveRoots: settings.musicRoots.map(\.fallbackURL)
-            )
-        } catch ReadOnlyArchivePolicyError.writeDenied {
+            try outputGuard.validate(destination)
+            try outputGuard.validate(folder)
+        } catch {
             throw ProjectVaultDiagnosticsExportError.destinationInsideMusicRoot
         }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try formattedText(settings: settings, health: health).write(to: destination, atomically: true, encoding: .utf8)
     }
 }

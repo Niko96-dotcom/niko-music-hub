@@ -258,8 +258,7 @@ extension LiveProjectVaultRuntime {
             reconciliation = try ProjectCatalogReconciler().reconcile(
                 existing: existing.filter { !separateIDs.contains($0.record.id) },
                 existingReviews: reviews,
-                observations: [ProjectCatalogObservation(canonicalTitle: song.effectiveDisplayTitle, location: location, evidence: evidence)],
-                markUnobservedMissing: false
+                observation: ProjectCatalogObservation(canonicalTitle: song.effectiveDisplayTitle, location: location, evidence: evidence)
             )
         } catch let ambiguity as ProjectCatalogReconciler.Ambiguity {
             pendingIdentityReview = identityReview(for: ambiguity, reviews: reviews)

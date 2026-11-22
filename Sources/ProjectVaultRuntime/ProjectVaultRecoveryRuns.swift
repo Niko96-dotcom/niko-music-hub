@@ -2,7 +2,7 @@ import AppCore
 import Foundation
 
 /// The Settings ▸ Project Vault work that quit must ask about (ADR-019): exporting or opening a recovery
-/// copy, and the test restore.
+/// copy.
 ///
 /// Rules it owns:
 ///
@@ -12,8 +12,8 @@ import Foundation
 ///   SwiftUI rebuilt the Settings section.
 /// - The file work runs off the main actor, so ⌘Q and the quit alert stay responsive while it runs.
 /// - The entry lives exactly as long as the file work and ends however the work ends. It registers no
-///   cancel: the copy, its checks and the test restore cannot stop part-way, so a confirmed quit waits
-///   for them up to the termination deadline.
+///   cancel: the copy and its checks cannot stop part-way, so a confirmed quit waits for them up to
+///   the termination deadline.
 ///
 /// Settings builds one per call from `ToolContext.jobStatusCenter`; the state lives in the center.
 public struct ProjectVaultRecoveryRuns: Sendable {
@@ -43,18 +43,6 @@ public struct ProjectVaultRecoveryRuns: Sendable {
         await runRecoveryCopy(ShellJobStatusCopy.openingRecoveryCopy, then: launch) {
             try ProjectVaultRecoveryService.importRecoveredLibrary(from: bundleURL)
         }
-    }
-
-    /// Runs the test restore on its own temporary fixture; `nil` when one is already running.
-    public func testRestore(
-        using drill: ProjectVaultRestoreDrill = ProjectVaultRestoreDrill()
-    ) async -> Result<ProjectVaultRestoreDrillResult, any Error>? {
-        guard jobStatusCenter.claimExtraJob(
-            sourceID: ShellJobExtraSourceID.restoreDrill,
-            status: ShellJobStatusCopy.testingRestore
-        ) else { return nil }
-        defer { jobStatusCenter.setExtraJob(sourceID: ShellJobExtraSourceID.restoreDrill, status: nil) }
-        return await Self.offTheMainActor { try drill.run() }
     }
 
     /// The export and the open, under the one `recoveryCopy` entry; `finish` runs with the work's value

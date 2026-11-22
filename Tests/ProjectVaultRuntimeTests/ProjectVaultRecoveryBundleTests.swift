@@ -392,7 +392,6 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         _ = try SQLiteArchiveIndexStore(database: database)
         var settings = fixtureSettings(root: root)
         settings.vault.lastSuccessfulVerificationAt = Date(timeIntervalSince1970: 1_700_000_000.123456)
-        settings.vault.lastRestoreDrillAt = Date(timeIntervalSince1970: 1_700_000_001.654321)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
         try ProjectVaultRecoveryService.writeBundle(database: database, settings: settings, to: bundleURL)
         let result = try ProjectVaultRecoveryService.stageBundle(
@@ -401,11 +400,6 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         XCTAssertEqual(
             try XCTUnwrap(result.settings.vault.lastSuccessfulVerificationAt).timeIntervalSince1970,
             1_700_000_000.123456,
-            accuracy: 0.001
-        )
-        XCTAssertEqual(
-            try XCTUnwrap(result.settings.vault.lastRestoreDrillAt).timeIntervalSince1970,
-            1_700_000_001.654321,
             accuracy: 0.001
         )
     }

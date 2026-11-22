@@ -2,10 +2,12 @@ import Foundation
 @testable import NikoMusicCore
 import XCTest
 
-/// Differential + edge coverage for the indexed ProjectCatalogReconciler.
-/// Verifies the optimized reconciler preserves the EXACT identity policy
-/// (shared hash OR exact file set; no title identity), locations, persisted
-/// decisions, review deduplication, and order-dependent behavior.
+/// Differential + edge coverage for ProjectCatalogReconciler, written when it
+/// had lookup indexes. It scans the catalog in order now; the frozen copy below
+/// stays as an independent reference for the EXACT identity policy (shared hash
+/// OR exact file set; no title identity), locations, persisted decisions,
+/// review deduplication, and order-dependent behavior. A batch of observations
+/// is reconciled one after the other (the helper in ProjectCatalogIdentityTests).
 final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
     private let activeRootID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
     private let archiveRootID = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
@@ -73,7 +75,7 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
         let e2 = entry(id: 22, path: "Mirror", folder: "Mirror", files: evidence.cubaseFiles)
         // Note entry order [e2, e1] to verify order-dependent payload is preserved.
         let obs = observation(title: "Mirror", rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence)
-        XCTAssertThrowsError(try ProjectCatalogReconciler().reconcile(existing: [e2, e1], observations: [obs], markUnobservedMissing: false, observedAt: observedAt)) { error in
+        XCTAssertThrowsError(try ProjectCatalogReconciler().reconcile(existing: [e2, e1], observation: obs, observedAt: observedAt)) { error in
             XCTAssertEqual(error as? ProjectCatalogReconciler.Ambiguity, .duplicateLocation([e2.record.id, e1.record.id]))
         }
     }
@@ -83,7 +85,7 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
         let e1 = entry(id: 31, path: "A", folder: "Dup", files: evidence.cubaseFiles, hashes: evidence.selectedContentHashes)
         let e2 = entry(id: 32, path: "B", folder: "Dup", files: evidence.cubaseFiles, hashes: evidence.selectedContentHashes)
         let obs = observation(title: "Dup", rootID: archiveRootID, path: "New", kind: .archive, evidence: evidence)
-        XCTAssertThrowsError(try ProjectCatalogReconciler().reconcile(existing: [e1, e2], observations: [obs], markUnobservedMissing: false, observedAt: observedAt)) { error in
+        XCTAssertThrowsError(try ProjectCatalogReconciler().reconcile(existing: [e1, e2], observation: obs, observedAt: observedAt)) { error in
             XCTAssertEqual(error as? ProjectCatalogReconciler.Ambiguity, .multipleStrongMatches([e1.record.id, e2.record.id]))
         }
     }
@@ -95,13 +97,13 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
         var link = ProjectIdentityReview(existingProjectID: e1.record.id, candidateProjectID: e2.record.id, reason: "review")
         link.resolution = .link
         let obs = observation(title: "Dup", rootID: archiveRootID, path: "New", kind: .archive, evidence: evidence)
-        let result = try ProjectCatalogReconciler().reconcile(existing: [e1, e2], existingReviews: [link], observations: [obs], markUnobservedMissing: false, observedAt: observedAt)
+        let result = try ProjectCatalogReconciler().reconcile(existing: [e1, e2], existingReviews: [link], observation: obs, observedAt: observedAt)
         XCTAssertEqual(result.entries.count, 1)
         XCTAssertEqual(result.entries[0].record.id, e1.record.id)
         // Merged locations must all be present and searchable afterwards.
         XCTAssertTrue(result.entries[0].record.locations.contains { $0.relativePath == "New" })
         // A follow-up observation at the merged location must reuse the keeper.
-        let follow = try ProjectCatalogReconciler().reconcile(existing: result.entries, existingReviews: [link], observations: [obs], markUnobservedMissing: false, observedAt: observedAt)
+        let follow = try ProjectCatalogReconciler().reconcile(existing: result.entries, existingReviews: [link], observation: obs, observedAt: observedAt)
         XCTAssertEqual(follow.entries.count, 1)
         XCTAssertEqual(follow.entries[0].record.id, e1.record.id)
     }
@@ -122,7 +124,7 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
         review.resolution = .keepSeparate
         let fresh = ProjectIdentityEvidence(folderName: "Mirror", cubaseFiles: [file("Mirror-03.cpr", bytes: 200_017_946, at: Date(timeIntervalSinceReferenceDate: 805_032_438.412_305_4))])
         let obs = observation(title: "Mirror", rootID: activeRootID, path: "Mirror", kind: .active, evidence: fresh)
-        let result = try ProjectCatalogReconciler().reconcile(existing: existing, existingReviews: [review], observations: [obs], markUnobservedMissing: false, observedAt: observedAt)
+        let result = try ProjectCatalogReconciler().reconcile(existing: existing, existingReviews: [review], observation: obs, observedAt: observedAt)
         XCTAssertEqual(Set(result.entries.map(\.record.id)), [existingID, candidateID])
         XCTAssertEqual(result.metadataMigrations["root://\(activeRootID.uuidString.lowercased())/Mirror"], candidateID)
     }
@@ -157,7 +159,7 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
             }
         }
         let optimized = try ProjectCatalogReconciler().reconcile(existing: existing, observations: observations, observedAt: baseDate)
-        let frozen = try FrozenProjectCatalogReconciler().reconcile(existing: existing, observations: observations, observedAt: baseDate)
+        let frozen = try FrozenProjectCatalogReconciler().reconcile(existing: existing, observations: observations, markUnobservedMissing: false, observedAt: baseDate)
         XCTAssertEqual(optimized.entries.count, frozen.entries.count)
         XCTAssertEqual(optimized.entries.count, scale + scale / 2)
         XCTAssertEqual(optimized.reviews.count, frozen.reviews.count)
@@ -178,7 +180,7 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
         var link = ProjectIdentityReview(existingProjectID: e1.record.id, candidateProjectID: e2.record.id, reason: "r")
         link.resolution = .link
         let obs = observation(title: "D", rootID: archiveRootID, path: "New", kind: .archive, evidence: evidence)
-        let optimized = try ProjectCatalogReconciler().reconcile(existing: [e1, e2], existingReviews: [link], observations: [obs], markUnobservedMissing: false, observedAt: observedAt)
+        let optimized = try ProjectCatalogReconciler().reconcile(existing: [e1, e2], existingReviews: [link], observation: obs, observedAt: observedAt)
         let frozen = try FrozenProjectCatalogReconciler().reconcile(existing: [e1, e2], existingReviews: [link], observations: [obs], markUnobservedMissing: false, observedAt: observedAt)
         XCTAssertEqual(optimized.entries, frozen.entries)
         XCTAssertEqual(optimized.reviews, frozen.reviews)
@@ -192,7 +194,7 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
         let obs = observation(title: "M", rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence)
         var optError: ProjectCatalogReconciler.Ambiguity?
         var frozenError: ProjectCatalogReconciler.Ambiguity?
-        do { _ = try ProjectCatalogReconciler().reconcile(existing: [e1, e2], observations: [obs], markUnobservedMissing: false, observedAt: observedAt) } catch let e as ProjectCatalogReconciler.Ambiguity { optError = e }
+        do { _ = try ProjectCatalogReconciler().reconcile(existing: [e1, e2], observation: obs, observedAt: observedAt) } catch let e as ProjectCatalogReconciler.Ambiguity { optError = e }
         do { _ = try FrozenProjectCatalogReconciler().reconcile(existing: [e1, e2], observations: [obs], markUnobservedMissing: false, observedAt: observedAt) } catch let e as ProjectCatalogReconciler.Ambiguity { frozenError = e }
         XCTAssertNotNil(optError)
         XCTAssertEqual(optError, frozenError)

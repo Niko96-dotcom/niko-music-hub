@@ -852,13 +852,13 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         let oldResult = try ProjectCatalogReconciler().reconcile(
             existing: [conflictEntry(for: existingID), conflictEntry(for: candidateID)],
             existingReviews: [oldReview],
-            observations: [observation]
+            observation: observation
         )
         XCTAssertEqual(oldResult.entries.count, 2)
         let latestResult = try ProjectCatalogReconciler().reconcile(
             existing: [conflictEntry(for: existingID), conflictEntry(for: candidateID)],
             existingReviews: stored,
-            observations: [observation]
+            observation: observation
         )
         XCTAssertEqual(latestResult.entries.count, 1)
         XCTAssertEqual(latestResult.entries.first?.record.id, existingID)
@@ -948,7 +948,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         let latestResult = try ProjectCatalogReconciler().reconcile(
             existing: [conflictEntry(for: firstID), conflictEntry(for: secondID)],
             existingReviews: stored,
-            observations: [observation]
+            observation: observation
         )
         XCTAssertEqual(latestResult.entries.count, 1)
         XCTAssertEqual(latestResult.entries.first?.record.id, secondID)

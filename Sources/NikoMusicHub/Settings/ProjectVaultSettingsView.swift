@@ -17,7 +17,6 @@ struct ProjectVaultSettingsView: View {
 
     @State private var showSetup = false
     @State private var message: String?
-    @State private var isRunningDrill = false
     @State private var pendingVaultDiagnosticsDestination: URL?
     @State private var showReplaceDiagnosticsAlert = false
     @State private var showKeepLocalReview = false
@@ -85,16 +84,6 @@ struct ProjectVaultSettingsView: View {
                         .toggleStyle(.switch)
                         .tint(HubDesignSystem.Colors.danger)
                         .labelsHidden()
-                    }
-                    SettingsRowDivider()
-                    SettingsRow("Test Restore") {
-                        HubLabeledButton(
-                            icon: "checkmark.shield",
-                            label: isRunningDrill ? "Testing…" : "Test",
-                            style: .secondary,
-                            help: "Restores a throwaway test project to check the Vault works. Your projects aren’t touched.",
-                            isEnabled: !isRunningDrill
-                        ) { runRestoreDrill() }
                     }
                     SettingsRowDivider()
                     SettingsRow("Export Diagnostics") {
@@ -315,7 +304,6 @@ struct ProjectVaultSettingsView: View {
         VStack(alignment: .leading, spacing: 3) {
             Label(health.summary, systemImage: health.providerStatus == .offline ? "externaldrive.badge.exclamationmark" : "externaldrive.badge.checkmark")
             Text("Last verified: \(dateLabel(settings.vault.lastSuccessfulVerificationAt))")
-            Text("Last test restore: \(dateLabel(settings.vault.lastRestoreDrillAt))")
         }
         .font(HubDesignSystem.Typography.caption())
         .foregroundStyle(HubDesignSystem.Palette.textSecondary)
@@ -403,26 +391,6 @@ struct ProjectVaultSettingsView: View {
         }
     }
 
-    /// The test restore runs off the main actor through `ProjectVaultRecoveryRuns`, which keeps quit
-    /// asking while it runs (ADR-019) and refuses a second one.
-    private func runRestoreDrill() {
-        isRunningDrill = true
-        Task {
-            let outcome = await ProjectVaultRecoveryRuns(jobStatusCenter: context.jobStatusCenter).testRestore()
-            isRunningDrill = false
-            switch outcome {
-            case nil:
-                message = "A test restore is already running. Try again when it’s done."
-            case .success(let result)?:
-                // The drill uses its own temp fixture, so it never verifies the real Vault.
-                updateVault { $0.lastRestoreDrillAt = result.completedAt }
-                message = "Test restore passed. \(CountCopy.count(result.fileCount, "file")) verified."
-            case .failure(let error)?:
-                message = "Test restore failed: \(error.localizedDescription). Your projects weren’t touched."
-            }
-        }
-    }
-
     /// NMH-055: vault diagnostics export goes through the system Save panel with a
     /// dated default name. An existing file is only replaced after confirmation.
     private func exportDiagnostics() {
@@ -456,9 +424,23 @@ struct ProjectVaultSettingsView: View {
 
     private func writeVaultDiagnostics(to destination: URL) {
         defer { pendingVaultDiagnosticsDestination = nil }
+        // The guard comes from settings loaded with `try`: unreadable settings name no
+        // music folder to protect, so they refuse the export.
+        let outputGuard: ToolOutputGuard
         do {
-            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try ProjectVaultDiagnosticsExporter.export(settings: settings, health: health, to: destination)
+            outputGuard = try ToolOutputDestination.load(from: context.settingsStore).outputGuard
+        } catch {
+            message = SettingsRepairModel.pausedMessage
+            context.diagnostics.log(.error, "Settings load failed before a diagnostics export: \(error)")
+            return
+        }
+        do {
+            try ProjectVaultDiagnosticsExporter.export(
+                settings: settings,
+                health: health,
+                to: destination,
+                admittedBy: outputGuard
+            )
             context.fileActions.revealInFinder(destination)
             message = "Diagnostics saved."
         } catch let error as ProjectVaultDiagnosticsExportError {

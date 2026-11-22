@@ -162,7 +162,7 @@ comes from `VaultFolders` (Core); see [architecture.md § Vault folders](archite
 
 1. Work registers with `ShellJobStatusCenter`: `JobRunner` jobs automatically, everything else through
    `setExtraJob` (converter, recorder take, helper install, download start, archive scan, Vault queue, the Settings
-   recovery copy and test restore).
+   recovery copy).
 2. `applicationShouldTerminate` asks `HubTerminationCoordinator`, which reads `quitBlockingWork`, shows one
    alert, cancels on confirm and replies when the work has unwound or after 5 s.
 3. `applicationWillTerminate` reaps leftover helper process groups in the app's one `LiveProcessGroupRegistry`,
@@ -289,8 +289,8 @@ These rules are documented and, where named, enforced. The full table is in
    archive scan and the Vault queue are named extra sources, each with its reason, and `ToolWorkSourceTests` lists
    every `Task` a tool module creates ([architecture.md § How a tool runs its work](architecture.md#how-a-tool-runs-its-work)).
    The WAV Converter is the one tool run that could be a job and is not; the reason and what it would take are there.
-   Closed on 2026-11-09: the Settings recovery copy export and import and the test restore run through
-   `ProjectVaultRecoveryRuns` as the extra sources `recoveryCopy` and `restoreDrill`: off the main actor, unlisted and
+   Closed on 2026-11-09: the Settings recovery copy export and import run through
+   `ProjectVaultRecoveryRuns` as the extra source `recoveryCopy`: off the main actor, unlisted and
    with no cancel, and a second run is refused by the center's entry. Quit asks and waits for them
    (`ProjectVaultRecoveryRunsTests`, `SettingsVaultWorkQuitTests`); the check fails on a case that nothing registers.
 4. **The inbox handoff sits at a different layer per tool** (table above). Admission is one rule since

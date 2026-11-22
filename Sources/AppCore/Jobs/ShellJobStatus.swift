@@ -26,8 +26,8 @@ public struct ShellJobStatus: Equatable, Identifiable, Sendable {
     /// registers unlisted.
     public var listed: Bool
     /// Quit can stop this work. `ShellJobStatusCenter.quitBlockingWork` sets it: false for work that
-    /// registered no cancel (the Settings recovery copy and test restore), which quit can only wait
-    /// for; the quit alert says so (ADR-019).
+    /// registered no cancel (the Settings recovery copy), which quit can only wait for; the quit
+    /// alert says so (ADR-019).
     public internal(set) var stopsAtQuit = true
 
     public init(
@@ -90,7 +90,6 @@ public enum ShellJobExtraSourceID: String, CaseIterable, Sendable {
     case helperInstall = "helper-install"
     case downloadStart = "download-start"
     case recoveryCopy = "recovery-copy"
-    case restoreDrill = "restore-drill"
 }
 
 public enum ShellJobStatusCopy: Sendable {
@@ -104,8 +103,8 @@ public enum ShellJobStatusCopy: Sendable {
     }
 
     /// Settings ▸ Project Vault work that cannot stop part-way: exporting or opening a recovery
-    /// copy, and the test restore. It shows its progress in Settings, so it registers unlisted
-    /// and with no cancel; quit asks about it and, once confirmed, waits for it (ADR-019).
+    /// copy. It shows its progress in Settings, so it registers unlisted and with no cancel;
+    /// quit asks about it and, once confirmed, waits for it (ADR-019).
     public static let exportingRecoveryCopy = ShellJobStatus(
         id: ShellJobExtraSourceID.recoveryCopy.rawValue,
         title: "Exporting a recovery copy",
@@ -114,11 +113,6 @@ public enum ShellJobStatusCopy: Sendable {
     public static let openingRecoveryCopy = ShellJobStatus(
         id: ShellJobExtraSourceID.recoveryCopy.rawValue,
         title: "Opening a recovery copy",
-        listed: false
-    )
-    public static let testingRestore = ShellJobStatus(
-        id: ShellJobExtraSourceID.restoreDrill.rawValue,
-        title: "Testing a restore",
         listed: false
     )
 

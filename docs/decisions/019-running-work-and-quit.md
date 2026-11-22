@@ -46,9 +46,9 @@ App-owned workflow sheets use `hubAllowsApplicationQuit()` so menu Quit and ⌘Q
      start, which stops the lookup helper. A newer start keeps its entry when an
      older start finishes late.
    - Settings ▸ Project Vault runs the recovery copy export and open
-     (`ShellJobExtraSourceID.recoveryCopy`) and the test restore
-     (`ShellJobExtraSourceID.restoreDrill`) through `ProjectVaultRecoveryRuns`
-     (ProjectVaultRuntime, since 2026-11-09). A run starts only when it claims its
+     (`ShellJobExtraSourceID.recoveryCopy`) through `ProjectVaultRecoveryRuns`
+     (ProjectVaultRuntime, since 2026-11-09; the test restore that also ran
+     there was removed on 2026-11-22). A run starts only when it claims its
      entry (`ShellJobStatusCenter.claimExtraJob`), so the center refuses a second
      run, also from a rebuilt Settings section. The file work runs off the main
      actor, and the entry lives exactly as long as that work. It registers
@@ -145,7 +145,7 @@ puts the process backstop at the one helper spawn point.
 - A helper spawned after `applicationWillTerminate` has reaped gets SIGKILL as soon
   as it is recorded; the app is exiting at that point.
 - Quit asks whenever a download, stem separation, conversion, Vault operation,
-  recording, helper install, recovery copy or test restore is running, and waits
+  recording, helper install or recovery copy is running, and waits
   at most 5 s after confirm. A recovery copy export that the deadline cuts off
   leaves an incomplete bundle folder, which opening refuses (its checks fail). The
   wait polls every 50 ms on the main actor; nothing blocks the main thread.
@@ -170,8 +170,8 @@ puts the process backstop at the one helper spawn point.
 - `HelperToolInstallerTests.testRunningInstallRegistersBlockingWorkUntilFinishedOrCancelled`
 - `DownloaderViewModelTests.testPendingDownloadStartBlocksQuitUntilItsJobIsEnqueued`
 - `DownloaderViewModelTests.testQuitDuringPendingDownloadStartCancelsLookupAndUnregisters`
-- `ProjectVaultRecoveryRunsTests` (the test restore runs off the main actor and
+- `ProjectVaultRecoveryRunsTests` (the export runs off the main actor and
   holds its entry while it runs; the export and the open share one entry and
   refuse a second run; a failed run ends its entry)
-- `SettingsVaultWorkQuitTests` (the recovery copy and the test restore ask, stay
+- `SettingsVaultWorkQuitTests` (the recovery copy asks, stays
   out of the jobs strip, and a confirmed quit waits until the copy has finished)
