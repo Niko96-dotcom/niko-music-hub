@@ -871,7 +871,9 @@ which protects every configured music root, whatever its role or the Vault switc
 deliberately not the browse list (`archiveRoots`), which hides Vault roots while Vault is off;
 retained archive generations stay write-protected. The Project Vault diagnostics export takes the
 same guard from its caller (`ToolOutputDestination.load(from:)` in Settings) and checks the
-destination before it creates anything, so a root renamed in Finder stays refused. The archive
+destination before it creates anything, so a root renamed in Finder stays refused. It also
+refuses the roots of the settings value Settings shows: a load of a missing settings key returns
+defaults without a root, and the folders still on screen must stay refused. The archive
 browser's exports and New Song use `writeProtectedRoots()`. `OutputGuardSourceTests` enforces both owners.
 
 Settings that gate a write or a Project Vault decision are loaded with `try`, and the action is

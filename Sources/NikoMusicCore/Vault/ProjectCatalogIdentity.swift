@@ -221,6 +221,9 @@ public struct ProjectCatalogReconciler: Sendable {
         case locationEvidenceMismatch(ProjectID)
         /// The evidence matches more than one entry.
         case multipleStrongMatches([ProjectID])
+        /// More than one catalog entry carries this project ID: a malformed catalog. No
+        /// review can decide it, because a review names its two projects by their IDs.
+        case duplicateProjectID(ProjectID)
 
         public var description: String {
             switch self {
@@ -230,6 +233,8 @@ public struct ProjectCatalogReconciler: Sendable {
                 "The library’s record of this folder doesn’t match its current project files."
             case .multipleStrongMatches(let ids):
                 "\(ids.count) library entries match these project files."
+            case .duplicateProjectID:
+                "The library lists one project more than once."
             }
         }
     }
@@ -239,6 +244,9 @@ public struct ProjectCatalogReconciler: Sendable {
     /// Binds one observed folder to a catalog entry. Location means the same root and the
     /// identical relative path string; evidence means the high-confidence rule (a shared
     /// content hash, or the exact same set of file identities). A folder name never binds.
+    /// 0. Two entries with one project ID, at any location: ambiguous, whatever was observed.
+    ///    Every step below finds an entry by its ID, so a Link would fold one such entry and
+    ///    remove both.
     /// 1. Two or more entries at the location: ambiguous.
     /// 2. One entry at the location: reuse its single strong match, or a forward save
     ///    evolution at that Active location when no other entry strongly matches.
@@ -253,6 +261,10 @@ public struct ProjectCatalogReconciler: Sendable {
         observation: ProjectCatalogObservation,
         observedAt: Date = Date()
     ) throws -> ProjectCatalogReconciliation {
+        var seenIDs: Set<ProjectID> = []
+        if let repeated = existing.first(where: { !seenIDs.insert($0.record.id).inserted }) {
+            throw Ambiguity.duplicateProjectID(repeated.record.id)
+        }
         var pass = Pass(
             existing: existing,
             entries: existing,

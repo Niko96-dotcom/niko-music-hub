@@ -286,7 +286,7 @@ extension LiveProjectVaultRuntime {
     private func identityReview(
         for ambiguity: ProjectCatalogReconciler.Ambiguity,
         reviews: [ProjectIdentityReview]
-    ) -> ProjectIdentityReview {
+    ) -> ProjectIdentityReview? {
         switch ambiguity {
         case .duplicateLocation(let ids), .multipleStrongMatches(let ids):
             let pair = Self.undecidedPair(in: ids, reviews: reviews)
@@ -301,6 +301,9 @@ extension LiveProjectVaultRuntime {
                 candidateProjectID: ProjectID(),
                 reason: ambiguity.description
             )
+        case .duplicateProjectID:
+            // A malformed catalog: there are no two projects for a person to choose between.
+            return nil
         }
     }
 

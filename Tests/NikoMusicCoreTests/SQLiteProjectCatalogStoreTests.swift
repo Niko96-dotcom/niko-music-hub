@@ -171,6 +171,68 @@ final class SQLiteProjectCatalogStoreTests: XCTestCase {
         XCTAssertEqual(try rawRows(database), rawBefore)
     }
 
+    /// The row key stands beside the JSON and is not compared with the ID inside it, so a
+    /// malformed database can hold one project ID in two rows. Handing both out lets a caller
+    /// pick one, or fold both, as the project: the load fails, like a row that does not
+    /// decode, and nothing is rewritten.
+    func testOneProjectIDInTwoRowsFailsTheLoadAndLeavesTheRowsUntouched() throws {
+        let databaseURL = temporaryDatabaseURL()
+        defer { removeDatabase(at: databaseURL) }
+        let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
+        let catalogStore = try SQLiteProjectCatalogStore(database: database)
+        func projectID(_ number: Int) -> ProjectID { ProjectID(rawValue: UUID(uuidString: "cdcdcdcd-0000-4000-8000-00000000000\(number)")!) }
+        let rootID = UUID(uuidString: "dddddddd-dddd-dddd-dddd-dddddddddddd")!
+        let location = ProjectLocation(rootID: rootID, relativePath: "Mirror", kind: .active, lastSeenAt: Date(timeIntervalSinceReferenceDate: 805_000_000))
+        func row(_ number: Int, hash: String) throws -> String {
+            let entry = ProjectCatalogEntry(
+                record: ProjectRecord(id: projectID(number), canonicalTitle: "Mirror", locations: [location]),
+                evidence: ProjectIdentityEvidence(folderName: "Mirror", cubaseFiles: [], selectedContentHashes: [hash])
+            )
+            return try XCTUnwrap(String(data: try JSONEncoder().encode(entry), encoding: .utf8))
+        }
+        // IDs A, A, B, C under four distinct row keys; the second A row sits under a stray key.
+        let strayKey = "cdcdcdcd-0000-4000-8000-0000000000ff"
+        let rows = [
+            (projectID(1).description, try row(1, hash: "hash-a")),
+            (strayKey, try row(1, hash: "hash-a-copy")),
+            (projectID(2).description, try row(2, hash: "hash-b")),
+            (projectID(3).description, try row(3, hash: "hash-c")),
+        ]
+        try database.withConnection { db in
+            for (key, json) in rows {
+                var statement: OpaquePointer?
+                defer { sqlite3_finalize(statement) }
+                XCTAssertEqual(sqlite3_prepare_v2(db, "INSERT INTO project_catalog (project_id, entry_json) VALUES (?, ?);", -1, &statement, nil), SQLITE_OK)
+                sqlite3_bind_text(statement, 1, key, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                sqlite3_bind_text(statement, 2, json, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                XCTAssertEqual(sqlite3_step(statement), SQLITE_DONE)
+            }
+        }
+        let rawBefore = try rawRows(database)
+        XCTAssertEqual(rawBefore.count, 4)
+
+        XCTAssertThrowsError(try catalogStore.loadEntries()) { error in
+            guard case SQLiteArchiveDatabase.StoreError.decode = error else {
+                return XCTFail("expected the load to fail as unreadable, got \(error)")
+            }
+        }
+        XCTAssertThrowsError(try catalogStore.persistActiveLocation(
+            projectID: projectID(2),
+            location: ProjectLocation(rootID: rootID, relativePath: "Mirror moved", kind: .active)
+        )) { error in
+            guard case SQLiteArchiveDatabase.StoreError.decode = error else {
+                return XCTFail("expected the write to stop at the unreadable catalog, got \(error)")
+            }
+        }
+        XCTAssertEqual(try rawRows(database), rawBefore)
+
+        // Only the repeated ID stops the load: without the stray row the catalog reads again.
+        try database.withConnection { db in
+            XCTAssertEqual(sqlite3_exec(db, "DELETE FROM project_catalog WHERE project_id = '\(strayKey)';", nil, nil, nil), SQLITE_OK)
+        }
+        XCTAssertEqual(try catalogStore.loadEntries().map(\.record.id), [projectID(1), projectID(2), projectID(3)])
+    }
+
     func testMergedEntryIsDurableAcrossStoreReopen() throws {
         let databaseURL = temporaryDatabaseURL()
         defer { removeDatabase(at: databaseURL) }

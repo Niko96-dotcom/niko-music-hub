@@ -582,6 +582,20 @@ final class ProjectCatalogIdentityTests: XCTestCase {
              [entry(id: uuid(1), path: "2025/Mirror", evidence: mirror), entry(id: uuid(2), path: "2026/Mirror", evidence: otherProject)],
              observation(rootID: activeRootID, path: "2027/Mirror", kind: .active, evidence: mirrorSaved),
              .separate(reviewed: [id(1), id(2)])),
+            // A malformed catalog: one project ID in two entries. Refused wherever they are.
+            ("one project ID in two entries, away from the folder its own entry holds",
+             [entry(id: uuid(1), path: "2025/Old", evidence: otherProject), entry(id: uuid(2), path: "Mirror", evidence: mirror),
+              entry(id: uuid(1), path: "2026/Old copy", evidence: evidence("Old copy", "Old.cpr", 9))],
+             observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: mirror),
+             .refused(.duplicateProjectID(id(1)))),
+            ("one project ID in two entries, seen at a new folder",
+             [entry(id: uuid(1), path: "2025/Old", evidence: otherProject), entry(id: uuid(1), path: "2026/Old", evidence: otherProject)],
+             observation(rootID: activeRootID, path: "Night Drive", kind: .active, evidence: evidence("Night Drive", "Night Drive.cpr", 55)),
+             .refused(.duplicateProjectID(id(1)))),
+            ("one project ID in two entries, one of them at the folder",
+             [entry(id: uuid(1), path: "Mirror", evidence: mirror), entry(id: uuid(1), path: "2026/Mirror", evidence: mirror)],
+             observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: mirror),
+             .refused(.duplicateProjectID(id(1)))),
         ]
 
         for row in rows {
@@ -610,6 +624,51 @@ final class ProjectCatalogIdentityTests: XCTestCase {
                 XCTFail("\(row.name): refused with \(error)")
             }
         }
+    }
+
+    /// A malformed catalog can hold one project ID in two entries. Every step finds an entry
+    /// by its ID, so a confirmed Link folds one of the two and removes both. Here four entries
+    /// claim one folder with the IDs A, A, B, C and the links B → A and A → C: the folds would
+    /// carry B's files into C and bind the folder to C. The reconciler refuses before any step.
+    func testOneProjectIDInTwoEntriesIsRefusedBeforeAConfirmedLinkFolds() throws {
+        func id(_ number: Int) -> String { "cdcdcdcd-0000-4000-8000-00000000000\(number)" }
+        func projectID(_ number: Int) -> ProjectID { ProjectID(rawValue: UUID(uuidString: id(number))!) }
+        func evidence(_ file: String, hash: String) -> ProjectIdentityEvidence {
+            ProjectIdentityEvidence(
+                folderName: "Mirror",
+                cubaseFiles: [ProjectFileIdentity(name: file, byteCount: 100, modifiedAt: Date(timeIntervalSince1970: 1_000))],
+                selectedContentHashes: [hash],
+                inventoryVersion: 1
+            )
+        }
+        let (a, b, c) = (projectID(1), projectID(2), projectID(3))
+        let filesOfB = evidence("B.cpr", hash: "hash-b")
+        let existing = [
+            entry(id: id(1), path: "Mirror", evidence: evidence("A.cpr", hash: "hash-a")),
+            entry(id: id(1), path: "Mirror", evidence: evidence("A copy.cpr", hash: "hash-a-copy")),
+            entry(id: id(2), path: "Mirror", evidence: filesOfB),
+            entry(id: id(3), path: "Mirror", evidence: evidence("C.cpr", hash: "hash-c")),
+        ]
+        let links = [
+            ProjectIdentityReview(existingProjectID: a, candidateProjectID: b, reason: "linked", resolution: .link),
+            ProjectIdentityReview(existingProjectID: c, candidateProjectID: a, reason: "linked", resolution: .link),
+        ]
+        let observed = observation(rootID: activeRootID, path: "Mirror", kind: .active, evidence: filesOfB)
+
+        for catalog in [existing, Array(existing.reversed()), [existing[2], existing[0], existing[3], existing[1]]] {
+            XCTAssertThrowsError(
+                try ProjectCatalogReconciler().reconcile(existing: catalog, existingReviews: links, observation: observed, observedAt: observedAt)
+            ) { error in
+                XCTAssertEqual(error as? ProjectCatalogReconciler.Ambiguity, .duplicateProjectID(a))
+            }
+        }
+
+        // The refusal is the repeated ID's alone: without the second A entry the same links
+        // are a person's decision about three projects, and they bind the folder.
+        let unique = [existing[0], existing[2], existing[3]]
+        let bound = try ProjectCatalogReconciler().reconcile(existing: unique, existingReviews: links, observation: observed, observedAt: observedAt)
+        XCTAssertEqual(bound.entries.map(\.record.id), [c])
+        XCTAssertEqual(bound.metadataMigrations["root://\(activeRootID.uuidString.lowercased())/Mirror"], c)
     }
 
     private func preciseEvidence() -> ProjectIdentityEvidence {

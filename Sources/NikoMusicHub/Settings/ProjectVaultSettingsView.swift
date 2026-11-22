@@ -425,7 +425,9 @@ struct ProjectVaultSettingsView: View {
     private func writeVaultDiagnostics(to destination: URL) {
         defer { pendingVaultDiagnosticsDestination = nil }
         // The guard comes from settings loaded with `try`: unreadable settings name no
-        // music folder to protect, so they refuse the export.
+        // music folder to protect, so they refuse the export. A missing settings key
+        // loads as defaults without a root, so the exporter also refuses the roots of
+        // `settings`, the value this view shows.
         let outputGuard: ToolOutputGuard
         do {
             outputGuard = try ToolOutputDestination.load(from: context.settingsStore).outputGuard

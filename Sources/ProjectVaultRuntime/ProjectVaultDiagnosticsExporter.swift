@@ -31,23 +31,40 @@ public enum ProjectVaultDiagnosticsExporter {
     }
 
     /// Refuses a destination equal to or inside any music root, then creates its
-    /// folder and writes. `outputGuard` is the caller's guard from settings loaded
-    /// with `try`, so the roots are the ones every tool output is checked against:
-    /// each root's stored path and where its bookmark points now (a root renamed in
-    /// Finder). It refuses by the destination's own spelling (a symlink leaf inside a
-    /// root is refused even when it points outside) and by its resolved path (an
-    /// outside path that leads into a root through a symlink, also with a missing
-    /// tail). The check comes first: a refused export creates no folder and no file.
+    /// folder and writes. Two root lists must both admit the destination:
+    /// - `outputGuard`, the caller's guard from settings loaded with `try`: the roots
+    ///   every tool output is checked against.
+    /// - the roots of `settings`, the value the Settings window shows and this report
+    ///   describes. A load of settings that were never saved, or whose key is gone,
+    ///   returns defaults, and their guard protects nothing; the folders the person
+    ///   still sees as music roots stay refused.
+    /// Each list holds each root's stored path and where its bookmark points now (a
+    /// root renamed in Finder). Each refuses by the destination's own spelling (a
+    /// symlink leaf inside a root is refused even when it points outside) and by its
+    /// resolved path (an outside path that leads into a root through a symlink, also
+    /// with a missing tail). The checks come first: a refused export creates no folder
+    /// and no file.
     public static func export(
         settings: AppSettings,
         health: ProjectVaultHealth,
         to destination: URL,
-        admittedBy outputGuard: ToolOutputGuard
+        admittedBy outputGuard: ToolOutputGuard,
+        bookmarks: any SecurityScopedBookmarkResolving = FoundationSecurityScopedBookmarks()
     ) throws {
         let folder = destination.deletingLastPathComponent()
+        var displayedRoots = settings.musicRoots.map(\.fallbackURL)
+        for root in settings.musicRoots {
+            if let bookmark = root.securityScopedBookmark,
+               let current = bookmarks.currentLocation(ofBookmark: bookmark) {
+                displayedRoots.append(current)
+            }
+        }
+        let displayedPolicy = ReadOnlyArchivePolicy()
         do {
             try outputGuard.validate(destination)
             try outputGuard.validate(folder)
+            try displayedPolicy.enforceNoWrite(at: destination, archiveRoots: displayedRoots)
+            try displayedPolicy.enforceNoWrite(at: folder, archiveRoots: displayedRoots)
         } catch {
             throw ProjectVaultDiagnosticsExportError.destinationInsideMusicRoot
         }

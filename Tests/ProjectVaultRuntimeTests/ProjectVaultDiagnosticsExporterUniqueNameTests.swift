@@ -204,6 +204,101 @@ final class ProjectVaultDiagnosticsExporterUniqueNameTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: destinations[1].path))
     }
 
+    /// The person sees a music root in Settings while the stored settings key is gone. A load
+    /// of a missing key returns defaults without a root (it does not throw), so the guard from
+    /// that load admits every folder. The export still refuses the roots of the settings it
+    /// was handed, the ones on screen, before it creates anything.
+    func testExportIntoADisplayedRootIsRefusedWhenTheStoredSettingsAreGone() throws {
+        struct MovedBookmarks: SecurityScopedBookmarkResolving {
+            let locations: [Data: URL]
+            func resolveBookmark(_ data: Data) throws -> URL { throw SecurityScopedBookmarkError.staleBookmark }
+            func currentLocation(ofBookmark data: Data) -> URL? { locations[data] }
+        }
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("nmh-diag-displayed-\(UUID().uuidString)", isDirectory: true)
+        let vault = base.appendingPathComponent("Vault", isDirectory: true)
+        let renamed = base.appendingPathComponent("Songs 2026", isDirectory: true)
+        let realScan = base.appendingPathComponent("Scan target", isDirectory: true)
+        let scanLink = base.appendingPathComponent("Scan", isDirectory: true)
+        let outsideLink = base.appendingPathComponent("Shortcut", isDirectory: true)
+        for folder in [vault, renamed, realScan] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try fm.createSymbolicLink(at: scanLink, withDestinationURL: realScan)
+        try fm.createSymbolicLink(at: outsideLink, withDestinationURL: vault)
+        defer { try? fm.removeItem(at: base) }
+
+        let bookmark = Data("songs".utf8)
+        var displayed = AppSettings()
+        displayed.musicRoots = [
+            StoredMusicRoot(role: .archive, url: vault),
+            // Renamed in Finder: the stored path is gone, the bookmark points at the new name.
+            StoredMusicRoot(role: .active, url: base.appendingPathComponent("Songs", isDirectory: true), securityScopedBookmark: bookmark),
+            // Configured through a symlink.
+            StoredMusicRoot(role: .scanOnly, url: scanLink),
+        ]
+        let bookmarks = MovedBookmarks(locations: [bookmark: renamed])
+        let health = ProjectVaultHealth(
+            providerStatus: .availableLocal,
+            lastSuccessfulVerificationAt: nil,
+            hasIndependentBackup: false
+        )
+
+        let suite = "ProjectVaultDiagnosticsExporterUniqueNameTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = UserDefaultsSettingsStore(userDefaults: defaults)
+        XCTAssertEqual(try store.loadSettings().musicRoots, [], "a missing key loads as defaults")
+        let storedGuard = try ToolOutputDestination.load(from: store).outputGuard
+        XCTAssertNoThrow(try storedGuard.validate(vault), "the guard from the missing key protects nothing")
+
+        let before = try Self.tree(at: base)
+        let refused = [
+            vault.appendingPathComponent("diag.txt"),
+            vault.appendingPathComponent("Generation", isDirectory: true).appendingPathComponent("diag.txt"),
+            outsideLink.appendingPathComponent("Generation", isDirectory: true).appendingPathComponent("diag.txt"),
+            renamed.appendingPathComponent("diag.txt"),
+            base.appendingPathComponent("Songs", isDirectory: true).appendingPathComponent("diag.txt"),
+            scanLink.appendingPathComponent("diag.txt"),
+            realScan.appendingPathComponent("Support", isDirectory: true).appendingPathComponent("diag.txt"),
+        ]
+        for destination in refused {
+            XCTAssertThrowsError(
+                try ProjectVaultDiagnosticsExporter.export(
+                    settings: displayed, health: health, to: destination, admittedBy: storedGuard, bookmarks: bookmarks
+                ),
+                destination.path
+            ) { error in
+                XCTAssertEqual(error as? ProjectVaultDiagnosticsExportError, .destinationInsideMusicRoot, destination.path)
+            }
+        }
+        XCTAssertEqual(try Self.tree(at: base), before, "a refused export creates no folder and no file")
+
+        // Either list refuses on its own: a root only the stored settings know stays refused
+        // when the settings on screen name none.
+        let storedOnly = ToolOutputGuard(settings: displayed, bookmarks: bookmarks)
+        for destination in refused {
+            XCTAssertThrowsError(
+                try ProjectVaultDiagnosticsExporter.export(
+                    settings: AppSettings(), health: health, to: destination, admittedBy: storedOnly, bookmarks: bookmarks
+                ),
+                destination.path
+            ) { error in
+                XCTAssertEqual(error as? ProjectVaultDiagnosticsExportError, .destinationInsideMusicRoot, destination.path)
+            }
+        }
+        XCTAssertEqual(try Self.tree(at: base), before)
+
+        // A folder beside the roots is admitted by both and written, with its new parent.
+        let outside = base.appendingPathComponent("Exports", isDirectory: true).appendingPathComponent("diag.txt")
+        try ProjectVaultDiagnosticsExporter.export(
+            settings: displayed, health: health, to: outside, admittedBy: storedGuard, bookmarks: bookmarks
+        )
+        XCTAssertTrue(fm.fileExists(atPath: outside.path))
+    }
+
     /// Every entry below `root` (links not followed) with its kind and, for a link,
     /// its destination, or, for a file, its contents.
     private static func tree(at root: URL) throws -> [String: String] {

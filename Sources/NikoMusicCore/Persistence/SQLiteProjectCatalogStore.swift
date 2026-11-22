@@ -21,7 +21,7 @@ public struct SQLiteProjectCatalogStore: ActiveProjectLocationPersisting, Sendab
 
     public func loadEntries() throws -> [ProjectCatalogEntry] {
         try database.withConnection { db in
-            try loadJSONRows(db: db, sql: "SELECT entry_json FROM project_catalog ORDER BY project_id;", as: ProjectCatalogEntry.self)
+            try loadEntryRows(db: db)
         }
     }
 
@@ -76,7 +76,7 @@ public struct SQLiteProjectCatalogStore: ActiveProjectLocationPersisting, Sendab
         try database.withConnection { db in
             try begin(db)
             do {
-                var entries = try loadJSONRows(db: db, sql: "SELECT entry_json FROM project_catalog ORDER BY project_id;", as: ProjectCatalogEntry.self)
+                var entries = try loadEntryRows(db: db)
                 guard let index = entries.firstIndex(where: { $0.record.id == projectID }) else {
                     throw SQLiteArchiveDatabase.StoreError.exec("missing project catalog entry \(projectID)")
                 }
@@ -143,6 +143,17 @@ public struct SQLiteProjectCatalogStore: ActiveProjectLocationPersisting, Sendab
             sqlite3_bind_text(statement, 2, row.1, -1, SQLiteStatement.transient)
             guard sqlite3_step(statement) == SQLITE_DONE else { throw storeError(db) }
         }
+    }
+
+    /// The row key is not compared with the ID inside the row, so a malformed catalog can
+    /// hold one project ID in two rows. Like a row that does not decode, that fails the
+    /// load: no caller may pick one of them, or fold both, as the project.
+    private func loadEntryRows(db: OpaquePointer) throws -> [ProjectCatalogEntry] {
+        let entries = try loadJSONRows(db: db, sql: "SELECT entry_json FROM project_catalog ORDER BY project_id;", as: ProjectCatalogEntry.self)
+        guard Set(entries.map(\.record.id)).count == entries.count else {
+            throw SQLiteArchiveDatabase.StoreError.decode("project catalog holds one project ID in more than one row")
+        }
+        return entries
     }
 
     private func loadJSONRows<T: Decodable>(db: OpaquePointer, sql: String, as: T.Type) throws -> [T] {
