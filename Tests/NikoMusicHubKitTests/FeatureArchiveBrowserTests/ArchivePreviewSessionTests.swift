@@ -358,7 +358,7 @@ final class ArchivePreviewSessionTests: XCTestCase {
 
     private func makeFixture() throws -> (root: URL, song: Song, previews: [PreviewCandidate]) {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent(".build/NMHPreview-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let previews = try [3, 3, 1].enumerated().map { index, seconds in

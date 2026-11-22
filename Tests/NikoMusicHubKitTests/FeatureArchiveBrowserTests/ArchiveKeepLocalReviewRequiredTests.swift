@@ -9,7 +9,7 @@ import XCTest
 /// prompt is ever presented; a plain message points at the review and a
 /// copy-only archive may still proceed explicitly. Disposable fixture roots.
 @MainActor
-final class KeepLocalReviewRequiredTests: XCTestCase {
+final class ArchiveKeepLocalReviewRequiredTests: XCTestCase {
     func testArchiveNowShowsReviewMessageAndCapturesCopyOnly() async throws {
         let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }

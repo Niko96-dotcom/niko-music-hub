@@ -158,19 +158,6 @@ let package = Package(
             swiftSettings: strictSwiftSettings
         ),
         .testTarget(
-            name: "AppCoreTests",
-            dependencies: [
-                "AppCore", "NikoMusicCore", "ProjectVaultRuntime", "FeatureArchiveBrowser", "FeatureAudioRecorder",
-                "CoreTestSupport", "HubTestSupport"
-            ],
-            swiftSettings: strictSwiftSettings
-        ),
-        .testTarget(
-            name: "ProjectVaultRuntimeTests",
-            dependencies: ["ProjectVaultRuntime", "AppCore", "NikoMusicCore", "CoreTestSupport", "HubTestSupport"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .testTarget(
             name: "AppUpdatesTests",
             dependencies: ["AppUpdates", "AppCore"],
             swiftSettings: strictSwiftSettings
@@ -180,38 +167,17 @@ let package = Package(
             dependencies: ["NikoMusicCore", "CoreTestSupport"],
             swiftSettings: strictSwiftSettings
         ),
+        // The tests of the shell kit, the Vault runtime and every feature, one subfolder per
+        // former test target.
         .testTarget(
-            name: "FeatureBPMTapperTests",
-            dependencies: ["FeatureBPMTapper"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .testTarget(
-            name: "FeatureAudioConverterTests",
-            dependencies: ["FeatureAudioConverter", "AppCore", "CoreTestSupport", "HubTestSupport"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .testTarget(
-            name: "FeatureAudioRecorderTests",
-            dependencies: ["FeatureAudioRecorder", "AppCore", "CoreTestSupport", "HubTestSupport"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .testTarget(
-            name: "FeatureDownloaderTests",
-            dependencies: ["FeatureDownloader", "AppCore", "CoreTestSupport", "HubTestSupport"],
-            swiftSettings: strictSwiftSettings
-        ),
-        .testTarget(
-            name: "FeatureArchiveBrowserTests",
+            name: "NikoMusicHubKitTests",
             dependencies: [
-                "FeatureArchiveBrowser", "NikoMusicCore", "AppCore", "ProjectVaultRuntime", "CoreTestSupport", "HubTestSupport"
+                "AppCore", "NikoMusicCore", "ProjectVaultRuntime", "FeatureArchiveBrowser", "FeatureAudioConverter",
+                "FeatureAudioRecorder", "FeatureBPMTapper", "FeatureDownloader", "FeatureStemSeparation",
+                "CoreTestSupport", "HubTestSupport"
             ],
-            swiftSettings: strictSwiftSettings
-        ),
-        .testTarget(
-            name: "FeatureStemSeparationTests",
-            dependencies: ["FeatureStemSeparation", "AppCore", "CoreTestSupport", "HubTestSupport"],
             resources: [
-                .process("Fixtures")
+                .process("FeatureStemSeparationTests/Fixtures")
             ],
             swiftSettings: strictSwiftSettings
         )

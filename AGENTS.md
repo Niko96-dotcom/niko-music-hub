@@ -6,7 +6,7 @@
 > purpose. Do **not** restore a deleted test, target, script or doc, and do not apply "fix the code, not the check" to a check the
 > Cut Plan removes. The non-compiler hard invariants (archive read-only, real `UserDefaults`/music folders untouched by
 > dev/test/E2E launches, pinned helpers and verified Sparkle updates, zero warnings) are guarded by
-> `Tests/AppCoreTests/InvariantGuardTests.swift`, which is frozen: never weaken it. The product boundaries, architecture and
+> `Tests/NikoMusicHubKitTests/AppCoreTests/InvariantGuardTests.swift`, which is frozen: never weaken it. The product boundaries, architecture and
 > Git rules below still apply; rows of the rule table that name a deleted test are history until the rewrite.
 
 The one rulebook, for agents and people. Reading order: [CONTRIBUTING.md](CONTRIBUTING.md). All docs: [docs/README.md](docs/README.md).

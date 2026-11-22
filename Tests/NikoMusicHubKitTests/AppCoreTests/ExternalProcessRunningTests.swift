@@ -108,7 +108,7 @@ final class ExternalProcessRunningTests: XCTestCase {
         let perlURL = URL(fileURLWithPath: "/usr/bin/perl")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: perlURL.path))
         let runner = FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        let streamed = LockedStringArray()
+        let streamed = LockedOutputChunks()
 
         let result = try await runner.run(
             ExternalProcessRequest(
@@ -161,8 +161,8 @@ final class ExternalProcessRunningTests: XCTestCase {
         let perlURL = URL(fileURLWithPath: "/usr/bin/perl")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: perlURL.path))
         let runner = FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        let stdoutChunks = LockedStringArray()
-        let stderrChunks = LockedStringArray()
+        let stdoutChunks = LockedOutputChunks()
+        let stderrChunks = LockedOutputChunks()
 
         // The two bytes of "é" (U+00E9) are written ~0.2 s apart, so they
         // arrive in separate pipe reads. A per-read strict decode would drop
@@ -610,7 +610,7 @@ private enum ExternalProcessRaceTestError: Error {
     case expectedTimeout
 }
 
-private final class LockedStringArray: @unchecked Sendable {
+private final class LockedOutputChunks: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String] = []
 

@@ -44,14 +44,14 @@ were recounted on 2026-10-25, when the runtime moved out of `AppCore`.
 | Target | Responsibility | Start reading | Tests |
 | --- | --- | --- | --- |
 | `NikoMusicCore` (18.7k) | Archive domain: scan, preview ranking, search, browse rules, path safety, opening, SQLite stores, Project Vault engines. No UI. | `Scanning/CubaseArchiveScanner.swift` (`MusicArchiveScanner`), `Domain/Song.swift`, `Safety/PathSafety.swift`, `Persistence/SQLiteArchiveDatabase.swift` | `NikoMusicCoreTests` |
-| `AppCore` (11.8k) | Shell kit only (the closed tool list `HubTool`, `ToolContext`, settings, jobs and quit, Output Inbox, helper tools, router, design system); [ADR 022](decisions/022-appcore-scope-and-vault-runtime-target.md) says what belongs here | `Features/HubTool.swift`, `Services/ToolContext.swift`, `Shell/HubShellSession.swift` | `AppCoreTests` |
-| `ProjectVaultRuntime` (5.0k) | Project Vault runtime: the runtime actor, admissions, bound archive token, capacity, recovery bundle, presentation, Vault root pairing. No UI frameworks. | `LiveProjectVaultRuntime.swift`, `ProjectVaultOperating.swift`, `ProjectVaultArchiveAuthorization.swift` | `ProjectVaultRuntimeTests` |
-| `FeatureArchiveBrowser` (19.2k) | Board, list, song detail, preview player, metadata edits, Project Vault UI and queue | `ArchiveBrowserView.swift`, `ArchiveLibraryStore.swift` (the library and the entry owner that wires the other three), its state owners and coordinators in [architecture.md](architecture.md#featurearchivebrowser-swiftui-feature) | `FeatureArchiveBrowserTests` |
-| `FeatureAudioConverter` (2.7k) | Batch WAV conversion: AVFoundation first, FFmpeg fallback | `BatchAudioConversionUseCase.swift`, `AudioConversionPipeline.swift` | `FeatureAudioConverterTests` |
-| `FeatureAudioRecorder` (4.4k) | System-audio capture to WAV | `AudioCapturePort.swift`, `CoreAudioTapAdapter.swift` | `FeatureAudioRecorderTests` |
-| `FeatureDownloader` (3.1k) | yt-dlp downloads | `DownloaderUseCase.swift`, `YtDlpDownloader.swift` | `FeatureDownloaderTests` |
-| `FeatureStemSeparation` (2.1k) | demucs-mlx stems; YouTube input through the Downloader | `StemSeparationService.swift`, `YouTubeStemSeparationWorkflow.swift` | `FeatureStemSeparationTests` |
-| `FeatureBPMTapper` (1.1k) | Tap tempo | `TempoEstimator.swift` | `FeatureBPMTapperTests` |
+| `AppCore` (11.8k) | Shell kit only (the closed tool list `HubTool`, `ToolContext`, settings, jobs and quit, Output Inbox, helper tools, router, design system); [ADR 022](decisions/022-appcore-scope-and-vault-runtime-target.md) says what belongs here | `Features/HubTool.swift`, `Services/ToolContext.swift`, `Shell/HubShellSession.swift` | `NikoMusicHubKitTests/AppCoreTests` |
+| `ProjectVaultRuntime` (5.0k) | Project Vault runtime: the runtime actor, admissions, bound archive token, capacity, recovery bundle, presentation, Vault root pairing. No UI frameworks. | `LiveProjectVaultRuntime.swift`, `ProjectVaultOperating.swift`, `ProjectVaultArchiveAuthorization.swift` | `NikoMusicHubKitTests/ProjectVaultRuntimeTests` |
+| `FeatureArchiveBrowser` (19.2k) | Board, list, song detail, preview player, metadata edits, Project Vault UI and queue | `ArchiveBrowserView.swift`, `ArchiveLibraryStore.swift` (the library and the entry owner that wires the other three), its state owners and coordinators in [architecture.md](architecture.md#featurearchivebrowser-swiftui-feature) | `NikoMusicHubKitTests/FeatureArchiveBrowserTests` |
+| `FeatureAudioConverter` (2.7k) | Batch WAV conversion: AVFoundation first, FFmpeg fallback | `BatchAudioConversionUseCase.swift`, `AudioConversionPipeline.swift` | `NikoMusicHubKitTests/FeatureAudioConverterTests` |
+| `FeatureAudioRecorder` (4.4k) | System-audio capture to WAV | `AudioCapturePort.swift`, `CoreAudioTapAdapter.swift` | `NikoMusicHubKitTests/FeatureAudioRecorderTests` |
+| `FeatureDownloader` (3.1k) | yt-dlp downloads | `DownloaderUseCase.swift`, `YtDlpDownloader.swift` | `NikoMusicHubKitTests/FeatureDownloaderTests` |
+| `FeatureStemSeparation` (2.1k) | demucs-mlx stems; YouTube input through the Downloader | `StemSeparationService.swift`, `YouTubeStemSeparationWorkflow.swift` | `NikoMusicHubKitTests/FeatureStemSeparationTests` |
+| `FeatureBPMTapper` (1.1k) | Tap tempo | `TempoEstimator.swift` | `NikoMusicHubKitTests/FeatureBPMTapperTests` |
 | `AppUpdates` (0.4k) | Sparkle updater, isolated | `AppUpdateController.swift` | `AppUpdatesTests` |
 | `NikoMusicHub` (5.9k) | App target: composition, shell view, menus, Settings, Dev tool, DEBUG smoke commands | `AppComposition.swift`, `AppShell/AppShellView.swift` | rule tests in `RepoRuleTests` |
 
@@ -225,13 +225,12 @@ caller.
 
 ## Tests and gates (observed)
 
-- One test target per source target, plus `RepoRuleTests`; all use XCTest. Two library targets that are not
+- Three test targets, all XCTest: `NikoMusicCoreTests`, `AppUpdatesTests` and `NikoMusicHubKitTests` (the shell kit, the
+  Vault runtime and every feature, one subfolder per former test target, over all their source targets). Two library targets that are not
   products hold the helpers the test targets share: `CoreTestSupport` (over `NikoMusicCore`: the waits in
   `EventWaits.swift`, `CubaseFixtures`, the Vault journal fixtures) and `HubTestSupport` (adds `AppCore`: the
   `ToolContext.testing` factory, `VaultOffOutputFixture`, `CapturingDiagnostics`, the archive-watcher test doubles,
   the job waits). Their sources are under `Tests/`; only test targets depend on them.
-  `AppCoreTests` also imports the archive and recorder features and the Vault runtime for the cross-feature tests
-  (the registry, Keep Local pins, the recording signal, settings with Vault refusals).
 - Archive tests use the synthetic archive in `Fixtures/CubaseArchive/`, generated by
   `script/fixtures/generate_cubase_archive_fixtures.sh`. Vault tests build temporary roots
   (`FriendsWorkflowFixture`, `ProjectVaultSyntheticFixtures`).

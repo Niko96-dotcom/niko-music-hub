@@ -902,8 +902,8 @@ Vault destinations are restore/review handles, never generic filesystem authorit
 | Layer | Test home |
 |-------|-----------|
 | Core scanner/ranker/search | `Tests/NikoMusicCoreTests/` + fixtures under `Fixtures/CubaseArchive/` |
-| Feature VM/UI logic + Vault operation owner | `Tests/FeatureArchiveBrowserTests/` (`ProjectVaultOperationCoordinatorTests`, `BoundArchiveAuthorizationTests`, `ProjectVaultQueueLivePhaseTests`, `ArchiveWorkflowUndoWiringTests`) |
-| Tool list, launch tool, stored shapes | `Tests/AppCoreTests/HubToolTests.swift`, `Tests/AppCoreTests/PersistedToolIDGoldenTests.swift` |
+| Feature VM/UI logic + Vault operation owner | `Tests/NikoMusicHubKitTests/FeatureArchiveBrowserTests/` (`ProjectVaultOperationCoordinatorTests`, `BoundArchiveAuthorizationTests`, `ProjectVaultQueueLivePhaseTests`, `ArchiveWorkflowUndoWiringTests`) |
+| Tool list, launch tool, stored shapes | `Tests/NikoMusicHubKitTests/AppCoreTests/HubToolTests.swift`, `Tests/NikoMusicHubKitTests/AppCoreTests/PersistedToolIDGoldenTests.swift` |
 | Repository rules (source text) | `Tests/RepoRuleTests/` (`AGENTS.md`, "Rules and what enforces them") |
 | User E2E | `script/e2e_user_smoke.sh` + env vars `NIKO_MUSIC_HUB_FIXTURE_ROOT`, `NIKO_MUSIC_HUB_DRY_RUN_OPEN=1` |
 

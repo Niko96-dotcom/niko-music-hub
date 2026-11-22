@@ -60,7 +60,7 @@ two-beat gap, while a single missed beat never restarts the run.
 
 ## Tests
 
-`Tests/FeatureBPMTapperTests/TempoEstimatorTests.swift`: simulated 120 and 128 BPM with jitter
+`Tests/NikoMusicHubKitTests/FeatureBPMTapperTests/TempoEstimatorTests.swift`: simulated 120 and 128 BPM with jitter
 (±0.3 / ±0.1), a 13-tap loose run along to a 128 BPM song where the median reads 124.4 and the
 fit 128.1, a missed beat with and without jitter, 2:1 swing, a stray mid-beat tap, the 120 → 75
 and half-time changes, and the clock-glitch cases.

@@ -595,7 +595,7 @@ final class SettingsStoreTests: XCTestCase {
 }
 
 /// A suite that keeps every write in its cache and reports that it did not reach the file.
-private final class UnsynchronizedDefaults: UserDefaults, @unchecked Sendable {
+private final class UnsynchronizedDefaults: UserDefaults {
     override func synchronize() -> Bool { false }
 }
 

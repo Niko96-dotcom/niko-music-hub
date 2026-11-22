@@ -328,12 +328,12 @@ final class ProjectVaultRecoveryServiceTests: XCTestCase {
     // MARK: - Helpers
 
     /// A suite that accepts every write and keeps none, as a store that fails to persist does.
-    private final class WriteDroppingDefaults: UserDefaults, @unchecked Sendable {
+    private final class WriteDroppingDefaults: UserDefaults {
         override func set(_ value: Any?, forKey defaultName: String) {}
     }
 
     /// A suite that keeps every write in its cache and reports that it did not reach the file.
-    private final class UnsynchronizedDefaults: UserDefaults, @unchecked Sendable {
+    private final class UnsynchronizedDefaults: UserDefaults {
         override func synchronize() -> Bool { false }
     }
 
