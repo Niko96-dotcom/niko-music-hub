@@ -46,13 +46,16 @@ final class ArchiveBoardDropHostTests: XCTestCase {
         defer { info.draggingPasteboard.releaseGlobally() }
         var moved = false
         var revealed: (id: String, afterMove: Bool)?
+        var ended = false
         view.accepts = { $0 == "fixture-song" }
         view.perform = { _, _ in moved = true; return true }
         view.land = { revealed = ($0, moved) }
+        view.ended = { ended = true }
         XCTAssertTrue(view.prepareForDragOperation(info))
         XCTAssertTrue(view.performDragOperation(info))
         XCTAssertEqual(revealed?.id, "fixture-song")
         XCTAssertEqual(revealed?.afterMove, true)
+        XCTAssertTrue(ended)
     }
 
     /// A drop on the song's own lane moves nothing: refusing it makes AppKit
@@ -62,12 +65,38 @@ final class ArchiveBoardDropHostTests: XCTestCase {
         let info = FixtureDraggingInfo(id: "fixture-song")
         defer { info.draggingPasteboard.releaseGlobally() }
         var landed = false
+        var ended = false
         view.accepts = { $0 == "fixture-song" }
         view.perform = { _, _ in false }
         view.land = { _ in landed = true }
+        view.ended = { ended = true }
         XCTAssertTrue(view.prepareForDragOperation(info))
         XCTAssertFalse(view.performDragOperation(info))
         XCTAssertFalse(landed)
+        XCTAssertTrue(ended)
+    }
+
+    /// The board's edge auto-scroll follows an accepted drag and stops with a refused one.
+    func testAcceptedDragReportsItsLocationAndARefusedDragEndsTheEdgeScroll() {
+        let view = ArchiveBoardDropHostingView(rootView: Text("Fixture"))
+        let info = FixtureDraggingInfo(id: "fixture-song")
+        defer { info.draggingPasteboard.releaseGlobally() }
+        var locations: [CGFloat] = []
+        var endedCount = 0
+        view.locationChanged = { locations.append($0) }
+        view.ended = { endedCount += 1 }
+
+        view.accepts = { $0 == "fixture-song" }
+        XCTAssertEqual(view.draggingUpdated(info), .move)
+        XCTAssertEqual(locations.count, 1)
+        XCTAssertEqual(endedCount, 0)
+
+        view.accepts = { _ in false }
+        XCTAssertEqual(view.draggingUpdated(info), [])
+        XCTAssertEqual(locations.count, 1)
+        XCTAssertEqual(endedCount, 1)
+        view.draggingExited(info)
+        XCTAssertEqual(endedCount, 2)
     }
 
     func testRejectedDragCursorIsPoppedWhenViewLeavesWindow() {

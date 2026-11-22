@@ -8,6 +8,10 @@ struct ArchiveBoardHorizontalScroll: NSViewRepresentable {
     let presentation: ArchiveBoardLanesPresentation
     let viewModel: ArchiveLibraryStore
     let onInteract: () -> Void
+    /// A lane's id and the drag pointer's x inside it, while a card is dragged over the lane.
+    let locationChanged: (String, CGFloat) -> Void
+    /// The drag left its lane or ended.
+    let ended: () -> Void
 
     func makeNSView(context: Context) -> ArchiveBoardHorizontalScrollView {
         let view = ArchiveBoardHorizontalScrollView(controller: controller)
@@ -84,7 +88,8 @@ final class ArchiveBoardHorizontalScrollView: NSScrollView {
             let value = ArchiveBoardColumnInput(
                 column: column, state: key.state, viewModel: input.viewModel,
                 compactWhenEmpty: key.compactColumnIDs.contains(column.id), colorScheme: key.colorScheme,
-                reduceMotion: key.reduceMotion, boardScroll: controller
+                reduceMotion: key.reduceMotion, boardScroll: controller,
+                locationChanged: input.locationChanged, ended: input.ended
             )
             if let lane = lanes[column.id] { lane.apply(value) }
             else {
@@ -134,17 +139,27 @@ private final class ArchiveBoardLaneDocument: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// The board viewport shared by its lanes: the document width and the
-/// horizontal wheel routing. A drag that reaches an edge scrolls through
-/// AppKit's own autoscroll.
+/// The board viewport shared by its lanes: the document width, the horizontal
+/// wheel routing and the lane measurements of a drag. AppKit does not scroll
+/// this viewport during a card drag (the lanes are the drop targets), so
+/// `ArchiveBoardEdgeAutoScroller` moves it one lane at a time. Measurements are
+/// read only during a drag, in the native clip coordinate space. No geometry
+/// preferences publish the offset through every lane.
 @MainActor
 final class ArchiveBoardScrollController {
     var onInteract: () -> Void = {}
     var isRightToLeft = false
     weak var scrollView: NSScrollView?
+    private let columns = NSMapTable<NSString, NSView>.strongToWeakObjects()
     private var horizontalGesture = false
     private var columnIDs: [String] = []
     private var compactIDs: Set<String> = []
+
+    var viewportWidth: CGFloat { scrollView?.contentView.bounds.width ?? 0 }
+
+    func register(_ view: NSView, columnID: String) {
+        columns.setObject(view, forKey: columnID as NSString)
+    }
 
     func configureDocument(columnIDs: [String], compactIDs: Set<String>) {
         self.columnIDs = columnIDs
@@ -169,5 +184,40 @@ final class ArchiveBoardScrollController {
         guard horizontal, let scrollView else { return false }
         scrollView.scrollWheel(with: event)
         return true
+    }
+
+    /// Each registered lane's leading edge, measured from the viewport's leading edge.
+    func columnOrigins() -> [String: CGFloat] {
+        guard let clip = scrollView?.contentView else { return [:] }
+        var origins: [String: CGFloat] = [:]
+        for key in columns.keyEnumerator() {
+            guard let key = key as? NSString, let view = columns.object(forKey: key) else { continue }
+            let frame = view.convert(view.bounds, to: clip).offsetBy(dx: -clip.bounds.minX, dy: 0)
+            origins[key as String] = isRightToLeft ? clip.bounds.width - frame.maxX : frame.minX
+        }
+        return origins
+    }
+
+    func scroll(to columnID: String, animated: Bool) {
+        guard let scrollView, let view = columns.object(forKey: columnID as NSString),
+              let document = scrollView.documentView else { return }
+        let clip = scrollView.contentView
+        var target = clip.bounds
+        let frame = view.convert(view.bounds, to: document)
+        target.origin.x = isRightToLeft ? frame.maxX - clip.bounds.width : frame.minX
+        let origin = clip.constrainBoundsRect(target).origin
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animated ? ArchiveBoardMotion.duration : 0
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            clip.animator().setBoundsOrigin(origin)
+        }
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// The drag pointer's distance from the viewport's leading edge.
+    func pointerX(columnID: String, localX: CGFloat) -> CGFloat? {
+        guard let clip = scrollView?.contentView, let view = columns.object(forKey: columnID as NSString) else { return nil }
+        let x = view.convert(NSPoint(x: localX, y: 0), to: clip).x - clip.bounds.minX
+        return isRightToLeft ? clip.bounds.width - x : x
     }
 }

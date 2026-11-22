@@ -12,6 +12,9 @@ struct ArchiveBoardColumnInput {
     let colorScheme: ColorScheme
     let reduceMotion: Bool
     let boardScroll: ArchiveBoardScrollController
+    /// The lane's id and the drag pointer's x inside the lane.
+    let locationChanged: (String, CGFloat) -> Void
+    let ended: () -> Void
 }
 
 @MainActor
@@ -51,7 +54,12 @@ final class ArchiveBoardNativeColumn {
             ),
             accepts: { [weak self] in self?.acceptsDrop(songID: $0) == true },
             perform: { [weak self] in self?.performDrop(songID: $0, at: $1) ?? false },
+            locationChanged: { [weak self] x in
+                guard let self else { return }
+                self.input.locationChanged(self.input.column.id, x)
+            },
             pointerChanged: { [weak self] in self?.showDropPlace(for: $0) },
+            ended: { [weak self] in self?.input.ended() },
             targeted: { [weak self] in self?.setTargeted($0) },
             land: { [weak self] in self?.revealDrop(songID: $0) },
             refreshedContent: { [weak self] in
@@ -62,7 +70,8 @@ final class ArchiveBoardNativeColumn {
                 return Self.content(input: self.input, column: column,
                                     state: ArchiveBoardLaneState(viewModel: self.input.viewModel),
                                     targeted: self.isTargeted, layout: self.dropLayout)
-            }
+            },
+            boardScroll: input.boardScroll
         ).update(view)
     }
 
