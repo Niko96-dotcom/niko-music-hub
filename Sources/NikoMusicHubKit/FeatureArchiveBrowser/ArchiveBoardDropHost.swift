@@ -41,9 +41,8 @@ struct ArchiveBoardDropHost<Content: View>: NSViewRepresentable {
     }
 
     private func configure(_ view: ArchiveBoardDropHostingView<Content>) {
-        if view.renderedKey?.isBoardVisible == true, !renderKey.isBoardVisible {
-            view.resetColumnScrollPosition()
-        }
+        let becameHidden = view.renderedKey?.isBoardVisible == true && !renderKey.isBoardVisible
+        if becameHidden { view.resetColumnScrollPosition() }
         view.renderedKey = renderKey
         view.isHidden = !renderKey.isBoardVisible
         view.accepts = accepts
@@ -55,6 +54,8 @@ struct ArchiveBoardDropHost<Content: View>: NSViewRepresentable {
         view.land = land
         view.refreshedContent = refreshedContent
         boardScroll?.register(view, columnID: renderKey.column.id)
+        // A hidden board gets no more drag callbacks: end the edge scroll of a drag over it now.
+        if becameHidden { ended() }
     }
 }
 
@@ -87,7 +88,11 @@ final class ArchiveBoardDropHostingView<Content: View>: NSHostingView<Content>, 
     /// balance the cursor stack here instead of leaving the not-allowed
     /// pointer stuck process-wide.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil { popNotAllowedCursorIfNeeded() }
+        if newWindow == nil {
+            popNotAllowedCursorIfNeeded()
+            // The same missing callbacks would leave the board's edge scroll stepping.
+            ended()
+        }
         super.viewWillMove(toWindow: newWindow)
     }
 

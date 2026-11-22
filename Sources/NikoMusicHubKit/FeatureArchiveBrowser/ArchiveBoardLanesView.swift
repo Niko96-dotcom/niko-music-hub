@@ -45,6 +45,7 @@ struct ArchiveBoardLanesView: View {
             ended: { edgeAutoScroller.stop() }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onDisappear { edgeAutoScroller.stop() }
     }
 
     /// A drag location is local to the lane receiving the card. Combine

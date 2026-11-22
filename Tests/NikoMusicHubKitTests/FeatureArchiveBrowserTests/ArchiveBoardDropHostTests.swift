@@ -99,6 +99,16 @@ final class ArchiveBoardDropHostTests: XCTestCase {
         XCTAssertEqual(endedCount, 2)
     }
 
+    /// AppKit sends no draggingExited or draggingEnded to a view that leaves its window
+    /// in the middle of a drag, so the view ends the board's edge scroll itself.
+    func testLeavingTheWindowEndsTheEdgeScroll() {
+        let view = ArchiveBoardDropHostingView(rootView: Text("Fixture"))
+        var endedCount = 0
+        view.ended = { endedCount += 1 }
+        view.viewWillMove(toWindow: nil)
+        XCTAssertEqual(endedCount, 1)
+    }
+
     func testRejectedDragCursorIsPoppedWhenViewLeavesWindow() {
         let view = ArchiveBoardDropHostingView(rootView: Text("Fixture"))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)

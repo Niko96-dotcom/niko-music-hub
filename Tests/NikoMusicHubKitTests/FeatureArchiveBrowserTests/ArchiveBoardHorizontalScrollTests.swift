@@ -167,6 +167,61 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         XCTAssertEqual(locations.map(\.id), [second])
         XCTAssertEqual(locations.first?.x ?? -1, 30, accuracy: 0.5)
         XCTAssertEqual(endedCount, 1)
+
+        // A board that is hidden in the middle of a drag gets no more drag callbacks:
+        // every lane ends the edge scroll when it hides.
+        fixture.scroll.apply(ArchiveBoardHorizontalScroll(
+            controller: fixture.controller,
+            presentation: ArchiveBoardLanesPresentation(
+                columns: fixture.columns, compactColumnIDs: [],
+                colorScheme: .light, reduceMotion: true, layoutDirection: .leftToRight,
+                state: ArchiveBoardLaneState(selectedSong: nil, vaultPresentations: [:], vaultActivity: [:], isBoardVisible: false)
+            ),
+            viewModel: fixture.model, onInteract: {},
+            locationChanged: { locations.append(($0, $1)) }, ended: { endedCount += 1 }
+        ))
+        XCTAssertEqual(endedCount, 1 + fixture.columns.count)
+    }
+
+    /// The whole path through the production lanes view: a drag held in the trailing edge
+    /// zone moves the board by a lane, and the board stops moving when the drag ends.
+    func testADragHeldAtTheTrailingEdgeScrollsTheBoardAndStopsWhenTheDragEnds() async throws {
+        let model = ArchiveLibraryStore(context: TestToolContext.make())
+        let songs = (0..<8).map {
+            Song(folderPath: URL(fileURLWithPath: "/fixture-only/Song-\($0)"), originalFolderName: "Song", displayTitle: "Song")
+        }
+        let columns = ArchiveBoardProjection.columns(from: songs)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 300),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: ArchiveBoardLanesView(
+            columns: columns, viewModel: model, compactEmptyStages: false, onInteract: {}
+        ))
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(descendants(host).compactMap { $0 as? ArchiveBoardHorizontalScrollView }.first)
+        scroll.layoutSubtreeIfNeeded()
+        let clip = scroll.contentView
+        XCTAssertEqual(clip.bounds.minX, 0, accuracy: 1)
+
+        // The third lane spans 460...680 of the 600-point viewport, so x = 100 inside it
+        // is 560 in the viewport: inside the 56-point trailing edge zone.
+        let third = try XCTUnwrap(descendants(scroll)
+            .compactMap { $0 as? ArchiveBoardDropHostingView<ArchiveBoardColumnContent> }
+            .first { $0.renderedKey?.column.id == columns[2].id })
+        third.locationChanged(100)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while clip.bounds.minX < 229, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertGreaterThanOrEqual(clip.bounds.minX, 229, "the board moved by one lane")
+
+        third.ended()
+        try await Task.sleep(for: .milliseconds(250)) // a lane jump that already runs finishes
+        let settled = clip.bounds.minX
+        // Proves a negative: without the stop, the next step comes after 280 ms.
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(clip.bounds.minX, settled, accuracy: 0.5, "the board kept moving after the drag ended")
     }
 
     func testDragOriginsUseLiveClipOffsetAndScrollTargetsAreClamped() {
