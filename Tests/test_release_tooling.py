@@ -1168,8 +1168,9 @@ nmh_build_bundle() {
   [[ -z "${NMHT_UNBOUND:-}" ]] || unset NMH_BUILD_CONFIGURATION
   event "build ${NMH_BUILD_ID:-}"
 }
+# The real name check: a caller-named suite such as NSGlobalDomain passes it.
 nmh_prepare_isolated_app() {
-  [[ "$1" == NikoMusicHubDev.* ]]
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$1" != "$NMH_CANONICAL_BUNDLE_ID" ]] || return 1
   NMH_ISOLATED_APP_BUNDLE="$ROOT_DIR/dist/isolated-apps/copy/NikoMusicHub.app"
   NMH_ISOLATED_APP_BINARY="$NMH_ISOLATED_APP_BUNDLE/Contents/MacOS/NikoMusicHub"
   mkdir -p "$(dirname "$NMH_ISOLATED_APP_BINARY")"
@@ -1209,10 +1210,9 @@ class DevShTests(SandboxTestCase):
 
     # PATH tools that lie: a codesign that accepts every bundle and a shasum with a wrong digest. The installer
     # uses the absolute system tools, so neither may change an outcome.
-    # A defaults that logs instead of writing; `read` finds settings only when NMHT_SUITE_HAS_SETTINGS is set.
+    # A defaults that logs instead of writing.
     TOOLS = {"codesign": "#!/bin/bash\nexit 0\n", "shasum": '#!/bin/bash\nprintf "%064d  %s\\n" 0 "${@: -1}"\n',
-             "defaults": '#!/bin/bash\necho "defaults $1 $2 $3" >>"$NMHT_EVENTS"\nprintf "%s\\n" "$*" >>"$NMHT_CALLS"\n'
-                         '[[ "$1" != read || -n "${NMHT_SUITE_HAS_SETTINGS:-}" ]]\n'}
+             "defaults": '#!/bin/bash\necho "defaults $1 $2 $3" >>"$NMHT_EVENTS"\nprintf "%s\\n" "$*" >>"$NMHT_CALLS"\n'}
 
     def setUp(self) -> None:
         super().setUp()
@@ -1279,18 +1279,59 @@ class DevShTests(SandboxTestCase):
         self.assertIn(str(folder), (self.base / "dirs-at-launch").read_text(encoding="utf-8").splitlines(),
                       "the output folder must exist before the launch")
         self.assertFalse((isolated / suite).exists(), "the run's data folder must go with its suite")
-        # A named suite is seeded only while it has no settings, and its folder stays with it.
-        kept = "NikoMusicHubDev.kept"
-        for has_settings, seeded in (("", True), ("1", False)):
-            with self.subTest(has_settings=bool(has_settings)):
-                self.calls.write_text("", encoding="utf-8")
-                self.assert_ok(self.dev("run", NIKO_MUSIC_HUB_SETTINGS_SUITE=kept, NMHT_SUITE_HAS_SETTINGS=has_settings))
-                self.assertEqual(self.seeded_output_folders(), [(kept, isolated / kept / "Output")] if seeded else [])
-                self.assertIn(f"defaults read {kept} nikoMusicHub.settings", self.event_lines())
-                self.assertTrue((isolated / kept / "Output").is_dir())
         self.calls.write_text("", encoding="utf-8")
         self.assert_ok(self.dev("run", "--real-defaults"))
         self.assertEqual(self.call_lines("write ") + self.call_lines("read "), [], "--real-defaults must seed nothing")
+
+    def test_a_caller_named_suite_is_never_seeded_or_removed(self) -> None:
+        # NSGlobalDomain passes the suite name check; a seed there would land in the person's global preferences.
+        isolated = self.home / "Library/Application Support/Niko Music Hub/Isolated"
+        for suite in ("NSGlobalDomain", "NikoMusicHubDev.kept"):
+            with self.subTest(suite=suite):
+                self.calls.write_text("", encoding="utf-8")
+                self.assert_ok(self.dev("run", NIKO_MUSIC_HUB_SETTINGS_SUITE=suite))
+                self.assertEqual(self.event_lines(), ["stop", "build ", "prepare", f"launch suite={suite}", "stop-isolated"],
+                                 "a named suite gets no defaults call at all and is not forgotten")
+                self.assertEqual(self.call_lines("write ") + self.call_lines("read "), [])
+                self.assertFalse(isolated.exists(), "a named-suite run creates no isolated data folder")
+
+    def test_a_symlinked_isolated_folder_stops_the_run_before_the_launch(self) -> None:
+        uuid = "12345678-ABCD-4ABC-8DEF-0123456789AB"
+        suite = f"NikoMusicHubDev.{uuid}"
+        self.tool("uuidgen", f"#!/bin/bash\necho {uuid}\n")
+        support, elsewhere = self.home / "Library/Application Support", self.base / "elsewhere"
+        hub = support / "Niko Music Hub"
+        for label, link, planted in (("Niko Music Hub", hub, elsewhere / "Isolated" / suite),
+                                     ("Isolated", hub / "Isolated", elsewhere / suite),
+                                     ("suite folder", hub / "Isolated" / suite, elsewhere)):
+            with self.subTest(link=label):
+                shutil.rmtree(support, ignore_errors=True)
+                shutil.rmtree(elsewhere, ignore_errors=True)
+                planted.mkdir(parents=True)
+                (planted / "marker").write_text("keep", encoding="utf-8")
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(elsewhere)
+                before = sorted(elsewhere.rglob("*"))
+                self.calls.write_text("", encoding="utf-8")
+                self.assert_fails(self.dev("run"), "refusing the symlink", "nothing seeded")
+                self.assertEqual(self.event_lines(), ["stop", "build ", "prepare", "stop-isolated", "forget"],
+                                 "the run must stop before the launch")
+                self.assertEqual(self.call_lines("write "), [], "no seed may be written")
+                self.assertEqual(sorted(elsewhere.rglob("*")), before, "nothing may be created or removed behind the link")
+                self.assertEqual((planted / "marker").read_text(encoding="utf-8"), "keep")
+                self.assertTrue(link.is_symlink())
+
+    def test_the_seed_refuses_a_suite_this_run_did_not_generate_and_an_unusable_home(self) -> None:
+        for label, uuid, env, needle in (("no UUID", "not-a-uuid", {}, "this run did not generate it"),
+                                         ("empty HOME", "12345678-ABCD-4ABC-8DEF-0123456789AB", {"HOME": ""}, "no usable home"),
+                                         ("relative HOME", "12345678-ABCD-4ABC-8DEF-0123456789AB", {"HOME": "home"}, "no usable home")):
+            with self.subTest(label):
+                self.tool("uuidgen", f"#!/bin/bash\necho {uuid}\n")
+                self.calls.write_text("", encoding="utf-8")
+                self.assert_fails(self.dev("run", cwd=self.base, **env), needle)
+                self.assertNotIn("launch", " ".join(self.event_lines()))
+                self.assertEqual(self.call_lines("write "), [])
+                self.assertEqual(list(self.base.rglob("Isolated")), [], "nothing may be created")
 
     def test_install_refuses_a_bad_destination_before_the_build(self) -> None:
         (self.base / "link-target").mkdir()

@@ -31,49 +31,87 @@ load_lifecycle() {
   source "$ROOT_DIR/script/lib/app_lifecycle.sh"
 }
 
-# Runs until the app quits. The copy, its suite and its Application Support folder go away afterwards,
-# unless the caller named the suite.
+# Runs until the app quits. A suite this run generates goes away afterwards with the copy and its data folder.
+# A suite the caller named (NIKO_MUSIC_HUB_SETTINGS_SUITE) is kept, and is never seeded or removed.
 run_isolated() {
-  DEV_SUITE="${NIKO_MUSIC_HUB_SETTINGS_SUITE:-NikoMusicHubDev.$(uuidgen)}"
-  DEV_KEEP_SUITE="${NIKO_MUSIC_HUB_SETTINGS_SUITE:+true}"
+  DEV_KEEP_SUITE=false
+  if [[ -n "${NIKO_MUSIC_HUB_SETTINGS_SUITE:-}" ]]; then
+    DEV_SUITE="$NIKO_MUSIC_HUB_SETTINGS_SUITE"
+    DEV_KEEP_SUITE=true
+  else
+    DEV_SUITE="NikoMusicHubDev.$(uuidgen)"
+  fi
   nmh_stop_app true
   nmh_build_bundle
   nmh_prepare_isolated_app "$DEV_SUITE"
   trap cleanup_isolated_run EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  seed_isolated_output_folder
+  if [[ "$DEV_KEEP_SUITE" == false ]]; then
+    seed_isolated_output_folder
+  fi
   NIKO_MUSIC_HUB_SETTINGS_SUITE="$DEV_SUITE" "$NMH_ISOLATED_APP_BINARY" &
   DEV_PID=$!
   echo "Running $NMH_ISOLATED_APP_BUNDLE (pid $DEV_PID, settings suite $DEV_SUITE). Ctrl-C quits it."
   wait "$DEV_PID"
 }
 
+# True only for the suite this run generated: the dev prefix and one uuidgen UUID, never a caller's name.
+is_generated_suite() {
+  local pattern='^NikoMusicHubDev\.[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
+  [[ "$DEV_KEEP_SUITE" == false && "$DEV_SUITE" =~ $pattern && "$DEV_SUITE" != "$NMH_CANONICAL_BUNDLE_ID" ]]
+}
+
+# Changes the working directory to the physical <Application Support>/Niko Music Hub/Isolated/<components…>,
+# one component at a time from the resolved Application Support folder. A component that is a symlink, or that
+# resolves anywhere else, stops the walk, so nothing is created or removed behind a link. `create` makes a
+# missing component inside the folder it just verified; `find` returns 3 for a missing one. Call it in a subshell.
+cd_isolated_data() {
+  local mode="$1" path component
+  shift
+  [[ "$HOME" == /* ]] && cd -P -- "$HOME" && [[ "$(pwd -P)" != / ]] || { echo "HOME is no usable home folder: '$HOME'" >&2; return 1; }
+  [[ "$mode" != create ]] || mkdir -p -- "Library/Application Support" || return 1
+  cd -P -- "Library/Application Support" 2>/dev/null || return 3
+  path="$(pwd -P)"
+  for component in "Niko Music Hub" Isolated "$@"; do
+    path="$path/$component"
+    [[ ! -L "$component" ]] || { echo "refusing the symlink $path" >&2; return 1; }
+    if [[ ! -d "$component" ]]; then
+      [[ "$mode" == create ]] || return 3
+      mkdir -- "$component" || return 1
+    fi
+    cd -P -- "$component" && [[ "$(pwd -P)" == "$path" ]] || { echo "refusing $path: it resolves elsewhere" >&2; return 1; }
+  done
+}
+
 # An empty suite means the default output folder, the person's real ~/Music/Niko Music Hub/Inbox. Point the
-# output folder into the suite's own data folder instead, which goes away with the suite. Seed nothing else,
-# so the first-run Set Up still appears. A named suite that already holds settings keeps them.
+# generated suite's output folder into its own data folder instead, which goes away with the suite. Seed nothing
+# else, so the first-run Set Up still appears.
 seed_isolated_output_folder() {
   local seed_hex
-  [[ "$DEV_SUITE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "unsafe isolated settings suite: $DEV_SUITE" >&2; return 1; }
-  if [[ "$DEV_KEEP_SUITE" == true ]] && defaults read "$DEV_SUITE" nikoMusicHub.settings >/dev/null 2>&1; then
-    return 0
-  fi
-  DEV_OUTPUT_DIR="$HOME/Library/Application Support/Niko Music Hub/Isolated/$DEV_SUITE/Output"
-  mkdir -p "$DEV_OUTPUT_DIR"
+  is_generated_suite || { echo "refusing to seed settings suite '$DEV_SUITE': this run did not generate it" >&2; return 1; }
+  DEV_OUTPUT_DIR="$(cd_isolated_data create "$DEV_SUITE" Output && pwd -P)" || { echo "no safe isolated output folder; nothing seeded" >&2; return 1; }
   seed_hex="$(/usr/bin/python3 -I - "$DEV_OUTPUT_DIR" <<'PY'
 import json, pathlib, sys
 print(json.dumps({"outputFolder": {"url": pathlib.Path(sys.argv[1]).as_uri() + "/"}}).encode().hex())
 PY
-)"
+)" || return 1
+  is_generated_suite || { echo "refusing to seed settings suite '$DEV_SUITE': this run did not generate it" >&2; return 1; }
   defaults write "$DEV_SUITE" nikoMusicHub.settings -data "$seed_hex"
 }
 
 cleanup_isolated_run() {
+  local status=0
   # Do not remove state while its process could still be writing it.
   nmh_stop_app true || return 1
   rm -rf "$(dirname "$NMH_ISOLATED_APP_BUNDLE")"
-  [[ "$DEV_KEEP_SUITE" != true ]] || return 0
-  rm -rf "$HOME/Library/Application Support/Niko Music Hub/Isolated/$DEV_SUITE"
+  [[ "$DEV_KEEP_SUITE" == false ]] || return 0
+  is_generated_suite || { echo "left settings suite '$DEV_SUITE' and its data in place: this run did not generate it" >&2; return 1; }
+  # Remove the suite's folder only from inside the verified, physical Isolated folder, and never through a link.
+  ( cd_isolated_data find && [[ ! -L "$DEV_SUITE" ]] && rm -rf -- "./$DEV_SUITE" ) || status=$?
+  if [[ "$status" != 0 && "$status" != 3 ]]; then
+    echo "left the run's data folder in place: $HOME/Library/Application Support/Niko Music Hub/Isolated/$DEV_SUITE" >&2
+  fi
   nmh_forget_settings_suite "$DEV_SUITE"
 }
 
