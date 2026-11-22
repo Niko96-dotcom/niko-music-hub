@@ -176,6 +176,23 @@ final class ArchiveVaultObservationTests: XCTestCase {
         return viewModel
     }
 
+    /// The store's init starts two snapshot refreshes: the launch recovery's (after its
+    /// preflight read) and the one after the first scan. Each refresh reads the snapshots,
+    /// applies them, the footer withdraw included, and reads the due date last. A test that
+    /// changes the served snapshots or the footer waits for both: a refresh still in flight
+    /// read the old list and would apply it over the test's own.
+    private func waitForTheLaunchRefreshes(
+        _ runtime: ObservationTestRuntime,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        try await waitUntil("the launch refreshes", onEachOf: runtime.dueDateRead, file: file, line: line) {
+            runtime.dueCalls >= 2
+        }
+        XCTAssertEqual(runtime.snapshotsCalls, 3, "the preflight read and the two launch refreshes", file: file, line: line)
+        XCTAssertEqual(runtime.dueCalls, 2, "no other refresh ran", file: file, line: line)
+    }
+
     // MARK: - Prepared settings/catalog/snapshot transitions + pin preservation
 
     func testPreparedContextSnapshotTransitionPreservesRuntimePin() throws {
@@ -236,9 +253,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let song = makeSong(in: harness.active, named: "Live Phase Song")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
         // Settle init background recovery before subscribing.
-        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
-            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
-        }
+        try await waitForTheLaunchRefreshes(runtime)
 
         var publications = 0
         let cancellable = viewModel.ownerChanges.sink { _ in publications += 1 }
@@ -372,9 +387,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let song = makeSong(in: harness.active, named: "Transfer Gate Song")
         runtime.setServed([makeTransferSnapshot(song: song, recordID: ProjectID(), state: .copyingToArchiveStaging)])
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
-        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
-            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
-        }
+        try await waitForTheLaunchRefreshes(runtime)
         _ = await viewModel.vault.refreshProjectVaultSnapshots()
 
         XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: song)?.state, .archiving)
@@ -414,9 +427,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
         ])
         let songs = [noRecord, activeLocal, keepLocal, copying, superseded, supersededBy, paused, removalReview]
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: songs)
-        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
-            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
-        }
+        try await waitForTheLaunchRefreshes(runtime)
         _ = await viewModel.vault.refreshProjectVaultSnapshots()
 
         for song in songs {
@@ -441,9 +452,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let archivedSong = makeSong(in: harness.active, named: "Archived From Cache")
         let keptSong = makeSong(in: harness.active, named: "Kept From Cache")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [])
-        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
-            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
-        }
+        try await waitForTheLaunchRefreshes(runtime)
         runtime.setServed([try archivedOnlySnapshot(of: archivedSong, in: viewModel)])
         _ = await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertEqual(viewModel.vault.observation.archivedCount, 1, "fixture must be archived-only")
@@ -463,9 +472,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let archivedSong = makeSong(in: harness.active, named: "Archived Later")
         let keptSong = makeSong(in: harness.active, named: "Kept Later")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [])
-        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
-            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
-        }
+        try await waitForTheLaunchRefreshes(runtime)
         viewModel.roots = [harness.active]
         viewModel.applyCatalogEdit(.load([archivedSong, keptSong]))
         let beforeArchive = viewModel.metadata.indexPersistTask
@@ -514,9 +521,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
         runtime.setServed([makeTransferSnapshot(song: song, recordID: recordID, state: .copyingToArchiveStaging)])
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
         // Settle init background recovery (empty serve) before seeding.
-        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
-            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
-        }
+        try await waitForTheLaunchRefreshes(runtime)
 
         let initialRefresh = await viewModel.vault.refreshProjectVaultSnapshots()
         XCTAssertTrue(initialRefresh)
@@ -563,9 +568,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
             transfer: transfer
         )
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
-        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
-            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
-        }
+        try await waitForTheLaunchRefreshes(runtime)
         let uploadWait = ProjectVaultActivityExplanation.transfer(.awaitingProviderDurability)
 
         runtime.setServed([waiting])
@@ -774,9 +777,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let song = makeSong(in: harness.active, named: "Busy Song")
         let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
         // Settle init background recovery (nil due date) before the busy check.
-        try await waitUntil("the launch recovery", onEachOf: runtime.dueDateRead) {
-            runtime.snapshotsCalls >= 1 && runtime.dueCalls >= 1
-        }
+        try await waitForTheLaunchRefreshes(runtime)
         viewModel.vault.observation.cancelRecovery()
         runtime.dueDate = Date().addingTimeInterval(60)
 
