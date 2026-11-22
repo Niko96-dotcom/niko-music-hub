@@ -60,7 +60,7 @@ final class HelperToolProbeTests: XCTestCase {
 
     // MARK: - yt-dlp
 
-    func testYtDlpReadyWithItsVersionAndAFiveSecondTimeout() async {
+    func testYtDlpReadyWithItsVersionAndAThirtySecondTimeout() async {
         let runner = ScriptedProcessRunner(output: "2027.01.01\n")
         let executable = URL(fileURLWithPath: "/usr/local/bin/yt-dlp")
         let probe = probe(executables: [executable.path], runner: runner, referenceDate: Date(timeIntervalSince1970: 1_800_000_000))
@@ -69,7 +69,7 @@ final class HelperToolProbeTests: XCTestCase {
 
         XCTAssertEqual(status, .ready(version: "2027.01.01"))
         XCTAssertEqual(runner.requests, [
-            ExternalProcessRequest(executableURL: executable, arguments: ["--version"], timeoutSeconds: 5)
+            ExternalProcessRequest(executableURL: executable, arguments: ["--version"], timeoutSeconds: 30)
         ])
     }
 

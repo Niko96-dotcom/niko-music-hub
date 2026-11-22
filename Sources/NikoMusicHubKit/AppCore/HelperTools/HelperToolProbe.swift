@@ -13,7 +13,7 @@ public enum HelperToolStatus: Equatable, Sendable {
 }
 
 /// Runs a helper with its version argument and reads the answer: yt-dlp
-/// `--version` (5 s, with the staleness rule), FFmpeg and ffprobe `-version`
+/// `--version` (30 s, with the staleness rule), FFmpeg and ffprobe `-version`
 /// (15 s), demucs-mlx `--list-models` (30 s). It runs the executable directly,
 /// never through a shell. Stateless, so run-time gates may call it off the
 /// main actor.
@@ -90,7 +90,10 @@ public struct HelperToolProbe: Sendable {
 
     private static func timeoutSeconds(for tool: HelperTool) -> TimeInterval {
         switch tool {
-        case .ytDlp: 5
+        // The official yt-dlp macOS build unpacks itself on every start. On macOS 26 its
+        // `--version` took 6.4 s on an M5 Pro, so a 5 s limit reported a working yt-dlp as
+        // broken. The installer's own check after a download waits 30 s too.
+        case .ytDlp: 30
         case .ffmpeg, .ffprobe: 15
         case .demucsMlx: 30
         }
