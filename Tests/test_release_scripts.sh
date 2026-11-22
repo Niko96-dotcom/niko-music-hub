@@ -227,9 +227,7 @@ if grep -q '/' "$CHECK_DIR/NikoMusicHub-test.dmg.sha256"; then
 fi
 
 assert_order 'log "local gates"' 'run ci "$ROOT/script/ci.sh"' "$ROOT/script/release-all.sh"
-assert_order 'run ci "$ROOT/script/ci.sh"' 'run e2e "$ROOT/script/e2e_user_smoke.sh"' "$ROOT/script/release-all.sh"
 assert_contains "$ROOT/script/release-all.sh" 'run ci "$ROOT/script/ci.sh"'
-assert_contains "$ROOT/script/release-all.sh" 'run e2e "$ROOT/script/e2e_user_smoke.sh"'
 assert_contains "$ROOT/script/release-all.sh" 'run e2e env NMH_STRICT_UI_E2E=1 "$ROOT/script/e2e_user_smoke.sh"'
 # E2E launches use per-process suite env only; cleanup must never touch session-wide launchctl state.
 assert_not_contains "$ROOT/script/e2e_user_smoke.sh" 'launchctl'
@@ -239,34 +237,30 @@ assert_contains "$ROOT/script/release-all.sh" 'use ./script/dev.sh run for dirty
 
 echo "== release command order stays fail-closed =="
 assert_order 'log "build app bundle"' 'log "package dmg"' "$ROOT/script/release-all.sh"
-assert_order 'log "package dmg"' 'log "checksums and manifest"' "$ROOT/script/release-all.sh"
-assert_order 'log "checksums and manifest"' 'log "publication"' "$ROOT/script/release-all.sh"
-assert_order 'run validate-artifact-final' 'run validate-approval' "$ROOT/script/release-all.sh"
-assert_order 'run validate-approval' 'log "publication"' "$ROOT/script/release-all.sh"
-assert_order 'log "public app signature validation"' 'log "checksums and manifest"' "$ROOT/script/release-all.sh"
-assert_order 'notarize dmg "$DMG"' 'log "checksums and manifest"' "$ROOT/script/release-all.sh"
+assert_order 'log "package dmg"' 'log "checksums"' "$ROOT/script/release-all.sh"
+assert_order 'log "checksums"' 'log "publication"' "$ROOT/script/release-all.sh"
+assert_order 'verify_dmg "$DMG" candidate' 'log "publication"' "$ROOT/script/release-all.sh"
+assert_order 'log "app signature validation"' 'log "checksums"' "$ROOT/script/release-all.sh"
+assert_order 'notarize dmg "$DMG"' 'log "checksums"' "$ROOT/script/release-all.sh"
 assert_order 'run secure-timestamps require_secure_timestamps' 'notarize app "$APP_ZIP"' "$ROOT/script/release-all.sh"
 assert_order 'run hdiutil-create' '(cd "$RELEASE_DIR" && shasum' "$ROOT/script/release-all.sh"
 assert_contains "$ROOT/script/release-all.sh" 'nmh_validate_release_host_architecture'
 assert_contains "$ROOT/script/release-all.sh" '--architectures "$RELEASE_ARCHITECTURES"'
 assert_contains "$ROOT/script/release-all.sh" '--minimum-macos "$MIN_MACOS_VERSION"'
-assert_contains "$ROOT/script/release-all.sh" '--artifact-size "$ARTIFACT_SIZE"'
-assert_contains "$ROOT/script/validate-release-artifact.sh" 'lipo -archs "$BINARY"'
-assert_contains "$ROOT/script/validate-release-artifact.sh" 'grep -Fxq "Authority=$SIGNING_IDENTITY"'
-assert_contains "$ROOT/script/validate-release-artifact.sh" '[[ "$SHA_FILE_NAME" == "$ARTIFACT_BASENAME" ]]'
+assert_contains "$ROOT/script/lib/app_lifecycle.sh" 'lipo -archs "$binary"'
+assert_contains "$ROOT/script/release-all.sh" 'grep -Fxq "Authority=$NMH_DEVELOPER_ID_APPLICATION"'
+assert_contains "$ROOT/script/release-all.sh" '== "$name" ]] || die "checksum file does not name $name"'
 assert_contains "$ROOT/script/lib/app_lifecycle.sh" 'NMH_BUILD_CONFIGURATION="${NMH_BUILD_CONFIGURATION:-debug}"'
 assert_contains "$ROOT/script/lib/app_lifecycle.sh" 'swift build -c "$NMH_BUILD_CONFIGURATION" --product "$NMH_APP_NAME" --explicit-target-dependency-import-check error'
 assert_contains "$ROOT/script/lib/app_lifecycle.sh" 'nmh_running_dist_app_pids'
 assert_contains "$ROOT/script/lib/app_lifecycle.sh" 'nmh_stop_app_binary()'
 assert_contains "$ROOT/script/lib/app_lifecycle.sh" 'refusing to signal unrelated installed copies'
-assert_contains "$ROOT/script/release-all.sh" 'RELEASE_BUILD_CONFIGURATION="release"'
-assert_contains "$ROOT/script/release-all.sh" 'export NMH_BUILD_CONFIGURATION="$RELEASE_BUILD_CONFIGURATION"'
-assert_contains "$ROOT/script/validate-release-artifact.sh" 'artifact build configuration mismatch'
-assert_contains "$ROOT/script/release-all.sh" 'run_candidate_install_smoke "$DMG" "candidate" "$APP"'
-assert_contains "$ROOT/script/release-all.sh" 'run_candidate_install_smoke "$HOSTED_DIR/$(basename "$DMG")" "hosted" "$APP"'
+assert_contains "$ROOT/script/release-all.sh" 'NMH_BUILD_CONFIGURATION=release NMH_SOURCE_COMMIT="$COMMIT"'
+assert_contains "$ROOT/script/release-all.sh" 'verify_dmg "$DMG" candidate'
+assert_contains "$ROOT/script/release-all.sh" 'verify_dmg "$HOSTED_DIR/$ARTIFACT_NAME" hosted'
 assert_contains "$ROOT/script/release-all.sh" 'NMH_EXPECTED_SOURCE_COMMIT="$COMMIT"'
-assert_contains "$ROOT/script/release-all.sh" 'NMH_EXPECTED_BUILD_CONFIGURATION="$RELEASE_BUILD_CONFIGURATION"'
-assert_contains "$ROOT/script/release-all.sh" 'nmh_verify_app_bundle "$installed_app" || return 1'
+assert_contains "$ROOT/script/release-all.sh" 'NMH_EXPECTED_BUILD_CONFIGURATION=release'
+assert_contains "$ROOT/script/release-all.sh" 'nmh_verify_app_bundle "$installed"'
 assert_contains "$ROOT/script/lib/app_lifecycle.sh" '"NMHSourceCommit|${NMH_EXPECTED_SOURCE_COMMIT:-}"'
 assert_contains "$ROOT/script/lib/app_lifecycle.sh" '"NMHBuildConfiguration|${NMH_EXPECTED_BUILD_CONFIGURATION:-}"'
 assert_contains "$ROOT/script/dev.sh" 'NMH_EXPECTED_SOURCE_COMMIT="$NMH_SOURCE_COMMIT"'
@@ -292,7 +286,7 @@ assert_order 'run remote-tag-after-create verify_remote_release_tag' 'run hosted
 assert_order 'run hosted-release-contract verify_hosted_release_contract' 'run hosted-asset-byte-equality verify_hosted_release_asset_bytes' "$ROOT/script/release-all.sh"
 
 echo "== hardened runtime output variants are accepted =="
-for script in "$ROOT/script/release-all.sh" "$ROOT/script/validate-release-artifact.sh"; do
+for script in "$ROOT/script/release-all.sh"; do
   grep -Fq 'Runtime\ Version' "$script" || {
     echo "missing Runtime Version verifier in $script" >&2
     exit 1
@@ -305,15 +299,7 @@ done
 
 echo "== public mode rejects ordinary test skipping =="
 assert_fail public-skip-tests "$ROOT/script/release-all.sh" --public --dry-run-publish --skip-tests
-assert_contains "$TMP/public-skip-tests.err" "public release rejects --skip-tests"
-assert_fail public-emergency-no-reason "$ROOT/script/release-all.sh" --public --dry-run-publish --emergency-skip-tests
-assert_contains "$TMP/public-emergency-no-reason.err" "requires a non-empty --reason"
-# A trailing --reason must print usage, not exit silently; a following flag is not a value.
-assert_fail public-reason-missing-value "$ROOT/script/release-all.sh" --public --dry-run-publish --emergency-skip-tests --reason
-assert_contains "$TMP/public-reason-missing-value.err" "--reason requires a value"
-assert_contains "$TMP/public-reason-missing-value.err" "usage:"
-assert_fail public-reason-takes-flag "$ROOT/script/release-all.sh" --public --emergency-skip-tests --reason --dry-run-publish
-assert_contains "$TMP/public-reason-takes-flag.err" "--reason requires a value"
+assert_contains "$TMP/public-skip-tests.err" "usage:"
 
 echo "== public mode fails closed without credentials (clean-prerequisite aware) =="
 # The candidate checkout carries uncommitted test edits during development, so the
@@ -329,47 +315,46 @@ else
 fi
 # Pinning order stays fail-closed: overrides rejected before pinning, clean
 # prerequisite before snapshot, snapshot before gates/build/metadata.
-assert_order 'nmh_snapshot_reject_public_overrides "$MODE"' '^require_clean_release_worktree$' "$ROOT/script/release-all.sh"
-assert_order '^require_clean_release_worktree$' 'nmh_snapshot_init_run_dir' "$ROOT/script/release-all.sh"
-assert_order 'nmh_snapshot_create_pinned_source' 'ROOT="$SNAPSHOT_SRC"' "$ROOT/script/release-all.sh"
-assert_order 'ROOT="$SNAPSHOT_SRC"' 'run ci "$ROOT/script/ci.sh"' "$ROOT/script/release-all.sh"
+assert_order 'for var in "${PUBLIC_REFUSED_OVERRIDES[@]}"; do' '^require_clean_release_worktree "$LIVE_ROOT"$' "$ROOT/script/release-all.sh"
+assert_order '^require_clean_release_worktree "$LIVE_ROOT"$' 'worktree add --detach "$STAGE_SRC" "$COMMIT"' "$ROOT/script/release-all.sh"
+assert_order 'worktree add --detach "$STAGE_SRC" "$COMMIT"' 'ROOT="$STAGE_SRC"' "$ROOT/script/release-all.sh"
+assert_order 'ROOT="$STAGE_SRC"' 'run ci "$ROOT/script/ci.sh"' "$ROOT/script/release-all.sh"
 assert_contains "$ROOT/script/release-all.sh" 'running release-all.sh differs from pinned commit'
-assert_contains "$ROOT/script/release-all.sh" 'frozen UAT evidence changed after validation'
-assert_contains "$ROOT/script/release-all.sh" 'FROZEN_UAT_SHA="$(shasum -a 256 "$FROZEN_UAT"'
-assert_contains "$ROOT/script/release-all.sh" '!= "$FROZEN_UAT_SHA"'
-assert_contains "$ROOT/script/lib/release_snapshot.sh" 'public release refuses NMH_RELEASE_TEST_MODE'
 
 echo "== public mode refuses the test stub bundle hook =="
-assert_contains "$ROOT/script/release-all.sh" 'public release refuses NMH_RELEASE_TEST_MODE'
+assert_contains "$ROOT/script/release-all.sh" 'NMH_SIGNING_IDENTITY NMH_RELEASE_TEST_MODE)'
 assert_fail public-test-mode env NMH_DEVELOPER_ID_APPLICATION=test NMH_NOTARY_PROFILE=test NMH_RELEASE_UAT_EVIDENCE=/dev/null NMH_RELEASE_TEST_MODE=1 "$ROOT/script/release-all.sh" --public --dry-run-publish
 assert_contains "$TMP/public-test-mode.err" "NMH_RELEASE_TEST_MODE"
 
 echo "== isolated product build writes snapshot dist, stages release build =="
-assert_contains "$ROOT/script/release-all.sh" 'SNAPSHOT_BUILD_DIST="$SNAPSHOT_SRC/dist/release-build"'
-assert_contains "$ROOT/script/release-all.sh" 'export NMH_DIST_DIR="$SNAPSHOT_BUILD_DIST"'
-assert_contains "$ROOT/script/release-all.sh" '/usr/bin/ditto "$SNAPSHOT_APP" "$APP"'
-assert_not_contains "$ROOT/script/release-all.sh" 'export NMH_DIST_DIR="$BUILD_DIST"'
-assert_not_contains "$ROOT/script/release-all.sh" 'NMH_ROOT_DIR="$SNAPSHOT_SRC"'
+assert_contains "$ROOT/script/release-all.sh" 'export NMH_DIST_DIR="$ROOT/dist/release-build"'
+assert_contains "$ROOT/script/release-all.sh" '/usr/bin/ditto "$NMH_APP_BUNDLE" "$APP"'
+assert_not_contains "$ROOT/script/release-all.sh" 'export NMH_DIST_DIR="$RELEASE_DIR'
+assert_not_contains "$ROOT/script/release-all.sh" 'NMH_ROOT_DIR="$STAGE_SRC"'
 
 echo "== post-pin preflight reads pinned snapshot, not live checkout =="
-assert_contains "$ROOT/script/release-all.sh" '"$ROOT/script/release-preflight.sh" --root "$ROOT"'
-assert_not_contains "$ROOT/script/release-all.sh" '--root "$INVOKING_ROOT"'
-assert_contains "$ROOT/script/release-all.sh" 'if [[ "${NMH_RELEASE_TEST_MODE:-}" == "1" ]]; then'
+assert_contains "$ROOT/script/release-all.sh" 'release_preflight "$ROOT"'
+assert_not_contains "$ROOT/script/release-all.sh" 'release_preflight "$LIVE_ROOT"'
 
 echo "== release log in a subdirectory survives the release dir wipe =="
 assert_contains "$ROOT/script/release-all.sh" 'mkdir -p "$(dirname "$LOG_FILE")"'
 
 echo "== explicit local-only mode does not publish =="
-assert_fail local-publish "$ROOT/script/release-all.sh" --local-only --publish --skip-tests
+assert_fail local-publish "$ROOT/script/release-all.sh" --local-only --publish
 assert_contains "$TMP/local-publish.err" "local-only release cannot publish"
-assert_fail release-output-outside-repo env NMH_RELEASE_DIR="$TMP" "$ROOT/script/release-all.sh" --local-only --skip-tests
+assert_fail release-output-outside-repo env NMH_RELEASE_DIR="$TMP" "$ROOT/script/release-all.sh" --local-only
 assert_contains "$TMP/release-output-outside-repo.err" "release output must be a child"
 printf 'intentional dirty-worktree probe\n' >"$DIRTY_PROBE"
-assert_fail local-dirty-worktree env NMH_RELEASE_DIR="$ROOT/dist/release-script-test-dirty-$$" "$ROOT/script/release-all.sh" --local-only --skip-tests
+assert_fail local-dirty-worktree env NMH_RELEASE_DIR="$ROOT/dist/release-script-test-dirty-$$" "$ROOT/script/release-all.sh" --local-only
 assert_contains "$TMP/local-dirty-worktree.err" "release artifacts require a completely clean working tree"
 rm -f "$DIRTY_PROBE"
 
 echo "== clean tagged checkout preflight =="
+PREFLIGHT_FN="$(awk '/^release_preflight\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$ROOT/script/release-all.sh")"
+SWIFT_SELECT_FN="$(awk '/^release_swift_version\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$ROOT/script/release-all.sh")"
+release_preflight_of() {
+  bash -c "set -euo pipefail; $SWIFT_SELECT_FN; $PREFLIGHT_FN; release_preflight \"\$@\"" _ "$@"
+}
 PREFLIGHT_REPO="$TMP/preflight-repo"
 mkdir -p "$PREFLIGHT_REPO"
 git -C "$PREFLIGHT_REPO" init -q
@@ -386,45 +371,45 @@ git -C "$PREFLIGHT_REPO" remote add origin "$PREFLIGHT_ORIGIN"
 git -C "$PREFLIGHT_REPO" tag v0.0.1
 git -C "$PREFLIGHT_REPO" push -q origin v0.0.1
 git -C "$PREFLIGHT_REPO" tag "v$(cat "$ROOT/VERSION")"
-assert_pass preflight-clean "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO"
+assert_pass preflight-clean release_preflight_of "$PREFLIGHT_REPO"
 printf 'dirty\n' >"$PREFLIGHT_REPO/untracked.txt"
-assert_fail preflight-dirty "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO"
+assert_fail preflight-dirty release_preflight_of "$PREFLIGHT_REPO"
 assert_contains "$TMP/preflight-dirty.err" "completely clean working tree"
 rm -f "$PREFLIGHT_REPO/untracked.txt"
 
 echo "== local release tags must mirror origin =="
 # A local-only tag anchors history that never went through the public filter.
 git -C "$PREFLIGHT_REPO" tag v0.0.2
-assert_fail preflight-stray-tag "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO"
+assert_fail preflight-stray-tag release_preflight_of "$PREFLIGHT_REPO"
 assert_contains "$TMP/preflight-stray-tag.err" "local tag v0.0.2"
 assert_contains "$TMP/preflight-stray-tag.err" "does not match origin (missing)"
 git -C "$PREFLIGHT_REPO" tag -d v0.0.2 >/dev/null
 # A tag that exists on both sides but at different objects is just as wrong.
 git -C "$PREFLIGHT_REPO" commit -q --allow-empty -m "moves v0.0.1 locally"
 git -C "$PREFLIGHT_REPO" tag -f v0.0.1 >/dev/null
-assert_fail preflight-moved-tag "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO"
+assert_fail preflight-moved-tag release_preflight_of "$PREFLIGHT_REPO"
 assert_contains "$TMP/preflight-moved-tag.err" "local tag v0.0.1"
 git -C "$PREFLIGHT_REPO" tag -f v0.0.1 HEAD~1 >/dev/null
 git -C "$PREFLIGHT_REPO" reset -q --hard HEAD~1
 git -C "$PREFLIGHT_REPO" tag -f "v$(cat "$ROOT/VERSION")" >/dev/null
-assert_pass preflight-mirrored-tags "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO"
+assert_pass preflight-mirrored-tags release_preflight_of "$PREFLIGHT_REPO"
 # Without an origin nothing can be mirrored, so the preflight must not guess.
 git -C "$PREFLIGHT_REPO" remote remove origin
-assert_fail preflight-no-origin "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO"
+assert_fail preflight-no-origin release_preflight_of "$PREFLIGHT_REPO"
 assert_contains "$TMP/preflight-no-origin.err" "could not list release tags on origin"
 git -C "$PREFLIGHT_REPO" remote add origin "$PREFLIGHT_ORIGIN"
 
 echo "== publish rehearsal may run before the tag exists, publishing may not =="
 git -C "$PREFLIGHT_REPO" tag -d "v$(cat "$ROOT/VERSION")" >/dev/null
-assert_fail preflight-untagged "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO"
+assert_fail preflight-untagged release_preflight_of "$PREFLIGHT_REPO"
 assert_contains "$TMP/preflight-untagged.err" "to resolve exactly to HEAD"
-assert_pass preflight-rehearsal "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO" --allow-missing-tag
+assert_pass preflight-rehearsal release_preflight_of "$PREFLIGHT_REPO" --allow-missing-tag
 assert_contains "$TMP/preflight-rehearsal.out" "not created yet; rehearsal"
 git -C "$PREFLIGHT_REPO" tag "v$(cat "$ROOT/VERSION")" HEAD~0 2>/dev/null || true
 git -C "$PREFLIGHT_REPO" commit -q --allow-empty -m "moves head past the tag"
-assert_fail preflight-stale-tag-rehearsal "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO" --allow-missing-tag
+assert_fail preflight-stale-tag-rehearsal release_preflight_of "$PREFLIGHT_REPO" --allow-missing-tag
 assert_contains "$TMP/preflight-stale-tag-rehearsal.err" "to resolve exactly to HEAD"
-grep -Fq -- '--allow-missing-tag' "$ROOT/script/release-all.sh" || {
+grep -Fq -- 'release_preflight "$ROOT" --allow-missing-tag' "$ROOT/script/release-all.sh" || {
   echo "release-all.sh must run the preflight in rehearsal mode for --dry-run-publish" >&2
   exit 1
 }
@@ -611,886 +596,6 @@ fi
 assert_fail forget-real-domain bash -c "source '$LIFECYCLE'; nmh_forget_settings_suite com.niko96.NikoMusicHub"
 assert_contains "$TMP/forget-real-domain.err" "refusing to forget settings suite"
 
-echo "== shared release gate contract is the single source of truth =="
-# shellcheck source=../script/lib/release_gates.sh
-source "$ROOT/script/lib/release_gates.sh"
-[[ "${#NMH_REQUIRED_RELEASE_GATES[@]}" == "12" ]] || { echo "shared contract must define exactly 12 required gates" >&2; exit 1; }
-[[ "${#NMH_EMERGENCY_OVERRIDABLE_GATES[@]}" == "4" ]] || { echo "shared contract must define exactly 4 emergency-overridable gates" >&2; exit 1; }
-[[ "${#NMH_REQUIRED_UAT_CHECKS[@]}" == "6" ]] || { echo "shared contract must define exactly 6 required UAT checks" >&2; exit 1; }
-assert_contains "$ROOT/script/release-all.sh" 'for _nmh_gate in "${NMH_REQUIRED_RELEASE_GATES[@]}"; do'
-assert_contains "$ROOT/script/release-all.sh" 'APPROVAL_ARGS+=(--gate "$_nmh_gate|$_nmh_cmd|$_nmh_res|$GATE_TIME")'
-for gate in "${NMH_REQUIRED_RELEASE_GATES[@]}"; do
-  assert_contains "$ROOT/script/release-all.sh" "$gate) _nmh_cmd="
-done
-for gate in clean-tagged-checkout consolidated-mac-uat debug-ci user-e2e release-configuration thread-sanitizer release-identity release-platform-contract public-tree-hygiene sign-notarize-staple artifact-validation update-feed; do
-  grep -Fqx -- "$gate" <(printf '%s\n' "${NMH_REQUIRED_RELEASE_GATES[@]}") || { echo "shared contract missing required gate $gate" >&2; exit 1; }
-done
-for gate in debug-ci user-e2e release-configuration thread-sanitizer; do
-  grep -Fqx -- "$gate" <(printf '%s\n' "${NMH_EMERGENCY_OVERRIDABLE_GATES[@]}") || { echo "shared contract missing overridable gate $gate" >&2; exit 1; }
-done
-assert_contains "$ROOT/script/validate-release-uat.sh" 'source "$ROOT/script/lib/release_gates.sh"'
-assert_contains "$ROOT/script/validate-release-approval.sh" 'source "$ROOT/script/lib/release_gates.sh"'
-assert_contains "$ROOT/script/lib/release_gates.sh" 'Single source of truth'
-
-echo "== consolidated exact-commit UAT evidence =="
-UAT="$TMP/uat.json"
-CURRENT_COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
-EXPECTED_SHORT_COMMIT="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
-EXPECTED_BUILD_ID="$(cat "$ROOT/VERSION")+$EXPECTED_SHORT_COMMIT"
-TEST_SIGNING_IDENTITY="Developer ID Application: Release Test (TEAM)"
-OTHER_SIGNING_IDENTITY="Developer ID Application: Release Test (OTHER)"
-write_valid_uat() {
-  cat >"$UAT" <<JSON
-{
-  "schema_version": 1,
-  "version": "$(cat "$ROOT/VERSION")",
-  "commit": "$CURRENT_COMMIT",
-  "bundle_id": "$EXPECTED_BUNDLE_ID",
-  "status": "approved",
-  "approved_by": "Release Test",
-  "approved_at_utc": "2026-07-13T12:00:00Z",
-  "machine": "arm64 macOS test machine",
-  "tested_build": {
-    "build_id": "$EXPECTED_BUILD_ID",
-    "build_configuration": "release",
-    "signing_identity": "$TEST_SIGNING_IDENTITY",
-    "hardened_runtime": true
-  },
-  "checks": {
-      "exact_candidate_launch_and_current_settings": "passed",
-      "synthetic_wav_conversion": "passed",
-      "genuine_system_audio_capture": "passed",
-      "live_provider_download": "passed",
-      "synthetic_archive_read_only_browse": "passed",
-      "output_inbox_and_exact_reveal": "passed"
-  }
-}
-JSON
-}
-write_valid_uat
-assert_pass uat-valid "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_pass uat-valid-explicit-identity "$ROOT/script/validate-release-uat.sh" --evidence "$UAT" --commit "$CURRENT_COMMIT" --expected-signing-identity "$TEST_SIGNING_IDENTITY" --expected-build-id "$EXPECTED_BUILD_ID"
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["checks"]["genuine_system_audio_capture"] = "pending"
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-pending "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-pending.err" "genuine_system_audio_capture"
-
-echo "== UAT rejects changed status, commit, and checks =="
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["status"] = "pending"
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-status-not-approved "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-status-not-approved.err" "must be approved"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["commit"] = "0" * 40
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-commit-changed "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-commit-changed.err" "commit does not match"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["checks"]["output_inbox_and_exact_reveal"] = "failed"
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-check-failed "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-check-failed.err" "output_inbox_and_exact_reveal"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["checks"]["evil_extra_check"] = "passed"
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-unknown-check "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-unknown-check.err" "unknown checks"
-
-echo "== UAT binds the exact tested commit build =="
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["tested_build"]["build_id"] = payload["version"] + "+000000000000"
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-stale-build-id "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-stale-build-id.err" "exactly"
-assert_contains "$TMP/uat-stale-build-id.err" "stale"
-write_valid_uat
-assert_fail uat-signing-team-mismatch "$ROOT/script/validate-release-uat.sh" --evidence "$UAT" --expected-signing-identity "$OTHER_SIGNING_IDENTITY"
-assert_contains "$TMP/uat-signing-team-mismatch.err" "exactly"
-assert_contains "$TMP/uat-signing-team-mismatch.err" "$OTHER_SIGNING_IDENTITY"
-write_valid_uat
-assert_fail uat-inconsistent-expected-build-id "$ROOT/script/validate-release-uat.sh" --evidence "$UAT" --commit "$CURRENT_COMMIT" --expected-build-id "$(cat "$ROOT/VERSION")+000000000000"
-assert_contains "$TMP/uat-inconsistent-expected-build-id.err" "does not match canonical"
-write_valid_uat
-assert_fail uat-adhoc-expected-identity "$ROOT/script/validate-release-uat.sh" --evidence "$UAT" --commit "$CURRENT_COMMIT" --expected-signing-identity "ad-hoc"
-assert_contains "$TMP/uat-adhoc-expected-identity.err" "must be a Developer ID"
-
-echo "== UAT must be run on the build shape that ships =="
-# An ad-hoc debug install has a per-build TCC identity and no hardened runtime;
-# its privacy and recorder results say nothing about the Developer ID artifact.
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["tested_build"]["signing_identity"] = "ad-hoc"
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-adhoc-build "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-adhoc-build.err" "Developer ID signed build"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["tested_build"]["build_configuration"] = "debug"
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-debug-build "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-debug-build.err" "release-configuration build"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-del payload["tested_build"]
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-untracked-build "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-untracked-build.err" "tested_build.build_id"
-write_valid_uat
-assert_pass uat-valid-again "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-
-echo "== UAT rejects template sentinels, placeholders, blanks, and lax types =="
-TEMPLATE_APPROVER="$(/usr/bin/python3 -c 'import json; print(json.load(open("'"$ROOT"'/docs/release-uat-evidence.template.json"))["approved_by"])')"
-TEMPLATE_MACHINE="$(/usr/bin/python3 -c 'import json; print(json.load(open("'"$ROOT"'/docs/release-uat-evidence.template.json"))["machine"])')"
-[[ "$TEMPLATE_APPROVER" == TODO* ]] || { echo "template approved_by sentinel must stay a clear TODO (got '$TEMPLATE_APPROVER')" >&2; exit 1; }
-[[ "$TEMPLATE_MACHINE" == TODO* ]] || { echo "template machine sentinel must stay a clear TODO (got '$TEMPLATE_MACHINE')" >&2; exit 1; }
-write_valid_uat
-/usr/bin/python3 - "$UAT" "$TEMPLATE_APPROVER" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["approved_by"] = sys.argv[2]
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-template-approver "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-template-approver.err" "real approved_by"
-write_valid_uat
-/usr/bin/python3 - "$UAT" "$TEMPLATE_MACHINE" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["machine"] = sys.argv[2]
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-template-machine "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-template-machine.err" "tested machine description"
-for placeholder in "TODO" "TODO_REAL_NAME_REQUIRED" "" "   " "REPLACE_WITH_SOMEONE"; do
-  write_valid_uat
-  /usr/bin/python3 - "$UAT" "$placeholder" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["approved_by"] = sys.argv[2]
-path.write_text(json.dumps(payload))
-PY
-  assert_fail "uat-placeholder-approver" "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-  assert_contains "$TMP/uat-placeholder-approver.err" "real approved_by"
-done
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["schema_version"] = "1"
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-lax-schema-string "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-lax-schema-string.err" "schema_version"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["tested_build"]["hardened_runtime"] = "true"
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-lax-hardened-string "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-lax-hardened-string.err" "hardened"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["schema_version"] = 1.0
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-lax-schema-float "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-lax-schema-float.err" "schema_version"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["schema_version"] = True
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-lax-schema-bool "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-lax-schema-bool.err" "schema_version"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["tested_build"]["hardened_runtime"] = 1
-path.write_text(json.dumps(payload))
-PY
-assert_fail uat-lax-hardened-int "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-assert_contains "$TMP/uat-lax-hardened-int.err" "hardened"
-write_valid_uat
-assert_pass uat-valid-after-placeholder "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-
-echo "== approval record binds exact artifact, manifest, UAT, and gates =="
-write_valid_uat
-APPROVAL_ARTIFACT="$TMP/NikoMusicHub-$(cat "$ROOT/VERSION").dmg"
-printf 'release-artifact-test\n' >"$APPROVAL_ARTIFACT"
-APPROVAL_ARTIFACT_SHA="$(shasum -a 256 "$APPROVAL_ARTIFACT" | awk '{print $1}')"
-APPROVAL_MANIFEST="$TMP/NikoMusicHub-$(cat "$ROOT/VERSION")-manifest.json"
-"$ROOT/script/generate-release-record.py" manifest \
-  --output "$APPROVAL_MANIFEST" \
-  --version "$(cat "$ROOT/VERSION")" \
-  --bundle-id "$EXPECTED_BUNDLE_ID" \
-  --tag "v$(cat "$ROOT/VERSION")" \
-  --commit "$CURRENT_COMMIT" \
-  --build-id "$EXPECTED_BUILD_ID" \
-  --build-number 1 \
-  --architectures "$EXPECTED_ARCHITECTURES" \
-  --minimum-macos "$EXPECTED_MIN_MACOS" \
-  --artifact "$(basename "$APPROVAL_ARTIFACT")" \
-  --artifact-size "$(stat -f%z "$APPROVAL_ARTIFACT")" \
-  --artifact-sha256 "$APPROVAL_ARTIFACT_SHA" \
-  --created-utc 2026-07-13T12:00:00Z \
-  --signing-identity "$TEST_SIGNING_IDENTITY" \
-  --validation-status passed \
-  --public-release
-build_valid_approval() {
-  _bva_out="$1"
-  _bva_uat_sha="$(shasum -a 256 "$UAT" | awk '{print $1}')"
-  _bva_manifest_sha="$(shasum -a 256 "$APPROVAL_MANIFEST" | awk '{print $1}')"
-  _bva_args=(
-    approval
-    --output "$_bva_out"
-    --version "$(cat "$ROOT/VERSION")"
-    --bundle-id "$EXPECTED_BUNDLE_ID"
-    --tag "v$(cat "$ROOT/VERSION")"
-    --commit "$CURRENT_COMMIT"
-    --artifact "$(basename "$APPROVAL_ARTIFACT")"
-    --artifact-sha256 "$APPROVAL_ARTIFACT_SHA"
-    --manifest "$(basename "$APPROVAL_MANIFEST")"
-    --manifest-sha256 "$_bva_manifest_sha"
-    --machine "arm64 macOS test machine"
-    --created-utc 2026-07-13T12:00:00Z
-    --uat-file "$(basename "$UAT")"
-    --uat-sha256 "$_bva_uat_sha"
-    --uat-approved-by "Release Test"
-    --uat-approved-at-utc 2026-07-13T12:00:00Z
-  )
-  for _bva_gate in "${NMH_REQUIRED_RELEASE_GATES[@]}"; do
-    case "$_bva_gate" in
-      clean-tagged-checkout) _bva_args+=(--gate "$_bva_gate|./script/release-preflight.sh|passed|2026-07-13T12:00:00Z") ;;
-      consolidated-mac-uat) _bva_args+=(--gate "$_bva_gate|./script/validate-release-uat.sh|passed|2026-07-13T12:00:00Z") ;;
-      debug-ci) _bva_args+=(--gate "$_bva_gate|./script/ci.sh|passed|2026-07-13T12:00:00Z") ;;
-      user-e2e) _bva_args+=(--gate "$_bva_gate|NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh|passed|2026-07-13T12:00:00Z") ;;
-      release-configuration) _bva_args+=(--gate "$_bva_gate|./script/ci.sh --release|passed|2026-07-13T12:00:00Z") ;;
-      thread-sanitizer) _bva_args+=(--gate "$_bva_gate|./script/ci.sh --tsan|passed|2026-07-13T12:00:00Z") ;;
-      release-identity) _bva_args+=(--gate "$_bva_gate|./script/release-version-verify.sh|passed|2026-07-13T12:00:00Z") ;;
-      release-platform-contract) _bva_args+=(--gate "$_bva_gate|RELEASE_ARCHITECTURES,Package.swift minimum macOS|passed|2026-07-13T12:00:00Z") ;;
-      public-tree-hygiene) _bva_args+=(--gate "$_bva_gate|./script/public-tree-hygiene.sh --public-release|passed|2026-07-13T12:00:00Z") ;;
-      sign-notarize-staple) _bva_args+=(--gate "$_bva_gate|codesign, notarytool, stapler, spctl|passed|2026-07-13T12:00:00Z") ;;
-      artifact-validation) _bva_args+=(--gate "$_bva_gate|./script/validate-release-artifact.sh|passed|2026-07-13T12:00:00Z") ;;
-      update-feed) _bva_args+=(--gate "$_bva_gate|./script/validate-update-feed.py|passed|2026-07-13T12:00:00Z") ;;
-    esac
-  done
-  "$ROOT/script/generate-release-record.py" "${_bva_args[@]}"
-}
-APPROVAL="$TMP/NikoMusicHub-$(cat "$ROOT/VERSION")-release-approval.json"
-build_valid_approval "$APPROVAL"
-assert_pass approval-valid "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_pass approval-valid-explicit-binding "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT" \
-  --commit "$CURRENT_COMMIT" --expected-build-id "$EXPECTED_BUILD_ID" --expected-signing-identity "$TEST_SIGNING_IDENTITY"
-printf 'tampered\n' >>"$APPROVAL_ARTIFACT"
-assert_fail approval-tampered "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-tampered.err" "artifact_sha256 mismatch"
-printf 'release-artifact-test\n' >"$APPROVAL_ARTIFACT"
-
-echo "== approval binds manifest artifact identity and tag (semantic, rehashed) =="
-# Each case mutates the inner manifest then rebuilds (rehashes) the approval so
-# the outer manifest_sha256 matches: the validator must still reject for the
-# semantic mismatch, not the outer hash.
-write_valid_uat
-/usr/bin/python3 - "$APPROVAL_MANIFEST" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["artifact"] = "evil-renamed.dmg"
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-build_valid_approval "$APPROVAL"
-assert_fail approval-manifest-artifact-name "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-manifest-artifact-name.err" "manifest artifact mismatch"
-"$ROOT/script/generate-release-record.py" manifest \
-  --output "$APPROVAL_MANIFEST" \
-  --version "$(cat "$ROOT/VERSION")" \
-  --bundle-id "$EXPECTED_BUNDLE_ID" \
-  --tag "v$(cat "$ROOT/VERSION")" \
-  --commit "$CURRENT_COMMIT" \
-  --build-id "$EXPECTED_BUILD_ID" \
-  --build-number 1 \
-  --architectures "$EXPECTED_ARCHITECTURES" \
-  --minimum-macos "$EXPECTED_MIN_MACOS" \
-  --artifact "$(basename "$APPROVAL_ARTIFACT")" \
-  --artifact-size "$(stat -f%z "$APPROVAL_ARTIFACT")" \
-  --artifact-sha256 "$APPROVAL_ARTIFACT_SHA" \
-  --created-utc 2026-07-13T12:00:00Z \
-  --signing-identity "$TEST_SIGNING_IDENTITY" \
-  --validation-status passed \
-  --public-release
-/usr/bin/python3 - "$APPROVAL_MANIFEST" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["artifact_sha256"] = "0" * 64
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-build_valid_approval "$APPROVAL"
-assert_fail approval-manifest-artifact-hash "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-manifest-artifact-hash.err" "manifest artifact_sha256 mismatch"
-"$ROOT/script/generate-release-record.py" manifest \
-  --output "$APPROVAL_MANIFEST" \
-  --version "$(cat "$ROOT/VERSION")" \
-  --bundle-id "$EXPECTED_BUNDLE_ID" \
-  --tag "v$(cat "$ROOT/VERSION")" \
-  --commit "$CURRENT_COMMIT" \
-  --build-id "$EXPECTED_BUILD_ID" \
-  --build-number 1 \
-  --architectures "$EXPECTED_ARCHITECTURES" \
-  --minimum-macos "$EXPECTED_MIN_MACOS" \
-  --artifact "$(basename "$APPROVAL_ARTIFACT")" \
-  --artifact-size "$(stat -f%z "$APPROVAL_ARTIFACT")" \
-  --artifact-sha256 "$APPROVAL_ARTIFACT_SHA" \
-  --created-utc 2026-07-13T12:00:00Z \
-  --signing-identity "$TEST_SIGNING_IDENTITY" \
-  --validation-status passed \
-  --public-release
-/usr/bin/python3 - "$APPROVAL_MANIFEST" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["tag"] = "v0.0.0-evil"
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-build_valid_approval "$APPROVAL"
-assert_fail approval-manifest-tag "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-manifest-tag.err" "manifest tag mismatch"
-"$ROOT/script/generate-release-record.py" manifest \
-  --output "$APPROVAL_MANIFEST" \
-  --version "$(cat "$ROOT/VERSION")" \
-  --bundle-id "$EXPECTED_BUNDLE_ID" \
-  --tag "v$(cat "$ROOT/VERSION")" \
-  --commit "$CURRENT_COMMIT" \
-  --build-id "$EXPECTED_BUILD_ID" \
-  --build-number 1 \
-  --architectures "$EXPECTED_ARCHITECTURES" \
-  --minimum-macos "$EXPECTED_MIN_MACOS" \
-  --artifact "$(basename "$APPROVAL_ARTIFACT")" \
-  --artifact-size "$(stat -f%z "$APPROVAL_ARTIFACT")" \
-  --artifact-sha256 "$APPROVAL_ARTIFACT_SHA" \
-  --created-utc 2026-07-13T12:00:00Z \
-  --signing-identity "$TEST_SIGNING_IDENTITY" \
-  --validation-status passed \
-  --public-release
-build_valid_approval "$APPROVAL"
-assert_pass approval-manifest-restored "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-
-echo "== final validator rejects template sentinels with rehashed approval =="
-write_valid_uat
-/usr/bin/python3 - "$UAT" "$TEMPLATE_MACHINE" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["machine"] = sys.argv[2]
-path.write_text(json.dumps(payload))
-PY
-build_valid_approval "$APPROVAL"
-assert_fail approval-template-machine "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-template-machine.err" "tested machine description"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["tested_build"]["hardened_runtime"] = "true"
-path.write_text(json.dumps(payload))
-PY
-build_valid_approval "$APPROVAL"
-assert_fail approval-lax-hardened-string "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-lax-hardened-string.err" "hardened"
-write_valid_uat
-build_valid_approval "$APPROVAL"
-
-echo "== final validator rejects coerced schema/approved types (strict) =="
-# schema_version True (bool) must not coerce to 1; rehash outer approval so
-# only the strict type gate can fail.
-write_valid_uat
-build_valid_approval "$APPROVAL"
-/usr/bin/python3 - "$APPROVAL" <<'PY'
-import hashlib, json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["schema_version"] = True
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-assert_fail approval-lax-schema-bool "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-lax-schema-bool.err" "schema_version"
-write_valid_uat
-build_valid_approval "$APPROVAL"
-/usr/bin/python3 - "$APPROVAL" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["schema_version"] = 1.0
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-assert_fail approval-lax-schema-float "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-lax-schema-float.err" "schema_version"
-write_valid_uat
-build_valid_approval "$APPROVAL"
-/usr/bin/python3 - "$APPROVAL" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["release_approved"] = 1
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-assert_fail approval-lax-approved-int "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-lax-approved-int.err" "release_approved"
-write_valid_uat
-build_valid_approval "$APPROVAL"
-/usr/bin/python3 - "$APPROVAL" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["release_approved"] = 1.0
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-assert_fail approval-lax-approved-float "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-lax-approved-float.err" "release_approved"
-write_valid_uat
-build_valid_approval "$APPROVAL"
-/usr/bin/python3 - "$APPROVAL" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["release_approval"]["emergency_override"] = 1
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-assert_fail approval-lax-emergency-int "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-lax-emergency-int.err" "emergency_override"
-write_valid_uat
-build_valid_approval "$APPROVAL"
-# UAT float schema through the final validator (same bytes hashed + checked).
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["schema_version"] = 1.0
-path.write_text(json.dumps(payload))
-PY
-build_valid_approval "$APPROVAL"
-assert_fail approval-rejects-uat-float-schema "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-rejects-uat-float-schema.err" "schema_version"
-write_valid_uat
-build_valid_approval "$APPROVAL"
-
-echo "== final validator hashes and enforces the same UAT bytes =="
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["checks"]["genuine_system_audio_capture"] = "pending"
-path.write_text(json.dumps(payload))
-PY
-assert_fail approval-uat-pending-bytes "$ROOT/script/validate-release-uat.sh" --evidence "$UAT"
-build_valid_approval "$APPROVAL"
-assert_fail approval-rejects-pending-uat "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-rejects-pending-uat.err" "must be passed"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["status"] = "pending"
-path.write_text(json.dumps(payload))
-PY
-build_valid_approval "$APPROVAL"
-assert_fail approval-rejects-status-change "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-rejects-status-change.err" "must be approved"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["commit"] = "1" * 40
-path.write_text(json.dumps(payload))
-PY
-assert_fail approval-rejects-commit-change "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-rejects-commit-change.err" "identity mismatch"
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["commit"] = "0" * 40
-path.write_text(json.dumps(payload))
-PY
-build_valid_approval "$APPROVAL"
-assert_fail approval-rejects-commit-semantics "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-rejects-commit-semantics.err" "UAT commit mismatch"
-write_valid_uat
-/usr/bin/python3 - "$UAT" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["tested_build"]["build_id"] = payload["version"] + "+000000000000"
-path.write_text(json.dumps(payload))
-PY
-build_valid_approval "$APPROVAL"
-assert_fail approval-rejects-stale-build "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-rejects-stale-build.err" "exactly"
-
-echo "== final validator enforces one signing team =="
-write_valid_uat
-"$ROOT/script/generate-release-record.py" manifest \
-  --output "$APPROVAL_MANIFEST" \
-  --version "$(cat "$ROOT/VERSION")" \
-  --bundle-id "$EXPECTED_BUNDLE_ID" \
-  --tag "v$(cat "$ROOT/VERSION")" \
-  --commit "$CURRENT_COMMIT" \
-  --build-id "$EXPECTED_BUILD_ID" \
-  --build-number 1 \
-  --architectures "$EXPECTED_ARCHITECTURES" \
-  --minimum-macos "$EXPECTED_MIN_MACOS" \
-  --artifact "$(basename "$APPROVAL_ARTIFACT")" \
-  --artifact-size "$(stat -f%z "$APPROVAL_ARTIFACT")" \
-  --artifact-sha256 "$APPROVAL_ARTIFACT_SHA" \
-  --created-utc 2026-07-13T12:00:00Z \
-  --signing-identity "$OTHER_SIGNING_IDENTITY" \
-  --validation-status passed \
-  --public-release
-build_valid_approval "$APPROVAL"
-assert_fail approval-signing-team-mismatch "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-signing-team-mismatch.err" "different signing team"
-"$ROOT/script/generate-release-record.py" manifest \
-  --output "$APPROVAL_MANIFEST" \
-  --version "$(cat "$ROOT/VERSION")" \
-  --bundle-id "$EXPECTED_BUNDLE_ID" \
-  --tag "v$(cat "$ROOT/VERSION")" \
-  --commit "$CURRENT_COMMIT" \
-  --build-id "$EXPECTED_BUILD_ID" \
-  --build-number 1 \
-  --architectures "$EXPECTED_ARCHITECTURES" \
-  --minimum-macos "$EXPECTED_MIN_MACOS" \
-  --artifact "$(basename "$APPROVAL_ARTIFACT")" \
-  --artifact-size "$(stat -f%z "$APPROVAL_ARTIFACT")" \
-  --artifact-sha256 "$APPROVAL_ARTIFACT_SHA" \
-  --created-utc 2026-07-13T12:00:00Z \
-  --signing-identity "$TEST_SIGNING_IDENTITY" \
-  --validation-status passed \
-  --public-release
-build_valid_approval "$APPROVAL"
-assert_fail approval-expected-signing-mismatch "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT" \
-  --expected-signing-identity "$OTHER_SIGNING_IDENTITY"
-assert_contains "$TMP/approval-expected-signing-mismatch.err" "signing.identity mismatch"
-assert_fail approval-inconsistent-expected-build-id "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT" \
-  --commit "$CURRENT_COMMIT" --expected-build-id "$(cat "$ROOT/VERSION")+000000000000"
-assert_contains "$TMP/approval-inconsistent-expected-build-id.err" "does not match canonical"
-assert_fail approval-adhoc-expected-identity "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT" \
-  --commit "$CURRENT_COMMIT" --expected-signing-identity "ad-hoc"
-assert_contains "$TMP/approval-adhoc-expected-identity.err" "must be a Developer ID"
-
-echo "== final validator requires the exact gate set =="
-mutate_gates() {
-  /usr/bin/python3 - "$APPROVAL" <<PY
-import json, pathlib
-path = pathlib.Path("$APPROVAL")
-payload = json.loads(path.read_text())
-gates = payload["gates"]
-mode = "$1"
-if mode == "duplicate":
-    gates.append(dict(gates[0]))
-elif mode == "missing":
-    payload["gates"] = [g for g in gates if g["name"] != "update-feed"]
-elif mode == "unknown":
-    gates[0]["name"] = "evil-gate"
-    gates[0]["command"] = "evil-command"
-elif mode == "disallowed-override":
-    for g in gates:
-        if g["name"] == "sign-notarize-staple":
-            g["result"] = "emergency-override"
-    payload["release_approval"]["emergency_override"] = True
-    payload["release_approval"]["emergency_reason"] = "test disallowed override"
-elif mode == "bad-timestamp":
-    gates[0]["completed_utc"] = "not-a-timestamp"
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-}
-mutate_gates duplicate
-assert_fail approval-duplicate-gate "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-duplicate-gate.err" "duplicates"
-build_valid_approval "$APPROVAL"
-mutate_gates missing
-assert_fail approval-missing-gate "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-missing-gate.err" "missing"
-build_valid_approval "$APPROVAL"
-mutate_gates unknown
-assert_fail approval-unknown-gate "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-unknown-gate.err" "unknown"
-build_valid_approval "$APPROVAL"
-mutate_gates disallowed-override
-assert_fail approval-disallowed-override "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-disallowed-override.err" "not emergency-overridable"
-build_valid_approval "$APPROVAL"
-mutate_gates bad-timestamp
-assert_fail approval-bad-timestamp "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-bad-timestamp.err" "ISO-8601"
-
-echo "== narrowly allowed emergency overrides still pass =="
-OVERRIDE_APPROVAL="$TMP/override-approval.json"
-OVERRIDE_UAT_SHA="$(shasum -a 256 "$UAT" | awk '{print $1}')"
-OVERRIDE_MANIFEST_SHA="$(shasum -a 256 "$APPROVAL_MANIFEST" | awk '{print $1}')"
-OVERRIDE_ARGS=(
-  approval
-  --output "$OVERRIDE_APPROVAL"
-  --version "$(cat "$ROOT/VERSION")"
-  --bundle-id "$EXPECTED_BUNDLE_ID"
-  --tag "v$(cat "$ROOT/VERSION")"
-  --commit "$CURRENT_COMMIT"
-  --artifact "$(basename "$APPROVAL_ARTIFACT")"
-  --artifact-sha256 "$APPROVAL_ARTIFACT_SHA"
-  --manifest "$(basename "$APPROVAL_MANIFEST")"
-  --manifest-sha256 "$OVERRIDE_MANIFEST_SHA"
-  --machine "arm64 macOS test machine"
-  --created-utc 2026-07-13T12:00:00Z
-  --uat-file "$(basename "$UAT")"
-  --uat-sha256 "$OVERRIDE_UAT_SHA"
-  --uat-approved-by "Release Test"
-  --uat-approved-at-utc 2026-07-13T12:00:00Z
-  --emergency-reason "test emergency: hardware lab offline"
-  --gate "clean-tagged-checkout|./script/release-preflight.sh|passed|2026-07-13T12:00:00Z"
-  --gate "consolidated-mac-uat|./script/validate-release-uat.sh|passed|2026-07-13T12:00:00Z"
-  --gate "debug-ci|./script/ci.sh|emergency-override|2026-07-13T12:00:00Z"
-  --gate "user-e2e|NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh|emergency-override|2026-07-13T12:00:00Z"
-  --gate "release-configuration|./script/ci.sh --release|emergency-override|2026-07-13T12:00:00Z"
-  --gate "thread-sanitizer|./script/ci.sh --tsan|emergency-override|2026-07-13T12:00:00Z"
-  --gate "release-identity|./script/release-version-verify.sh|passed|2026-07-13T12:00:00Z"
-  --gate "release-platform-contract|RELEASE_ARCHITECTURES,Package.swift minimum macOS|passed|2026-07-13T12:00:00Z"
-  --gate "public-tree-hygiene|./script/public-tree-hygiene.sh --public-release|passed|2026-07-13T12:00:00Z"
-  --gate "sign-notarize-staple|codesign, notarytool, stapler, spctl|passed|2026-07-13T12:00:00Z"
-  --gate "artifact-validation|./script/validate-release-artifact.sh|passed|2026-07-13T12:00:00Z"
-  --gate "update-feed|./script/validate-update-feed.py|passed|2026-07-13T12:00:00Z"
-)
-"$ROOT/script/generate-release-record.py" "${OVERRIDE_ARGS[@]}"
-assert_pass approval-allowed-override "$ROOT/script/validate-release-approval.sh" \
-  --approval "$OVERRIDE_APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-/usr/bin/python3 - "$OVERRIDE_APPROVAL" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["release_approval"]["emergency_override"] = False
-payload["release_approval"]["emergency_reason"] = None
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-PY
-assert_fail approval-override-flag-mismatch "$ROOT/script/validate-release-approval.sh" \
-  --approval "$OVERRIDE_APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT"
-assert_contains "$TMP/approval-override-flag-mismatch.err" "emergency_override flag does not match"
-build_valid_approval "$APPROVAL"
-
-
-echo "== validators reject unresolved and non-commit objects =="
-MISSING_COMMIT="0000000000000000000000000000000000000000"
-MISSING_SHORT="000000000000"
-MISSING_BUILD_ID="$(cat "$ROOT/VERSION")+$MISSING_SHORT"
-TREE_SHA="$(git -C "$ROOT" rev-parse HEAD^{tree})"
-TREE_SHORT="$(git -C "$ROOT" rev-parse --short=12 "$TREE_SHA")"
-TREE_BUILD_ID="$(cat "$ROOT/VERSION")+$TREE_SHORT"
-BLOB_SHA="$(git -C "$ROOT" rev-parse HEAD:VERSION)"
-BLOB_SHORT="$(git -C "$ROOT" rev-parse --short=12 "$BLOB_SHA")"
-BLOB_BUILD_ID="$(cat "$ROOT/VERSION")+$BLOB_SHORT"
-write_missing_uat() {
-  _wmu_commit="$1"
-  _wmu_build="$2"
-  write_valid_uat
-  /usr/bin/python3 - "$UAT" "$_wmu_commit" "$_wmu_build" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-payload = json.loads(path.read_text())
-payload["commit"] = sys.argv[2]
-payload["tested_build"]["build_id"] = sys.argv[3]
-path.write_text(json.dumps(payload))
-PY
-}
-write_missing_uat "$MISSING_COMMIT" "$MISSING_BUILD_ID"
-assert_fail uat-missing-commit "$ROOT/script/validate-release-uat.sh" --evidence "$UAT" --commit "$MISSING_COMMIT" --expected-build-id "$MISSING_BUILD_ID" --expected-signing-identity "$TEST_SIGNING_IDENTITY"
-assert_contains "$TMP/uat-missing-commit.err" "unknown commit object"
-write_missing_uat "$TREE_SHA" "$TREE_BUILD_ID"
-assert_fail uat-tree-not-commit "$ROOT/script/validate-release-uat.sh" --evidence "$UAT" --commit "$TREE_SHA" --expected-build-id "$TREE_BUILD_ID" --expected-signing-identity "$TEST_SIGNING_IDENTITY"
-assert_contains "$TMP/uat-tree-not-commit.err" "unknown commit object"
-write_missing_uat "$BLOB_SHA" "$BLOB_BUILD_ID"
-assert_fail uat-blob-not-commit "$ROOT/script/validate-release-uat.sh" --evidence "$UAT" --commit "$BLOB_SHA" --expected-build-id "$BLOB_BUILD_ID" --expected-signing-identity "$TEST_SIGNING_IDENTITY"
-assert_contains "$TMP/uat-blob-not-commit.err" "unknown commit object"
-write_valid_uat
-build_valid_approval "$APPROVAL"
-build_missing_approval() {
-  _bma_commit="$1"
-  _bma_build="$2"
-  write_missing_uat "$_bma_commit" "$_bma_build"
-  "$ROOT/script/generate-release-record.py" manifest \
-    --output "$APPROVAL_MANIFEST" \
-    --version "$(cat "$ROOT/VERSION")" \
-    --bundle-id "$EXPECTED_BUNDLE_ID" \
-    --tag "v$(cat "$ROOT/VERSION")" \
-    --commit "$_bma_commit" \
-    --build-id "$_bma_build" \
-    --build-number 1 \
-    --architectures "$EXPECTED_ARCHITECTURES" \
-    --minimum-macos "$EXPECTED_MIN_MACOS" \
-    --artifact "$(basename "$APPROVAL_ARTIFACT")" \
-    --artifact-size "$(stat -f%z "$APPROVAL_ARTIFACT")" \
-    --artifact-sha256 "$APPROVAL_ARTIFACT_SHA" \
-    --created-utc 2026-07-13T12:00:00Z \
-    --signing-identity "$TEST_SIGNING_IDENTITY" \
-    --validation-status passed \
-    --public-release
-  build_valid_approval "$APPROVAL"
-  /usr/bin/python3 - "$APPROVAL_MANIFEST" "$APPROVAL" "$UAT" "$_bma_commit" <<'PY'
-import hashlib, json, pathlib, sys
-manifest_path = pathlib.Path(sys.argv[1])
-approval_path = pathlib.Path(sys.argv[2])
-uat_path = pathlib.Path(sys.argv[3])
-commit = sys.argv[4]
-manifest = json.loads(manifest_path.read_text())
-manifest["commit"] = commit
-manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-approval = json.loads(approval_path.read_text())
-approval["commit"] = commit
-approval["manifest_sha256"] = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
-approval["uat_evidence"]["sha256"] = hashlib.sha256(uat_path.read_bytes()).hexdigest()
-approval_path.write_text(json.dumps(approval, indent=2, sort_keys=True) + "\n")
-PY
-}
-# Note: build_valid_approval hardcodes CURRENT_COMMIT; the python fixup above
-# rebinds manifest+approval to the missing/non-commit with rehashed outer
-# hashes so the only failure is the commit-object gate.
-build_missing_approval "$MISSING_COMMIT" "$MISSING_BUILD_ID"
-assert_fail approval-missing-commit "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT" \
-  --commit "$MISSING_COMMIT" --expected-build-id "$MISSING_BUILD_ID" --expected-signing-identity "$TEST_SIGNING_IDENTITY"
-assert_contains "$TMP/approval-missing-commit.err" "unknown commit object"
-build_missing_approval "$TREE_SHA" "$TREE_BUILD_ID"
-assert_fail approval-tree-not-commit "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT" \
-  --commit "$TREE_SHA" --expected-build-id "$TREE_BUILD_ID" --expected-signing-identity "$TEST_SIGNING_IDENTITY"
-assert_contains "$TMP/approval-tree-not-commit.err" "unknown commit object"
-build_missing_approval "$BLOB_SHA" "$BLOB_BUILD_ID"
-assert_fail approval-blob-not-commit "$ROOT/script/validate-release-approval.sh" \
-  --approval "$APPROVAL" --artifact "$APPROVAL_ARTIFACT" --manifest "$APPROVAL_MANIFEST" --uat "$UAT" \
-  --commit "$BLOB_SHA" --expected-build-id "$BLOB_BUILD_ID" --expected-signing-identity "$TEST_SIGNING_IDENTITY"
-assert_contains "$TMP/approval-blob-not-commit.err" "unknown commit object"
-write_valid_uat
-"$ROOT/script/generate-release-record.py" manifest \
-  --output "$APPROVAL_MANIFEST" \
-  --version "$(cat "$ROOT/VERSION")" \
-  --bundle-id "$EXPECTED_BUNDLE_ID" \
-  --tag "v$(cat "$ROOT/VERSION")" \
-  --commit "$CURRENT_COMMIT" \
-  --build-id "$EXPECTED_BUILD_ID" \
-  --build-number 1 \
-  --architectures "$EXPECTED_ARCHITECTURES" \
-  --minimum-macos "$EXPECTED_MIN_MACOS" \
-  --artifact "$(basename "$APPROVAL_ARTIFACT")" \
-  --artifact-size "$(stat -f%z "$APPROVAL_ARTIFACT")" \
-  --artifact-sha256 "$APPROVAL_ARTIFACT_SHA" \
-  --created-utc 2026-07-13T12:00:00Z \
-  --signing-identity "$TEST_SIGNING_IDENTITY" \
-  --validation-status passed \
-  --public-release
-build_valid_approval "$APPROVAL"
-ARTIFACT_COMMIT_DIR="$TMP/artifact-commit-fixture"
-mkdir -p "$ARTIFACT_COMMIT_DIR"
-printf 'dummy-artifact-bytes' >"$ARTIFACT_COMMIT_DIR/NikoMusicHub-$(cat "$ROOT/VERSION").dmg"
-printf '{"schema_version":1}' >"$ARTIFACT_COMMIT_DIR/manifest.json"
-assert_fail artifact-missing-commit "$ROOT/script/validate-release-artifact.sh" \
-  --artifact "$ARTIFACT_COMMIT_DIR/NikoMusicHub-$(cat "$ROOT/VERSION").dmg" --manifest "$ARTIFACT_COMMIT_DIR/manifest.json" \
-  --commit "$MISSING_COMMIT" --expected-build-id "$MISSING_BUILD_ID"
-assert_contains "$TMP/artifact-missing-commit.err" "unknown commit object"
-assert_fail artifact-tree-not-commit "$ROOT/script/validate-release-artifact.sh" \
-  --artifact "$ARTIFACT_COMMIT_DIR/NikoMusicHub-$(cat "$ROOT/VERSION").dmg" --manifest "$ARTIFACT_COMMIT_DIR/manifest.json" \
-  --commit "$TREE_SHA" --expected-build-id "$TREE_BUILD_ID"
-assert_contains "$TMP/artifact-tree-not-commit.err" "unknown commit object"
-assert_fail artifact-blob-not-commit "$ROOT/script/validate-release-artifact.sh" \
-  --artifact "$ARTIFACT_COMMIT_DIR/NikoMusicHub-$(cat "$ROOT/VERSION").dmg" --manifest "$ARTIFACT_COMMIT_DIR/manifest.json" \
-  --commit "$BLOB_SHA" --expected-build-id "$BLOB_BUILD_ID"
-assert_contains "$TMP/artifact-blob-not-commit.err" "unknown commit object"
-
 echo "== dev.sh control flow (lifecycle doubles; no GUI, no real settings) =="
 # Exercise the real entrypoint against a stub library in a disposable repository and HOME.
 DEV_REPO="$TMP/dev-repo"
@@ -1645,7 +750,8 @@ dev_sh install-first pass bash "$DEV_REPO/script/dev.sh" install --app-path "$IN
 
 echo "== release notes are current-section only =="
 NOTES="$TMP/release-notes.md"
-assert_pass release-notes "$ROOT/script/extract-release-notes.sh" "$NOTES"
+NOTES_FN="$(awk '/^extract_release_notes\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$ROOT/script/release-all.sh")"
+assert_pass release-notes bash -c "set -euo pipefail; source '$ROOT/script/lib/app_lifecycle.sh' --release-env; ROOT='$ROOT'; VERSION=\"\$(nmh_release_version)\"; $NOTES_FN; extract_release_notes '$NOTES'"
 
 # Both markers are derived from CHANGELOG.md rather than hard-coded, so this
 # keeps proving the boundary behavior after every version bump instead of
@@ -1883,31 +989,22 @@ assert_contains "$TMP/feed-delta-enclosure.err" "deltaFrom"
 restore_feed
 
 echo "== public preflight proves its tools before lengthy gates =="
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool rg"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool swift"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool xcrun"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool codesign"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool hdiutil"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool plutil"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool spctl"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool ditto"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool curl"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool shasum"
-assert_contains "$ROOT/script/release-preflight.sh" "require_public_tool lipo"
-assert_contains "$ROOT/script/release-preflight.sh" "/usr/libexec/PlistBuddy"
-assert_contains "$ROOT/script/release-preflight.sh" "xcrun --find notarytool"
-assert_contains "$ROOT/script/release-preflight.sh" "xcrun --find stapler"
-assert_contains "$ROOT/script/release-preflight.sh" "swift --version"
-assert_contains "$ROOT/script/release-preflight.sh" "Swift 6"
-assert_contains "$ROOT/script/release-preflight.sh" 'if [[ -n "${DEVELOPER_DIR:-}" ]]'
-assert_contains "$ROOT/script/release-preflight.sh" 'DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift --version'
+PREFLIGHT_TOOLS="$(grep -F 'for tool in git rg swift' <<<"$PREFLIGHT_FN")"
+for tool in git rg swift xcrun codesign hdiutil plutil spctl ditto curl shasum lipo /usr/libexec/PlistBuddy /usr/bin/python3; do
+  grep -Fqw -- "$tool" <<<"$PREFLIGHT_TOOLS" || { echo "release_preflight must require $tool" >&2; exit 1; }
+done
+grep -Fq 'for tool in notarytool stapler; do' <<<"$PREFLIGHT_FN" || { echo "release_preflight must find notarytool and stapler via xcrun" >&2; exit 1; }
+grep -Fq 'xcrun --find "$tool"' <<<"$PREFLIGHT_FN" || { echo "release_preflight must find notarytool and stapler via xcrun" >&2; exit 1; }
+assert_contains "$ROOT/script/release-all.sh" "swift --version"
+assert_contains "$ROOT/script/release-all.sh" "Swift 6"
+assert_contains "$ROOT/script/release-all.sh" 'if [[ -n "${DEVELOPER_DIR:-}" ]]'
+assert_contains "$ROOT/script/release-all.sh" 'DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift --version'
 assert_contains "$ROOT/script/lib/app_lifecycle.sh" 'DEVELOPER_DIR="$DEVELOPER_DIR" swift "$@"'
 assert_contains "$ROOT/script/lib/app_lifecycle.sh" 'DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift "$@"'
-assert_contains "$ROOT/script/release-preflight.sh" "cryptography"
-assert_not_contains "$ROOT/script/release-preflight.sh" "command -v gh"
-assert_not_contains "$ROOT/script/release-preflight.sh" "generate_appcast"
-assert_not_contains "$ROOT/script/release-preflight.sh" ".build/artifacts"
-SWIFT_SELECT_FN="$(awk '/^release_swift_version\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$ROOT/script/release-preflight.sh")"
+grep -Fq "cryptography" <<<"$PREFLIGHT_FN" || { echo "release_preflight must require the cryptography module" >&2; exit 1; }
+for needle in "command -v gh" "generate_appcast" ".build/artifacts"; do
+  if grep -Fq -- "$needle" <<<"$PREFLIGHT_FN"; then echo "release_preflight must not check '$needle'" >&2; exit 1; fi
+done
 SWIFT_STUB_BIN="$TMP/preflight-swift-bin"
 SWIFT_STUB_RECORD="$TMP/preflight-swift-developer-dir"
 mkdir -p "$SWIFT_STUB_BIN"
@@ -1929,7 +1026,7 @@ mkdir -p "$NO_RG_BIN"
 ln -sf "$(command -v git)" "$NO_RG_BIN/git"
 ln -sf "$(command -v awk)" "$NO_RG_BIN/awk"
 ln -sf "$(command -v bash)" "$NO_RG_BIN/bash"
-assert_fail preflight-missing-rg env PATH="$NO_RG_BIN" "$ROOT/script/release-preflight.sh" --root "$PREFLIGHT_REPO"
+assert_fail preflight-missing-rg env PATH="$NO_RG_BIN" bash -c "$SWIFT_SELECT_FN; $PREFLIGHT_FN; release_preflight '$PREFLIGHT_REPO'"
 assert_contains "$TMP/preflight-missing-rg.err" "missing required tool 'rg'"
 
 echo "== public release refuses test-feed key files =="

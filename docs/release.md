@@ -1,5 +1,7 @@
 # Release Engineering
 
+> **Since the one-script pipeline (2026-11-22):** `script/release-all.sh` no longer requires or writes the UAT evidence record, the manifest or the approval JSON, and `--emergency-skip-tests`/`--skip-tests` are gone; the UAT record gate was removed with this pipeline (owner decision in the simplification cut plan). Its header lists the modes; sections below that name those records describe the old pipeline until this page is rewritten.
+
 Niko Music Hub is a native macOS Swift Package app. The public artifact contract is a DMG containing `NikoMusicHub.app`.
 
 `VERSION` is the canonical release version source. `BUNDLE_ID` is the permanent app identity source and currently contains `com.niko96.NikoMusicHub`. Bundle metadata, artifact names, release manifests, checksums, release notes, and docs must derive from those files.

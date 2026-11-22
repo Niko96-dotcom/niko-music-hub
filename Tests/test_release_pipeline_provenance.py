@@ -1,28 +1,20 @@
 #!/usr/bin/env python3
-"""Behavioral R1/R2/R4 pipeline provenance tests.
+"""Behavioral pipeline provenance tests: the actual release-all.sh in a fixture.
 
-Exercises the actual orchestration/helper functions from
-script/lib/release_snapshot.sh and script/lib/app_lifecycle.sh against disposable
-temp git fixture repositories with stubbed side effects. Proves:
+Runs script/release-all.sh against a disposable fixture Git repository with
+stubbed side effects. Proves:
 
-- R1: pinned exact commit executes from an isolated snapshot; concurrent
-  live mutations cannot enter the artifact/provenance.
-- R2: UAT is frozen once before validation; hashing/final validation use the
-  same frozen bytes even if the external original changes; final semantic
-  validation rejects bad captured evidence (rehashed approval still fails).
-- R4: production Sparkle public-key continuity rejects NMH_SPARKLE_* alternates
-  and resolved-vs-pinned mismatches before build/publish; test/local overrides
-  remain explicit.
-- Isolated .build/output: snapshot lives outside RELEASE_DIR so rm -rf output
-  cannot remove it; cleanup is safe/bounded and preserves working tree.
+- The pinned exact commit executes from a detached worktree; concurrent live
+  mutations (VERSION, HEAD, untracked files, the scripts themselves) cannot
+  enter the gates, the build or the release metadata.
+- Public mode refuses the Sparkle public-key overrides and the test hook before
+  anything is built or published, and missing credentials fail closed with the
+  pinned worktree cleaned up.
+- A public dry run goes through signing, notarization, the DMG and feed steps
+  with stubbed tools and never publishes.
 
 Hermetic, local-only safe: fake Developer ID names, no network, no keychain,
-no signing/notary/publication. Never contacts real side effects: stubbed gh
-that fails if invoked for publication paths.
-
-Public mode refuses NMH_RELEASE_TEST_MODE (local-only keeps it for test
-wrappers); orchestration invokes the production non-TEST_MODE branch with
-fixture-only lifecycle/build stubs. No new public bypass env is created.
+no signing/notary/publication. A stubbed gh marks any call.
 
 Run:
   python3 -m unittest discover -s Tests -p 'test_release_pipeline_provenance.py'
@@ -43,11 +35,6 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SNAPSHOT_LIB = ROOT / "script" / "lib" / "release_snapshot.sh"
-RELEASE_ENV = ROOT / "script" / "lib" / "app_lifecycle.sh"
-UAT_VALIDATOR = ROOT / "script" / "validate-release-uat.sh"
-APPROVAL_VALIDATOR = ROOT / "script" / "validate-release-approval.sh"
-GENERATOR = ROOT / "script" / "generate-release-record.py"
 
 REAL_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 REAL_BUNDLE_ID = (ROOT / "BUNDLE_ID").read_text(encoding="utf-8").strip()
@@ -55,17 +42,6 @@ REAL_SNAPSHOT_KEY = (ROOT / "SPARKLE_PUBLIC_ED_KEY").read_text(encoding="utf-8")
 ALT_KEY = base64.b64encode(bytes(32)).decode("ascii")
 
 TEST_IDENTITY = "Developer ID Application: Release Test (TEAM)"
-OTHER_IDENTITY = "Developer ID Application: Release Test (OTHER)"
-TIMESTAMP = "2026-07-13T12:00:00Z"
-
-REQUIRED_CHECKS = [
-    "exact_candidate_launch_and_current_settings",
-    "synthetic_wav_conversion",
-    "genuine_system_audio_capture",
-    "live_provider_download",
-    "synthetic_archive_read_only_browse",
-    "output_inbox_and_exact_reveal"
-]
 
 
 def clean_env() -> dict[str, str]:
@@ -95,24 +71,6 @@ def clean_env() -> dict[str, str]:
     return env
 
 
-def run_bash_fn(fn: str, args: list[str], env_extra: dict[str, str] | None = None):
-    env = clean_env()
-    if env_extra:
-        env.update(env_extra)
-    quoted = " ".join(shlex.quote(a) for a in args)
-    script = (
-        f'set -euo pipefail; source "{RELEASE_ENV}" --release-env; source "{SNAPSHOT_LIB}"; '
-        f"{fn} {quoted}".strip()
-    )
-    return subprocess.run(
-        ["bash", "-c", script],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-    )
-
-
 def run_cmd(args: list[str], env_extra: dict[str, str] | None = None):
     env = clean_env()
     if env_extra:
@@ -132,568 +90,25 @@ def git(repo: pathlib.Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def init_fixture_repo(base: pathlib.Path) -> pathlib.Path:
-    repo = base / "fixture-source"
-    repo.mkdir(parents=True)
-    run_cmd(["git", "-C", str(repo), "init", "-q"])
-    run_cmd(["git", "-C", str(repo), "config", "user.name", "Provenance Test"])
-    run_cmd(["git", "-C", str(repo), "config", "user.email", "prov-test@example.invalid"])
-    (repo / "VERSION").write_text(REAL_VERSION + "\n", encoding="utf-8")
-    (repo / "BUNDLE_ID").write_text(REAL_BUNDLE_ID + "\n", encoding="utf-8")
-    (repo / "RELEASE_ARCHITECTURES").write_text("arm64\n", encoding="utf-8")
-    (repo / "Package.swift").write_text(
-        '// swift-tools-version: 6.0\nimport PackageDescription\n'
-        'let package = Package(name: "Fixture", platforms: [.macOS("14.2")], products: [], targets: [])\n',
-        encoding="utf-8",
-    )
-    (repo / "SPARKLE_PUBLIC_ED_KEY").write_text(REAL_SNAPSHOT_KEY + "\n", encoding="utf-8")
-    (repo / "README.md").write_text("fixture\n", encoding="utf-8")
-    # Strict validators resolve --commit against their own repository root
-    # (NMH_ROOT_DIR derived from BASH_SOURCE). The fixture-only commit does
-    # not exist in the real ROOT tree, so copy the actual validator files
-    # byte-identical into the fixture before its commit and invoke validators
-    # from the fixture. No gate is weakened; the pinned SHA still proves
-    # exact fixture provenance.
-    for rel in (
-        "script/validate-release-uat.sh",
-        "script/validate-release-approval.sh",
-        "script/lib/app_lifecycle.sh",
-        "script/lib/release_gates.sh",
-        "script/lib/release_uat.py",
-    ):
-        src = ROOT / rel
-        assert src.is_file(), f"real tree missing {rel}"
-        dst = repo / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(str(src), str(dst))
-    for rel in (
-        "script/validate-release-uat.sh",
-        "script/validate-release-approval.sh",
-    ):
-        (repo / rel).chmod(0o755)
-    run_cmd(["git", "-C", str(repo), "add", "."])
-    run_cmd(["git", "-C", str(repo), "commit", "-qm", "pinned"])
-    return repo
-
-
-def write_valid_uat(path: pathlib.Path, commit: str, build_id: str) -> None:
-    payload = {
-        "schema_version": 1,
-        "version": REAL_VERSION,
-        "commit": commit,
-        "bundle_id": REAL_BUNDLE_ID,
-        "status": "approved",
-        "approved_by": "Release Test",
-        "approved_at_utc": TIMESTAMP,
-        "machine": "arm64 macOS test machine",
-        "tested_build": {
-            "build_id": build_id,
-            "build_configuration": "release",
-            "signing_identity": TEST_IDENTITY,
-            "hardened_runtime": True,
-        },
-        "checks": {name: "passed" for name in REQUIRED_CHECKS},
-    }
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def mutate_json(path: pathlib.Path, fn) -> None:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    fn(payload)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def generate_manifest(output: pathlib.Path, artifact_name: str, artifact_sha: str, size: int, commit: str, build_id: str) -> None:
-    result = run_cmd(
-        [
-            sys.executable,
-            str(GENERATOR),
-            "manifest",
-            "--output",
-            str(output),
-            "--version",
-            REAL_VERSION,
-            "--bundle-id",
-            REAL_BUNDLE_ID,
-            "--tag",
-            f"v{REAL_VERSION}",
-            "--commit",
-            commit,
-            "--build-id",
-            build_id,
-            "--build-number",
-            "1",
-            "--architectures",
-            "arm64",
-            "--minimum-macos",
-            "14.2",
-            "--artifact",
-            artifact_name,
-            "--artifact-size",
-            str(size),
-            "--artifact-sha256",
-            artifact_sha,
-            "--created-utc",
-            TIMESTAMP,
-            "--signing-identity",
-            TEST_IDENTITY,
-            "--validation-status",
-            "passed",
-            "--public-release",
-        ]
-    )
-    assert result.returncode == 0, f"manifest generator failed: {result.stderr}"
-
-
-def generate_approval(output: pathlib.Path, artifact_name: str, artifact_sha: str, manifest: pathlib.Path, uat: pathlib.Path, commit: str) -> None:
-    gates = [
-        "clean-tagged-checkout|./script/release-preflight.sh|passed|" + TIMESTAMP,
-        "consolidated-mac-uat|./script/validate-release-uat.sh|passed|" + TIMESTAMP,
-        "debug-ci|./script/ci.sh|passed|" + TIMESTAMP,
-        "user-e2e|NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh|passed|" + TIMESTAMP,
-        "release-configuration|./script/ci.sh --release|passed|" + TIMESTAMP,
-        "thread-sanitizer|./script/ci.sh --tsan|passed|" + TIMESTAMP,
-        "release-identity|./script/release-version-verify.sh|passed|" + TIMESTAMP,
-        "release-platform-contract|RELEASE_ARCHITECTURES,Package.swift minimum macOS|passed|" + TIMESTAMP,
-        "public-tree-hygiene|./script/public-tree-hygiene.sh --public-release|passed|" + TIMESTAMP,
-        "sign-notarize-staple|codesign, notarytool, stapler, spctl|passed|" + TIMESTAMP,
-        "artifact-validation|./script/validate-release-artifact.sh|passed|" + TIMESTAMP,
-        "update-feed|./script/validate-update-feed.py|passed|" + TIMESTAMP,
-    ]
-    args = [
-        sys.executable,
-        str(GENERATOR),
-        "approval",
-        "--output",
-        str(output),
-        "--version",
-        REAL_VERSION,
-        "--bundle-id",
-        REAL_BUNDLE_ID,
-        "--tag",
-        f"v{REAL_VERSION}",
-        "--commit",
-        commit,
-        "--artifact",
-        artifact_name,
-        "--artifact-sha256",
-        artifact_sha,
-        "--manifest",
-        manifest.name,
-        "--manifest-sha256",
-        sha_file(manifest),
-        "--machine",
-        "arm64 macOS test machine",
-        "--created-utc",
-        TIMESTAMP,
-        "--uat-file",
-        uat.name,
-        "--uat-sha256",
-        sha_file(uat),
-        "--uat-approved-by",
-        "Release Test",
-        "--uat-approved-at-utc",
-        TIMESTAMP,
-    ]
-    for gate in gates:
-        args += ["--gate", gate]
-    result = run_cmd(args)
-    assert result.returncode == 0, f"approval generator failed: {result.stderr}"
-
-
-class PipelineProvenanceTests(unittest.TestCase):
-    def test_pinned_snapshot_ignores_concurrent_live_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            base = pathlib.Path(raw)
-            repo = init_fixture_repo(base)
-            pinned = git(repo, "rev-parse", "HEAD")
-            release_dir = base / "dist" / "release"
-            release_dir.mkdir(parents=True)
-            short = git(repo, "rev-parse", "--short=12", "HEAD")
-
-            init_result = run_bash_fn("nmh_snapshot_init_run_dir", [str(release_dir), short])
-            self.assertEqual(init_result.returncode, 0, msg=init_result.stderr)
-            run_dir = pathlib.Path(init_result.stdout.strip())
-            self.addCleanup(shutil.rmtree, run_dir, True)
-            self.assertTrue(str(run_dir).startswith(str(release_dir)))
-
-            create = run_bash_fn("nmh_snapshot_create_pinned_source", [str(repo), pinned, str(run_dir)])
-            self.assertEqual(create.returncode, 0, msg=create.stderr)
-            snapshot = pathlib.Path(create.stdout.strip())
-            self.assertTrue((snapshot / "VERSION").is_file())
-            self.assertTrue((run_dir / "snapshot-provenance.json").is_file())
-
-            # Mutate the invoking source AFTER pinning/snapshot (concurrent change).
-            (repo / "VERSION").write_text("0.0.0-evil\n", encoding="utf-8")
-            (repo / "untracked-evil.txt").write_text("evil\n", encoding="utf-8")
-
-            # Snapshot still carries pinned bytes, not live mutation.
-            self.assertEqual((snapshot / "VERSION").read_text(encoding="utf-8").strip(), REAL_VERSION)
-            pinned_version = run_cmd(["git", "-C", str(repo), "show", f"{pinned}:VERSION"]).stdout.strip()
-            self.assertEqual((snapshot / "VERSION").read_text(encoding="utf-8").strip(), pinned_version)
-            record = json.loads((run_dir / "snapshot-provenance.json").read_text(encoding="utf-8"))
-            self.assertEqual(record["pinned_commit"], pinned)
-
-            # Isolated .build: snapshot build dir differs from invoking checkout.
-            self.assertNotEqual(str((snapshot / ".build").resolve()), str((ROOT / ".build").resolve()))
-
-            # Cleanup is safe/bounded and preserves working tree/untracked content.
-            cleanup = run_bash_fn("nmh_snapshot_cleanup", [str(run_dir), str(run_dir.parent)])
-            self.assertEqual(cleanup.returncode, 0, msg=cleanup.stderr)
-            self.assertFalse(run_dir.exists())
-            self.assertTrue((repo / "VERSION").is_file())
-            self.assertTrue((repo / "untracked-evil.txt").is_file())
-            self.assertEqual((repo / "VERSION").read_text(encoding="utf-8").strip(), "0.0.0-evil")
-
-    def test_snapshot_survives_release_output_removal(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            base = pathlib.Path(raw)
-            repo = init_fixture_repo(base)
-            pinned = git(repo, "rev-parse", "HEAD")
-            release_dir = base / "dist" / "release"
-            release_dir.mkdir(parents=True)
-            (release_dir / "old-output.txt").write_text("old\n", encoding="utf-8")
-            short = git(repo, "rev-parse", "--short=12", "HEAD")
-            init_result = run_bash_fn("nmh_snapshot_init_run_dir", [str(release_dir), short])
-            self.assertEqual(init_result.returncode, 0, msg=init_result.stderr)
-            run_dir = pathlib.Path(init_result.stdout.strip())
-            self.addCleanup(shutil.rmtree, run_dir, True)
-            create = run_bash_fn("nmh_snapshot_create_pinned_source", [str(repo), pinned, str(run_dir)])
-            self.assertEqual(create.returncode, 0, msg=create.stderr)
-            snapshot = pathlib.Path(create.stdout.strip())
-            self.assertTrue((snapshot / "BUNDLE_ID").is_file())
-            # Later `rm -rf "$RELEASE_DIR"` must not remove the sibling snapshot.
-            shutil.rmtree(release_dir)
-            self.assertFalse(release_dir.exists())
-            self.assertTrue((snapshot / "BUNDLE_ID").is_file())
-            self.assertEqual((snapshot / "BUNDLE_ID").read_text(encoding="utf-8").strip(), REAL_BUNDLE_ID)
-
-    def test_frozen_uat_uses_frozen_bytes_after_original_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            base = pathlib.Path(raw)
-            repo = init_fixture_repo(base)
-            pinned = git(repo, "rev-parse", "HEAD")
-            build_id = f"{REAL_VERSION}+{pinned[:12]}"
-            original = base / "original-uat.json"
-            write_valid_uat(original, pinned, build_id)
-            run_dir = base / "run"
-            run_dir.mkdir()
-            self.addCleanup(shutil.rmtree, run_dir, True)
-
-            freeze = run_bash_fn("nmh_snapshot_freeze_uat", [str(original), str(run_dir)])
-            self.assertEqual(freeze.returncode, 0, msg=freeze.stderr)
-            frozen = pathlib.Path(freeze.stdout.strip())
-            frozen_sha_before = sha_file(frozen)
-
-            # Mutate the external original AFTER freezing.
-            mutate_json(original, lambda p: p["checks"].__setitem__("genuine_system_audio_capture", "pending"))
-            mutate_json(original, lambda p: p.__setitem__("commit", "0" * 40))
-            self.assertNotEqual(sha_file(original), frozen_sha_before)
-
-            # Frozen bytes are unchanged and still validate with the pinned API.
-            # Invoke the fixture-copy validator so the fixture-only commit
-            # resolves in the validator's own repository.
-            self.assertEqual(sha_file(frozen), frozen_sha_before)
-            fixture_uat_validator = repo / "script" / "validate-release-uat.sh"
-            self.assertTrue(fixture_uat_validator.is_file())
-            valid = run_cmd(
-                [
-                    "bash",
-                    str(fixture_uat_validator),
-                    "--evidence",
-                    str(frozen),
-                    "--commit",
-                    pinned,
-                    "--expected-build-id",
-                    build_id,
-                    "--expected-signing-identity",
-                    TEST_IDENTITY,
-                ]
-            )
-            self.assertEqual(valid.returncode, 0, msg=valid.stderr)
-            self.assertIn("release UAT evidence ok", valid.stdout)
-
-    def test_final_validation_rejects_bad_captured_evidence(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            base = pathlib.Path(raw)
-            repo = init_fixture_repo(base)
-            pinned = git(repo, "rev-parse", "HEAD")
-            build_id = f"{REAL_VERSION}+{pinned[:12]}"
-            run_dir = base / "run"
-            run_dir.mkdir()
-            self.addCleanup(shutil.rmtree, run_dir, True)
-
-            artifact = base / f"NikoMusicHub-{REAL_VERSION}.dmg"
-            artifact.write_bytes(b"pipeline-fixture-artifact")
-            artifact_sha = sha_file(artifact)
-            manifest = base / f"NikoMusicHub-{REAL_VERSION}-manifest.json"
-            generate_manifest(manifest, artifact.name, artifact_sha, artifact.stat().st_size, pinned, build_id)
-            original = base / "uat.json"
-            write_valid_uat(original, pinned, build_id)
-            freeze = run_bash_fn("nmh_snapshot_freeze_uat", [str(original), str(run_dir)])
-            self.assertEqual(freeze.returncode, 0, msg=freeze.stderr)
-            frozen = pathlib.Path(freeze.stdout.strip())
-            approval = base / "approval.json"
-            generate_approval(approval, artifact.name, artifact_sha, manifest, frozen, pinned)
-
-            # Invoke the fixture-copy validator so the fixture-only commit
-            # resolves in the validator's own repository.
-            fixture_approval_validator = repo / "script" / "validate-release-approval.sh"
-            self.assertTrue(fixture_approval_validator.is_file())
-            good = run_cmd(
-                [
-                    "bash",
-                    str(fixture_approval_validator),
-                    "--approval",
-                    str(approval),
-                    "--artifact",
-                    str(artifact),
-                    "--manifest",
-                    str(manifest),
-                    "--uat",
-                    str(frozen),
-                    "--commit",
-                    pinned,
-                    "--expected-build-id",
-                    build_id,
-                    "--expected-signing-identity",
-                    TEST_IDENTITY,
-                ]
-            )
-            self.assertEqual(good.returncode, 0, msg=good.stderr)
-
-            # Capture bad evidence then rehash the approval so hashes match: the
-            # final validator must still reject for semantics, not the hash.
-            mutate_json(frozen, lambda p: p["checks"].__setitem__("genuine_system_audio_capture", "pending"))
-            generate_approval(approval, artifact.name, artifact_sha, manifest, frozen, pinned)
-            bad = run_cmd(
-                [
-                    "bash",
-                    str(fixture_approval_validator),
-                    "--approval",
-                    str(approval),
-                    "--artifact",
-                    str(artifact),
-                    "--manifest",
-                    str(manifest),
-                    "--uat",
-                    str(frozen),
-                    "--commit",
-                    pinned,
-                    "--expected-build-id",
-                    build_id,
-                    "--expected-signing-identity",
-                    TEST_IDENTITY,
-                ]
-            )
-            self.assertNotEqual(bad.returncode, 0)
-            self.assertIn("must be passed", bad.stderr)
-            self.assertNotIn("identity mismatch", bad.stderr)
-
-    def test_public_key_override_rejects_before_publication(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            base = pathlib.Path(raw)
-            repo = init_fixture_repo(base)
-            pinned = git(repo, "rev-parse", "HEAD")
-            run_dir = base / "run"
-            run_dir.mkdir()
-            self.addCleanup(shutil.rmtree, run_dir, True)
-            create = run_bash_fn("nmh_snapshot_create_pinned_source", [str(repo), pinned, str(run_dir)])
-            self.assertEqual(create.returncode, 0, msg=create.stderr)
-            snapshot = pathlib.Path(create.stdout.strip())
-
-            # Stubbed publication side effect that must never be reached.
-            stub_bin = base / "stub-bin"
-            stub_bin.mkdir()
-            marker = base / "gh-was-called"
-            (stub_bin / "gh").write_text(f"#!/usr/bin/env bash\ntouch {shlex.quote(str(marker))}\nexit 0\n", encoding="utf-8")
-            (stub_bin / "gh").chmod(0o755)
-
-            # Production silently accepting an env alternate is forbidden.
-            rejected = run_bash_fn(
-                "nmh_snapshot_reject_public_overrides",
-                ["public"],
-                env_extra={"NMH_SPARKLE_PUBLIC_ED_KEY": ALT_KEY},
-            )
-            self.assertNotEqual(rejected.returncode, 0)
-            self.assertIn("NMH_SPARKLE_PUBLIC_ED_KEY", rejected.stderr)
-
-            rejected_file = run_bash_fn(
-                "nmh_snapshot_reject_public_overrides",
-                ["public"],
-                env_extra={"NMH_SPARKLE_PUBLIC_ED_KEY_FILE": "/tmp/alt-key"},
-            )
-            self.assertNotEqual(rejected_file.returncode, 0)
-            self.assertIn("NMH_SPARKLE_PUBLIC_ED_KEY_FILE", rejected_file.stderr)
-
-            # Local/test use keeps the explicit override.
-            allowed = run_bash_fn(
-                "nmh_snapshot_reject_public_overrides",
-                ["local-only"],
-                env_extra={"NMH_SPARKLE_PUBLIC_ED_KEY": ALT_KEY},
-            )
-            self.assertEqual(allowed.returncode, 0, msg=allowed.stderr)
-
-            # Resolved-vs-pinned mismatch rejects before any build/publish step.
-            mismatch = run_bash_fn("nmh_snapshot_verify_sparkle_continuity", [str(snapshot), ALT_KEY])
-            self.assertNotEqual(mismatch.returncode, 0)
-            self.assertIn("mismatch", mismatch.stderr)
-            self.assertFalse(marker.exists())
-
-            # Pinned continuity passes with the repository key.
-            ok = run_bash_fn("nmh_snapshot_verify_sparkle_continuity", [str(snapshot), REAL_SNAPSHOT_KEY])
-            self.assertEqual(ok.returncode, 0, msg=ok.stderr)
-
-    def test_source_override_rejection_preserves_local_use(self) -> None:
-        rejected = run_bash_fn(
-            "nmh_snapshot_reject_public_overrides",
-            ["public"],
-            env_extra={"NMH_VERSION_FILE": "/tmp/evil-VERSION"},
-        )
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn("NMH_VERSION_FILE", rejected.stderr)
-
-        rejected_bundle = run_bash_fn(
-            "nmh_snapshot_reject_public_overrides",
-            ["public"],
-            env_extra={"NMH_BUNDLE_ID_FILE": "/tmp/evil-BUNDLE_ID"},
-        )
-        self.assertNotEqual(rejected_bundle.returncode, 0)
-        self.assertIn("NMH_BUNDLE_ID_FILE", rejected_bundle.stderr)
-
-        # Dev/local/test use is preserved: same envs pass outside public mode.
-        allowed = run_bash_fn(
-            "nmh_snapshot_reject_public_overrides",
-            ["local-only"],
-            env_extra={"NMH_VERSION_FILE": "/tmp/evil-VERSION"},
-        )
-        self.assertEqual(allowed.returncode, 0, msg=allowed.stderr)
-
-        # Public product builds must never use the test stub bundle hook.
-        rejected_hook = run_bash_fn(
-            "nmh_snapshot_reject_public_overrides",
-            ["public"],
-            env_extra={"NMH_RELEASE_TEST_MODE": "1"},
-        )
-        self.assertNotEqual(rejected_hook.returncode, 0)
-        self.assertIn("NMH_RELEASE_TEST_MODE", rejected_hook.stderr)
-
-        # Local-only and dev/test wrappers keep the explicit hook.
-        allowed_hook = run_bash_fn(
-            "nmh_snapshot_reject_public_overrides",
-            ["local-only"],
-            env_extra={"NMH_RELEASE_TEST_MODE": "1"},
-        )
-        self.assertEqual(allowed_hook.returncode, 0, msg=allowed_hook.stderr)
-
-    def test_cleanup_is_safe_and_bounded(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            base = pathlib.Path(raw)
-            repo = init_fixture_repo(base)
-            pinned = git(repo, "rev-parse", "HEAD")
-            release_dir = base / "dist" / "release"
-            release_dir.mkdir(parents=True)
-            short = git(repo, "rev-parse", "--short=12", "HEAD")
-            init_result = run_bash_fn("nmh_snapshot_init_run_dir", [str(release_dir), short])
-            self.assertEqual(init_result.returncode, 0, msg=init_result.stderr)
-            run_dir = pathlib.Path(init_result.stdout.strip())
-            self.addCleanup(shutil.rmtree, run_dir, True)
-            create = run_bash_fn("nmh_snapshot_create_pinned_source", [str(repo), pinned, str(run_dir)])
-            self.assertEqual(create.returncode, 0, msg=create.stderr)
-
-            # Refuses the parent itself.
-            refuse_parent = run_bash_fn("nmh_snapshot_cleanup", [str(run_dir.parent), str(run_dir.parent)])
-            self.assertNotEqual(refuse_parent.returncode, 0)
-            self.assertTrue(run_dir.exists())
-
-            # Refuses a dir outside the allowed parent.
-            outside = base / "outside"
-            outside.mkdir()
-            refuse_outside = run_bash_fn("nmh_snapshot_cleanup", [str(run_dir), str(outside)])
-            self.assertNotEqual(refuse_outside.returncode, 0)
-            self.assertTrue(run_dir.exists())
-
-            # Refuses a non-provenance dir even under the parent.
-            impostor = run_dir.parent / "not-provenance-dir"
-            impostor.mkdir()
-            refuse_impostor = run_bash_fn("nmh_snapshot_cleanup", [str(impostor), str(run_dir.parent)])
-            self.assertNotEqual(refuse_impostor.returncode, 0)
-            self.assertTrue(impostor.is_dir())
-
-            # Valid cleanup removes only the run dir and preserves artifacts definition.
-            ok = run_bash_fn("nmh_snapshot_cleanup", [str(run_dir), str(run_dir.parent)])
-            self.assertEqual(ok.returncode, 0, msg=ok.stderr)
-            self.assertFalse(run_dir.exists())
-            self.assertTrue(release_dir.is_dir())
-
-    def test_cleanup_removes_worktree_when_pinned_source_fails_before_record(self) -> None:
-        # A failure after `git worktree add` but before snapshot-provenance.json
-        # exists must not leave a registered pinned-source worktree behind:
-        # the EXIT-trap cleanup must still accept and remove the run dir.
-        with tempfile.TemporaryDirectory() as raw:
-            base = pathlib.Path(raw)
-            repo = init_fixture_repo(base)
-            pinned = git(repo, "rev-parse", "HEAD")
-            release_dir = base / "dist" / "release"
-            release_dir.mkdir(parents=True)
-            short = git(repo, "rev-parse", "--short=12", "HEAD")
-            init_result = run_bash_fn("nmh_snapshot_init_run_dir", [str(release_dir), short])
-            self.assertEqual(init_result.returncode, 0, msg=init_result.stderr)
-            run_dir = pathlib.Path(init_result.stdout.strip())
-            self.addCleanup(shutil.rmtree, run_dir, True)
-
-            # Make the provenance record step fail after the worktree exists:
-            # the record path is a directory, so the Python writer cannot write it.
-            (run_dir / "snapshot-provenance.json").mkdir()
-            create = run_bash_fn("nmh_snapshot_create_pinned_source", [str(repo), pinned, str(run_dir)])
-            self.assertNotEqual(create.returncode, 0)
-            self.assertIn("failed to write snapshot provenance record", create.stderr)
-            self.assertTrue((run_dir / "pinned-source" / ".git").is_file())
-            self.assertIn("pinned-source", git(repo, "worktree", "list", "--porcelain"))
-
-            cleanup = run_bash_fn("nmh_snapshot_cleanup", [str(run_dir), str(run_dir.parent)])
-            self.assertEqual(cleanup.returncode, 0, msg=cleanup.stderr)
-            self.assertFalse(run_dir.exists())
-            self.assertNotIn("pinned-source", git(repo, "worktree", "list", "--porcelain"))
-            self.assertTrue(release_dir.is_dir())
-            self.assertTrue((repo / "VERSION").is_file())
-
-
 class PipelineOrchestrationTests(unittest.TestCase):
     """Behavioral orchestration: run the actual release-all.sh in a fixture.
 
     Each fixture is a disposable tiny Git repo containing the actual current
-    release scripts (byte-identical copies of the real tree for release-all
-    and release_snapshot; app_lifecycle starts with the real bytes) plus fixture-only stubs for heavy
+    release scripts (byte-identical copies of the real tree for release-all;
+    app_lifecycle starts with the real bytes) plus fixture-only stubs for heavy
     stages (ci/e2e/release/tsan), feed tooling, PATH doubles for
     network/signing/bundle tools, and a committed fixture-only
-    app_lifecycle build stub. No new production bypass env is introduced:
-    the production non-TEST_MODE branch is invoked (NMH_RELEASE_TEST_MODE is
-    never set; public mode refuses it); the fixture lifecycle stub keeps the
-    real source-time checks (NMH_ROOT_DIR derived from BASH_SOURCE, dist
-    beneath <snapshot>/dist) and only fakes the heavy Swift compile/sign so
-    the pinned build still writes the private snapshot dist with pinned
-    metadata. All other stubs live solely in fixture PATH/scripts (temp
-    dirs, never in the production tree) and the tests assert real
-    signing/network are never touched.
-
-    Covers the unmet requirement: actual release-all orchestration (not just
-    isolated helper functions):
-    - R1 live VERSION/HEAD/source mutation after snapshot/gate start still
-      yields pinned gates/build/metadata/validators and no live .build; the
-      real lifecycle dist/root checks run against the pinned snapshot
-      (snapshot_root/dist logged from the actual sourced pipeline).
-    - R2 original-UAT mutation after validation still approves retained
-      frozen bytes; FINAL drift from FROZEN fails closed (hash) and bad
-      semantics fail closed (validator) rather than silently re-approving;
-      the frozen digest captured before validation is unchanged after.
-    - R4 public-key override and public TEST_MODE hook reject before
-      publication; missing credentials fail nonzero with bounded cleanup.
+    app_lifecycle build stub. The stub keeps the real source-time checks
+    (NMH_ROOT_DIR derived from BASH_SOURCE, dist beneath <pinned>/dist) and the
+    real update-key resolver, and only fakes the heavy Swift compile/sign.
+    All other stubs live solely in fixture PATH/scripts (temp dirs, never in
+    the production tree) and the tests assert real signing/network are never
+    touched.
     """
 
     def assert_no_production_stubs(self) -> None:
         for rel in ("script/ci.sh", "script/e2e_user_smoke.sh", "script/release-all.sh",
-                    "script/lib/release_snapshot.sh", "script/lib/app_lifecycle.sh"):
+                    "script/lib/app_lifecycle.sh"):
             text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
             self.assertNotIn("NMH_ORCH_", text, msg=f"production {rel} must not contain test-only stubs")
             self.assertNotIn("FIXTURE-ONLY BUILD STUB", text, msg=f"production {rel} must not contain fixture build stub")
@@ -703,7 +118,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         real_lifecycle = (ROOT / "script/lib/app_lifecycle.sh").read_bytes()
         self.assertTrue((fixture / "script/lib/app_lifecycle.sh").read_bytes().startswith(real_lifecycle),
                         msg="fixture script/lib/app_lifecycle.sh must start with the actual current library")
-        for rel in ("script/release-all.sh", "script/lib/release_snapshot.sh"):
+        for rel in ("script/release-all.sh",):
             real = ROOT / rel
             copied = fixture / rel
             self.assertTrue(copied.is_file(), msg=f"fixture missing {rel}")
@@ -736,18 +151,9 @@ class PipelineOrchestrationTests(unittest.TestCase):
             "THIRD_PARTY_NOTICES.md",
             "LICENSE",
             "script/release-all.sh",
-            "script/release-preflight.sh",
             "script/release-version-verify.sh",
-            "script/validate-release-uat.sh",
-            "script/validate-release-approval.sh",
-            "script/validate-release-artifact.sh",
             "script/public-tree-hygiene.sh",
-            "script/generate-release-record.py",
-            "script/extract-release-notes.sh",
-            "script/lib/release_snapshot.sh",
-            "script/lib/release_gates.sh",
             "script/lib/app_lifecycle.sh",
-            "script/lib/release_uat.py",
         ]
         for rel in real_files:
             src = ROOT / rel
@@ -758,14 +164,8 @@ class PipelineOrchestrationTests(unittest.TestCase):
         # Make scripts executable (copied mode may lose +x on some filesystems).
         for rel in [
             "script/release-all.sh",
-            "script/release-preflight.sh",
             "script/release-version-verify.sh",
-            "script/validate-release-uat.sh",
-            "script/validate-release-approval.sh",
-            "script/validate-release-artifact.sh",
             "script/public-tree-hygiene.sh",
-            "script/generate-release-record.py",
-            "script/extract-release-notes.sh",
         ]:
             (fixture / rel).chmod(0o755)
         # Fixture-only gate stubs (committed only inside fixture, never production).
@@ -793,28 +193,6 @@ class PipelineOrchestrationTests(unittest.TestCase):
             '  git -C "$NMH_ORCH_LIVE_ROOT" commit --allow-empty -qm "evil head move"\n'
             '  printf \'# evil concurrent orchestrator mutation\\n\' >>"${NMH_ORCH_LIVE_ROOT}/script/release-all.sh"\n'
             '  printf \'# evil concurrent lifecycle mutation\\n\' >>"${NMH_ORCH_LIVE_ROOT}/script/lib/app_lifecycle.sh"\n'
-            'elif [[ "$mode" == "original-uat" ]]; then\n'
-            '  /usr/bin/python3 - "${NMH_ORCH_ORIGINAL_UAT:?}" <<\'PY\'\n'
-            'import json, pathlib, sys\n'
-            'p = pathlib.Path(sys.argv[1])\n'
-            'd = json.loads(p.read_text())\n'
-            'd["commit"] = "0"*40\n'
-            'd["checks"]["genuine_system_audio_capture"] = "pending"\n'
-            'p.write_text(json.dumps(d, indent=2, sort_keys=True)+"\\n")\n'
-            'PY\n'
-            'elif [[ "$mode" == "final-uat-bad" ]]; then\n'
-            '  live="${NMH_ORCH_LIVE_ROOT:?}"\n'
-            '  for f in "$live"/dist/release/*-uat.json; do\n'
-            '    [[ -f "$f" ]] || continue\n'
-            '    /usr/bin/python3 - "$f" <<\'PY\'\n'
-            'import json, pathlib, sys\n'
-            'p = pathlib.Path(sys.argv[1])\n'
-            'd = json.loads(p.read_text())\n'
-            'd["checks"]["genuine_system_audio_capture"] = "pending"\n'
-            'p.write_text(json.dumps(d, indent=2, sort_keys=True)+"\\n")\n'
-            'PY\n'
-            '    echo "mutated-final-uat=$f" >>"${NMH_ORCH_GATE_LOG:?}"\n'
-            '  done\n'
             'fi\n'
             'exit 0\n',
             encoding="utf-8",
@@ -884,6 +262,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 '    *pinned-source*) ;;\n'
                 '    *) echo "fixture-build: root is not the pinned snapshot: $NMH_ROOT_DIR" >&2; return 1 ;;\n'
                 '  esac\n'
+                '  nmh_resolve_update_configuration || return 1\n'
                 '  local app="$NMH_DIST_DIR/$NMH_APP_NAME.app"\n'
                 '  rm -rf "$app"\n'
                 '  mkdir -p "$app/Contents/MacOS"\n'
@@ -903,6 +282,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 '  <key>NMHBuildConfiguration</key><string>$NMH_BUILD_CONFIGURATION</string>\n'
                 '  <key>NMHSourceCommit</key><string>$NMH_SOURCE_COMMIT</string>\n'
                 '  <key>LSMinimumSystemVersion</key><string>$NMH_MIN_SYSTEM_VERSION</string>\n'
+                '$NMH_SPARKLE_PLIST_FRAGMENT\n'
                 '</dict></plist>\n'
                 'PLIST\n'
                 '}\n'
@@ -1104,18 +484,12 @@ class PipelineOrchestrationTests(unittest.TestCase):
             self.assertIn(b"output directory must stay beneath", pinned_lifecycle)
             # Build/metadata/validators used pinned bytes, not live evil.
             release_dir = fixture / "dist" / "release"
-            manifests = list(release_dir.glob("NikoMusicHub-*-manifest.json"))
-            self.assertEqual(len(manifests), 1)
-            manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
-            self.assertEqual(manifest["version"], REAL_VERSION)
-            self.assertEqual(manifest["commit"], pinned)
-            self.assertEqual(manifest["build_id"], build_id)
-            report = next(release_dir.glob("*-release-report.md"))
-            report_text = report.read_text(encoding="utf-8")
-            self.assertIn(pinned, report_text)
-            self.assertNotIn("0.0.0-evil", report_text)
-            prov = json.loads((release_dir / "snapshot-provenance.json").read_text(encoding="utf-8"))
-            self.assertEqual(prov["pinned_commit"], pinned)
+            release_log = (release_dir / "release.log").read_text(encoding="utf-8")
+            self.assertIn(f"version={REAL_VERSION}\n", release_log)
+            self.assertIn(f"commit={pinned}\n", release_log)
+            self.assertIn(f"build_id={build_id}\n", release_log)
+            self.assertNotIn("0.0.0-evil", release_log)
+            self.assertEqual(len(list(release_dir.glob(f"NikoMusicHub-{REAL_VERSION}+{short}.LOCAL-ONLY-UNSIGNED.dmg"))), 1)
             # No live .build entered the artifact path; bundle came from the
             # pinned snapshot dist via the production branch (staged into
             # RELEASE_DIR/build), never the TEST_MODE shortcut.
@@ -1127,26 +501,18 @@ class PipelineOrchestrationTests(unittest.TestCase):
             self.assertNotIn("codesign --force --timestamp --identifier", tool_text)
             self.assertNotIn("\n gh ", "\n " + tool_text)
             self.assertFalse(gh_marker.exists())
-            # Six-asset publication unchanged: dry local-only publishes nothing.
+            # Local-only publishes nothing.
             self.assertFalse(any(p.suffix == ".dmg" and "hosted" in p.name for p in release_dir.rglob("*")))
 
-    def test_orchestration_public_freeze_uses_retained_bytes_after_original_mutation(self) -> None:
+    def test_orchestration_public_dry_run_signs_notarizes_and_never_publishes(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             base = pathlib.Path(raw)
             built = self.build_fixture(base)
             fixture, pinned = built["fixture"], built["pinned"]
-            short = git(fixture, "rev-parse", "--short=12", "HEAD")
-            build_id = f"{REAL_VERSION}+{short}"
-            original = base / "original-uat.json"
-            write_valid_uat(original, pinned, build_id)
-            frozen_sha_before = sha_file(original)
             stub_bin, gate_log, tool_log, gh_marker = self.make_stub_bin(base)
             env = self.orch_env(stub_bin, gate_log, tool_log, gh_marker, fixture, extra={
-                "NMH_ORCH_MUTATE_MODE": "original-uat",
-                "NMH_ORCH_ORIGINAL_UAT": str(original),
                 "NMH_DEVELOPER_ID_APPLICATION": TEST_IDENTITY,
                 "NMH_NOTARY_PROFILE": "orch-test-profile",
-                "NMH_RELEASE_UAT_EVIDENCE": str(original),
             })
             result = subprocess.run(
                 ["bash", str(fixture / "script" / "release-all.sh"), "--public", "--dry-run-publish"],
@@ -1159,20 +525,10 @@ class PipelineOrchestrationTests(unittest.TestCase):
             gate_text = gate_log.read_text(encoding="utf-8")
             self.assertIn("fixture-build snapshot_root=", gate_text)
             self.assertIn("pinned-source/dist/release-build", gate_text)
-            # Original was mutated after freezing/validation (concurrent change).
-            self.assertNotEqual(sha_file(original), frozen_sha_before)
-            # Final approval uses the validated frozen retained bytes, not the mutated original.
             release_dir = fixture / "dist" / "release"
-            finals = list(release_dir.glob("NikoMusicHub-*-uat.json"))
-            self.assertEqual(len(finals), 1)
-            final = finals[0]
-            self.assertEqual(sha_file(final), frozen_sha_before)
-            approvals = list(release_dir.glob("*-release-approval.json"))
-            self.assertEqual(len(approvals), 1)
-            approval = json.loads(approvals[0].read_text(encoding="utf-8"))
-            self.assertEqual(approval["uat_evidence"]["sha256"], frozen_sha_before)
-            self.assertEqual(approval["uat_evidence"]["file"], final.name)
-            self.assertEqual(approval["commit"], pinned)
+            self.assertIn(f"commit={pinned}\n", (release_dir / "release.log").read_text(encoding="utf-8"))
+            self.assertTrue((release_dir / f"NikoMusicHub-{REAL_VERSION}.dmg").is_file())
+            self.assertTrue((release_dir / "appcast.xml").is_file())
             # Stubs prove pinned execution; dry-run never publishes.
             self.assertFalse(gh_marker.exists())
             tool_text = tool_log.read_text(encoding="utf-8")
@@ -1180,47 +536,11 @@ class PipelineOrchestrationTests(unittest.TestCase):
             self.assertIn("codesign", tool_text)
             self.assertIn(TEST_IDENTITY, tool_text)
 
-    def test_orchestration_public_rejects_mutated_frozen_evidence(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            base = pathlib.Path(raw)
-            built = self.build_fixture(base)
-            fixture, pinned = built["fixture"], built["pinned"]
-            short = git(fixture, "rev-parse", "--short=12", "HEAD")
-            build_id = f"{REAL_VERSION}+{short}"
-            original = base / "original-uat.json"
-            write_valid_uat(original, pinned, build_id)
-            stub_bin, gate_log, tool_log, gh_marker = self.make_stub_bin(base)
-            env = self.orch_env(stub_bin, gate_log, tool_log, gh_marker, fixture, extra={
-                "NMH_ORCH_MUTATE_MODE": "final-uat-bad",
-                "NMH_DEVELOPER_ID_APPLICATION": TEST_IDENTITY,
-                "NMH_NOTARY_PROFILE": "orch-test-profile",
-                "NMH_RELEASE_UAT_EVIDENCE": str(original),
-            })
-            result = subprocess.run(
-                ["bash", str(fixture / "script" / "release-all.sh"), "--public", "--dry-run-publish"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, timeout=240,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            combined = result.stdout + result.stderr
-            self.assertTrue(
-                ("frozen UAT evidence changed after validation" in combined)
-                or ("must be passed" in combined)
-                or ("UAT commit mismatch" in combined)
-                or ("identity mismatch" in combined),
-                msg=f"expected frozen/semantic rejection, got stdout={result.stdout[-4000:]}\nstderr={result.stderr[-4000:]}",
-            )
-            self.assertIn("mutated-final-uat=", gate_log.read_text(encoding="utf-8"))
-            self.assertFalse(gh_marker.exists())
-
     def test_orchestration_public_key_override_rejects_before_publication(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             base = pathlib.Path(raw)
             built = self.build_fixture(base)
-            fixture, pinned = built["fixture"], built["pinned"]
-            short = git(fixture, "rev-parse", "--short=12", "HEAD")
-            build_id = f"{REAL_VERSION}+{short}"
-            original = base / "original-uat.json"
-            write_valid_uat(original, pinned, build_id)
+            fixture = built["fixture"]
             stub_bin, gate_log, tool_log, gh_marker = self.make_stub_bin(base)
             for key, needle in (
                 ({"NMH_SPARKLE_PUBLIC_ED_KEY": ALT_KEY}, "NMH_SPARKLE_PUBLIC_ED_KEY"),
@@ -1230,7 +550,6 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 extra = {
                     "NMH_DEVELOPER_ID_APPLICATION": TEST_IDENTITY,
                     "NMH_NOTARY_PROFILE": "orch-test-profile",
-                    "NMH_RELEASE_UAT_EVIDENCE": str(original),
                 }
                 extra.update(key)
                 env = self.orch_env(stub_bin, gate_log, tool_log, gh_marker, fixture, extra=extra)
@@ -1270,9 +589,10 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 msg=f"stdout={result.stdout[-4000:]}\nstderr={result.stderr[-4000:]}",
             )
             self.assertFalse(gh_marker.exists())
-            # Bounded cleanup even on failure: no provenance run dir is left behind.
+            # Bounded cleanup even on failure: no pinned worktree is left behind.
             parent = fixture / "dist"
-            leftovers = list(parent.glob("release.provenance-*")) + list(parent.glob("*.provenance-*"))
+            leftovers = list(parent.glob("*.provenance-*")) + list(parent.glob("*pinned-source*"))
+            self.assertNotIn("pinned-source", git(fixture, "worktree", "list"))
             self.assertEqual(leftovers, [])
 
 
