@@ -81,7 +81,7 @@ UNSAFE_STATUS=0
 NIKO_MUSIC_HUB_SETTINGS_SUITE="$ARCHIVE_SUITE" "$APP_BINARY" >"$ROOT/.build/e2e-unsafe-launch.log" 2>&1 || UNSAFE_STATUS=$?
 [[ "$UNSAFE_STATUS" == 78 ]] || { echo "E2E failed: canonical bundle did not refuse an isolated-suite launch" >&2; exit 1; }
 # No UI launch below may see an external archive root or smoke switch from the caller's environment.
-unset NIKO_MUSIC_HUB_FIXTURE_ROOT NIKO_MUSIC_HUB_E2E_SMOKE
+unset NIKO_MUSIC_HUB_FIXTURE_ROOT NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT NIKO_MUSIC_HUB_E2E_SMOKE
 
 echo "== populated archive UI smoke =="
 # The app shows a disposable copy of the fixture archive, never a real music folder.
@@ -192,7 +192,7 @@ nmh_stop_app true
 nmh_prepare_isolated_app "$UI_SUITE"
 APP_BINARY="$NMH_ISOLATED_APP_BINARY"
 # The first-run UI must see no external archive root or smoke switch from the caller's environment.
-unset NIKO_MUSIC_HUB_FIXTURE_ROOT NIKO_MUSIC_HUB_E2E_SMOKE
+unset NIKO_MUSIC_HUB_FIXTURE_ROOT NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT NIKO_MUSIC_HUB_E2E_SMOKE
 NIKO_MUSIC_HUB_SETTINGS_SUITE="$UI_SUITE" \
   "$APP_BINARY" >"$PUBLIC_UI_LOG" 2>&1 &
 PUBLIC_UI_PID=$!
