@@ -104,7 +104,7 @@ public actor LiveProjectVaultRuntime: ProjectVaultOperating {
             activeRootID: configuration.active.id,
             resolver: transferStore,
             store: transferStore,
-            transferStore: transferStore,
+            projectionStore: transferStore,
             provider: provider,
             catalog: catalogStore,
             projectOpener: projectOpener,

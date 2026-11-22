@@ -674,15 +674,6 @@ saved in `vault_restores`) each change only through one table.
   when a held record was saved after it, so Recover stays reachable. Recover (`recoverInterruptedRemoval`) marks every
   held record `superseded` by the removal before it saves the removal `archiveVerified`: nothing is deleted, no held
   copy can promote staging taken from an incomplete folder, and the next Backup or Done copies the restored folder.
-  Before Recover saves or moves anything, it asks the write admission the question the restore will ask: the space
-  for the Vault copy as it is on disk now. A manifest of v1.4.1 or v1.4.2 has no allocation sizes and can project
-  less, so a refusal there leaves the Active folder in place and the record as saved.
-- A restore from such a manifest (no allocation or extended-attribute sizes) copies only from files already on this
-  Mac and only while the journal holds the exact verified transfer it was claimed from, checked again after the
-  provider awaits and right before the copy is admitted, also for a restore claimed a moment ago. A Vault copy that
-  is not local, or a restore that names no transfer, waits for review on the first such answer. A copy that no
-  longer matches its manifest waits too: launch does not resume it, and Retry Restore checks the whole copy again
-  before it copies anything.
 - While the restore journal has an unreadable row, restore work waits. Such a row's project, Vault copy and
   destination are in its blob, so it may own the folder any restore would promote into. The launch reconcile
   (`reconcileRestoreRecordsForRecoveryReport()`) retires no duplicate and returns no restore, `LocalVaultRestoreEngine`

@@ -394,10 +394,10 @@ Documents that disagree with the code: none known. (Closed on 2026-10-25:
     operation is active and re-read snapshots the engine already saved; in the measurement of question 11 a poll
     without a phase change sends nothing through the view model. A progress stream would add an interface to the
     Vault runtime for no measured gain. Look again when a transfer needs progress finer than a phase.
-14. Settled on 2026-11-10: `LocalVaultTransferEngine.swift` stays one file (about 1,480 lines). `execute` reads as
+14. Settled on 2026-11-10: `LocalVaultTransferEngine.swift` stays one file (about 1,560 lines). `execute` reads as
     the state table it follows, and a split by size would add jumps and keep the shared state
-    ([AGENTS.md](../AGENTS.md#engineering-baseline), "Split by responsibility"). If a change needs it, the set of
-    rules that can stand alone is the survivor retirement.
+    ([AGENTS.md](../AGENTS.md#engineering-baseline), "Split by responsibility"). If a change needs it, the two sets
+    of rules that can stand alone are the legacy metadata migration and the survivor retirement.
 15. Settled on 2026-11-10: `script/release-all.sh` stays a shell script (about 1,130 lines). It fails closed and
     `ci.sh` runs its release-engineering tests; a rewrite would put the release path at risk for no change in
     behavior.

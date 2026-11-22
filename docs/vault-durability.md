@@ -359,17 +359,12 @@ not listed as gaps.
    catalog/recovery access stays available. The default `VaultTransferStoring`
    implementation is fail-closed (`VaultTransferPersistenceProofError.unproven`);
    fixture fakes must opt into explicit deterministic success/failure, and
-   production SQLite enforces the real barrier error. A copy made by v1.4.1
-   or v1.4.2, whose manifest lists Finder's `.DS_Store` files, is not
-   migrated: every check leaves those files out, so the copy never matches
-   its manifest, is never verified and never authorizes removal. A transfer
-   one of those versions left unfinished stops as a mismatch before its
-   staging folder is renamed or the provider is asked about it; the staging
-   folder stays where it was. The person's Retry copies the project again,
-   while it still matches the saved hashes, and keeps the old staging folder
-   (`testLaunchRecoveryNeverVerifiesAnOldLayoutCopyThatListsDSStore`,
-   `testExhaustedOldLayoutTransferIsKeptAsSavedAndARetryCopiesTheProjectAgainKeepingTheOldStaging`,
-   `testRemovalRefusesAVerifiedOldLayoutCopyThatListsDSStore`).
+   production SQLite enforces the real barrier error. `needsLegacyMetadataMigration`
+   staging resurrections clear durability (`nil`) and re-enter the normal
+   barrier/promotion path, so they cannot inherit a stale proof. The old
+   layout that this migration reads (a manifest that lists Finder's
+   `.DS_Store` files and has no allocation sizes) shipped in v1.4.1 and
+   v1.4.2; v1.4.3 added both.
 3. **Survivor retirement safety.** `freshSurvivorDurabilityForRetirement` plus
    `survivorRetirementBindingHolds` never delete, never replay a copy, and
    never materialize. Each survivor that could retire an older record must

@@ -26,6 +26,8 @@ final class VaultArchiveLayoutTests: XCTestCase {
         for path in fixture.files {
             XCTAssertEqual(try Data(contentsOf: fixture.source.appendingPathComponent(path)), try Data(contentsOf: restored.destinationURL.appendingPathComponent(path)), path)
         }
+        let supplement = try VaultProjectionSupplementBuilder().build(at: archived.destinationURL, verifiedAgainst: manifest)
+        try supplement.validate(against: manifest)
     }
 
     func testPortableArchiveResumesAfterInterruptionWithPersistedLayout() async throws {

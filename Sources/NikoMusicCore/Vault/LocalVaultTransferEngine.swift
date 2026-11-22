@@ -112,7 +112,7 @@ public enum VaultWriteTarget: Equatable, Sendable {
 
 public enum VaultWriteProjection: Equatable, Sendable {
     case liveSource(URL)
-    case persistedManifest(VaultManifest)
+    case persistedManifest(VaultManifest, VaultProjectionSupplement?)
     case minimum
 }
 
@@ -138,7 +138,7 @@ public struct VaultWriteAdmissionRequest: Equatable, Sendable {
         self.minimumProjectedBytes = minimumProjectedBytes
         self.manifest = manifest
         self.projection = projection
-            ?? manifest.map(VaultWriteProjection.persistedManifest)
+            ?? manifest.map { .persistedManifest($0, nil) }
             ?? sourceURL.map(VaultWriteProjection.liveSource)
             ?? .minimum
     }
@@ -352,6 +352,18 @@ public actor LocalVaultTransferEngine {
                 results.append(record)
                 continue
             }
+            if needsLegacyMetadataMigration(record) {
+                guard !holdsByteWork else {
+                    results.append(record)
+                    continue
+                }
+                do {
+                    try migrateLegacyMetadataFiles(&record)
+                } catch {
+                    results.append(record)
+                    continue
+                }
+            }
             if record.state == .failedRecoverable {
                 guard let origin = record.error?.origin,
                       VaultTransferRetryPolicy.permitsNondestructiveArchiveOrigin(origin) else {
@@ -481,22 +493,19 @@ public actor LocalVaultTransferEngine {
         }
     }
 
-    /// Rebuild legacy staging only on explicit retry and only while the
-    /// complete original source still matches its saved hashes: staging with
-    /// names the provider cannot hold, and staging in the old layout
-    /// (`refuseOldLayoutStaging(_:)`), which no check can verify. Retain the
-    /// failed tree; never reinterpret a provider-renamed path as proof.
+    /// Rebuild legacy provider-incompatible staging only on explicit retry and
+    /// only while the complete original source still matches its saved hashes.
+    /// Retain the failed tree; never reinterpret a provider-renamed path as proof.
     private func preparePortableArchiveRetry(_ record: inout VaultTransferRecord) async throws -> Bool {
         guard let manifest = record.manifest, manifest.archiveLayout == nil,
-              manifest.listsIgnoredMetadataFiles
-                || manifest.preparedForArchive().archiveLayout != nil else { return false }
+              manifest.preparedForArchive().archiveLayout != nil else { return false }
         try validatePaths(record)
         guard record.manifestID == manifest.id, record.supersededBy == nil else {
             throw LocalVaultTransferError.missingPersistedArchiveEvidence
         }
         try manifest.validatePersistedContentEnvelope()
         let observed = try manifestBuilder.build(at: record.sourceURL)
-        guard manifest.hasSameArchivedContent(as: observed) else { throw LocalVaultTransferError.sourceMutated }
+        guard manifest.hasSameImmutableContent(as: observed) else { throw LocalVaultTransferError.sourceMutated }
         // Promotion recovery must not abandon a generation that already exists.
         guard !fileManager.fileExists(atPath: record.destinationURL.path) else {
             throw LocalVaultTransferError.occupiedDestination
@@ -526,6 +535,7 @@ public actor LocalVaultTransferEngine {
             }
         }
         record.durability = nil
+        record.projectionSupplement = nil
         return true
     }
 
@@ -572,16 +582,6 @@ public actor LocalVaultTransferEngine {
                 transferID: record.id,
                 folderName: record.sourceURL.lastPathComponent
             )
-            // The restore that follows copies the Vault copy as it is on disk
-            // now, and its admission projects that live copy. Ask the same
-            // question here, before anything changes: a manifest without
-            // allocation sizes can project less than the live copy needs, and
-            // then the folder would be set aside for a restore that is refused.
-            // A refusal leaves the Active folder in place and the record as saved.
-            try await writeAdmission(VaultWriteAdmissionRequest(
-                target: .active, sourceURL: destination, targetRootURL: activeRoot,
-                minimumProjectedBytes: manifest.totalBytes, projection: .liveSource(destination)
-            )) {}
             try beforeEachChange()
             record.preservedActiveCopies = (record.preservedActiveCopies ?? []) + [preserved]
             // Persist the preservation destination before moving anything. A crash
@@ -814,7 +814,6 @@ public actor LocalVaultTransferEngine {
                     try checkAndSave(&record, to: .awaitingProviderDurability)
                 case .awaitingProviderDurability:
                     try inject(.awaitingProviderDurability, record)
-                    try refuseOldLayoutStaging(record)
                     record.durability = try await provider.waitUntilDurable(record.stagingURL)
                     try persist(&record)
                     try checkAndSave(&record, to: .promotingArchiveGeneration)
@@ -1016,7 +1015,7 @@ public actor LocalVaultTransferEngine {
         // first destructive/new-byte staging operation below.
         let observedSource = try manifestBuilder.build(at: record.sourceURL)
         if record.preservedArchiveCopies != nil, let previous = record.manifest, previous.archiveLayout == nil {
-            guard previous.hasSameArchivedContent(as: observedSource) else { throw LocalVaultTransferError.sourceMutated }
+            guard previous.hasSameImmutableContent(as: observedSource) else { throw LocalVaultTransferError.sourceMutated }
         }
         let sourceBefore = observedSource.preparedForArchive()
         let sourceURL = record.sourceURL
@@ -1074,6 +1073,66 @@ public actor LocalVaultTransferEngine {
         try persist(&record)
     }
 
+    private func needsLegacyMetadataMigration(_ record: VaultTransferRecord) -> Bool {
+        let resumesAtDurability = record.state == .awaitingProviderDurability
+            || (record.state == .failedRecoverable
+                && record.error?.origin == .awaitingProviderDurability)
+        guard resumesAtDurability, let manifest = record.manifest else { return false }
+        return manifest.entries.contains { entry in
+            entry.type == .regularFile
+                && VaultArchiveContentPolicy.ignoresRegularFile(
+                    relativePath: entry.relativePath
+                )
+        }
+    }
+
+    /// Transfers created before exact `.DS_Store` exclusion persisted those
+    /// Finder metadata files as archive content. Verify every substantive byte
+    /// against that legacy manifest before removing only the metadata files,
+    /// then persist a fresh manifest before any provider or promotion step.
+    private func migrateLegacyMetadataFiles(_ record: inout VaultTransferRecord) throws {
+        try validatePaths(record)
+        guard let legacyManifest = record.manifest,
+              fileManager.fileExists(atPath: record.stagingURL.path) else {
+            throw VaultManifestError.missingRoot
+        }
+        let substantiveManifest = VaultManifest(
+            id: legacyManifest.id,
+            createdAt: legacyManifest.createdAt,
+            entries: legacyManifest.entries.filter { entry in
+                entry.type != .regularFile
+                    || !VaultArchiveContentPolicy.ignoresRegularFile(
+                        relativePath: entry.relativePath
+                    )
+            },
+            rootAllocatedByteCount: legacyManifest.rootAllocatedByteCount,
+            rootExtendedAttributeBytes: legacyManifest.rootExtendedAttributeBytes
+        )
+        try substantiveManifest.validatePersistedContentEnvelope()
+        try manifestBuilder.verify(substantiveManifest, at: record.stagingURL)
+        try Self.removeIgnoredMetadataFiles(
+            below: record.stagingURL,
+            fileManager: fileManager
+        )
+        let migratedManifest = try manifestBuilder.build(
+            at: record.stagingURL,
+            createdAt: now()
+        )
+        guard substantiveManifest.hasSameImmutableContent(as: migratedManifest) else {
+            throw VaultManifestError.mismatch
+        }
+        try manifestBuilder.verify(migratedManifest, at: record.stagingURL)
+        record.manifestID = migratedManifest.id
+        record.manifest = migratedManifest
+        record.projectionSupplement = nil
+        record.totalBytes = migratedManifest.totalBytes
+        record.completedBytes = migratedManifest.totalBytes
+        record.durability = nil
+        record.retryCount = 0
+        record.nextRetryAt = nil
+        try persist(&record)
+    }
+
     private static func removeIgnoredMetadataFiles(
         below root: URL,
         fileManager: FileManager
@@ -1111,22 +1170,9 @@ public actor LocalVaultTransferEngine {
         }
     }
 
-    /// v1.4.1 and v1.4.2 copied Finder's `.DS_Store` files into the Vault copy
-    /// and listed them in the manifest. Every check since leaves those files
-    /// out, so such a copy can never be verified. A transfer one of those
-    /// versions left unfinished stops here as a mismatch, before the provider
-    /// is asked about its staging copy and before that copy is renamed: the
-    /// staging folder stays where it is, with every file. The person's Retry
-    /// copies the project again and keeps that staging folder
-    /// (`preparePortableArchiveRetry`).
-    private func refuseOldLayoutStaging(_ record: VaultTransferRecord) throws {
-        guard record.manifest?.listsIgnoredMetadataFiles != true else { throw VaultManifestError.mismatch }
-    }
-
     private func promote(_ record: inout VaultTransferRecord) async throws {
         try validatePaths(record)
         guard let manifest = record.manifest else { throw LocalVaultTransferError.missingManifest }
-        try refuseOldLayoutStaging(record)
         let destinationExists = fileManager.fileExists(atPath: record.destinationURL.path)
         let stagingExists = fileManager.fileExists(atPath: record.stagingURL.path)
         if destinationExists {

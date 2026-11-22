@@ -42,6 +42,7 @@ extension VaultRestoreRecord {
         archiveTransferID: UUID? = nil,
         archiveTransferState: VaultTransferState? = nil,
         requiresArchiveMaterialization: Bool = true,
+        projectionSupplement: VaultProjectionSupplement? = nil,
         phase: VaultRestorePhase,
         createdAt: Date = Date()
     ) {
@@ -56,6 +57,7 @@ extension VaultRestoreRecord {
             archiveTransferID: archiveTransferID,
             archiveTransferState: archiveTransferState,
             requiresArchiveMaterialization: requiresArchiveMaterialization,
+            projectionSupplement: projectionSupplement,
             createdAt: createdAt
         )
         plantJournalPhase(phase)

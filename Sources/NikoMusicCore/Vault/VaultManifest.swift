@@ -8,6 +8,11 @@ enum VaultArchiveContentPolicy {
     static func ignoresRegularFile(at url: URL) -> Bool {
         url.lastPathComponent == ignoredMetadataFileName
     }
+
+    static func ignoresRegularFile(relativePath: String) -> Bool {
+        relativePath.split(separator: "/", omittingEmptySubsequences: false).last
+            == Substring(ignoredMetadataFileName)
+    }
 }
 
 public struct VaultManifest: Codable, Equatable, Sendable, Identifiable {
@@ -183,31 +188,117 @@ public enum VaultManifestError: LocalizedError, Equatable, Sendable {
     }
 }
 
+/// Allocation-only evidence for legacy manifests whose immutable content
+/// identity predates allocation/xattr capture. It deliberately contains no
+/// hashes, logical sizes, timestamps, or replacement manifest identity.
+public struct VaultProjectionSupplement: Codable, Equatable, Sendable {
+    public struct Entry: Codable, Equatable, Sendable {
+        public let relativePath: String
+        public let allocatedByteCount: Int64
+        public let extendedAttributeBytes: Int64
+
+        public init(
+            relativePath: String,
+            allocatedByteCount: Int64,
+            extendedAttributeBytes: Int64
+        ) {
+            self.relativePath = relativePath
+            self.allocatedByteCount = allocatedByteCount
+            self.extendedAttributeBytes = extendedAttributeBytes
+        }
+    }
+
+    public let rootAllocatedByteCount: Int64
+    public let rootExtendedAttributeBytes: Int64
+    public let entries: [Entry]
+
+    public init(
+        rootAllocatedByteCount: Int64,
+        rootExtendedAttributeBytes: Int64,
+        entries: [Entry]
+    ) {
+        self.rootAllocatedByteCount = rootAllocatedByteCount
+        self.rootExtendedAttributeBytes = rootExtendedAttributeBytes
+        self.entries = entries.sorted { $0.relativePath < $1.relativePath }
+    }
+
+    public func validate(against manifest: VaultManifest) throws {
+        guard rootAllocatedByteCount >= 0, rootExtendedAttributeBytes >= 0 else {
+            throw VaultProjectionSupplementError.invalidEvidence
+        }
+        let expectedPaths = manifest.entries.map(\.relativePath).sorted()
+        guard entries.map(\.relativePath) == expectedPaths,
+              Set(expectedPaths).count == expectedPaths.count,
+              entries.allSatisfy({
+                  $0.allocatedByteCount >= 0 && $0.extendedAttributeBytes >= 0
+              }) else {
+            throw VaultProjectionSupplementError.invalidEvidence
+        }
+    }
+}
+
+public enum VaultProjectionSupplementError: Error, Equatable, Sendable {
+    case invalidEvidence
+    case identityMismatch
+    case conflict
+}
+
+public struct VaultProjectionSupplementBuilder: Sendable {
+    private let manifestBuilder: VaultManifestBuilder
+    private let beforeObservedBuild: (@Sendable () throws -> Void)?
+
+    public init(fileManager: FileManager = .default) {
+        manifestBuilder = VaultManifestBuilder(fileManager: fileManager)
+        beforeObservedBuild = nil
+    }
+
+    init(
+        fileManager: FileManager = .default,
+        beforeObservedBuild: @escaping @Sendable () throws -> Void
+    ) {
+        manifestBuilder = VaultManifestBuilder(fileManager: fileManager)
+        self.beforeObservedBuild = beforeObservedBuild
+    }
+
+    public func build(
+        at root: URL,
+        verifiedAgainst manifest: VaultManifest
+    ) throws -> VaultProjectionSupplement {
+        try beforeObservedBuild?()
+        let observed = try manifestBuilder.build(at: root)
+        guard manifest.archiveStorageManifest.hasSameImmutableContent(as: observed) else {
+            throw VaultProjectionSupplementError.identityMismatch
+        }
+        guard let rootAllocatedByteCount = observed.rootAllocatedByteCount,
+              let rootExtendedAttributeBytes = observed.rootExtendedAttributeBytes else {
+            throw VaultProjectionSupplementError.invalidEvidence
+        }
+        let observedByPath = Dictionary(uniqueKeysWithValues: observed.entries.map { ($0.relativePath, $0) })
+        let supplement = VaultProjectionSupplement(
+            rootAllocatedByteCount: rootAllocatedByteCount,
+            rootExtendedAttributeBytes: rootExtendedAttributeBytes,
+            entries: try manifest.entries.map { logicalEntry in
+                guard let entry = observedByPath[manifest.archiveRelativePath(for: logicalEntry.relativePath)],
+                      let allocatedByteCount = entry.allocatedByteCount,
+                      let extendedAttributeBytes = entry.extendedAttributeBytes else {
+                    throw VaultProjectionSupplementError.invalidEvidence
+                }
+                return .init(
+                    relativePath: logicalEntry.relativePath,
+                    allocatedByteCount: allocatedByteCount,
+                    extendedAttributeBytes: extendedAttributeBytes
+                )
+            }
+        )
+        try supplement.validate(against: manifest)
+        return supplement
+    }
+}
+
 extension VaultManifest {
-    /// Whether this manifest lists a Finder `.DS_Store` file. v1.4.1 and v1.4.2
-    /// copied those files into the Vault copy and listed them; every build and
-    /// check since leaves them out, so a copy with such a manifest never
-    /// matches it.
-    var listsIgnoredMetadataFiles: Bool {
-        entries.contains(where: Self.isIgnoredMetadataFile)
-    }
-
-    /// `hasSameImmutableContent(as:)` with the `.DS_Store` files this manifest
-    /// lists left out, as a build of `observed` left them out.
-    func hasSameArchivedContent(as observed: VaultManifest) -> Bool {
-        VaultManifest(id: id, createdAt: createdAt, entries: entries.filter { !Self.isIgnoredMetadataFile($0) })
-            .hasSameImmutableContent(as: observed)
-    }
-
-    private static func isIgnoredMetadataFile(_ entry: Entry) -> Bool {
-        entry.type == .regularFile
-            && entry.relativePath.split(separator: "/", omittingEmptySubsequences: false).last
-                == Substring(VaultArchiveContentPolicy.ignoredMetadataFileName)
-    }
-
     /// Stable content identity deliberately excludes mutable filesystem metadata
-    /// and allocation evidence. Manifest UUID plus this identity is what binds
-    /// a restore to the verified transfer it was started from.
+    /// and allocation evidence. Manifest UUID plus this identity is the binding
+    /// protected by the projection-supplement transaction.
     public func hasSameImmutableContent(as other: VaultManifest) -> Bool {
         guard entries.count == other.entries.count else { return false }
         return zip(entries, other.entries).allSatisfy { expected, observed in

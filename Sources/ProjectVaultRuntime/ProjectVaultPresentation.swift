@@ -324,13 +324,6 @@ public struct ProjectVaultCardPresentation: Equatable, Sendable {
            let generationURL = restore.reviewGenerationURL {
             reviewAction = .makeAvailableOfflineInFinder(generationURL: generationURL)
             retryRestoreID = restore.id
-        } else if let restore, restore.failureReason == .legacyProjectionIdentityMismatch,
-                  restore.completedAt == nil {
-            // Launch leaves this restore alone. Retry Restore checks the whole
-            // Vault copy against its manifest again before it copies anything,
-            // so the person can retry once the copy is repaired.
-            reviewAction = nil
-            retryRestoreID = restore.id
         } else {
             reviewAction = nil
             retryRestoreID = nil
@@ -345,7 +338,7 @@ public struct ProjectVaultCardPresentation: Equatable, Sendable {
         } else if restore?.failureReason == .legacyProjectionIdentityMismatch {
             state = .needsAttention
             primaryAction = .review
-            explanation = "This older Vault copy changed since it was verified, so it can’t be restored as is. Every copy was kept. Check its files in the Vault, then choose Retry Restore."
+            explanation = "This older Vault copy changed since it was verified, so it can’t be restored as is. Every copy was kept. Check its files in the Vault before retrying."
         } else if reviewAction != nil {
             state = .needsAttention
             primaryAction = .review

@@ -67,34 +67,69 @@ public struct FoundationProjectVaultCapacityProbe: ProjectVaultCapacityProbing, 
         return try Self.adding(rounded, Self.fixedCopyReserveBytes)
     }
 
-    /// The space a copy of `manifest` needs at the target: each entry rounded
-    /// up to whole blocks on its own, plus the root folder and the fixed
-    /// reserve. An entry counts at least one block, so an empty file and a
-    /// folder each cost one. A manifest saved before allocation and
-    /// extended-attribute sizes were recorded has those fields `nil`; a
-    /// missing value counts as zero, and the entry still costs its logical
-    /// size in whole blocks. The logical total is never rounded once: many
-    /// small files would be under-counted.
     public func conservativeProjectedBytes(
         manifest: VaultManifest,
         targetRootURL: URL
     ) throws -> Int64 {
+        do {
+            return try conservativeProjectedBytes(
+                manifest: manifest,
+                projectionSupplement: nil,
+                targetRootURL: targetRootURL
+            )
+        } catch ProjectVaultCapacityProbeError.projectionEvidenceUnavailable {
+            // Preserve the established public result for legacy callers while
+            // the explicit supplement-aware path retains its typed reason.
+            throw ProjectVaultCapacityProbeError.invalidSize
+        }
+    }
+
+    public func conservativeProjectedBytes(
+        manifest: VaultManifest,
+        projectionSupplement: VaultProjectionSupplement?,
+        targetRootURL: URL
+    ) throws -> Int64 {
         let blockSize = try destinationBlockSize(at: targetRootURL)
         var total = Self.fixedCopyReserveBytes
+        let supplementEntries: [String: VaultProjectionSupplement.Entry]
+        if let projectionSupplement {
+            do { try projectionSupplement.validate(against: manifest) }
+            catch { throw ProjectVaultCapacityProbeError.projectionEvidenceUnavailable }
+            supplementEntries = Dictionary(
+                uniqueKeysWithValues: projectionSupplement.entries.map { ($0.relativePath, $0) }
+            )
+        } else {
+            supplementEntries = [:]
+        }
+        guard let rootAllocatedByteCount = manifest.rootAllocatedByteCount
+                ?? projectionSupplement?.rootAllocatedByteCount,
+              let rootExtendedAttributeBytes = manifest.rootExtendedAttributeBytes
+                ?? projectionSupplement?.rootExtendedAttributeBytes else {
+            throw ProjectVaultCapacityProbeError.projectionEvidenceUnavailable
+        }
         total = try Self.adding(
             total,
             Self.projectedAllocation(
                 logicalBytes: 0,
-                allocatedBytes: manifest.rootAllocatedByteCount,
-                extendedAttributeBytes: manifest.rootExtendedAttributeBytes,
+                allocatedBytes: rootAllocatedByteCount,
+                extendedAttributeBytes: rootExtendedAttributeBytes,
+                minimumBytes: blockSize,
                 blockSize: blockSize
             )
         )
         for entry in manifest.entries {
+            guard let allocatedByteCount = entry.allocatedByteCount
+                    ?? supplementEntries[entry.relativePath]?.allocatedByteCount,
+                  let extendedAttributeBytes = entry.extendedAttributeBytes
+                    ?? supplementEntries[entry.relativePath]?.extendedAttributeBytes else {
+                throw ProjectVaultCapacityProbeError.projectionEvidenceUnavailable
+            }
+            let minimumBytes = entry.type == .directory ? blockSize : 1
             let projected = try Self.projectedAllocation(
                 logicalBytes: entry.byteCount,
-                allocatedBytes: entry.allocatedByteCount,
-                extendedAttributeBytes: entry.extendedAttributeBytes,
+                allocatedBytes: allocatedByteCount,
+                extendedAttributeBytes: extendedAttributeBytes,
+                minimumBytes: minimumBytes,
                 blockSize: blockSize
             )
             total = try Self.adding(total, projected)
@@ -174,16 +209,15 @@ public struct FoundationProjectVaultCapacityProbe: ProjectVaultCapacityProbing, 
         return result
     }
 
-    /// One manifest entry in whole blocks, never less than one block.
     private static func projectedAllocation(
         logicalBytes: Int64,
-        allocatedBytes: Int64?,
-        extendedAttributeBytes: Int64?,
+        allocatedBytes: Int64,
+        extendedAttributeBytes: Int64,
+        minimumBytes: Int64,
         blockSize: Int64
     ) throws -> Int64 {
-        let allocatedBytes = allocatedBytes ?? 0
-        let extendedAttributeBytes = extendedAttributeBytes ?? 0
-        guard logicalBytes >= 0, allocatedBytes >= 0, extendedAttributeBytes >= 0 else {
+        guard logicalBytes >= 0, allocatedBytes >= 0,
+              extendedAttributeBytes >= 0, minimumBytes >= 0 else {
             throw ProjectVaultCapacityProbeError.invalidSize
         }
         let contentAndXattrs = try adding(
@@ -191,7 +225,7 @@ public struct FoundationProjectVaultCapacityProbe: ProjectVaultCapacityProbing, 
             extendedAttributeBytes
         )
         return try roundedAllocation(
-            max(blockSize, contentAndXattrs),
+            max(minimumBytes, contentAndXattrs),
             blockSize: blockSize
         )
     }

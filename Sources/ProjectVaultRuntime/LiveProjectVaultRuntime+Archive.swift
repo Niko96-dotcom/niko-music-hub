@@ -692,10 +692,11 @@ extension LiveProjectVaultRuntime {
     ) {
         let projectedCopyBytes: Int64
         switch request.projection {
-        case .persistedManifest(let manifest):
+        case .persistedManifest(let manifest, let supplement):
             do {
                 projectedCopyBytes = try capacityProbe.conservativeProjectedBytes(
                     manifest: manifest,
+                    projectionSupplement: supplement,
                     targetRootURL: request.targetRootURL
                 )
             } catch {

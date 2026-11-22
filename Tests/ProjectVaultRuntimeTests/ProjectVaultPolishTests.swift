@@ -357,44 +357,6 @@ final class ProjectVaultPolishTests: XCTestCase {
         XCTAssertEqual(presentation.reviewAction?.label, "Make Available Offline in Finder")
     }
 
-    /// Launch never resumes this restore, so the person needs the retry: it
-    /// checks the whole Vault copy again before it copies anything.
-    func testChangedLegacyCopyOffersRetryRestoreOfTheSameRestore() {
-        let restoreID = UUID()
-        var restore = VaultRestoreRecord(
-            id: restoreID,
-            projectID: ProjectID(),
-            archiveGenerationURL: URL(fileURLWithPath: "/tmp/disposable-vault/generations/exact-generation", isDirectory: true),
-            stagingURL: URL(fileURLWithPath: "/tmp/disposable-active/.niko-staging/restore", isDirectory: true),
-            destinationURL: URL(fileURLWithPath: "/tmp/disposable-active/Legacy Song", isDirectory: true),
-            manifest: VaultManifest(entries: [])
-        )
-        restore.failureReason = .legacyProjectionIdentityMismatch
-        restore.error = "legacyProjectionIdentityMismatch"
-        let record = ProjectRecord(
-            id: restore.projectID,
-            canonicalTitle: "Legacy Song",
-            locations: [ProjectLocation(
-                rootID: UUID(),
-                relativePath: "generations/exact-generation",
-                kind: .archive,
-                availability: .local
-            )]
-        )
-
-        let presentation = ProjectVaultCardPresentation(record: record, restore: restore)
-
-        XCTAssertEqual(presentation.state, .needsAttention)
-        XCTAssertEqual(presentation.primaryAction, .review)
-        XCTAssertNil(presentation.reviewAction)
-        XCTAssertEqual(presentation.retryRestoreID, restoreID)
-        XCTAssertEqual(presentation.primaryActionLabel, "Retry Restore")
-        XCTAssertEqual(
-            presentation.explanation,
-            "This older Vault copy changed since it was verified, so it can’t be restored as is. Every copy was kept. Check its files in the Vault, then choose Retry Restore."
-        )
-    }
-
     func testSupersededLegacyRestoreIsReviewOnlyBeforeFailureDerivedActions() {
         let generation = URL(
             fileURLWithPath: "/tmp/disposable-vault/generations/project/generation",
