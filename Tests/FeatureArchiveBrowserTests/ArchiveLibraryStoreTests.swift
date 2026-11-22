@@ -781,7 +781,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         try CubaseFixtures.ensureGenerated()
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-        let metadataStore = ThrowingSongUserMetadataStore(throwOnSave: true)
+        let metadataStore = TestMetadataStore(writeError: TestPersistenceError.forced)
         let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: metadataStore,
@@ -1021,7 +1021,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     func testDegradedLoadBlocksAllEditsThroughViewModel() throws {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let store = DegradedLoadSongUserMetadataStore()
+        let store = TestMetadataStore(loadError: TestPersistenceError.forced)
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-vm-degraded-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1042,11 +1042,11 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         )
         viewModel.applyCatalogScanUpdate(update, roots: [folder])
         XCTAssertTrue(viewModel.statusMessage?.contains("nothing was overwritten") == true)
-        let upsertsBefore = store.upsertAllCount
+        let upsertsBefore = store.writeAttempts
         let live = try XCTUnwrap(viewModel.songs.first { $0.id == song.id })
         viewModel.metadata.updateAppNote(for: live, note: "must not persist defaulted values")
         viewModel.metadata.updateWorkflowStatus(for: live, status: .prod)
-        XCTAssertEqual(store.upsertAllCount, upsertsBefore, "degraded-load edits must never reach the store")
+        XCTAssertEqual(store.writeAttempts, upsertsBefore, "degraded-load edits must never reach the store")
         XCTAssertTrue(viewModel.statusMessage?.contains("blocked") == true, "refusal must be visible, got: \(viewModel.statusMessage ?? "nil")")
     }
 
@@ -1650,16 +1650,16 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             snapshots: [snapshot],
             restoreRetryGate: gate
         )
-        let revealed = RevealedURLBox()
+        let revealed = TestFileActions()
         let viewModel = fixture.makeViewModel(
             runtime: runtime,
-            fileActions: CapturingTestFileActions(revealed: revealed)
+            fileActions: revealed
         )
         await viewModel.vault.refreshProjectVaultSnapshots()
 
         viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
 
-        XCTAssertEqual(revealed.urls, [try XCTUnwrap(snapshot.restore?.archiveGenerationURL)])
+        XCTAssertEqual(revealed.revealedURLs, [try XCTUnwrap(snapshot.restore?.archiveGenerationURL)])
         let reviewOnlyRetryIDs = await runtime.restoreRetryIDs()
         XCTAssertTrue(reviewOnlyRetryIDs.isEmpty)
         XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
@@ -1777,10 +1777,10 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             restore: restore
         )
         let runtime = RecordingProjectVaultRuntime(snapshots: [snapshot])
-        let revealed = RevealedURLBox()
+        let revealed = TestFileActions()
         let viewModel = fixture.makeViewModel(
             runtime: runtime,
-            fileActions: CapturingTestFileActions(revealed: revealed)
+            fileActions: revealed
         )
 
         await viewModel.vault.refreshProjectVaultSnapshots()
@@ -1803,7 +1803,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
 
         let retryIDs = await runtime.restoreRetryIDs()
         let archiveCalls = await runtime.archiveCallCount()
-        XCTAssertTrue(revealed.urls.isEmpty)
+        XCTAssertTrue(revealed.revealedURLs.isEmpty)
         XCTAssertTrue(retryIDs.isEmpty)
         XCTAssertEqual(archiveCalls, 0)
         XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
@@ -1835,12 +1835,12 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             transfer: transfer,
             restore: restore
         )])
-        let metadataStore = RecordingSongUserMetadataStore()
-        let revealed = RevealedURLBox()
+        let metadataStore = TestMetadataStore()
+        let revealed = TestFileActions()
         let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
-                fileActions: CapturingTestFileActions(revealed: revealed)
+                fileActions: revealed
             ),
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -1879,7 +1879,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         try await viewModel.waitForRefusedVaultActionsToSettle()
 
         XCTAssertEqual(metadataStore.upsertCallCount, 0)
-        XCTAssertTrue(revealed.urls.isEmpty)
+        XCTAssertTrue(revealed.revealedURLs.isEmpty)
         XCTAssertNil(viewModel.fileAccess.lastDryRunLog)
         let archiveCalls = await runtime.archiveCallCount()
         let retryCalls = await runtime.retryCallCount()
@@ -1928,12 +1928,12 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             transfer: nil,
             restore: restore
         )])
-        let metadataStore = RecordingSongUserMetadataStore()
-        let revealed = RevealedURLBox()
+        let metadataStore = TestMetadataStore()
+        let revealed = TestFileActions()
         let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
-                fileActions: CapturingTestFileActions(revealed: revealed)
+                fileActions: revealed
             ),
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -1986,7 +1986,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertEqual(retryCalls, 0)
         XCTAssertEqual(restoreCalls, 0)
         XCTAssertTrue(restoreRetryIDs.isEmpty)
-        XCTAssertTrue(revealed.urls.isEmpty)
+        XCTAssertTrue(revealed.revealedURLs.isEmpty)
         XCTAssertNil(viewModel.fileAccess.lastDryRunLog)
     }
 
@@ -2035,12 +2035,12 @@ final class ArchiveLibraryStoreTests: XCTestCase {
                     transfer: transfer,
                     restore: restore
                 )])
-                let metadataStore = RecordingSongUserMetadataStore()
-                let revealed = RevealedURLBox()
+                let metadataStore = TestMetadataStore()
+                let revealed = TestFileActions()
                 let viewModel = ArchiveLibraryStore(
                     context: TestToolContext.make(
                         settingsStore: fixture.settingsStore,
-                        fileActions: CapturingTestFileActions(revealed: revealed)
+                        fileActions: revealed
                     ),
                     songMetadataStore: metadataStore,
                     archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -2090,7 +2090,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
                 try await viewModel.waitForRefusedVaultActionsToSettle()
 
                 XCTAssertEqual(metadataStore.upsertCallCount, 0, label)
-                XCTAssertTrue(revealed.urls.isEmpty, label)
+                XCTAssertTrue(revealed.revealedURLs.isEmpty, label)
                 XCTAssertNil(viewModel.fileAccess.lastDryRunLog, label)
                 let archiveCalls = await runtime.archiveCallCount()
                 let retryCalls = await runtime.retryCallCount()
@@ -2122,11 +2122,11 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             transfer: legacySnapshot.transfer,
             restore: restore
         )])
-        let revealed = RevealedURLBox()
+        let revealed = TestFileActions()
         let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
-                fileActions: CapturingTestFileActions(revealed: revealed)
+                fileActions: revealed
             ),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime,
@@ -2166,7 +2166,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         let archiveCalls = await runtime.archiveCallCount()
         XCTAssertTrue(retryIDs.isEmpty)
         XCTAssertEqual(archiveCalls, 0)
-        XCTAssertTrue(revealed.urls.isEmpty)
+        XCTAssertTrue(revealed.revealedURLs.isEmpty)
         XCTAssertNil(viewModel.fileAccess.lastDryRunLog)
     }
 
@@ -2191,12 +2191,12 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             transfer: transfer,
             restore: nil
         )])
-        let metadataStore = RecordingSongUserMetadataStore()
-        let revealed = RevealedURLBox()
+        let metadataStore = TestMetadataStore()
+        let revealed = TestFileActions()
         let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
-                fileActions: CapturingTestFileActions(revealed: revealed)
+                fileActions: revealed
             ),
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -2252,7 +2252,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertEqual(retryCalls, 0)
         XCTAssertEqual(restoreCalls, 0)
         XCTAssertEqual(archiveCalls, 0)
-        XCTAssertTrue(revealed.urls.isEmpty)
+        XCTAssertTrue(revealed.revealedURLs.isEmpty)
         XCTAssertNil(viewModel.fileAccess.lastDryRunLog)
     }
 
@@ -2273,11 +2273,11 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             restore: restore
         )
         let runtime = RecordingProjectVaultRuntime(snapshots: [snapshot])
-        let revealed = RevealedURLBox()
+        let revealed = TestFileActions()
         let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
-                fileActions: CapturingTestFileActions(revealed: revealed)
+                fileActions: revealed
             ),
             archiveRootWatcher: NoopArchiveRootWatcher(),
             projectVaultRuntime: runtime,
@@ -2328,7 +2328,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
 
         let restoreRetryIDs = await runtime.restoreRetryIDs()
         let archiveCalls = await runtime.archiveCallCount()
-        XCTAssertTrue(revealed.urls.isEmpty, "generic Finder actions must stay disabled")
+        XCTAssertTrue(revealed.revealedURLs.isEmpty, "generic Finder actions must stay disabled")
         XCTAssertNil(viewModel.fileAccess.lastDryRunLog, "generic Open must not reach even the dry-run opener")
         XCTAssertTrue(restoreRetryIDs.isEmpty)
         XCTAssertEqual(archiveCalls, 0)
@@ -2368,12 +2368,12 @@ final class ArchiveLibraryStoreTests: XCTestCase {
                 transfer: transfer,
                 restore: restore
             )])
-            let metadataStore = RecordingSongUserMetadataStore()
-            let revealed = RevealedURLBox()
+            let metadataStore = TestMetadataStore()
+            let revealed = TestFileActions()
             let viewModel = ArchiveLibraryStore(
                 context: TestToolContext.make(
                     settingsStore: fixture.settingsStore,
-                    fileActions: CapturingTestFileActions(revealed: revealed)
+                    fileActions: revealed
                 ),
                 songMetadataStore: metadataStore,
                 archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -2435,7 +2435,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             XCTAssertEqual(retryCalls, 0, "\(blocker)")
             XCTAssertEqual(restoreCalls, 0, "\(blocker)")
             XCTAssertTrue(restoreRetryIDs.isEmpty, "\(blocker)")
-            XCTAssertTrue(revealed.urls.isEmpty, "\(blocker)")
+            XCTAssertTrue(revealed.revealedURLs.isEmpty, "\(blocker)")
             XCTAssertNil(viewModel.fileAccess.lastDryRunLog, "\(blocker)")
         }
     }
@@ -2477,12 +2477,12 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             snapshots: [ProjectVaultRuntimeSnapshot(record: archivedRecord, transfer: transfer)],
             restoreError: .archiveFailed("expected restore boundary stop")
         )
-        let metadataStore = RecordingSongUserMetadataStore()
-        let revealed = RevealedURLBox()
+        let metadataStore = TestMetadataStore()
+        let revealed = TestFileActions()
         let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(
                 settingsStore: fixture.settingsStore,
-                fileActions: CapturingTestFileActions(revealed: revealed)
+                fileActions: revealed
             ),
             songMetadataStore: metadataStore,
             archiveRootWatcher: NoopArchiveRootWatcher(),
@@ -2540,7 +2540,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertEqual(preRestoreRetryCalls, 0)
         XCTAssertEqual(preRestoreRestoreCalls, 0)
         XCTAssertTrue(preRestoreRetryIDs.isEmpty)
-        XCTAssertTrue(revealed.urls.isEmpty)
+        XCTAssertTrue(revealed.revealedURLs.isEmpty)
         XCTAssertNil(viewModel.fileAccess.lastDryRunLog)
 
         // The dedicated Restore & Open action is the sole mutating authority.
@@ -2593,10 +2593,10 @@ final class ArchiveLibraryStoreTests: XCTestCase {
                     generationURL: generationURL
                 ),
             ])
-            let revealed = RevealedURLBox()
+            let revealed = TestFileActions()
             let viewModel = fixture.makeViewModel(
                 runtime: runtime,
-                fileActions: CapturingTestFileActions(revealed: revealed)
+                fileActions: revealed
             )
             await viewModel.vault.refreshProjectVaultSnapshots()
 
@@ -2607,7 +2607,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
                 viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
             }
 
-            XCTAssertTrue(revealed.urls.isEmpty)
+            XCTAssertTrue(revealed.revealedURLs.isEmpty)
             let retryIDs = await runtime.restoreRetryIDs()
             XCTAssertTrue(retryIDs.isEmpty)
             XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
@@ -2652,11 +2652,11 @@ final class ArchiveLibraryStoreTests: XCTestCase {
                 transfer: transfer
             )
             let runtime = RecordingProjectVaultRuntime(snapshots: [snapshot])
-            let revealed = RevealedURLBox()
+            let revealed = TestFileActions()
             let viewModel = ArchiveLibraryStore(
                 context: TestToolContext.make(
                     settingsStore: fixture.settingsStore,
-                    fileActions: CapturingTestFileActions(revealed: revealed)
+                    fileActions: revealed
                 ),
                 archiveRootWatcher: NoopArchiveRootWatcher(),
                 projectVaultRuntime: runtime,
@@ -2683,7 +2683,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
                 unsafeVirtualSongs.isEmpty,
                 "\(invalidDestination) must not become a virtual Song with raw folder authority"
             )
-            XCTAssertTrue(revealed.urls.isEmpty, "\(invalidDestination) must not authorize generic Reveal")
+            XCTAssertTrue(revealed.revealedURLs.isEmpty, "\(invalidDestination) must not authorize generic Reveal")
             XCTAssertNil(viewModel.fileAccess.lastDryRunLog, "\(invalidDestination) must not authorize generic Open")
         }
     }
@@ -3853,8 +3853,8 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         defer { try? fm.removeItem(at: base) }
         try fm.createSymbolicLink(at: link, withDestinationURL: CubaseFixtures.archiveRoot)
 
-        let revealed = RevealedURLBox()
-        let context = TestToolContext.make(fileActions: CapturingTestFileActions(revealed: revealed))
+        let revealed = TestFileActions()
+        let context = TestToolContext.make(fileActions: revealed)
         let viewModel = ArchiveLibraryStore(context: context)
         await viewModel.scan()
         viewModel.roots = [link]
@@ -3864,8 +3864,8 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         viewModel.fileAccess.revealInFinder(url: cpr)
 
         XCTAssertFalse(viewModel.statusMessage?.contains("outside allowed archive roots") ?? false)
-        XCTAssertEqual(revealed.urls.count, 1)
-        XCTAssertTrue(revealed.urls[0].path.hasSuffix(".cpr"))
+        XCTAssertEqual(revealed.revealedURLs.count, 1)
+        XCTAssertTrue(revealed.revealedURLs[0].path.hasSuffix(".cpr"))
     }
 
     func testOpenMainPreviewReportsMissingAndAbsentPreview() async throws {
@@ -3873,8 +3873,8 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
         defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
 
-        let revealed = RevealedURLBox()
-        let context = TestToolContext.make(fileActions: CapturingTestFileActions(revealed: revealed))
+        let revealed = TestFileActions()
+        let context = TestToolContext.make(fileActions: revealed)
         let viewModel = ArchiveLibraryStore(context: context)
         await viewModel.scan()
         let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })
@@ -3898,7 +3898,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertThrowsError(try viewModel.fileAccess.openMainPreview(for: deletedPreview))
         XCTAssertTrue(viewModel.statusMessage?.contains("Path does not exist:") ?? false)
         XCTAssertNotNil(viewModel.fileAccess.openError)
-        XCTAssertTrue(revealed.urls.isEmpty)
+        XCTAssertTrue(revealed.revealedURLs.isEmpty)
     }
 
     func testRevealInFinderRejectsOutsideAllowedRoots() async throws {
@@ -4886,70 +4886,6 @@ private final class ThrowingArchiveIndexStore: ArchiveIndexStoring, @unchecked S
     }
 
     func clear() throws {}
-}
-
-private final class ThrowingSongUserMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
-    let throwOnSave: Bool
-
-    init(throwOnSave: Bool = false) {
-        self.throwOnSave = throwOnSave
-    }
-
-    func loadAll() throws -> [String: SongUserMetadata] { [:] }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        if throwOnSave { throw TestPersistenceError.forced }
-    }
-
-    func upsertAll(_ metadata: [SongUserMetadata]) throws {
-        if throwOnSave { throw TestPersistenceError.forced }
-    }
-}
-
-private final class RecordingSongUserMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private var recordedUpserts = 0
-    private var recordedBulkUpserts = 0
-
-    var upsertCallCount: Int {
-        lock.withLock { recordedUpserts }
-    }
-
-    var upsertAllCallCount: Int {
-        lock.withLock { recordedBulkUpserts }
-    }
-
-    func loadAll() throws -> [String: SongUserMetadata] { [:] }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        lock.withLock { recordedUpserts += 1 }
-    }
-
-    func upsertAll(_ metadata: [SongUserMetadata]) throws {
-        lock.withLock { recordedBulkUpserts += 1 }
-    }
-}
-
-/// Fail-closed fixture: every metadata load throws, so the coordinator must
-/// treat the catalog as degraded and refuse all explicit edits without
-/// persisting defaulted values.
-private final class DegradedLoadSongUserMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private var recordedBulkUpserts = 0
-
-    var upsertAllCount: Int {
-        lock.withLock { recordedBulkUpserts }
-    }
-
-    func loadAll() throws -> [String: SongUserMetadata] { throw TestPersistenceError.forced }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        lock.withLock { recordedBulkUpserts += 1 }
-    }
-
-    func upsertAll(_ metadata: [SongUserMetadata]) throws {
-        lock.withLock { recordedBulkUpserts += 1 }
-    }
 }
 
 /// Race fixture for commit ordering: clean on load, corrupt at write.

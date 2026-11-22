@@ -23,7 +23,7 @@ final class AudioConverterCancelTests: XCTestCase {
         let secondStarted = TestEvent()
         // Behaves like `FoundationExternalProcessRunner`: a long FFmpeg run that only ends
         // when its Task is canceled (the real runner then kills the process group).
-        let runner = CancellableFakeRunner { request in
+        let runner = ScriptedProcessRunner { request in
             let outputURL = URL(fileURLWithPath: request.arguments.last ?? "")
             if request.arguments.contains(second.path) {
                 try Data("half-written".utf8).write(to: outputURL)
@@ -33,7 +33,7 @@ final class AudioConverterCancelTests: XCTestCase {
             try writeTestWAV(to: outputURL, bitDepth: 24)
             return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
         }
-        let inbox = RecordingInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let context = makeContext(outputFolder: outputFolder, inbox: inbox)
         let viewModel = AudioConverterViewModel(
             context: context,
@@ -172,11 +172,11 @@ final class AudioConverterCancelTests: XCTestCase {
     func testPipelineDoesNotFallBackToFFmpegAfterCancellation() async throws {
         let factoryCalls = TestEvent()
         let pipeline = AudioConversionPipeline(
-            native: ThrowingConverter(error: CancellationError()),
+            native: RecordingConverter(result: .failure(CancellationError())),
             helperSettings: HelperToolSettings(),
             ffmpegConverterFactory: { _ in
                 factoryCalls.signal()
-                return ThrowingConverter(error: AudioConversionError.conversionFailed("unused"))
+                return RecordingConverter(result: .failure(AudioConversionError.conversionFailed("unused")))
             },
             helperProbe: HelperToolProbe(
                 runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
@@ -202,15 +202,15 @@ final class AudioConverterCancelTests: XCTestCase {
         XCTAssertFalse(factoryCalls.hasHappened)
     }
 
-    private func makeContext(outputFolder: URL, inbox: RecordingInboxStore) -> ToolContext {
+    private func makeContext(outputFolder: URL, inbox: RecordingOutputInboxStore) -> ToolContext {
         ToolContext.testing(
             settingsStore: InMemorySettingsStore(
-                settings: AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))
+                AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))
             ),
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: IdleJobRunner(),
-            fileActions: NoFileActions(),
+            fileActions: TestFileActions(),
             diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
@@ -222,73 +222,6 @@ final class AudioConverterCancelTests: XCTestCase {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
-}
-
-private final class CancellableFakeRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private let handler: @Sendable (ExternalProcessRequest) async throws -> ExternalProcessResult
-    private var storedRequests: [ExternalProcessRequest] = []
-
-    var requests: [ExternalProcessRequest] { lock.withLock { storedRequests } }
-
-    init(handler: @escaping @Sendable (ExternalProcessRequest) async throws -> ExternalProcessResult) {
-        self.handler = handler
-    }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        lock.withLock { storedRequests.append(request) }
-        return try await handler(request)
-    }
-}
-
-private struct ThrowingConverter: AudioConverting {
-    let error: any Error
-    func convert(_ request: ConversionRequest) async throws -> ConversionResult { throw error }
-}
-
-private final class RecordingInboxStore: OutputInboxStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: [OutputInboxItem] = []
-    var items: [OutputInboxItem] { lock.withLock { stored } }
-    func listItems() throws -> [OutputInboxItem] { items }
-    func addItem(_ item: OutputInboxItem) throws { lock.withLock { stored.append(item) } }
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private final class InMemorySettingsStore: SettingsStore, @unchecked Sendable {
-    var settings: AppSettings
-    init(settings: AppSettings) { self.settings = settings }
-    func loadSettings() throws -> AppSettings { settings }
-    func saveSettings(_ settings: AppSettings) throws { self.settings = settings }
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws { update(&settings) }
-}
-
-private struct IdleJobRunner: JobRunning {
-    func listJobs() -> [Job] { [] }
-    func job(id: Job.ID) -> Job? { nil }
-    func enqueue(
-        title: String,
-        sourceToolID: HubTool,
-        activityVerb: String? = nil,
-        cancelTarget: InAppJobCancelTarget? = nil,
-        operation: @escaping @Sendable (JobProgress) async throws -> Void
-    ) -> Job {
-        Job(sourceToolID: sourceToolID, title: title)
-    }
-    func cancelJob(id: Job.ID) {}
-}
-
-private struct NoFileActions: FileActions {
-    @MainActor func chooseOutputFolder() -> URL? { nil }
-    @MainActor func chooseDirectory(prompt: String) -> URL? { nil }
-    @MainActor func chooseExecutable(prompt: String) -> URL? { nil }
-    @MainActor func chooseAudioFile(prompt: String) -> URL? { nil }
-    @MainActor func revealInFinder(_ url: URL) {}
-}
-
-private struct SilentDiagnostics: Diagnostics {
-    func log(_ level: DiagnosticLevel, _ message: String) {}
 }
 
 private func writeTestWAV(to url: URL, bitDepth: Int, frameCount: AVAudioFrameCount = 512) throws {

@@ -1,3 +1,4 @@
+import AppCore
 import CoreTestSupport
 @testable import FeatureDownloader
 import Foundation
@@ -44,5 +45,17 @@ extension NSLock {
         lock()
         defer { unlock() }
         return try body()
+    }
+}
+
+/// Answers yt-dlp's `--simulate` title lookup with `title` and every other call (the version check) with a version.
+struct SimulateTitleRunner: ExternalProcessRunning {
+    var title = "Sample Title"
+
+    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
+        if request.arguments.contains("--simulate") {
+            return ExternalProcessResult(exitCode: 0, standardOutput: title, standardError: "")
+        }
+        return ExternalProcessResult(exitCode: 0, standardOutput: "2026.08.19", standardError: "")
     }
 }

@@ -4,22 +4,16 @@ import XCTest
 
 @MainActor
 final class BPMTapperActionsTests: XCTestCase {
-    func testHalfTimeChangesDisplayedBPM() throws {
-        let viewModel = makeViewModel()
-        tap120BPM(on: viewModel)
+    func testHalfAndDoubleTimeChangeDisplayedBPM() throws {
+        let cases: [(adjustment: BPMAdjustment, bpm: Double)] = [(.halfTime, 60.0), (.doubleTime, 240.0)]
+        for testCase in cases {
+            let viewModel = makeViewModel()
+            tap120BPM(on: viewModel)
 
-        viewModel.setAdjustment(.halfTime)
+            viewModel.setAdjustment(testCase.adjustment)
 
-        XCTAssertEqual(try XCTUnwrap(viewModel.displayedBPM), 60.0, accuracy: 0.001)
-    }
-
-    func testDoubleTimeChangesDisplayedBPM() throws {
-        let viewModel = makeViewModel()
-        tap120BPM(on: viewModel)
-
-        viewModel.setAdjustment(.doubleTime)
-
-        XCTAssertEqual(try XCTUnwrap(viewModel.displayedBPM), 240.0, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(viewModel.displayedBPM), testCase.bpm, accuracy: 0.001, "\(testCase.adjustment)")
+        }
     }
 
     func testCopyWritesPlainDisplayedNumber() {

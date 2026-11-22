@@ -3,54 +3,60 @@ import XCTest
 @testable import FeatureAudioRecorder
 
 final class RecordingOutputFileTests: XCTestCase {
-    func testGenerateOutputFilenameWithOverride() throws {
-        let filename = RecordingOutputFile.generateOutputFilename(override: "Custom Name.wav")
-        XCTAssertEqual(filename, "Custom Name.wav")
-    }
-
-    func testGenerateOutputFilenameNormalizesMP3OverrideToWAV() throws {
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.mp3"), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "my.session.take.01.MP3"), "my.session.take.01.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take"), "Take.wav")
-    }
-
-    func testGenerateOutputFilenamePreservesWAVCasing() throws {
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.WAV"), "Take.WAV")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.wav"), "Take.wav")
-    }
-
-    func testGenerateOutputFilenameStripsTrailingDotsBeforeWAVDecision() throws {
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.wav."), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.WAV..."), "Take.WAV")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.mp3."), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.mp3..."), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take."), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take..."), "Take.wav")
-    }
-
-    func testGenerateOutputFilenameTrailingDotsWhitespaceAndPlainDotsStaySafeWAV() throws {
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "  Take.wav.  "), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "  Take.mp3.  "), "Take.wav")
-        for dotOnly in [".", "..", "...", ".....", "/"] {
-            let filename = RecordingOutputFile.generateOutputFilename(override: dotOnly)
-            XCTAssertTrue(filename.hasPrefix("Recording "), "dot-only override must use default, got: \(filename)")
-            XCTAssertTrue(filename.hasSuffix(".wav"), "default must end in .wav, got: \(filename)")
+    /// An override keeps its WAV casing, becomes `.wav` otherwise (MP3 normalized, trailing dots and outer
+    /// whitespace dropped before the WAV decision), keeps multi-dot names, and loses its leading dots so a take
+    /// is never hidden in Finder and never named from the CWD.
+    func testGenerateOutputFilenameFromOverride() throws {
+        let cases: [(override: String, expected: String)] = [
+            ("Custom Name.wav", "Custom Name.wav"),
+            ("My Recording.wav", "My Recording.wav"),
+            ("Take.mp3", "Take.wav"),
+            ("my.session.take.01.MP3", "my.session.take.01.wav"),
+            ("Take", "Take.wav"),
+            ("Take.WAV", "Take.WAV"),
+            ("Take.wav", "Take.wav"),
+            ("Take.wav.", "Take.wav"),
+            ("Take.WAV...", "Take.WAV"),
+            ("Take.mp3.", "Take.wav"),
+            ("Take.mp3...", "Take.wav"),
+            ("Take.", "Take.wav"),
+            ("Take...", "Take.wav"),
+            ("  Take.wav.  ", "Take.wav"),
+            ("  Take.mp3.  ", "Take.wav"),
+            (".take", "take.wav"),
+            ("my.session.01", "my.session.01.wav"),
+            ("my.session.take.mp3", "my.session.take.wav"),
+            ("  spaced take  ", "spaced take.wav"),
+            (".mp3", "mp3.wav"),
+            (".WAV", "WAV.wav"),
+            (".wav", "wav.wav"),
+            (" .wav", "wav.wav"),
+            ("..wav", "wav.wav"),
+            (". take", "take.wav"),
+            (".hiddenname", "hiddenname.wav"),
+            (".hidden.mp3", "hidden.wav"),
+            ("Take.wav.mp3", "Take.wav"),
+            ("multidot.my.session.01", "multidot.my.session.01.wav")
+        ]
+        for testCase in cases {
+            XCTAssertEqual(
+                RecordingOutputFile.generateOutputFilename(override: testCase.override), testCase.expected, testCase.override
+            )
+        }
+        for override in ["ok", ".take", ".wav", "..wav", ".hidden.mp3", "dir/.x"] {
+            XCTAssertFalse(RecordingOutputFile.generateOutputFilename(override: override).hasPrefix("."), override)
         }
     }
 
-    func testGenerateOutputFilenameWhitespaceOnlyFallsBackToDefault() throws {
-        for override in ["   ", "\t\n ", ""] {
+    /// No override, a dot-only or slash override and a whitespace-only override all use the default
+    /// "Recording <timestamp>.wav" name.
+    func testGenerateOutputFilenameFallsBackToTheDefaultName() throws {
+        let overrides: [String?] = [nil, ".", "..", "...", ".....", "/", "   ", "\t\n ", ""]
+        for override in overrides {
             let filename = RecordingOutputFile.generateOutputFilename(override: override)
-            XCTAssertTrue(filename.hasPrefix("Recording "), "whitespace override must use default, got: \(filename)")
+            XCTAssertTrue(filename.hasPrefix("Recording "), "\(String(describing: override)) must use the default, got: \(filename)")
             XCTAssertTrue(filename.hasSuffix(".wav"), "default must end in .wav, got: \(filename)")
         }
-    }
-
-    func testGenerateOutputFilenameKeepsHiddenAndMultidotNamesMeaningful() throws {
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: ".take"), "take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "my.session.01"), "my.session.01.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "my.session.take.mp3"), "my.session.take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "  spaced take  "), "spaced take.wav")
     }
 
     func testResolvedOutputURLNormalizesTraversalMP3InsideDirectory() throws {
@@ -115,12 +121,6 @@ final class RecordingOutputFileTests: XCTestCase {
         XCTAssertTrue(isDirectory.boolValue)
     }
 
-    func testGenerateOutputFilenameWithoutOverride() throws {
-        let filename = RecordingOutputFile.generateOutputFilename(override: nil)
-        XCTAssertTrue(filename.hasPrefix("Recording "))
-        XCTAssertTrue(filename.hasSuffix(".wav"))
-    }
-
     func testGenerateOutputFilenameRejectsRelativeDotSegmentsLexically() throws {
         let frozen = try XCTUnwrap(Calendar.current.date(from: DateComponents(
             year: 2020, month: 1, day: 2, hour: 3, minute: 4, second: 5
@@ -157,28 +157,6 @@ final class RecordingOutputFileTests: XCTestCase {
         XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.wav///"), "Take.wav")
         XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "nested/dir/Take.mp3/"), "Take.wav")
         XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "a/b/c"), "c.wav")
-    }
-
-    func testGenerateOutputFilenameDotfilesLexicalExtension() throws {
-        // Leading dots are dropped so a take is never hidden in Finder, and
-        // names never derive from the CWD.
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: ".mp3"), "mp3.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: ".WAV"), "WAV.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: ".wav"), "wav.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: " .wav"), "wav.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "..wav"), "wav.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: ". take"), "take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: ".hiddenname"), "hiddenname.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: ".hidden.mp3"), "hidden.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.wav.mp3"), "Take.wav")
-        for override in ["ok", ".take", ".wav", "..wav", ".hidden.mp3", "dir/.x"] {
-            XCTAssertFalse(RecordingOutputFile.generateOutputFilename(override: override).hasPrefix("."), override)
-        }
-        // Normal cases alongside the dotfile contract.
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.wav"), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.WAV..."), "Take.WAV")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "multidot.my.session.01"), "multidot.my.session.01.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "my.session.take.01.MP3"), "my.session.take.01.wav")
     }
 
     // NMH-064: preview and write share one formatter; a frozen instant

@@ -1,10 +1,11 @@
 import AppCore
 @testable import FeatureDownloader
+import HubTestSupport
 import XCTest
 
 final class YtDlpFormatArgumentIntegrationTests: XCTestCase {
     func testDownloadPassesAudioFormatFlagsToYtDlp() async throws {
-        let runner = CapturingRunner()
+        let runner = ScriptedProcessRunner(output: "")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -15,7 +16,7 @@ final class YtDlpFormatArgumentIntegrationTests: XCTestCase {
 
         _ = try await downloader.download(request) { _ in }
 
-        let arguments = try XCTUnwrap(runner.lastRequest?.arguments)
+        let arguments = try XCTUnwrap(runner.requests.last?.arguments)
         XCTAssertTrue(arguments.contains("--extract-audio"))
         XCTAssertTrue(arguments.contains("--audio-format"))
         XCTAssertTrue(arguments.contains("mp3"))
@@ -24,7 +25,7 @@ final class YtDlpFormatArgumentIntegrationTests: XCTestCase {
     }
 
     func testDownloadPassesExplicitFFmpegLocationAndHelperPathForAudioPostProcessing() async throws {
-        let runner = CapturingRunner()
+        let runner = ScriptedProcessRunner(output: "")
         let downloader = YtDlpDownloader(runner: runner)
         let helperDirectory = URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true)
         let request = DownloadRequest(
@@ -38,28 +39,14 @@ final class YtDlpFormatArgumentIntegrationTests: XCTestCase {
 
         _ = try await downloader.download(request) { _ in }
 
-        let arguments = try XCTUnwrap(runner.lastRequest?.arguments)
+        let arguments = try XCTUnwrap(runner.requests.last?.arguments)
         let locationIndex = try XCTUnwrap(arguments.firstIndex(of: "--ffmpeg-location"))
         XCTAssertEqual(arguments[locationIndex + 1], helperDirectory.path)
         XCTAssertTrue(arguments.contains("--extract-audio"))
         XCTAssertTrue(arguments.contains("wav"))
 
-        let environment = try XCTUnwrap(runner.lastRequest?.environment)
+        let environment = try XCTUnwrap(runner.requests.last?.environment)
         let path = try XCTUnwrap(environment["PATH"])
         XCTAssertTrue(path.split(separator: ":").contains(Substring(helperDirectory.path)))
-    }
-}
-
-private final class CapturingRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var request: ExternalProcessRequest?
-
-    var lastRequest: ExternalProcessRequest? {
-        lock.withLock { request }
-    }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        lock.withLock { self.request = request }
-        return .init(exitCode: 0, standardOutput: "", standardError: "")
     }
 }

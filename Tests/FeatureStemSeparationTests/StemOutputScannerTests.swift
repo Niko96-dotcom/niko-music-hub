@@ -16,25 +16,23 @@ final class StemOutputScannerTests: XCTestCase {
         XCTAssertEqual(stems.map(\.role), [.bass, .drums, .other, .vocals])
     }
 
-    func testScan_reportsMissingStems() throws {
-        let folder = try createTempFolder(withFiles: ["vocals.wav", "drums.wav", "bass.wav"])
-        let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
-        guard case .failed(let message) = result else {
-            XCTFail("Expected failure, got \(result)")
-            return
+    /// A missing stem and a duplicate role each fail with a message that names the problem.
+    func testScan_reportsMissingStemsAndDuplicateRoles() throws {
+        let cases: [(files: [String], expected: [String])] = [
+            (["vocals.wav", "drums.wav", "bass.wav"], ["Missing stems", "Other"]),
+            (["vocals.wav", "vocals_2.wav"], ["Duplicate output"])
+        ]
+        for testCase in cases {
+            let folder = try createTempFolder(withFiles: testCase.files)
+            let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
+            guard case .failed(let message) = result else {
+                XCTFail("Expected failure for \(testCase.files), got \(result)")
+                continue
+            }
+            for expected in testCase.expected {
+                XCTAssertTrue(message.contains(expected), "\(testCase.files): \(message)")
+            }
         }
-        XCTAssertTrue(message.contains("Missing stems"))
-        XCTAssertTrue(message.contains("Other"))
-    }
-
-    func testScan_reportsDuplicateRole() throws {
-        let folder = try createTempFolder(withFiles: ["vocals.wav", "vocals_2.wav"])
-        let result = scanner.scan(outputFolderURL: folder, expectedRoles: StemSeparationPreset.fast4.expectedStemRoles)
-        guard case .failed(let message) = result else {
-            XCTFail("Expected failure, got \(result)")
-            return
-        }
-        XCTAssertTrue(message.contains("Duplicate output"))
     }
 
     func testScan_rejectsFilesEscapingFolder() throws {

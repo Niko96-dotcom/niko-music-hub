@@ -206,7 +206,7 @@ final class ArchiveCatalogCoordinatorMergeTests: XCTestCase {
 @MainActor
 final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
     func testFullScanWithThrowingMetadataStoreWarnsAndNeverUpserts() {
-        let store = ThrowingMetadataSafetyStore()
+        let store = TestMetadataStore(loadError: MetadataSafetyStoreError.loadFailed)
         let coordinator = ArchiveCatalogCoordinator(
             archiveIndexStore: nil,
             songMetadataStore: store,
@@ -236,12 +236,12 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
         )
         model.applyCatalogScanUpdate(update, roots: [])
         XCTAssertTrue(model.statusMessage?.contains("nothing was overwritten") == true)
-        XCTAssertEqual(store.upsertAllCount, 0, "a failed load must never trigger a whole-catalog overwrite")
+        XCTAssertEqual(store.writeAttempts, 0, "a failed load must never trigger a whole-catalog overwrite")
     }
 
     func testFullScanWithHealthyStoreMergesAndRequestsNoMetadataPersist() {
         let songID = URL(fileURLWithPath: "/tmp/metadata-safety-healthy", isDirectory: true).standardizedFileURL.path
-        let store = RecordingMetadataSafetyStore(metadata: [
+        let store = TestMetadataStore([
             songID: SongUserMetadata(songID: songID, virtualTitle: "Stored Title", appNote: "stored note"),
         ])
         let coordinator = ArchiveCatalogCoordinator(
@@ -273,7 +273,7 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
             archiveRootWatcher: NoopArchiveRootWatcher()
         )
         model.applyCatalogScanUpdate(update, roots: [])
-        XCTAssertEqual(store.upsertAllCount, 0, "even a successful scan must not rewrite the table")
+        XCTAssertEqual(store.writeAttempts, 0, "even a successful scan must not rewrite the table")
     }
 
     func testFullScanWithCorruptSQLiteRowMergesGoodRowsAndLeavesStoredRowsUntouched() throws {
@@ -404,7 +404,7 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
     }
 
     func testThrowingStoreBlocksAllEditsUntilSuccessfulReload() {
-        let store = ThrowingMetadataSafetyStore()
+        let store = TestMetadataStore(loadError: MetadataSafetyStoreError.loadFailed)
         let coordinator = ArchiveCatalogCoordinator(
             archiveIndexStore: nil,
             songMetadataStore: store,
@@ -425,7 +425,7 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
         XCTAssertNotNil(update.persistenceWarning)
         let warning = coordinator.persistUserMetadata(for: [song])
         XCTAssertNotNil(warning, "any explicit edit after a failed load must be refused")
-        XCTAssertEqual(store.upsertAllCount, 0, "refusal must not reach the store")
+        XCTAssertEqual(store.writeAttempts, 0, "refusal must not reach the store")
     }
 
     func testReloadAfterRepairClearsBlockOnlyWhenDataIsCorrect() throws {
@@ -561,25 +561,6 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
     }
 }
 
-private final class ThrowingMetadataSafetyStore: SongUserMetadataStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private var recordedUpserts = 0
-
-    var upsertAllCount: Int {
-        lock.withLock { recordedUpserts }
-    }
-
-    func loadAll() throws -> [String: SongUserMetadata] { throw MetadataSafetyStoreError.loadFailed }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        lock.withLock { recordedUpserts += 1 }
-    }
-
-    func upsertAll(_ metadata: [SongUserMetadata]) throws {
-        lock.withLock { recordedUpserts += 1 }
-    }
-}
-
 /// First load throws, every later load succeeds (ENG-03).
 private final class FailThenSucceedMetadataSafetyStore: SongUserMetadataStoring, @unchecked Sendable {
     private let lock = NSLock()
@@ -606,30 +587,6 @@ private final class FailThenSucceedMetadataSafetyStore: SongUserMetadataStoring,
     func upsert(_ metadata: SongUserMetadata) throws {}
 
     func upsertAll(_ metadata: [SongUserMetadata]) throws {}
-}
-
-private final class RecordingMetadataSafetyStore: SongUserMetadataStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private let metadata: [String: SongUserMetadata]
-    private var recordedUpserts = 0
-
-    init(metadata: [String: SongUserMetadata]) {
-        self.metadata = metadata
-    }
-
-    var upsertAllCount: Int {
-        lock.withLock { recordedUpserts }
-    }
-
-    func loadAll() throws -> [String: SongUserMetadata] { metadata }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        lock.withLock { recordedUpserts += 1 }
-    }
-
-    func upsertAll(_ metadata: [SongUserMetadata]) throws {
-        lock.withLock { recordedUpserts += 1 }
-    }
 }
 
 private enum MetadataSafetyStoreError: Error {

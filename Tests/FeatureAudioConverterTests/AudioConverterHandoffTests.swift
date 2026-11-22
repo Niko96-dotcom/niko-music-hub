@@ -2,48 +2,23 @@ import FeatureAudioConverter
 import XCTest
 
 final class AudioConverterHandoffTests: XCTestCase {
-    func testVerifiedExistingWAVRowIsDragReady() throws {
-        let outputURL = try makeExistingFile(named: "Ready.WAV")
-        let row = makeRow(
-            state: .verified,
-            outputURL: outputURL
-        )
+    /// Only a verified row whose WAV is still on disk is drag-ready.
+    func testOnlyAVerifiedRowWithItsFileOnDiskIsDragReady() throws {
+        let cases: [(name: String, state: AudioConverterRowState, file: String, onDisk: Bool, ready: Bool)] = [
+            ("verified, file on disk", .verified, "Ready.WAV", true, true),
+            ("failed", .failed, "Failed.wav", true, false),
+            ("skipped", .skipped, "Skipped.wav", true, false),
+            ("verified, file missing", .verified, "Missing.wav", false, false)
+        ]
+        for testCase in cases {
+            let outputURL = testCase.onDisk
+                ? try makeExistingFile(named: testCase.file)
+                : temporaryDirectory().appendingPathComponent(testCase.file)
+            let row = makeRow(state: testCase.state, outputURL: outputURL)
 
-        XCTAssertTrue(row.isDragReady())
-        XCTAssertEqual(row.verifiedOutputURLForDrag(), outputURL)
-    }
-
-    func testFailedRowIsNotDragReady() throws {
-        let outputURL = try makeExistingFile(named: "Failed.wav")
-        let row = makeRow(
-            state: .failed,
-            outputURL: outputURL
-        )
-
-        XCTAssertFalse(row.isDragReady())
-        XCTAssertNil(row.verifiedOutputURLForDrag())
-    }
-
-    func testSkippedRowIsNotDragReady() throws {
-        let outputURL = try makeExistingFile(named: "Skipped.wav")
-        let row = makeRow(
-            state: .skipped,
-            outputURL: outputURL
-        )
-
-        XCTAssertFalse(row.isDragReady())
-        XCTAssertNil(row.verifiedOutputURLForDrag())
-    }
-
-    func testVerifiedMissingWAVRowIsNotDragReady() {
-        let outputURL = temporaryDirectory().appendingPathComponent("Missing.wav")
-        let row = makeRow(
-            state: .verified,
-            outputURL: outputURL
-        )
-
-        XCTAssertFalse(row.isDragReady())
-        XCTAssertNil(row.verifiedOutputURLForDrag())
+            XCTAssertEqual(row.isDragReady(), testCase.ready, testCase.name)
+            XCTAssertEqual(row.verifiedOutputURLForDrag(), testCase.ready ? outputURL : nil, testCase.name)
+        }
     }
 
     private func makeRow(

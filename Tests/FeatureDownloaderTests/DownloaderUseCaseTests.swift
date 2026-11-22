@@ -43,9 +43,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let jobRunner = SpyJobRunner()
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: simulateRunner
         )
 
@@ -74,13 +74,13 @@ final class DownloaderUseCaseTests: XCTestCase {
     }
 
     func testSimulateSuccessEnqueuesJob() async throws {
-        let simulateRunner = AvailableVersionRunner()
+        let simulateRunner = SimulateTitleRunner()
         let jobRunner = SpyJobRunner()
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
             helperProbe: helperProbe(runner: simulateRunner),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: simulateRunner
         )
 
@@ -101,10 +101,10 @@ final class DownloaderUseCaseTests: XCTestCase {
             downloader: SuccessfulDownloader(outputs: [
                 VerifiedDownloadOutput(url: outputURL, isAlreadyExisting: false),
             ]),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(),
-            simulateRunner: AvailableVersionRunner()
+            settingsStore: downloaderSettingsStore(),
+            simulateRunner: SimulateTitleRunner()
         )
 
         let url = URL(string: "https://youtu.be/jNQXAC9IVRw")!
@@ -122,13 +122,13 @@ final class DownloaderUseCaseTests: XCTestCase {
     }
 
     func testSimulateSuccessUsesTitleForJobName() async throws {
-        let simulateRunner = TitleSimulateRunner(title: "Me at the zoo")
+        let simulateRunner = SimulateTitleRunner(title: "Me at the zoo")
         let jobRunner = SpyJobRunner()
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: simulateRunner
         )
 
@@ -151,13 +151,13 @@ final class DownloaderUseCaseTests: XCTestCase {
     }
 
     func testPlaylistSimulateUsesFirstTitleLineForJobName() async throws {
-        let simulateRunner = TitleSimulateRunner(title: "\nFirst Song\nSecond Song\nThird Song\n")
+        let simulateRunner = SimulateTitleRunner(title: "\nFirst Song\nSecond Song\nThird Song\n")
         let jobRunner = SpyJobRunner()
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: simulateRunner
         )
 
@@ -177,9 +177,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let downloader = InternalTimeoutMessageDownloader()
         let useCase = DownloaderUseCase(
             downloader: downloader,
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let sourceURL = URL(string: "https://www.youtube.com/watch?v=internal")!
@@ -215,9 +215,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let downloader = YtDlpDownloader(runner: downloadRunner)
         let useCase = DownloaderUseCase(
             downloader: downloader,
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(outputRoot: outputDir),
+            settingsStore: downloaderSettingsStore(outputRoot: outputDir),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let sourceURL = URL(string: "https://example.com/watch?v=permanent")!
@@ -259,10 +259,10 @@ final class DownloaderUseCaseTests: XCTestCase {
                 VerifiedDownloadOutput(url: freshURL, isAlreadyExisting: false),
                 VerifiedDownloadOutput(url: existingURL, isAlreadyExisting: true),
             ]),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(outputRoot: outputDir),
-            simulateRunner: AvailableVersionRunner()
+            settingsStore: downloaderSettingsStore(outputRoot: outputDir),
+            simulateRunner: SimulateTitleRunner()
         )
 
         let url = URL(string: "https://example.com/playlist?list=abc")!
@@ -290,10 +290,10 @@ final class DownloaderUseCaseTests: XCTestCase {
             downloader: SuccessfulDownloader(outputs: [
                 VerifiedDownloadOutput(url: existingURL, isAlreadyExisting: true),
             ]),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(outputRoot: outputDir),
-            simulateRunner: AvailableVersionRunner()
+            settingsStore: downloaderSettingsStore(outputRoot: outputDir),
+            simulateRunner: SimulateTitleRunner()
         )
 
         let url = URL(string: "https://example.com/watch?v=skip")!
@@ -317,9 +317,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let jobRunner = JobRunner()
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: HelperToolProbe(runner: AvailableVersionRunner(), locator: missingLocator),
+            helperProbe: HelperToolProbe(runner: SimulateTitleRunner(), locator: missingLocator),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(settings: AppSettings(
+            settingsStore: FixedSettingsStore(AppSettings(
                 outputFolder: StoredFolderLocation(url: URL(fileURLWithPath: "/tmp/out")),
                 helperTools: HelperToolSettings(ytDlp: nil)
             )),
@@ -342,9 +342,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let downloader = StallThrowingDownloader()
         let useCase = DownloaderUseCase(
             downloader: downloader,
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let sourceURL = URL(string: "https://example.com/watch?v=stall")!
@@ -376,9 +376,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let downloader = FirstAttempt403Downloader(outputURL: outputURL)
         let useCase = DownloaderUseCase(
             downloader: downloader,
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             sleep: noBackoff
         )
@@ -402,9 +402,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let simulateRunner = CapturingSimulateRunner()
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: simulateRunner
         )
 
@@ -509,15 +509,15 @@ final class DownloaderUseCaseTests: XCTestCase {
         let useCase = DownloaderUseCase(
             downloader: downloader,
             helperProbe: HelperToolProbe(
-                runner: AvailableVersionRunner(),
+                runner: SimulateTitleRunner(),
                 // Close to the fake's 2026.08.19 so the freshness policy passes on any day (with today it
                 // failed from 2026-11-18, 90 days after the fake's version).
                 referenceDate: Date(timeIntervalSince1970: 1_790_000_000),
                 locator: fixtureLocator
             ),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(settings: settings),
-            simulateRunner: AvailableVersionRunner()
+            settingsStore: FixedSettingsStore(settings),
+            simulateRunner: SimulateTitleRunner()
         )
 
         let url = URL(string: "https://example.com/audio")!
@@ -549,7 +549,7 @@ final class DownloaderUseCaseTests: XCTestCase {
             helperTools: HelperToolSettings(ytDlp: URL(fileURLWithPath: "/deleted/yt-dlp"))
         )
         let checker = HelperToolProbe(
-            runner: AvailableVersionRunner(),
+            runner: SimulateTitleRunner(),
             // Close to the fake's 2026.08.19 so the freshness policy passes.
             referenceDate: Date(timeIntervalSince1970: 1_790_000_000),
             locator: fixtureLocator
@@ -565,7 +565,7 @@ final class DownloaderUseCaseTests: XCTestCase {
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
             helperProbe: checker,
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(settings: settings),
+            settingsStore: FixedSettingsStore(settings),
             simulateRunner: simulateRunner
         )
         let url = URL(string: "https://example.com/watch?v=ok")!
@@ -580,7 +580,7 @@ final class DownloaderUseCaseTests: XCTestCase {
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
             helperProbe: HelperToolProbe(
-                runner: AvailableVersionRunner(),
+                runner: SimulateTitleRunner(),
                 locator: HelperToolLocator(
                     managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
                     systemDirectories: [],
@@ -588,7 +588,7 @@ final class DownloaderUseCaseTests: XCTestCase {
                 )
             ),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(settings: AppSettings(
+            settingsStore: FixedSettingsStore(AppSettings(
                 outputFolder: StoredFolderLocation(url: URL(fileURLWithPath: "/tmp/out")),
                 helperTools: HelperToolSettings(ytDlp: nil)
             )),
@@ -625,7 +625,7 @@ final class DownloaderUseCaseTests: XCTestCase {
         let jobRunner = SpyJobRunner()
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
             settingsStore: UserDefaultsSettingsStore(userDefaults: defaults),
             simulateRunner: simulateRunner
@@ -661,9 +661,9 @@ final class DownloaderUseCaseTests: XCTestCase {
             downloader: SuccessfulDownloader(outputs: [
                 VerifiedDownloadOutput(url: existingURL, isAlreadyExisting: true),
             ]),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let sourceURL = URL(string: "https://example.com/watch?v=skip")!
@@ -684,9 +684,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let downloader = FreshThenEmptyFailureDownloader(freshURL: freshURL)
         let useCase = DownloaderUseCase(
             downloader: downloader,
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             sleep: noBackoff
         )
@@ -718,9 +718,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let downloader = FreshFailureThenSkipSuccessDownloader(fileURL: fileURL)
         let useCase = DownloaderUseCase(
             downloader: downloader,
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             sleep: noBackoff
         )
@@ -743,10 +743,10 @@ final class DownloaderUseCaseTests: XCTestCase {
         let jobRunner = JobRunner()
         let useCase = DownloaderUseCase(
             downloader: FreshFailureThenSkipSuccessDownloader(fileURL: fileURL),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(),
-            simulateRunner: AvailableVersionRunner(),
+            settingsStore: downloaderSettingsStore(),
+            simulateRunner: SimulateTitleRunner(),
             sleep: noBackoff
         )
         let url = URL(string: "https://example.com/watch?v=same")!
@@ -766,10 +766,10 @@ final class DownloaderUseCaseTests: XCTestCase {
         let jobRunner = JobRunner()
         let useCase = DownloaderUseCase(
             downloader: downloader,
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(),
-            simulateRunner: AvailableVersionRunner(),
+            settingsStore: downloaderSettingsStore(),
+            simulateRunner: SimulateTitleRunner(),
             sleep: noBackoff
         )
         let url = URL(string: "https://example.com/watch?v=empty-final")!
@@ -788,9 +788,9 @@ final class DownloaderUseCaseTests: XCTestCase {
     func testSingleEmptySuccessFailsWithOutputNotFound() async throws {
         let useCase = DownloaderUseCase(
             downloader: SuccessfulDownloader(outputs: []),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let sourceURL = URL(string: "https://example.com/watch?v=empty")!
@@ -819,9 +819,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let wavURL = URL(fileURLWithPath: "/tmp/out/retry-\(UUID().uuidString).wav")
         let useCase = DownloaderUseCase(
             downloader: FreshM4aThenFreshWavDownloader(m4aURL: m4aURL, wavURL: wavURL),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             sleep: noBackoff
         )
@@ -845,10 +845,10 @@ final class DownloaderUseCaseTests: XCTestCase {
         let jobRunner = JobRunner()
         let useCase = DownloaderUseCase(
             downloader: FreshM4aThenFreshWavDownloader(m4aURL: m4aURL, wavURL: wavURL),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
-            settingsStore: FixtureSettingsStore(),
-            simulateRunner: AvailableVersionRunner(),
+            settingsStore: downloaderSettingsStore(),
+            simulateRunner: SimulateTitleRunner(),
             sleep: noBackoff
         )
         let url = URL(string: "https://example.com/watch?v=retry-format")!
@@ -880,9 +880,9 @@ final class DownloaderUseCaseTests: XCTestCase {
         let conformer = NonzeroNilFailureDownloader(outputs: outputs)
         let failingUseCase = DownloaderUseCase(
             downloader: conformer,
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: downloaderSettingsStore(),
             simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let sourceURL = URL(string: "https://example.com/watch?v=bad")!
@@ -910,10 +910,10 @@ final class DownloaderUseCaseTests: XCTestCase {
     func testSimulateCancellationPropagates() async {
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: helperProbe(runner: AvailableVersionRunner()),
+            helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
-            settingsStore: FixtureSettingsStore(),
-            simulateRunner: CancellingSimulateRunner()
+            settingsStore: downloaderSettingsStore(),
+            simulateRunner: ScriptedProcessRunner(.failure(CancellationError()))
         )
         let url = URL(string: "https://example.com/watch?v=ok")!
         do {
@@ -969,15 +969,6 @@ private final class SimulateFailureRunner: ExternalProcessRunning, @unchecked Se
             standardOutput: "",
             standardError: "ERROR: [youtube] abc: Video unavailable"
         )
-    }
-}
-
-private struct AvailableVersionRunner: ExternalProcessRunning {
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        if request.arguments.contains("--simulate") {
-            return ExternalProcessResult(exitCode: 0, standardOutput: "Sample Title", standardError: "")
-        }
-        return ExternalProcessResult(exitCode: 0, standardOutput: "2026.08.19", standardError: "")
     }
 }
 
@@ -1164,23 +1155,6 @@ private final class StallThrowingDownloader: DownloadRunning, @unchecked Sendabl
             isRetryable: false,
             outputs: []
         ))
-    }
-}
-
-private struct TitleSimulateRunner: ExternalProcessRunning {
-    let title: String
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        if request.arguments.contains("--simulate") {
-            return ExternalProcessResult(exitCode: 0, standardOutput: title, standardError: "")
-        }
-        return ExternalProcessResult(exitCode: 0, standardOutput: "2026.08.19", standardError: "")
-    }
-}
-
-private struct CancellingSimulateRunner: ExternalProcessRunning {
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        throw CancellationError()
     }
 }
 
@@ -1430,31 +1404,10 @@ private final class SpyJobRunner: JobRunning, @unchecked Sendable {
     func cancelJob(id: Job.ID) {}
 }
 
-private struct FixtureSettingsStore: SettingsStore {
-    var settings: AppSettings
-
-    init(settings: AppSettings = AppSettings(
-        outputFolder: StoredFolderLocation(url: URL(fileURLWithPath: "/tmp/out")),
+/// Settings with yt-dlp at its Homebrew path and the output folder at `outputRoot`.
+private func downloaderSettingsStore(outputRoot: URL = URL(fileURLWithPath: "/tmp/out")) -> FixedSettingsStore {
+    FixedSettingsStore(AppSettings(
+        outputFolder: StoredFolderLocation(url: outputRoot),
         helperTools: HelperToolSettings(ytDlp: URL(fileURLWithPath: "/opt/homebrew/bin/yt-dlp"))
-    )) {
-        self.settings = settings
-    }
-
-    init(outputRoot: URL) {
-        self.settings = AppSettings(
-            outputFolder: StoredFolderLocation(url: outputRoot),
-            helperTools: HelperToolSettings(ytDlp: URL(fileURLWithPath: "/opt/homebrew/bin/yt-dlp"))
-        )
-    }
-
-    func loadSettings() throws -> AppSettings {
-        settings
-    }
-
-    func saveSettings(_ settings: AppSettings) throws {}
-
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
-        var settings = try loadSettings()
-        update(&settings)
-    }
+    ))
 }

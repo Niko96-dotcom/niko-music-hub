@@ -313,7 +313,7 @@ final class DownloaderViewModelTests: XCTestCase {
             message: "Downloaded",
             outputFileURLs: [outputURL]
         )
-        let inbox = RecordingOutputInboxStore(addError: FixtureOutputInboxError.forced)
+        let inbox = RecordingOutputInboxStore(addError: OutputInboxTestError.forced)
         let viewModel = makeViewModel(
             outputFolder: directory,
             useCase: FakeDownloaderUseCase(job: job),
@@ -678,7 +678,7 @@ final class DownloaderViewModelTests: XCTestCase {
             logEntries: [],
             outputFileURLs: [outputURL]
         )
-        let inbox = RecordingOutputInboxStore(addError: FixtureOutputInboxError.forced)
+        let inbox = RecordingOutputInboxStore(addError: OutputInboxTestError.forced)
         let viewModel = makeViewModel(
             outputFolder: directory,
             useCase: FakeDownloaderUseCase(job: job),
@@ -754,8 +754,8 @@ final class DownloaderViewModelTests: XCTestCase {
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: StaticJobRunner(job: job),
-            fileActions: FixtureFileActions(),
-            diagnostics: FixtureDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let viewModel = DownloaderViewModel(context: context, useCase: useCase)
@@ -1009,7 +1009,7 @@ final class DownloaderViewModelTests: XCTestCase {
             logEntries: [JobLogEntry(message: realError)],
             outputFileURLs: [firstURL, secondURL]
         )
-        let inbox = FailFirstOutputInboxStore()
+        let inbox = RecordingOutputInboxStore(refusingFirstAdds: 1)
         let viewModel = makeViewModel(
             outputFolder: directory,
             useCase: FakeDownloaderUseCase(job: job),
@@ -1345,7 +1345,7 @@ final class DownloaderViewModelTests: XCTestCase {
         debounceDuration: Duration = .milliseconds(500)
     ) -> DownloaderViewModel {
         let center = jobStatusCenter ?? ShellJobStatusCenter(jobRunner: jobRunner)
-        let store = settingsStore ?? FixtureSettingsStore(settings: settings ?? AppSettings(
+        let store = settingsStore ?? FixedSettingsStore(settings ?? AppSettings(
             outputFolder: StoredFolderLocation(url: outputFolder),
             helperTools: HelperToolSettings(ytDlp: URL(fileURLWithPath: "/fixture/yt-dlp"))
         ))
@@ -1355,8 +1355,8 @@ final class DownloaderViewModelTests: XCTestCase {
             preferences: preferences,
             outputInbox: OutputInboxModel(store: outputInboxStore),
             jobRunner: jobRunner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FixtureDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             jobStatusCenter: center,
             appSettings: appSettings,
@@ -1616,82 +1616,6 @@ private final class StaticJobRunner: JobRunning, @unchecked Sendable {
     func cancelJob(id: Job.ID) {}
 }
 
-private final class RecordingOutputInboxStore: OutputInboxStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private let addError: Error?
-    private var storedItems: [OutputInboxItem] = []
-    /// Signaled at each stored item.
-    let added = TestEvent()
-
-    init(addError: Error? = nil) {
-        self.addError = addError
-    }
-
-    var items: [OutputInboxItem] {
-        lock.downloaderTestWithLock { storedItems }
-    }
-
-    func listItems() throws -> [OutputInboxItem] { items }
-
-    func addItem(_ item: OutputInboxItem) throws {
-        if let addError {
-            throw addError
-        }
-        lock.downloaderTestWithLock {
-            storedItems.append(item)
-        }
-        added.signal()
-    }
-
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private enum FixtureOutputInboxError: LocalizedError {
-    case forced
-
-    var errorDescription: String? {
-        "forced inbox failure"
-    }
-}
-
-private final class FailFirstOutputInboxStore: OutputInboxStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedItems: [OutputInboxItem] = []
-    private var addCount = 0
-
-    var items: [OutputInboxItem] {
-        lock.downloaderTestWithLock { storedItems }
-    }
-
-    func listItems() throws -> [OutputInboxItem] { items }
-
-    func addItem(_ item: OutputInboxItem) throws {
-        let index = lock.downloaderTestWithLock { () -> Int in
-            let current = addCount
-            addCount += 1
-            return current
-        }
-        if index == 0 {
-            throw FixtureOutputInboxError.forced
-        }
-        lock.downloaderTestWithLock {
-            storedItems.append(item)
-        }
-    }
-
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private struct FixtureSettingsStore: SettingsStore {
-    var settings: AppSettings
-
-    func loadSettings() throws -> AppSettings { settings }
-    func saveSettings(_ settings: AppSettings) throws {}
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {}
-}
-
 private final class MutableFolderSettingsStore: SettingsStore, @unchecked Sendable {
     private let lock = NSLock()
     private var folder: URL
@@ -1718,27 +1642,6 @@ private final class MutableFolderSettingsStore: SettingsStore, @unchecked Sendab
         update(&current)
         outputFolder = current.outputFolder.url
     }
-}
-
-private struct FixtureFileActions: FileActions {
-    @MainActor
-    func chooseOutputFolder() -> URL? { nil }
-
-    @MainActor
-    func chooseDirectory(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func chooseExecutable(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func chooseAudioFile(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func revealInFinder(_ url: URL) {}
-}
-
-private struct FixtureDiagnostics: Diagnostics {
-    func log(_ level: DiagnosticLevel, _ message: String) {}
 }
 
 /// Paths the fake locator treats as installed helpers; tests add one to install it.

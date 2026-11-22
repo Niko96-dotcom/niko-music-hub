@@ -12,7 +12,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         let missingHelperFile = makeBatchFile(named: "Needs Helper.flac", type: .flac, in: directory)
         let nativeFile = makeBatchFile(named: "Native.wav", type: .wav, in: directory)
         let inbox = RecordingOutputInboxStore()
-        let converter = RecordingBatchConverter { request in
+        let converter = RecordingConverter { request in
             if request.sourceURL == missingHelperFile.sourceURL {
                 throw AudioConversionError.missingFFmpeg(
                     message: "FFmpeg is required for this file. Choose FFmpeg, then convert this file again."
@@ -51,7 +51,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         let second = makeBatchFile(named: "Second.wav", type: .wav, in: directory)
         let third = makeBatchFile(named: "Third.wav", type: .wav, in: directory)
         let controller = StopAfterCurrentController()
-        let converter = RecordingBatchConverter { request in
+        let converter = RecordingConverter { request in
             controller.requestStopAfterCurrent()
             let result = makeResult(for: request, converterPath: .native)
             try Data("verified-wav-fixture".utf8).write(to: result.outputURL)
@@ -88,7 +88,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         let failed = makeBatchFile(named: "Failed.mp3", type: .mp3, in: directory)
         let unverified = makeBatchFile(named: "Unverified.wav", type: .wav, in: directory)
         let inbox = RecordingOutputInboxStore()
-        let converter = RecordingBatchConverter { request in
+        let converter = RecordingConverter { request in
             switch request.sourceURL {
             case verified.sourceURL:
                 return makeResult(for: request, converterPath: .ffmpeg, channelCount: 1)
@@ -123,7 +123,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
 
         let file = makeBatchFile(named: "Needs Helper.flac", type: .flac, in: directory)
         let customWording = "custom helper blown up (code 9) XYZ"
-        let converter = RecordingBatchConverter { _ in
+        let converter = RecordingConverter { _ in
             throw AudioConversionError.missingFFmpeg(message: customWording)
         }
         let useCase = makeUseCase(directory: directory, inbox: RecordingOutputInboxStore(), converter: converter)
@@ -146,7 +146,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let file = makeBatchFile(named: "Verify.wav", type: .wav, in: directory)
-        let converter = RecordingBatchConverter { _ in
+        let converter = RecordingConverter { _ in
             throw AudioConversionError.verificationFailed("checksum drift XYZ")
         }
         let useCase = makeUseCase(directory: directory, inbox: RecordingOutputInboxStore(), converter: converter)
@@ -169,7 +169,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
 
         let first = makeBatchFile(named: "Generic.wav", type: .wav, in: directory)
         let second = makeBatchFile(named: "HelperLook.wav", type: .wav, in: directory)
-        let converter = RecordingBatchConverter { request in
+        let converter = RecordingConverter { request in
             if request.sourceURL == first.sourceURL {
                 throw AudioConversionError.conversionFailed("verification stage exploded XYZ")
             }
@@ -196,8 +196,8 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let file = makeBatchFile(named: "Verified.m4a", type: .m4a, in: directory)
-        let inbox = RecordingOutputInboxStore(addError: FixtureOutputInboxError.forced)
-        let converter = RecordingBatchConverter { request in
+        let inbox = RecordingOutputInboxStore(addError: OutputInboxTestError.forced)
+        let converter = RecordingConverter { request in
             makeResult(for: request, converterPath: .ffmpeg)
         }
         let useCase = makeUseCase(directory: directory, inbox: inbox, converter: converter)
@@ -225,12 +225,12 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
 
         for destination in fixture.refusedDestinations {
             let inbox = RecordingOutputInboxStore()
-            let converter = RecordingBatchConverter { request in
+            let converter = RecordingConverter { request in
                 makeResult(for: request, converterPath: .native)
             }
             let factoryCalls = VaultOffCallCounter()
             let useCase = BatchAudioConversionUseCase(
-                settingsStore: FixtureSettingsStore(settings: fixture.settings(outputFolder: destination.url)),
+                settingsStore: FixedSettingsStore(fixture.settings(outputFolder: destination.url)),
                 outputInboxStore: inbox,
                 converterFactory: { _ in
                     factoryCalls.increment()
@@ -261,7 +261,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(Data(#"{"vault":{"spaceIntent":"bogus"}}"#.utf8), forKey: "nikoMusicHub.settings")
         let inbox = RecordingOutputInboxStore()
-        let converter = RecordingBatchConverter { request in
+        let converter = RecordingConverter { request in
             makeResult(for: request, converterPath: .native)
         }
         let useCase = BatchAudioConversionUseCase(
@@ -289,11 +289,11 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         defer { fixture.cleanUp() }
         let before = try fixture.archiveSnapshot()
         let inbox = RecordingOutputInboxStore()
-        let converter = RecordingBatchConverter { request in
+        let converter = RecordingConverter { request in
             makeResult(for: request, converterPath: .native)
         }
         let useCase = BatchAudioConversionUseCase(
-            settingsStore: FixtureSettingsStore(settings: fixture.settings(outputFolder: fixture.ordinaryOutput)),
+            settingsStore: FixedSettingsStore(fixture.settings(outputFolder: fixture.ordinaryOutput)),
             outputInboxStore: inbox,
             converterFactory: { _ in converter }
         )
@@ -317,11 +317,11 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
     private func makeUseCase(
         directory: URL,
         inbox: RecordingOutputInboxStore,
-        converter: RecordingBatchConverter
+        converter: RecordingConverter
     ) -> BatchAudioConversionUseCase {
         BatchAudioConversionUseCase(
-            settingsStore: FixtureSettingsStore(
-                settings: AppSettings(outputFolder: StoredFolderLocation(url: directory))
+            settingsStore: FixedSettingsStore(
+                AppSettings(outputFolder: StoredFolderLocation(url: directory))
             ),
             outputInboxStore: inbox,
             converterFactory: { _ in converter }
@@ -360,76 +360,4 @@ private func makeResult(
         spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: channelCount),
         converterPath: converterPath
     )
-}
-
-private struct FixtureSettingsStore: SettingsStore {
-    var settings: AppSettings
-
-    func loadSettings() throws -> AppSettings {
-        settings
-    }
-
-    func saveSettings(_ settings: AppSettings) throws {}
-
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {}
-}
-
-private final class RecordingOutputInboxStore: OutputInboxStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private let addError: Error?
-    private var storedItems: [OutputInboxItem] = []
-
-    init(addError: Error? = nil) {
-        self.addError = addError
-    }
-
-    var items: [OutputInboxItem] {
-        lock.withLock { storedItems }
-    }
-
-    func listItems() throws -> [OutputInboxItem] {
-        items
-    }
-
-    func addItem(_ item: OutputInboxItem) throws {
-        if let addError {
-            throw addError
-        }
-        lock.withLock {
-            storedItems.append(item)
-        }
-    }
-
-    func updateItem(_ item: OutputInboxItem) throws {}
-
-    func refreshAvailability() throws {}
-}
-
-private enum FixtureOutputInboxError: LocalizedError {
-    case forced
-
-    var errorDescription: String? {
-        "forced inbox failure"
-    }
-}
-
-private final class RecordingBatchConverter: AudioConverting, @unchecked Sendable {
-    private let lock = NSLock()
-    private let handler: @Sendable (ConversionRequest) async throws -> ConversionResult
-    private var storedRequests: [ConversionRequest] = []
-
-    var requests: [ConversionRequest] {
-        lock.withLock { storedRequests }
-    }
-
-    init(handler: @escaping @Sendable (ConversionRequest) async throws -> ConversionResult) {
-        self.handler = handler
-    }
-
-    func convert(_ request: ConversionRequest) async throws -> ConversionResult {
-        lock.withLock {
-            storedRequests.append(request)
-        }
-        return try await handler(request)
-    }
 }

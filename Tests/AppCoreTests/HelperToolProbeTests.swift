@@ -1,4 +1,5 @@
 import AppCore
+import HubTestSupport
 import XCTest
 
 /// One probe for every helper. The cases come from the three checkers it

@@ -35,45 +35,25 @@ final class DemucsMLXProgressParserTests: XCTestCase {
         }
     }
 
-    func testParse_successFixture() throws {
-        let url = try fixtureURL(named: "demucs-mlx-success")
-        let lines = try String(contentsOf: url).components(separatedBy: .newlines)
-        var progressValues: [Double] = []
-        var messages: [String] = []
-        for line in lines {
-            if let parsed = parser.parse(line: line) {
-                if let progress = parsed.progress {
-                    progressValues.append(progress)
-                }
-                if let message = parsed.message {
-                    messages.append(message)
-                }
+    /// The recorded demucs-mlx logs: a successful run reports 0 %, 50 % and 100 % after loading the model; the
+    /// model-error run reports its model download.
+    func testParse_recordedFixtures() throws {
+        let cases: [(fixture: String, progress: [Double], messages: [String])] = [
+            ("demucs-mlx-success", [0.0, 0.5, 1.0], ["Loading model…"]),
+            ("demucs-mlx-model-error", [0.25, 0.5], ["Downloading model…"])
+        ]
+        for testCase in cases {
+            let lines = try String(contentsOf: fixtureURL(named: testCase.fixture)).components(separatedBy: .newlines)
+            let parsed = lines.compactMap { parser.parse(line: $0) }
+            let progressValues = parsed.compactMap(\.progress)
+            let messages = parsed.compactMap(\.message)
+            for progress in testCase.progress {
+                XCTAssertTrue(progressValues.contains(progress), "\(testCase.fixture): \(progress)")
+            }
+            for message in testCase.messages {
+                XCTAssertTrue(messages.contains(message), "\(testCase.fixture): \(message)")
             }
         }
-        XCTAssertTrue(progressValues.contains(0.0))
-        XCTAssertTrue(progressValues.contains(0.5))
-        XCTAssertTrue(progressValues.contains(1.0))
-        XCTAssertTrue(messages.contains("Loading model…"))
-    }
-
-    func testParse_modelErrorFixture_capturesDownloadProgress() throws {
-        let url = try fixtureURL(named: "demucs-mlx-model-error")
-        let lines = try String(contentsOf: url).components(separatedBy: .newlines)
-        var progressValues: [Double] = []
-        var messages: [String] = []
-        for line in lines {
-            if let parsed = parser.parse(line: line) {
-                if let progress = parsed.progress {
-                    progressValues.append(progress)
-                }
-                if let message = parsed.message {
-                    messages.append(message)
-                }
-            }
-        }
-        XCTAssertTrue(messages.contains("Downloading model…"))
-        XCTAssertTrue(progressValues.contains(0.25))
-        XCTAssertTrue(progressValues.contains(0.5))
     }
 }
 

@@ -60,7 +60,7 @@ final class AudioCaptureActivityWiringTests: XCTestCase {
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: EmptyOutputInboxStore()),
             jobRunner: JobRunner(),
-            fileActions: NoFileActions(),
+            fileActions: TestFileActions(),
             diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )

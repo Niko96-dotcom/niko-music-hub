@@ -8,7 +8,7 @@ final class YouTubeStemSeparationWorkflowTests: XCTestCase {
 
     func testStartJob_downloadsAudioThenSeparatesStems() async throws {
         let runner = JobRunner()
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
@@ -42,7 +42,7 @@ final class YouTubeStemSeparationWorkflowTests: XCTestCase {
 
     func testStartJob_typedHelperFailureWithChangedWording_marksJobFailedWithReason() async throws {
         let runner = JobRunner()
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let backend = MockStemSeparationBackend()
         let customWording = "custom demucs helper blown up (code 9) XYZ"
         backend.requestedResult = .failed(message: customWording, reason: .helperUnavailable)
@@ -87,7 +87,7 @@ final class YouTubeStemSeparationWorkflowTests: XCTestCase {
         let backend = MockStemSeparationBackend()
         let service = StemSeparationService(
             backend: backend,
-            outputInboxStore: FakeOutputInboxStore(),
+            outputInboxStore: RecordingOutputInboxStore(),
             jobRunner: runner
         )
         let downloader = FakeYouTubeAudioDownloader(fileName: "downloaded.wav")

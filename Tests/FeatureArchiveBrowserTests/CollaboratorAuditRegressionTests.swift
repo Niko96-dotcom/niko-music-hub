@@ -128,7 +128,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let viewModel = makeViewModel(
             collaboratorStore: store,
-            songMetadataStore: FailingLoadMetadataStore()
+            songMetadataStore: TestMetadataStore(loadError: AuditRegressionPersistenceError.forced)
         )
         let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
@@ -402,7 +402,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dbURL) }
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let metadataStore = AuthoritativeMetadataStore()
+        let metadataStore = TestMetadataStore(keepsWrites: true)
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
         let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
@@ -432,7 +432,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         XCTAssertEqual(viewModel.songs.first { $0.id == live.id }?.collaboratorIDs, [jamie.id])
         XCTAssertEqual(metadataStore.stored[live.id]?.collaboratorIDs, [jamie.id])
         XCTAssertEqual(metadataStore.stored[absentSongID]?.collaboratorIDs, [jamie.id])
-        XCTAssertEqual(metadataStore.upsertAllCallCount, 0)
+        XCTAssertEqual(metadataStore.writeAttempts, 0)
         let warning = try XCTUnwrap(viewModel.persistenceWarningMessage)
         XCTAssertTrue(warning.contains("not loaded"))
         XCTAssertTrue(warning.contains("Load those projects first"))
@@ -445,7 +445,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dbURL) }
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let metadataStore = AuthoritativeMetadataStore()
+        let metadataStore = TestMetadataStore(keepsWrites: true)
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
         let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
@@ -472,7 +472,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         XCTAssertEqual(try store.loadAll().map(\.id), [jamie.id])
         XCTAssertEqual(viewModel.songs.first { $0.id == plain.id }?.collaboratorIDs, [])
         XCTAssertEqual(metadataStore.stored[absentSongID]?.collaboratorIDs, [jamie.id])
-        XCTAssertEqual(metadataStore.upsertAllCallCount, 0)
+        XCTAssertEqual(metadataStore.writeAttempts, 0)
         let warning = try XCTUnwrap(viewModel.persistenceWarningMessage)
         XCTAssertTrue(warning.contains("not loaded"))
         XCTAssertTrue(warning.contains("Nothing was changed"))
@@ -484,7 +484,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dbURL) }
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let metadataStore = AuthoritativeMetadataStore()
+        let metadataStore = TestMetadataStore(keepsWrites: true)
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
         let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
@@ -521,7 +521,10 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dbURL) }
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let metadataStore = FailingReadCountingMetadataStore()
+        let metadataStore = TestMetadataStore(
+            loadError: AuditRegressionPersistenceError.forced,
+            writeError: AuditRegressionPersistenceError.forced
+        )
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
         let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
@@ -540,7 +543,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         XCTAssertEqual(viewModel.collaborators.map(\.id), [jamie.id])
         XCTAssertEqual(try store.loadAll().map(\.id), [jamie.id])
         XCTAssertEqual(viewModel.songs.first { $0.id == live.id }?.collaboratorIDs, [jamie.id])
-        XCTAssertEqual(metadataStore.upsertAllCallCount, 0)
+        XCTAssertEqual(metadataStore.writeAttempts, 0)
         let warning = try XCTUnwrap(viewModel.persistenceWarningMessage)
         XCTAssertTrue(warning.contains("could not be read"))
         XCTAssertTrue(warning.contains("Nothing was changed"))
@@ -552,7 +555,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dbURL) }
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let metadataStore = CorruptReportingMetadataStore()
+        let metadataStore = TestMetadataStore(keepsWrites: true)
         let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
         let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
 
@@ -562,7 +565,7 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
             appNote: "keep me", collaboratorIDs: [jamie.id]
         )
         viewModel.applyCatalogEdit(.load([live]))
-        metadataStore.metadata = [live.id: SongUserMetadata(songID: live.id, collaboratorIDs: [jamie.id])]
+        metadataStore.stored = [live.id: SongUserMetadata(songID: live.id, collaboratorIDs: [jamie.id])]
         metadataStore.corruptSongIDs = ["unreadable-row"]
 
         viewModel.addressBook.requestRemoval(jamie)
@@ -574,8 +577,8 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         XCTAssertEqual(viewModel.collaborators.map(\.id), [jamie.id])
         XCTAssertEqual(try store.loadAll().map(\.id), [jamie.id])
         XCTAssertEqual(viewModel.songs.first { $0.id == live.id }?.collaboratorIDs, [jamie.id])
-        XCTAssertEqual(metadataStore.metadata[live.id]?.collaboratorIDs, [jamie.id])
-        XCTAssertEqual(metadataStore.upsertAllCallCount, 0)
+        XCTAssertEqual(metadataStore.stored[live.id]?.collaboratorIDs, [jamie.id])
+        XCTAssertEqual(metadataStore.writeAttempts, 0)
         let warning = try XCTUnwrap(viewModel.persistenceWarningMessage)
         XCTAssertTrue(warning.contains("could not be read"))
         XCTAssertTrue(warning.contains("Nothing was changed"))
@@ -589,14 +592,6 @@ private enum AuditRegressionPersistenceError: LocalizedError {
     case forced
 
     var errorDescription: String? { "forced persistence failure" }
-}
-
-/// Metadata load always throws, so the coordinator raises the fail-closed
-/// global edit gate — the real contract behind "global repair warning".
-private final class FailingLoadMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
-    func loadAll() throws -> [String: SongUserMetadata] { throw AuditRegressionPersistenceError.forced }
-    func upsert(_ metadata: SongUserMetadata) throws {}
-    func upsertAll(_ metadata: [SongUserMetadata]) throws {}
 }
 
 /// Persists the first `successes` bulk writes, then throws ordinary storage
@@ -654,74 +649,5 @@ private final class InMemoryCollaboratorStore: CollaboratorStoring, @unchecked S
             if failDelete { throw AuditRegressionPersistenceError.forced }
             items.removeValue(forKey: id)
         }
-    }
-}
-
-/// Authoritative stored-metadata double: the confirm-time guard reads this
-/// directly, so tests can plant a row for a song that is not in `songs`.
-private final class AuthoritativeMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    var stored: [String: SongUserMetadata] = [:]
-    var upsertAllCallCount = 0
-
-    func loadAll() throws -> [String: SongUserMetadata] {
-        lock.withLock { stored }
-    }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        try upsertAll([metadata])
-    }
-
-    func upsertAll(_ metadata: [SongUserMetadata]) throws {
-        lock.withLock {
-            upsertAllCallCount += 1
-            for item in metadata { stored[item.songID] = item }
-        }
-    }
-}
-
-/// Load always throws and counts writes, proving a failed authoritative read
-/// performs no writes at all.
-private final class FailingReadCountingMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    var upsertAllCallCount = 0
-
-    func loadAll() throws -> [String: SongUserMetadata] { throw AuditRegressionPersistenceError.forced }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        try upsertAll([metadata])
-    }
-
-    func upsertAll(_ metadata: [SongUserMetadata]) throws {
-        lock.withLock { upsertAllCallCount += 1 }
-        throw AuditRegressionPersistenceError.forced
-    }
-}
-
-/// Reporting-aware double with unreadable rows: the guard must fail closed
-/// without inventing default metadata for the corrupt rows.
-private final class CorruptReportingMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    var metadata: [String: SongUserMetadata] = [:]
-    var corruptSongIDs: [String] = []
-    var upsertAllCallCount = 0
-
-    func loadAll() throws -> [String: SongUserMetadata] {
-        lock.withLock { metadata }
-    }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        try upsertAll([metadata])
-    }
-
-    func upsertAll(_ metadata: [SongUserMetadata]) throws {
-        lock.withLock {
-            upsertAllCallCount += 1
-            for item in metadata { self.metadata[item.songID] = item }
-        }
-    }
-
-    func loadAllWithReport() throws -> SongUserMetadataLoadReport {
-        lock.withLock { SongUserMetadataLoadReport(metadata: metadata, corruptSongIDs: corruptSongIDs) }
     }
 }

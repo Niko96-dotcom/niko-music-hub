@@ -9,19 +9,19 @@ import XCTest
 final class StemSeparationViewModelTests: XCTestCase {
 
     private func makeViewModel(
-        settingsStore: any SettingsStore = FakeSettingsStore(),
+        settingsStore: any SettingsStore = stemSettingsStore(),
         outputInbox: OutputInboxModel? = nil,
         jobRunner: JobRunner = JobRunner(),
         youtubeWorkflow: YouTubeStemSeparationWorkflow? = nil
     ) -> StemSeparationViewModel {
-        let outputInbox = outputInbox ?? OutputInboxModel(store: FakeOutputInboxStore())
+        let outputInbox = outputInbox ?? OutputInboxModel(store: RecordingOutputInboxStore())
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInbox: outputInbox,
             jobRunner: jobRunner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let backend = MockStemSeparationBackend()
@@ -50,12 +50,12 @@ final class StemSeparationViewModelTests: XCTestCase {
     /// queued files and a running separation survive (ported from the feature's session test).
     func testARebuiltPaneKeepsTheViewModelOfItsFirstVisit() {
         let context = ToolContext.testing(
-            settingsStore: FakeSettingsStore(),
+            settingsStore: stemSettingsStore(),
             preferences: InMemoryPreferenceStore(),
-            outputInbox: OutputInboxModel(store: FakeOutputInboxStore()),
+            outputInbox: OutputInboxModel(store: RecordingOutputInboxStore()),
             jobRunner: JobRunner(),
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let sessions = HubToolSessions()
@@ -107,8 +107,8 @@ final class StemSeparationViewModelTests: XCTestCase {
     }
 
     func testTestStartSeparationUsesLatestHelperPath() async throws {
-        let settingsStore = FakeSettingsStore()
-        XCTAssertNil(settingsStore.stored.helperTools.demucsMlx)
+        let settingsStore = stemSettingsStore()
+        XCTAssertNil(settingsStore.settings.helperTools.demucsMlx)
 
         let fileManager = FileManager.default
         let scratch = fileManager.temporaryDirectory
@@ -124,9 +124,9 @@ final class StemSeparationViewModelTests: XCTestCase {
         let outputRoot = scratch.appendingPathComponent("output", isDirectory: true)
         try fileManager.createDirectory(at: outputRoot, withIntermediateDirectories: true)
 
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
-        let processRunner = StubStemProcessRunner()
+        let processRunner = ScriptedProcessRunner(output: "", exitCode: 1, error: "stubbed")
         let backend = DemucsMLXBackend(
             commandBuilder: DemucsMLXCommandBuilder(locator: HelperToolLocator(
                 managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
@@ -147,8 +147,8 @@ final class StemSeparationViewModelTests: XCTestCase {
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let vm = StemSeparationViewModel(context: context, service: service)
@@ -166,7 +166,7 @@ final class StemSeparationViewModelTests: XCTestCase {
 
         XCTAssertEqual(vm.outputFolderURL, outputRoot)
         XCTAssertEqual(backend.configuredDemucsURL, helperURL)
-        XCTAssertEqual(processRunner.lastExecutableURL, helperURL)
+        XCTAssertEqual(processRunner.requests.last?.executableURL, helperURL)
     }
 
     func testStartSeparation_enqueuesJobAndObservesProgress() async throws {
@@ -256,9 +256,9 @@ final class StemSeparationViewModelTests: XCTestCase {
             try fileManager.createDirectory(at: scratch, withIntermediateDirectories: true)
             defer { try? fileManager.removeItem(at: scratch) }
 
-            let settingsStore = FakeSettingsStore()
-            settingsStore.stored.outputFolder = StoredFolderLocation(url: scratch)
-            let inbox = FakeOutputInboxStore()
+            let settingsStore = stemSettingsStore()
+            settingsStore.settings.outputFolder = StoredFolderLocation(url: scratch)
+            let inbox = RecordingOutputInboxStore()
             let runner = JobRunner()
             let center = ShellJobStatusCenter(jobRunner: runner)
             let backend = BlockingAfterFirstStemBackend()
@@ -273,8 +273,8 @@ final class StemSeparationViewModelTests: XCTestCase {
                 preferences: InMemoryPreferenceStore(),
                 outputInbox: OutputInboxModel(store: inbox),
                 jobRunner: runner,
-                fileActions: FixtureFileActions(),
-                diagnostics: FakeDiagnostics(),
+                fileActions: TestFileActions(),
+                diagnostics: SilentDiagnostics(),
                 processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
             )
             let vm = StemSeparationViewModel(context: context, service: service, youtubeWorkflow: workflow)
@@ -317,7 +317,7 @@ final class StemSeparationViewModelTests: XCTestCase {
     }
 
     func testRecentOutputs_filtersByToolID() async throws {
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let stemItem = OutputInboxItem(
             fileURL: URL(fileURLWithPath: "/out/vocals.wav"),
             sourceToolID: HubTool.stemSeparation,
@@ -341,7 +341,7 @@ final class StemSeparationViewModelTests: XCTestCase {
     }
 
     func testRecentOutputs_sortsNewestFirst() async throws {
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let older = OutputInboxItem(
             fileURL: URL(fileURLWithPath: "/out/older.wav"),
             sourceToolID: HubTool.stemSeparation,
@@ -368,16 +368,16 @@ final class StemSeparationViewModelTests: XCTestCase {
             systemDirectories: [],
             isExecutable: { _ in false }
         )
-        let settingsStore = FakeSettingsStore()
-        let inbox = FakeOutputInboxStore()
+        let settingsStore = stemSettingsStore()
+        let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             helperHealth: HelperToolHealth(
                 probe: HelperToolProbe(runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()), locator: emptyLocator),
@@ -408,8 +408,8 @@ final class StemSeparationViewModelTests: XCTestCase {
             systemDirectories: [],
             isExecutable: { _ in false }
         )
-        let settingsStore = FakeSettingsStore()
-        let inbox = FakeOutputInboxStore()
+        let settingsStore = stemSettingsStore()
+        let inbox = RecordingOutputInboxStore()
         let runner = JobRunner()
         let backend = MockStemSeparationBackend()
         backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
@@ -424,8 +424,8 @@ final class StemSeparationViewModelTests: XCTestCase {
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: runner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             helperHealth: HelperToolHealth(
                 probe: HelperToolProbe(runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()), locator: emptyLocator),
@@ -463,16 +463,16 @@ final class StemSeparationViewModelTests: XCTestCase {
                 .init(exitCode: 1, standardOutput: "", standardError: "boom line1\nline2")
             }
         }
-        let settingsStore = FakeSettingsStore()
-        let inbox = FakeOutputInboxStore()
+        let settingsStore = stemSettingsStore()
+        let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             helperHealth: HelperToolHealth(
                 probe: HelperToolProbe(runner: FailingRunner(), locator: fixtureLocator),
@@ -524,17 +524,17 @@ final class StemSeparationViewModelTests: XCTestCase {
         let customWording = "custom demucs helper blown up (code 9) XYZ"
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let settingsStore = FakeSettingsStore()
-        settingsStore.stored.outputFolder = StoredFolderLocation(url: root)
-        let inbox = FakeOutputInboxStore()
+        let settingsStore = stemSettingsStore()
+        settingsStore.settings.outputFolder = StoredFolderLocation(url: root)
+        let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let backend = MockStemSeparationBackend()
@@ -555,9 +555,9 @@ final class StemSeparationViewModelTests: XCTestCase {
         let customWording = "custom demucs helper blown up (code 9) XYZ"
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let settingsStore = FakeSettingsStore()
-        settingsStore.stored.outputFolder = StoredFolderLocation(url: root)
-        let inbox = FakeOutputInboxStore()
+        let settingsStore = stemSettingsStore()
+        settingsStore.settings.outputFolder = StoredFolderLocation(url: root)
+        let inbox = RecordingOutputInboxStore()
         let runner = JobRunner()
         let backend = MockStemSeparationBackend()
         backend.requestedResult = .failed(message: customWording, reason: .helperUnavailable)
@@ -572,8 +572,8 @@ final class StemSeparationViewModelTests: XCTestCase {
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: runner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let localBackend = MockStemSeparationBackend()
@@ -592,17 +592,17 @@ final class StemSeparationViewModelTests: XCTestCase {
     func testUntypedSameMissingBodyDoesNotSetSetup() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let settingsStore = FakeSettingsStore()
-        settingsStore.stored.outputFolder = StoredFolderLocation(url: root)
-        let inbox = FakeOutputInboxStore()
+        let settingsStore = stemSettingsStore()
+        settingsStore.settings.outputFolder = StoredFolderLocation(url: root)
+        let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let backend = MockStemSeparationBackend()
@@ -636,17 +636,17 @@ final class StemSeparationViewModelTests: XCTestCase {
         // Helper error is cleared by ready health.
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let settingsStore = FakeSettingsStore()
-        settingsStore.stored.outputFolder = StoredFolderLocation(url: root)
-        let inbox = FakeOutputInboxStore()
+        let settingsStore = stemSettingsStore()
+        settingsStore.settings.outputFolder = StoredFolderLocation(url: root)
+        let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             helperHealth: HelperToolHealth(
                 probe: readyChecker,
@@ -689,21 +689,23 @@ final class StemSeparationViewModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let blob = Data(#"{"vault":{"spaceIntent":"bogus"}}"#.utf8)
         defaults.set(blob, forKey: "nikoMusicHub.settings")
+        let chosenFolder = FileManager.default.temporaryDirectory.appendingPathComponent("stem-unreadable-\(UUID().uuidString)")
         let context = ToolContext.testing(
             settingsStore: UserDefaultsSettingsStore(userDefaults: defaults),
             preferences: InMemoryPreferenceStore(),
-            outputInbox: OutputInboxModel(store: FakeOutputInboxStore()),
+            outputInbox: OutputInboxModel(store: RecordingOutputInboxStore()),
             jobRunner: JobRunner(),
-            fileActions: ChoosingFileActions(
-                folder: FileManager.default.temporaryDirectory.appendingPathComponent("stem-unreadable-\(UUID().uuidString)"),
+            fileActions: TestFileActions(
+                outputFolder: chosenFolder,
+                directory: chosenFolder,
                 executable: URL(fileURLWithPath: "/usr/local/bin/demucs-mlx")
             ),
-            diagnostics: FakeDiagnostics(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
         let service = StemSeparationService(
             backend: MockStemSeparationBackend(),
-            outputInboxStore: FakeOutputInboxStore(),
+            outputInboxStore: RecordingOutputInboxStore(),
             jobRunner: JobRunner()
         )
 
@@ -735,15 +737,15 @@ final class StemSeparationViewModelTests: XCTestCase {
         }
         let custom = "/custom/demucs-mlx"
         let appSettings = AppSettingsObserver(store: settingsStore)
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: FixtureFileActions(),
-            diagnostics: FakeDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             appSettings: appSettings,
             helperHealth: HelperToolHealth(
@@ -795,7 +797,7 @@ final class StemSeparationViewModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(Data("not json".utf8), forKey: "nikoMusicHub.settings")
         let runner = JobRunner()
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let workflow = YouTubeStemSeparationWorkflow(
             downloader: FakeViewModelYouTubeAudioDownloader(),
             stemService: StemSeparationService(backend: MockStemSeparationBackend(), outputInboxStore: inbox, jobRunner: runner),
@@ -814,77 +816,6 @@ final class StemSeparationViewModelTests: XCTestCase {
         XCTAssertTrue(runner.listJobs().isEmpty, "nothing was downloaded")
         XCTAssertEqual(vm.isRunning, false)
         XCTAssertEqual(vm.errorMessage, StemSeparationHelperCopy.settingsUnreadable)
-    }
-}
-
-private struct ChoosingFileActions: FileActions {
-    let folder: URL
-    let executable: URL
-
-    @MainActor
-    func chooseOutputFolder() -> URL? { folder }
-    @MainActor
-    func chooseDirectory(prompt: String) -> URL? { folder }
-    @MainActor
-    func chooseExecutable(prompt: String) -> URL? { executable }
-    @MainActor
-    func chooseAudioFile(prompt: String) -> URL? { nil }
-    @MainActor
-    func revealInFinder(_ url: URL) {}
-}
-
-private final class FakeSettingsStore: SettingsStore, @unchecked Sendable {
-    private let fixtureOutputFolder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("stem-view-model-\(UUID().uuidString)", isDirectory: true)
-    var stored: AppSettings
-
-    init() {
-        stored = AppSettings(outputFolder: StoredFolderLocation(url: fixtureOutputFolder))
-    }
-
-    deinit {
-        try? FileManager.default.removeItem(at: fixtureOutputFolder)
-    }
-
-    func loadSettings() throws -> AppSettings { stored }
-    func saveSettings(_ settings: AppSettings) throws { stored = settings }
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
-        var settings = stored
-        update(&settings)
-        stored = settings
-    }
-}
-
-private struct FixtureFileActions: FileActions {
-    @MainActor
-    func chooseOutputFolder() -> URL? { nil }
-    @MainActor
-    func chooseDirectory(prompt: String) -> URL? { nil }
-    @MainActor
-    func chooseExecutable(prompt: String) -> URL? { nil }
-    @MainActor
-    func chooseAudioFile(prompt: String) -> URL? { nil }
-    @MainActor
-    func revealInFinder(_ url: URL) {}
-}
-
-private struct FakeDiagnostics: Diagnostics {
-    func log(_ level: DiagnosticLevel, _ message: String) {}
-}
-
-private final class StubStemProcessRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var recordedExecutableURL: URL?
-
-    var lastExecutableURL: URL? { lock.withLock { recordedExecutableURL } }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        lock.withLock { recordedExecutableURL = request.executableURL }
-        return ExternalProcessResult(
-            exitCode: 1,
-            standardOutput: "",
-            standardError: "stubbed"
-        )
     }
 }
 
@@ -940,4 +871,12 @@ private final class BlockingAfterFirstStemBackend: StemSeparationBackend, @unche
         lock.withLock { canceled = true }
         stopped.signal()
     }
+}
+
+/// Settings whose output folder is a fresh temporary folder.
+private func stemSettingsStore() -> InMemorySettingsStore {
+    InMemorySettingsStore(AppSettings(outputFolder: StoredFolderLocation(
+        url: FileManager.default.temporaryDirectory
+            .appendingPathComponent("stem-view-model-\(UUID().uuidString)", isDirectory: true)
+    )))
 }

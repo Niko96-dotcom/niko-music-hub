@@ -2,6 +2,7 @@
 import CoreTestSupport
 import CryptoKit
 import Foundation
+import HubTestSupport
 import XCTest
 
 @MainActor

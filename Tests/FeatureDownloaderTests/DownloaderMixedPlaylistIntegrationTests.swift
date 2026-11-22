@@ -28,14 +28,14 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
             systemDirectories: [],
             isExecutable: { $0 == "/fixture/yt-dlp" }
         )
-        let versionRunner = IntegrationVersionRunner()
+        let versionRunner = SimulateTitleRunner(title: "Playlist Title")
         let helperProbe = HelperToolProbe(runner: versionRunner, referenceDate: YtDlpVersionPolicy.parseVersionDate("2026.09.27"), locator: locator)
         let jobRunner = JobRunner()
         let settings = AppSettings(
             outputFolder: StoredFolderLocation(url: outputDir),
             helperTools: HelperToolSettings(ytDlp: URL(fileURLWithPath: "/fixture/yt-dlp"))
         )
-        let settingsStore = FixtureIntegrationSettingsStore(settings: settings)
+        let settingsStore = FixedSettingsStore(settings)
         let downloadRunner = MixedPlaylistIntegrationRunner(
             existingPath: existingURL.path,
             freshURL: freshURL,
@@ -49,7 +49,7 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
             settingsStore: settingsStore,
             simulateRunner: versionRunner
         )
-        let inbox = RecordingIntegrationInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let viewModel = makeIntegrationViewModel(
             settingsStore: settingsStore,
             useCase: useCase,
@@ -117,14 +117,14 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
             systemDirectories: [],
             isExecutable: { $0 == "/fixture/yt-dlp" }
         )
-        let versionRunner = IntegrationVersionRunner()
+        let versionRunner = SimulateTitleRunner(title: "Playlist Title")
         let helperProbe = HelperToolProbe(runner: versionRunner, referenceDate: YtDlpVersionPolicy.parseVersionDate("2026.09.27"), locator: locator)
         let jobRunner = JobRunner()
         let settings = AppSettings(
             outputFolder: StoredFolderLocation(url: outputDir),
             helperTools: HelperToolSettings(ytDlp: URL(fileURLWithPath: "/fixture/yt-dlp"))
         )
-        let settingsStore = FixtureIntegrationSettingsStore(settings: settings)
+        let settingsStore = FixedSettingsStore(settings)
         let downloader = YtDlpDownloader(runner: EmptyFailureIntegrationRunner())
         let useCase = DownloaderUseCase(
             downloader: downloader,
@@ -133,7 +133,7 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
             settingsStore: settingsStore,
             simulateRunner: versionRunner
         )
-        let inbox = RecordingIntegrationInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let viewModel = makeIntegrationViewModel(
             settingsStore: settingsStore,
             useCase: useCase,
@@ -160,20 +160,20 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
     // MARK: - Seams (reuse ViewModel helper setup; real useCase is injected)
 
     private func makeIntegrationViewModel(
-        settingsStore: FixtureIntegrationSettingsStore,
+        settingsStore: FixedSettingsStore,
         useCase: DownloaderUseCase,
         jobRunner: JobRunner,
-        outputInboxStore: RecordingIntegrationInboxStore,
+        outputInboxStore: RecordingOutputInboxStore,
         helperProbe: HelperToolProbe
     ) -> DownloaderViewModel {
         let appSettings = AppSettingsObserver(store: settingsStore)
         let context = ToolContext.testing(
             settingsStore: settingsStore,
-            preferences: FixtureIntegrationPreferenceStore(),
+            preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: outputInboxStore),
             jobRunner: jobRunner,
-            fileActions: FixtureIntegrationFileActions(),
-            diagnostics: FixtureIntegrationDiagnostics(),
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             appSettings: appSettings,
             helperHealth: HelperToolHealth(probe: helperProbe, appSettings: appSettings)
@@ -195,15 +195,6 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
 }
 
 // MARK: - Fixture runners (no real helpers or API calls)
-
-private struct IntegrationVersionRunner: ExternalProcessRunning {
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        if request.arguments.contains("--simulate") {
-            return ExternalProcessResult(exitCode: 0, standardOutput: "Playlist Title", standardError: "")
-        }
-        return ExternalProcessResult(exitCode: 0, standardOutput: "2026.08.19", standardError: "")
-    }
-}
 
 private final class MixedPlaylistIntegrationRunner: ExternalProcessRunning, @unchecked Sendable {
     private let lock = NSLock()
@@ -248,94 +239,4 @@ private struct EmptyFailureIntegrationRunner: ExternalProcessRunning {
             standardError: "ERROR: [youtube] abc: Video unavailable"
         )
     }
-}
-
-// MARK: - Fixture stores
-
-private struct FixtureIntegrationSettingsStore: SettingsStore {
-    var settings: AppSettings
-
-    func loadSettings() throws -> AppSettings { settings }
-    func saveSettings(_ settings: AppSettings) throws {}
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {}
-}
-
-/// Local in-memory preferences so the fixture never reads the host's
-/// persisted format selection and never writes to standard UserDefaults.
-private final class FixtureIntegrationPreferenceStore: PreferenceStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var bools: [String: Bool] = [:]
-    private var datas: [String: Data] = [:]
-    private var strings: [String: String] = [:]
-
-    func bool(forKey key: String) -> Bool? {
-        lock.withLock { bools[key] }
-    }
-
-    func set(_ value: Bool, forKey key: String) {
-        lock.withLock { bools[key] = value }
-    }
-
-    func data(forKey key: String) -> Data? {
-        lock.withLock { datas[key] }
-    }
-
-    func set(_ data: Data, forKey key: String) {
-        lock.withLock { datas[key] = data }
-    }
-
-    func string(forKey key: String) -> String? {
-        lock.withLock { strings[key] }
-    }
-
-    func set(_ value: String, forKey key: String) {
-        lock.withLock { strings[key] = value }
-    }
-
-    func removeObject(forKey key: String) {
-        lock.withLock {
-            bools.removeValue(forKey: key)
-            datas.removeValue(forKey: key)
-            strings.removeValue(forKey: key)
-        }
-    }
-}
-
-private final class RecordingIntegrationInboxStore: OutputInboxStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedItems: [OutputInboxItem] = []
-
-    var items: [OutputInboxItem] {
-        lock.withLock { storedItems }
-    }
-
-    func listItems() throws -> [OutputInboxItem] { items }
-
-    func addItem(_ item: OutputInboxItem) throws {
-        lock.withLock { storedItems.append(item) }
-    }
-
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private struct FixtureIntegrationFileActions: FileActions {
-    @MainActor
-    func chooseOutputFolder() -> URL? { nil }
-
-    @MainActor
-    func chooseDirectory(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func chooseExecutable(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func chooseAudioFile(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func revealInFinder(_ url: URL) {}
-}
-
-private struct FixtureIntegrationDiagnostics: Diagnostics {
-    func log(_ level: DiagnosticLevel, _ message: String) {}
 }

@@ -2,28 +2,20 @@
 import XCTest
 
 final class DownloadFormatSelectionTests: XCTestCase {
-    func testAudioWAVUsesExtractAudioFlags() {
-        let args = YtDlpFormatArgumentBuilder.arguments(
-            for: DownloadFormatSelection(mediaKind: .audioOnly, audioContainer: .wav)
-        )
-        XCTAssertEqual(args.formatSelector, "bestaudio/best")
-        XCTAssertEqual(args.extraArguments, ["--extract-audio", "--audio-format", "wav"])
-    }
-
-    func testAudioMP3UsesExtractAudioFlags() {
-        let args = YtDlpFormatArgumentBuilder.arguments(
-            for: DownloadFormatSelection(mediaKind: .audioOnly, audioContainer: .mp3)
-        )
-        XCTAssertEqual(args.formatSelector, "bestaudio/best")
-        XCTAssertEqual(args.extraArguments, ["--extract-audio", "--audio-format", "mp3"])
-    }
-
-    func testAudioBestDoesNotTranscode() {
-        let args = YtDlpFormatArgumentBuilder.arguments(
-            for: DownloadFormatSelection(mediaKind: .audioOnly, audioContainer: .best)
-        )
-        XCTAssertEqual(args.formatSelector, "bestaudio/best")
-        XCTAssertTrue(args.extraArguments.isEmpty)
+    /// Each audio container's selector and flags: WAV and MP3 extract audio, Best does not transcode.
+    func testAudioContainersPickTheirExtractFlags() {
+        let cases: [(container: DownloadAudioContainer, extra: [String])] = [
+            (.wav, ["--extract-audio", "--audio-format", "wav"]),
+            (.mp3, ["--extract-audio", "--audio-format", "mp3"]),
+            (.best, [])
+        ]
+        for testCase in cases {
+            let args = YtDlpFormatArgumentBuilder.arguments(
+                for: DownloadFormatSelection(mediaKind: .audioOnly, audioContainer: testCase.container)
+            )
+            XCTAssertEqual(args.formatSelector, "bestaudio/best", "\(testCase.container)")
+            XCTAssertEqual(args.extraArguments, testCase.extra, "\(testCase.container)")
+        }
     }
 
     func testVideo360MatchesPreviousDefault() {
@@ -54,5 +46,10 @@ final class DownloadFormatSelectionTests: XCTestCase {
     func testSummaryLabelReflectsSelection() {
         let selection = DownloadFormatSelection(mediaKind: .audioOnly, audioContainer: .m4a)
         XCTAssertEqual(selection.summaryLabel, "Audio — M4A")
+    }
+
+    func testMediaKindLabelsMatchVisibleCopy() {
+        XCTAssertEqual(DownloadMediaKind.audioOnly.label, "Audio only")
+        XCTAssertEqual(DownloadMediaKind.videoWithAudio.label, "Video + audio")
     }
 }

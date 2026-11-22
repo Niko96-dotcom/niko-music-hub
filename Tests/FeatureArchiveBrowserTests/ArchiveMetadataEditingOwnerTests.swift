@@ -58,29 +58,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         func revokeBoundDoneWork(for songID: String) { revoked.append(songID) }
     }
 
-    private final class OwnerFakeMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: [String: SongUserMetadata] = [:]
-        private var upsertAllCalls = 0
-        var failUpsertAll: Error?
-
-        var upsertAllCount: Int { lock.withLock { upsertAllCalls } }
-        var saved: [String: SongUserMetadata] { lock.withLock { stored } }
-
-        func loadAll() throws -> [String: SongUserMetadata] { lock.withLock { stored } }
-        func upsert(_ metadata: SongUserMetadata) throws {
-            try upsertAll([metadata])
-        }
-
-        func upsertAll(_ metadata: [SongUserMetadata]) throws {
-            if let failUpsertAll { throw failUpsertAll }
-            lock.withLock {
-                upsertAllCalls += 1
-                for item in metadata { stored[item.songID] = item }
-            }
-        }
-    }
-
     private enum OwnerTestError: Error {
         case forced
     }
@@ -165,7 +142,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testApplySongNotesNormalizesOncePreservingUnrelatedStatus() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Notes Song", workflow: .prod)
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let box = OwnerHostBox()
         box.songs = [song]
         box.scanned = [song]
@@ -180,8 +157,8 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
             appNote: "  New note  "
         )
 
-        XCTAssertEqual(store.upsertAllCount, 1, "three-field edit must persist once")
-        let stored = try XCTUnwrap(store.saved[song.id])
+        XCTAssertEqual(store.savedWrites, 1, "three-field edit must persist once")
+        let stored = try XCTUnwrap(store.stored[song.id])
         XCTAssertEqual(stored.virtualTitle, "New Title")
         XCTAssertEqual(stored.aliases, ["a1", "a2"])
         XCTAssertEqual(stored.appNote, "New note")
@@ -197,8 +174,8 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testLateCorruptionRefusesWriteAndInMemoryReplacement() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Race Song")
-        let store = OwnerFakeMetadataStore()
-        store.failUpsertAll = SongUserMetadataCorruptRowError(songIDs: [song.id])
+        let store = TestMetadataStore(keepsWrites: true)
+        store.writeError = SongUserMetadataCorruptRowError(songIDs: [song.id])
         let box = OwnerHostBox()
         box.songs = [song]
         box.scanned = [song]
@@ -209,7 +186,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         coordinator.updateVirtualTitle(for: song, title: "Visible Edit")
 
         XCTAssertTrue(box.replaced.isEmpty, "corruption refusal must not replace in-memory state")
-        XCTAssertNil(store.saved[song.id], "corruption refusal must not write the store")
+        XCTAssertNil(store.stored[song.id], "corruption refusal must not write the store")
         XCTAssertTrue(
             box.warnings.joined(separator: " ").contains("Race Song"),
             "refusal warning must name the song, got: \(box.warnings)"
@@ -223,8 +200,8 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testOrdinaryPersistenceFailureKeepsVisibleEditAndWarning() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Flaky Song")
-        let store = OwnerFakeMetadataStore()
-        store.failUpsertAll = OwnerTestError.forced
+        let store = TestMetadataStore(keepsWrites: true)
+        store.writeError = OwnerTestError.forced
         let box = OwnerHostBox()
         box.songs = [song]
         box.scanned = [song]
@@ -247,7 +224,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testLeavingDoneInvokesRevokeOnce() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Done Song", workflow: .done)
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let box = OwnerHostBox()
         box.songs = [song]
         box.scanned = [song]
@@ -266,7 +243,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     private func makeStatusHarness(
         song: Song,
         root: URL,
-        store: OwnerFakeMetadataStore
+        store: TestMetadataStore
     ) -> (coordinator: ArchiveMetadataController, box: OwnerHostBox, undo: UndoManager) {
         let box = OwnerHostBox()
         box.songs = [song]
@@ -285,12 +262,12 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testBoardPlacementSavesWithTheStatusAndUndoesInOneStep() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Placed Song", workflow: .prod)
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
 
         coordinator.updateWorkflowStatus(for: song, status: .prod, boardPosition: 12.5)
-        XCTAssertEqual(store.saved[song.id]?.workflowStatus, .prod)
-        XCTAssertEqual(store.saved[song.id]?.boardPosition, 12.5)
+        XCTAssertEqual(store.stored[song.id]?.workflowStatus, .prod)
+        XCTAssertEqual(store.stored[song.id]?.boardPosition, 12.5)
         let placed = try XCTUnwrap(box.replaced.last)
         XCTAssertEqual(placed.boardPosition, 12.5)
         XCTAssertEqual(undo.undoActionName, "Move Song")
@@ -316,14 +293,14 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testRefusedStatusChangeRegistersNoUndo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Refused Song")
-        let store = OwnerFakeMetadataStore()
-        store.failUpsertAll = SongUserMetadataCorruptRowError(songIDs: [song.id])
+        let store = TestMetadataStore(keepsWrites: true)
+        store.writeError = SongUserMetadataCorruptRowError(songIDs: [song.id])
         let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
 
         coordinator.updateWorkflowStatus(for: song, status: .prod)
 
         XCTAssertTrue(box.replaced.isEmpty, "a refused commit must not change the visible status")
-        XCTAssertNil(store.saved[song.id])
+        XCTAssertNil(store.stored[song.id])
         XCTAssertFalse(undo.canUndo, "no Undo for a change that never happened")
         XCTAssertTrue(box.revoked.isEmpty, "not leaving Done, nothing to revoke")
     }
@@ -331,13 +308,13 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testVaultBlockedStatusChangeRegistersNoUndo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Blocked Status Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
         box.blockedIDs = [song.id]
 
         coordinator.updateWorkflowStatus(for: song, status: .prod)
 
-        XCTAssertEqual(store.upsertAllCount, 0)
+        XCTAssertEqual(store.savedWrites, 0)
         XCTAssertTrue(box.replaced.isEmpty)
         XCTAssertFalse(undo.canUndo)
     }
@@ -345,8 +322,8 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testRefusedStatusChangeLeavingDoneStillRevokesDoneWorkWithoutUndo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Done Refused Song", workflow: .done)
-        let store = OwnerFakeMetadataStore()
-        store.failUpsertAll = SongUserMetadataCorruptRowError(songIDs: [song.id])
+        let store = TestMetadataStore(keepsWrites: true)
+        store.writeError = SongUserMetadataCorruptRowError(songIDs: [song.id])
         let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
 
         coordinator.updateWorkflowStatus(for: song, status: .prod)
@@ -359,7 +336,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testHealthyStatusChangeStillRegistersUndo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Healthy Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
 
         coordinator.updateWorkflowStatus(for: song, status: .prod)
@@ -372,13 +349,13 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testRefusedUndoOfStatusChangeRegistersNoRedo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Undo Refused Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
         coordinator.updateWorkflowStatus(for: song, status: .prod)
         let changed = try XCTUnwrap(box.replaced.last)
         XCTAssertEqual(changed.workflowStatus, .prod)
         box.songs = [changed]
-        store.failUpsertAll = SongUserMetadataCorruptRowError(songIDs: [song.id])
+        store.writeError = SongUserMetadataCorruptRowError(songIDs: [song.id])
 
         undo.undo()
 
@@ -390,7 +367,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testHealthyUndoOfStatusChangeRegistersRedo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Undo Healthy Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
         coordinator.updateWorkflowStatus(for: song, status: .prod)
         box.songs = [try XCTUnwrap(box.replaced.last)]
@@ -405,7 +382,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Paused Done", workflow: .done)
         try FileManager.default.createDirectory(at: song.folderPath, withIntermediateDirectories: true)
-        let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: OwnerFakeMetadataStore())
+        let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: TestMetadataStore(keepsWrites: true))
         box.vaultStatuses = ["Marked Done. Archiving is paused."]
         coordinator.registerWorkflowStatusUndo(songID: song.id, previousStatus: .prod, previousPosition: nil, actionName: "Mark Done")
 
@@ -422,7 +399,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testNoteCommitRegistersOneUndoThatRestoresTheOldValue() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Notes Undo Song")
-        let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: OwnerFakeMetadataStore())
+        let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: TestMetadataStore(keepsWrites: true))
 
         XCTAssertEqual(coordinator.commitVirtualTitle(for: song, title: "New Title"), .saved)
         XCTAssertEqual(undo.undoActionName, "Edit Song Notes")
@@ -443,13 +420,13 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testRefusedOrUnchangedNoteCommitRegistersNoUndo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Notes No Undo Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let (coordinator, _, undo) = makeStatusHarness(song: song, root: root, store: store)
 
         XCTAssertNotEqual(coordinator.commitAppNote(for: song, note: song.appNote ?? ""), .refused)
         XCTAssertFalse(undo.canUndo, "nothing changed, nothing to undo")
 
-        store.failUpsertAll = SongUserMetadataCorruptRowError(songIDs: [song.id])
+        store.writeError = SongUserMetadataCorruptRowError(songIDs: [song.id])
         XCTAssertEqual(coordinator.commitAppNote(for: song, note: "Refused note"), .refused)
         XCTAssertFalse(undo.canUndo, "a refused save stored nothing")
     }
@@ -457,7 +434,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testDraftFlushRegistersTheNotesUndo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Notes Flush Song")
-        let (coordinator, _, undo) = makeStatusHarness(song: song, root: root, store: OwnerFakeMetadataStore())
+        let (coordinator, _, undo) = makeStatusHarness(song: song, root: root, store: TestMetadataStore(keepsWrites: true))
 
         coordinator.flushMetadataDrafts(songID: song.id, virtualTitle: "Flushed", aliases: "one, two", appNote: "Note")
 
@@ -467,7 +444,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testRefusedUndoOfNotesEditRegistersNoRedo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Notes Undo Refused Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
         let outcome = coordinator.applySongNotes(
             for: song,
@@ -478,7 +455,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         XCTAssertEqual(outcome, .saved)
         let changed = try XCTUnwrap(box.replaced.last)
         box.songs = [changed]
-        store.failUpsertAll = SongUserMetadataCorruptRowError(songIDs: [song.id])
+        store.writeError = SongUserMetadataCorruptRowError(songIDs: [song.id])
 
         undo.undo()
 
@@ -489,8 +466,8 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testStatusChangeSavedWithWarningStillRegistersUndo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Warned Song")
-        let store = OwnerFakeMetadataStore()
-        store.failUpsertAll = OwnerTestError.forced
+        let store = TestMetadataStore(keepsWrites: true)
+        store.writeError = OwnerTestError.forced
         let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
 
         coordinator.updateWorkflowStatus(for: song, status: .prod)
@@ -504,7 +481,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testVaultBlockedGateRefusesEdit() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Blocked Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let box = OwnerHostBox()
         box.songs = [song]
         box.scanned = [song]
@@ -515,14 +492,14 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
 
         coordinator.updateAppNote(for: song, note: "blocked edit")
 
-        XCTAssertEqual(store.upsertAllCount, 0)
+        XCTAssertEqual(store.savedWrites, 0)
         XCTAssertTrue(box.replaced.isEmpty)
     }
 
     func testCannotMutateStatusRefusesStatusChange() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Frozen Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let box = OwnerHostBox()
         box.songs = [song]
         box.scanned = [song]
@@ -533,7 +510,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
 
         coordinator.updateWorkflowStatus(for: song, status: .prod)
 
-        XCTAssertEqual(store.upsertAllCount, 0)
+        XCTAssertEqual(store.savedWrites, 0)
         XCTAssertTrue(box.replaced.isEmpty)
         XCTAssertTrue(box.revoked.isEmpty)
     }
@@ -541,7 +518,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
     func testVanishedPeersCommandsNoOp() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Gone Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         var box: OwnerHostBox? = OwnerHostBox()
         box?.songs = [song]
         box?.scanned = [song]
@@ -565,7 +542,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         coordinator.updateWorkflowStatus(for: song, status: .prod)
         coordinator.scheduleIndexPersist(afterNanoseconds: 0)
 
-        XCTAssertEqual(store.upsertAllCount, 0)
+        XCTAssertEqual(store.savedWrites, 0)
         XCTAssertNil(coordinator.indexPersistTask, "missing generation must not schedule")
     }
 
@@ -575,7 +552,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         let root = try makeTempRoot()
         let oldSong = makeSong(in: root, named: "Old Song")
         let newSong = makeSong(in: root, named: "New Song")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let indexStore = HeldFirstWriteIndexStore()
         defer { indexStore.gate.signal() }
         let box = OwnerHostBox()
@@ -622,7 +599,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         let root = try makeTempRoot()
         let songA = makeSong(in: root, named: "Song A")
         let songB = makeSong(in: root, named: "Song B")
-        let store = OwnerFakeMetadataStore()
+        let store = TestMetadataStore(keepsWrites: true)
         let indexStore = RecordingIndexStore()
         let box = OwnerHostBox()
         box.songs = [songA]

@@ -46,7 +46,7 @@ private extension ToolContext {
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: EmptyOutputInboxStore()),
             jobRunner: IdleJobRunner(),
-            fileActions: NoFileActions(),
+            fileActions: TestFileActions(),
             diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )

@@ -1,6 +1,7 @@
 import AVFoundation
 import AppCore
 import FeatureAudioConverter
+import HubTestSupport
 import XCTest
 
 final class AudioConversionPipelineTests: XCTestCase {
@@ -20,9 +21,9 @@ final class AudioConversionPipelineTests: XCTestCase {
             spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
             converterPath: .native
         )
-        let native = FakeAudioConverter(result: .success(nativeResult))
+        let native = RecordingConverter(result: .success(nativeResult))
         let factory = RecordingFFmpegFactory(
-            converter: FakeAudioConverter(result: .failure(AudioConversionError.conversionFailed("unused")))
+            converter: RecordingConverter(result: .failure(AudioConversionError.conversionFailed("unused")))
         )
         let pipeline = makePipeline(native: native, factory: factory)
 
@@ -41,8 +42,8 @@ final class AudioConversionPipelineTests: XCTestCase {
             spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
             converterPath: .ffmpeg
         )
-        let native = FakeAudioConverter(result: .failure(AudioConversionError.unsupportedSourceType(request.sourceURL)))
-        let ffmpeg = FakeAudioConverter(result: .success(ffmpegResult))
+        let native = RecordingConverter(result: .failure(AudioConversionError.unsupportedSourceType(request.sourceURL)))
+        let ffmpeg = RecordingConverter(result: .success(ffmpegResult))
         let factory = RecordingFFmpegFactory(converter: ffmpeg)
         let pipeline = makePipeline(native: native, factory: factory)
 
@@ -63,14 +64,14 @@ final class AudioConversionPipelineTests: XCTestCase {
             spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
             converterPath: .ffmpeg
         )
-        let native = FakeAudioConverter(result: .failure(AudioConversionError.unsupportedSourceType(request.sourceURL)))
-        let factory = RecordingFFmpegFactory(converter: FakeAudioConverter(result: .success(ffmpegResult)))
+        let native = RecordingConverter(result: .failure(AudioConversionError.unsupportedSourceType(request.sourceURL)))
+        let factory = RecordingFFmpegFactory(converter: RecordingConverter(result: .success(ffmpegResult)))
         let pipeline = AudioConversionPipeline(
             native: native,
             helperSettings: HelperToolSettings(ffmpeg: nil),
             ffmpegConverterFactory: factory.makeConverter,
             helperProbe: HelperToolProbe(
-                runner: FakeExternalProcessRunner(result: .success(
+                runner: ScriptedProcessRunner(.success(
                     ExternalProcessResult(
                         exitCode: 0,
                         standardOutput: "ffmpeg version 8.1",
@@ -101,9 +102,9 @@ final class AudioConversionPipelineTests: XCTestCase {
             spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
             converterPath: .ffmpeg
         )
-        let factory = RecordingFFmpegFactory(converter: FakeAudioConverter(result: .success(ffmpegResult)))
+        let factory = RecordingFFmpegFactory(converter: RecordingConverter(result: .success(ffmpegResult)))
         let pipeline = AudioConversionPipeline(
-            native: FakeAudioConverter(result: .failure(AudioConversionError.unsupportedSourceType(URL(fileURLWithPath: "/tmp/x")))),
+            native: RecordingConverter(result: .failure(AudioConversionError.unsupportedSourceType(URL(fileURLWithPath: "/tmp/x")))),
             helperSettings: HelperToolSettings(ffmpeg: nil),
             ffmpegConverterFactory: factory.makeConverter,
             helperProbe: checker
@@ -129,9 +130,9 @@ final class AudioConversionPipelineTests: XCTestCase {
             spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
             converterPath: .ffmpeg
         )
-        let factory = RecordingFFmpegFactory(converter: FakeAudioConverter(result: .success(ffmpegResult)))
+        let factory = RecordingFFmpegFactory(converter: RecordingConverter(result: .success(ffmpegResult)))
         let pipeline = AudioConversionPipeline(
-            native: FakeAudioConverter(result: .failure(AudioConversionError.unsupportedSourceType(URL(fileURLWithPath: "/tmp/x")))),
+            native: RecordingConverter(result: .failure(AudioConversionError.unsupportedSourceType(URL(fileURLWithPath: "/tmp/x")))),
             helperSettings: HelperToolSettings(ffmpeg: nil),
             ffmpegConverterFactory: factory.makeConverter,
             helperProbe: checker
@@ -154,13 +155,13 @@ final class AudioConversionPipelineTests: XCTestCase {
 
     func testMissingFFmpegProducesRecoverableMessage() async throws {
         let request = makeRequest(sourceName: "Needs FFmpeg.mp3", sourceType: .mp3)
-        let native = FakeAudioConverter(result: .failure(AudioConversionError.conversionFailed("native failed")))
+        let native = RecordingConverter(result: .failure(AudioConversionError.conversionFailed("native failed")))
         let pipeline = AudioConversionPipeline(
             native: native,
             helperSettings: HelperToolSettings(ffmpeg: nil),
             ffmpegConverterFactory: nil,
             helperProbe: HelperToolProbe(
-                runner: FakeExternalProcessRunner(result: .success(
+                runner: ScriptedProcessRunner(.success(
                     ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
                 )),
                 locator: locator(executables: [])
@@ -183,9 +184,9 @@ final class AudioConversionPipelineTests: XCTestCase {
     func testUnreadableSourceErrorFallsBackToFFmpeg() async throws {
         let request = makeRequest(sourceName: "Read Error.wav")
         let readError = NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
-        let native = FakeAudioConverter(result: .failure(readError))
+        let native = RecordingConverter(result: .failure(readError))
         let factory = RecordingFFmpegFactory(
-            converter: FakeAudioConverter(result: .failure(AudioConversionError.conversionFailed("ffmpeg ran")))
+            converter: RecordingConverter(result: .failure(AudioConversionError.conversionFailed("ffmpeg ran")))
         )
         let pipeline = makePipeline(native: native, factory: factory)
 
@@ -225,14 +226,14 @@ final class AudioConversionPipelineTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: outputDirectory.path)
 
         let factory = RecordingFFmpegFactory(
-            converter: FakeAudioConverter(result: .failure(AudioConversionError.conversionFailed("unused")))
+            converter: RecordingConverter(result: .failure(AudioConversionError.conversionFailed("unused")))
         )
         let pipeline = AudioConversionPipeline(
             native: NativeAudioConverter(),
             helperSettings: HelperToolSettings(ffmpeg: nil),
             ffmpegConverterFactory: factory.makeConverter,
             helperProbe: HelperToolProbe(
-                runner: FakeExternalProcessRunner(result: .success(
+                runner: ScriptedProcessRunner(.success(
                     ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
                 )),
                 locator: locator(executables: [])
@@ -256,14 +257,14 @@ final class AudioConversionPipelineTests: XCTestCase {
     func testFallbackResultStillUsesVerifiedOutputSpec() async throws {
         let request = makeRequest(sourceName: "Verified Fallback.aiff", sourceType: .aiff)
         let verifiedSpec = WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 1)
-        let native = FakeAudioConverter(result: .failure(AudioConversionError.verificationFailed("native mismatch")))
+        let native = RecordingConverter(result: .failure(AudioConversionError.verificationFailed("native mismatch")))
         let ffmpegResult = ConversionResult(
             sourceURL: request.sourceURL,
             outputURL: request.outputDirectory.appendingPathComponent("Verified Fallback - 44100Hz 24bit.wav"),
             spec: verifiedSpec,
             converterPath: .ffmpeg
         )
-        let factory = RecordingFFmpegFactory(converter: FakeAudioConverter(result: .success(ffmpegResult)))
+        let factory = RecordingFFmpegFactory(converter: RecordingConverter(result: .success(ffmpegResult)))
         let pipeline = makePipeline(native: native, factory: factory)
 
         let result = try await pipeline.convert(request)
@@ -273,7 +274,7 @@ final class AudioConversionPipelineTests: XCTestCase {
     }
 
     private func makePipeline(
-        native: FakeAudioConverter,
+        native: RecordingConverter,
         factory: RecordingFFmpegFactory
     ) -> AudioConversionPipeline {
         let ffmpegURL = URL(fileURLWithPath: "/fixture/bin/ffmpeg")
@@ -282,7 +283,7 @@ final class AudioConversionPipelineTests: XCTestCase {
             helperSettings: HelperToolSettings(ffmpeg: ffmpegURL),
             ffmpegConverterFactory: factory.makeConverter,
             helperProbe: HelperToolProbe(
-                runner: FakeExternalProcessRunner(result: .success(
+                runner: ScriptedProcessRunner(.success(
                     ExternalProcessResult(
                         exitCode: 0,
                         standardOutput: "ffmpeg version 8.1",
@@ -309,27 +310,6 @@ final class AudioConversionPipelineTests: XCTestCase {
     }
 }
 
-private final class FakeAudioConverter: AudioConverting, @unchecked Sendable {
-    private let lock = NSLock()
-    private let result: Result<ConversionResult, Error>
-    private var storedRequests: [ConversionRequest] = []
-
-    var convertCallCount: Int {
-        lock.withLock { storedRequests.count }
-    }
-
-    init(result: Result<ConversionResult, Error>) {
-        self.result = result
-    }
-
-    func convert(_ request: ConversionRequest) async throws -> ConversionResult {
-        lock.withLock {
-            storedRequests.append(request)
-        }
-        return try result.get()
-    }
-}
-
 private final class RecordingFFmpegFactory: @unchecked Sendable {
     private let lock = NSLock()
     private let converter: any AudioConverting
@@ -352,14 +332,6 @@ private final class RecordingFFmpegFactory: @unchecked Sendable {
             urls.append(ffmpegURL)
         }
         return converter
-    }
-}
-
-private struct FakeExternalProcessRunner: ExternalProcessRunning {
-    var result: Result<ExternalProcessResult, Error>
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        try result.get()
     }
 }
 

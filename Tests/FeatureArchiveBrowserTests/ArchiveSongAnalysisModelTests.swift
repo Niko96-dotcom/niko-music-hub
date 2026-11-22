@@ -132,15 +132,18 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
         try await probe.started.wait("the estimator to start")
         model.clearForRootChange()
         try await probe.canceled.wait("the estimator to see the cancel")
-        // The analysis returns from the estimator and ends without applying.
+        // The estimator still answers with a valid BPM after it saw the cancel; the song stays selected, so
+        // only the cancellation guard keeps the cancelled load's result out of the cache.
         await analysis.value
 
-        XCTAssertNil(model.bpmEstimate(for: song))
+        XCTAssertNil(model.bpmEstimate(for: song), "a cancelled load's result is never published or cached")
+        XCTAssertTrue(model.mixdownBPMBySongID.isEmpty, "a cancelled load's result is never published or cached")
         XCTAssertEqual(model.keyEstimate(for: song)?.confidence, "cached", "only the missing BPM was loaded")
     }
 }
 
-/// An estimator that runs until its task is cancelled and signals both ends.
+/// An estimator that runs until its task is cancelled, signals both ends, and then still returns a valid
+/// estimate, as an estimator that ignores cancellation would.
 private final class CancelableEstimatorProbe: Sendable {
     let started = TestEvent()
     let canceled = TestEvent()
@@ -149,12 +152,9 @@ private final class CancelableEstimatorProbe: Sendable {
         started.signal()
         do {
             try await runUntilCancelled()
-            return MixdownBPMEstimate(bpm: 120, confidence: "test")
-        } catch is CancellationError {
-            canceled.signal()
-            return nil
         } catch {
-            return nil
+            canceled.signal()
         }
+        return MixdownBPMEstimate(bpm: 77, confidence: "after-cancel")
     }
 }

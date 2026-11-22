@@ -9,8 +9,8 @@ final class StemSeparationServiceTests: XCTestCase {
 
     private func makeService(
         backend: MockStemSeparationBackend,
-        inbox: FakeOutputInboxStore = FakeOutputInboxStore()
-    ) -> (StemSeparationService, JobRunner, FakeOutputInboxStore) {
+        inbox: RecordingOutputInboxStore = RecordingOutputInboxStore()
+    ) -> (StemSeparationService, JobRunner, RecordingOutputInboxStore) {
         let runner = JobRunner()
         let service = StemSeparationService(
             backend: backend,
@@ -66,7 +66,7 @@ final class StemSeparationServiceTests: XCTestCase {
 
         let input = makeInputFile()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let (service, runner, _) = makeService(backend: backend, inbox: inbox)
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
@@ -85,7 +85,7 @@ final class StemSeparationServiceTests: XCTestCase {
 
         let input = makeInputFile()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let (service, runner, _) = makeService(backend: backend, inbox: inbox)
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4, title: "Neon Hook")
 
@@ -108,7 +108,7 @@ final class StemSeparationServiceTests: XCTestCase {
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let (service, runner, _) = makeService(backend: backend, inbox: inbox)
         // About 237 bytes, like a long yt-dlp file name with a Japanese title and emoji.
         let title = String(repeating: "夜明けの歌", count: 14) + " 🎶🎶🎶 [dQw4w9WgXcQ]"
@@ -135,7 +135,7 @@ final class StemSeparationServiceTests: XCTestCase {
 
         let input = makeInputFile()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let (service, runner, _) = makeService(backend: backend, inbox: inbox)
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
@@ -313,7 +313,7 @@ final class StemSeparationServiceTests: XCTestCase {
         let runner = JobRunner()
         let service = StemSeparationService(
             backend: backend,
-            outputInboxStore: FakeOutputInboxStore(),
+            outputInboxStore: RecordingOutputInboxStore(),
             jobRunner: runner
         )
         let input = makeInputFile()
@@ -336,7 +336,7 @@ final class StemSeparationServiceTests: XCTestCase {
 
         let input = makeInputFile()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let inbox = FakeOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let (service, runner, _) = makeService(backend: backend, inbox: inbox)
         let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
 
@@ -382,7 +382,7 @@ final class StemSeparationServiceTests: XCTestCase {
         let runner = JobRunner()
         let service = StemSeparationService(
             backend: backend,
-            outputInboxStore: FakeOutputInboxStore(),
+            outputInboxStore: RecordingOutputInboxStore(),
             jobRunner: runner
         )
 
@@ -406,7 +406,7 @@ final class StemSeparationServiceTests: XCTestCase {
         for destination in fixture.refusedDestinations {
             let settings = fixture.settings(outputFolder: destination.url)
             let backend = MockStemSeparationBackend()
-            let inbox = FakeOutputInboxStore()
+            let inbox = RecordingOutputInboxStore()
             let runner = JobRunner()
             let service = StemSeparationService(
                 backend: backend,
@@ -441,7 +441,7 @@ final class StemSeparationServiceTests: XCTestCase {
         let runner = JobRunner()
         let service = StemSeparationService(
             backend: backend,
-            outputInboxStore: FakeOutputInboxStore(),
+            outputInboxStore: RecordingOutputInboxStore(),
             jobRunner: runner
         )
 
@@ -482,7 +482,7 @@ final class StemSeparationServiceTests: XCTestCase {
         let runner = JobRunner(taskFinished: { _ in operationReturned.signal() })
         let service = StemSeparationService(
             backend: backend,
-            outputInboxStore: FakeOutputInboxStore(),
+            outputInboxStore: RecordingOutputInboxStore(),
             jobRunner: runner
         )
 
@@ -627,40 +627,5 @@ private final class BlockingCancellationAwareProcessRunner: StreamingExternalPro
         }
         terminated.signal()
         continuation?.resume(throwing: CancellationError())
-    }
-}
-
-final class FakeOutputInboxStore: OutputInboxStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: [OutputInboxItem] = []
-
-    var items: [OutputInboxItem] { lock.withLock { stored } }
-
-    func listItems() throws -> [OutputInboxItem] { lock.withLock { stored } }
-
-    func addItem(_ item: OutputInboxItem) throws {
-        lock.withLock { stored.append(item) }
-    }
-
-    func updateItem(_ item: OutputInboxItem) throws {
-        lock.withLock {
-            if let index = stored.firstIndex(where: { $0.id == item.id }) {
-                stored[index] = item
-            }
-        }
-    }
-
-    func refreshAvailability() throws {
-        lock.withLock {
-            stored = stored.map { item in
-                var copy = item
-                if FileManager.default.fileExists(atPath: item.fileURL.path) {
-                    copy.status = .available
-                } else {
-                    copy.status = .missing
-                }
-                return copy
-            }
-        }
     }
 }

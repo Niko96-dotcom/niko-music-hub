@@ -354,7 +354,7 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
             .appendingPathComponent("fallback-inbox-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let inbox = RecordingInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let viewModel = AudioRecorderViewModel(
             capturePort: adapter,
             destination: .noProtectedRoots(at: directory),
@@ -839,13 +839,13 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         core: FakeRecorderBackend,
         probe: PermissionProbeStub,
         writerFactory: RecorderPCMWriterFactory? = nil
-    ) throws -> (AudioRecorderViewModel, RecordingInboxStore, URL) {
+    ) throws -> (AudioRecorderViewModel, RecordingOutputInboxStore, URL) {
         let session = makeSession(core: [core], fallback: [], probe: probe, writerFactory: writerFactory)
         let adapter = CoreAudioTapAdapter(sessionFactory: { session })
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("permission-card-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let inbox = RecordingInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let viewModel = AudioRecorderViewModel(
             capturePort: adapter,
             destination: .noProtectedRoots(at: directory),
@@ -1089,18 +1089,4 @@ private actor StreamLifetimeProbe {
     private(set) var finished = false
     func recordValue() { valueCount += 1 }
     func recordFinished() { finished = true }
-}
-
-private final class RecordingInboxStore: OutputInboxStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [OutputInboxItem] = []
-    func addItem(_ item: OutputInboxItem) throws { lock.withLock { items.append(item) } }
-    func listItems() throws -> [OutputInboxItem] { lock.withLock { items } }
-    func updateItem(_ item: OutputInboxItem) throws {
-        lock.withLock {
-            guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
-            items[index] = item
-        }
-    }
-    func refreshAvailability() throws {}
 }

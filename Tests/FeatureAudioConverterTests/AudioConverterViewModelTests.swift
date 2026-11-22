@@ -168,7 +168,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let source = try makeFile(named: "Needs Helper.mp3", in: directory)
-        let converter = RecordingViewModelConverter { _ in
+        let converter = RecordingConverter { _ in
             throw AudioConversionError.missingFFmpeg(
                 message: "FFmpeg is required for this file. Choose FFmpeg, then convert this file again."
             )
@@ -192,16 +192,17 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         let source = try makeFile(named: "Needs Helper.mp3", in: directory)
         let ffmpegURL = try makeFile(named: "ffmpeg", in: directory)
-        let settingsStore = FixtureSettingsStore(
-            settings: AppSettings(outputFolder: StoredFolderLocation(url: directory))
+        let settingsStore = InMemorySettingsStore(
+            AppSettings(outputFolder: StoredFolderLocation(url: directory)),
+            publishesChanges: true
         )
-        let converter = RecordingViewModelConverter { _ in
+        let converter = RecordingConverter { _ in
             throw AudioConversionError.missingFFmpeg(
                 message: "FFmpeg is required for this file. Choose FFmpeg, then convert this file again."
             )
         }
         let helperProbe = HelperToolProbe(
-            runner: FakeExternalProcessRunner(result: .success(
+            runner: ScriptedProcessRunner(.success(
                 ExternalProcessResult(
                     exitCode: 0,
                     standardOutput: "ffmpeg version 8.1",
@@ -237,13 +238,13 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         let source = try makeFile(named: "Needs Helper.mp3", in: directory)
         let ffmpegURL = try makeFile(named: "ffmpeg", in: directory)
-        let converter = RecordingViewModelConverter { _ in
+        let converter = RecordingConverter { _ in
             throw AudioConversionError.missingFFmpeg(
                 message: "FFmpeg is required for this file. Choose FFmpeg, then convert this file again."
             )
         }
         let helperProbe = HelperToolProbe(
-            runner: FakeExternalProcessRunner(result: .success(
+            runner: ScriptedProcessRunner(.success(
                 ExternalProcessResult(exitCode: 1, standardOutput: "", standardError: "bad helper")
             )),
             locator: HelperToolLocator(
@@ -268,44 +269,46 @@ final class AudioConverterViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.rows.first?.statusText, "Selected FFmpeg could not be used: bad helper")
     }
 
-    func testMissingFFmpegChangedWordingShowsRecoveryAndCanonicalCopy() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
+    /// A changed FFmpeg wording still shows the recovery and the canonical copy; a failed verification shows its
+    /// own copy and no helper recovery.
+    func testFailureCategoriesShowTheirCopyAndRecovery() async throws {
+        let cases: [(
+            name: String,
+            file: String,
+            error: AudioConversionError,
+            category: AudioConversionFailureCategory,
+            recovery: String?,
+            status: String
+        )] = [
+            (
+                "missing FFmpeg, changed wording", "Needs Helper.mp3",
+                .missingFFmpeg(message: "custom helper blown up (code 9) XYZ"),
+                .helperUnavailable, AudioConverterCopy.chooseFFmpeg, AudioConverterCopy.missingFFmpeg
+            ),
+            (
+                "verification failed", "Verify.wav",
+                .verificationFailed("checksum drift XYZ"),
+                .verificationFailed, nil, AudioConverterCopy.verificationFailed
+            )
+        ]
+        for testCase in cases {
+            let directory = try makeTemporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
 
-        let source = try makeFile(named: "Needs Helper.mp3", in: directory)
-        let converter = RecordingViewModelConverter { _ in
-            throw AudioConversionError.missingFFmpeg(message: "custom helper blown up (code 9) XYZ")
+            let source = try makeFile(named: testCase.file, in: directory)
+            let error = testCase.error
+            let converter = RecordingConverter { _ in throw error }
+            let viewModel = makeViewModel(outputFolder: directory, converter: converter)
+            viewModel.addFileURLs([source])
+
+            _ = await viewModel.convertQueuedRows()
+
+            let row = try XCTUnwrap(viewModel.rows.first, testCase.name)
+            XCTAssertEqual(row.state, .failed, testCase.name)
+            XCTAssertEqual(row.failureCategory, testCase.category, testCase.name)
+            XCTAssertEqual(row.recoveryActionTitle, testCase.recovery, testCase.name)
+            XCTAssertEqual(row.statusText, testCase.status, testCase.name)
         }
-        let viewModel = makeViewModel(outputFolder: directory, converter: converter)
-        viewModel.addFileURLs([source])
-
-        _ = await viewModel.convertQueuedRows()
-
-        let row = try XCTUnwrap(viewModel.rows.first)
-        XCTAssertEqual(row.state, .failed)
-        XCTAssertEqual(row.failureCategory, .helperUnavailable)
-        XCTAssertEqual(row.recoveryActionTitle, AudioConverterCopy.chooseFFmpeg)
-        XCTAssertEqual(row.statusText, AudioConverterCopy.missingFFmpeg)
-    }
-
-    func testVerificationFailedShowsSemanticCopyWithoutHelperRecovery() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let source = try makeFile(named: "Verify.wav", in: directory)
-        let converter = RecordingViewModelConverter { _ in
-            throw AudioConversionError.verificationFailed("checksum drift XYZ")
-        }
-        let viewModel = makeViewModel(outputFolder: directory, converter: converter)
-        viewModel.addFileURLs([source])
-
-        _ = await viewModel.convertQueuedRows()
-
-        let row = try XCTUnwrap(viewModel.rows.first)
-        XCTAssertEqual(row.state, .failed)
-        XCTAssertEqual(row.failureCategory, .verificationFailed)
-        XCTAssertNil(row.recoveryActionTitle)
-        XCTAssertEqual(row.statusText, AudioConverterCopy.verificationFailed)
     }
 
     func testGenericFailureWithHelperLookingTextShowsGenericCopyWithoutRecovery() async throws {
@@ -314,7 +317,7 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         let first = try makeFile(named: "Generic.wav", in: directory)
         let second = try makeFile(named: "HelperLook.wav", in: directory)
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             if request.sourceURL == first {
                 throw AudioConversionError.conversionFailed("verification stage exploded XYZ")
             }
@@ -339,10 +342,10 @@ final class AudioConverterViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let source = try makeFile(named: "DiskFull.wav", in: directory)
-        let converter = RecordingViewModelConverter { _ in
+        let converter = RecordingConverter { _ in
             throw AudioConversionError.conversionFailed("No space left on device XYZ")
         }
-        let diagnostics = RecordingDiagnostics()
+        let diagnostics = CapturingDiagnostics()
         let viewModel = makeViewModel(outputFolder: directory, converter: converter, diagnostics: diagnostics)
         viewModel.addFileURLs([source])
 
@@ -350,8 +353,8 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         XCTAssertEqual(viewModel.rows.first?.statusText, AudioConverterCopy.genericFailure)
         XCTAssertTrue(
-            diagnostics.messages.contains { $0.contains("DiskFull.wav") && $0.contains("No space left on device XYZ") },
-            "Diagnostics should keep the real cause: \(diagnostics.messages)"
+            diagnostics.lines.contains { $0.contains("DiskFull.wav") && $0.contains("No space left on device XYZ") },
+            "Diagnostics should keep the real cause: \(diagnostics.lines)"
         )
     }
 
@@ -362,7 +365,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let first = try makeFile(named: "First.wav", in: directory)
         let second = try makeFile(named: "Second.wav", in: directory)
         var viewModel: AudioConverterViewModel!
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             if request.sourceURL == first {
                 await MainActor.run {
                     viewModel.requestStopAfterCurrent()
@@ -387,7 +390,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let second = try makeFile(named: "Second.wav", in: directory)
         let third = try makeFile(named: "Third.wav", in: directory)
         var viewModel: AudioConverterViewModel!
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             if request.sourceURL == first {
                 await MainActor.run {
                     XCTAssertTrue(viewModel.canRequestStopAfterCurrent)
@@ -429,7 +432,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let second = try makeFile(named: "Second.wav", in: directory)
         let firstEntered = TestEvent()
         let releaseFirst = TestEvent()
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             if request.sourceURL == first {
                 firstEntered.signal()
                 await releaseFirst.parkUntilSignaled()
@@ -466,7 +469,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let first = try makeFile(named: "First.wav", in: directory)
         let second = try makeFile(named: "Second.wav", in: directory)
         var viewModel: AudioConverterViewModel!
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             if request.sourceURL == first {
                 await MainActor.run {
                     viewModel.requestStopAfterCurrent()
@@ -502,7 +505,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let second = try makeFile(named: "Second.m4a", in: directory)
         let firstEntered = TestEvent()
         let releaseFirst = TestEvent()
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             if request.sourceURL == first {
                 firstEntered.signal()
                 await releaseFirst.parkUntilSignaled()
@@ -543,7 +546,7 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         let first = try makeFile(named: "First.m4a", in: directory)
         let second = try makeFile(named: "Second.m4a", in: directory)
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             try await runUntilCancelled()
             return makeResult(for: request)
         }
@@ -573,7 +576,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         let source = try makeFile(named: "Loop.m4a", in: directory)
         let entered = TestEvent()
         let release = TestEvent()
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             entered.signal()
             await release.parkUntilSignaled()
             return makeResult(for: request)
@@ -597,13 +600,13 @@ final class AudioConverterViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let source = try makeFile(named: "Loop.m4a", in: directory)
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             makeResult(for: request)
         }
         let viewModel = makeViewModel(
             outputFolder: directory,
             converter: converter,
-            outputInboxStore: ThrowingFixtureOutputInboxStore()
+            outputInboxStore: RecordingOutputInboxStore(addError: OutputInboxTestError.forced)
         )
         viewModel.addFileURLs([source])
 
@@ -620,8 +623,9 @@ final class AudioConverterViewModelTests: XCTestCase {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let settingsStore = FixtureSettingsStore(
-            settings: AppSettings(outputFolder: StoredFolderLocation(url: directory))
+        let settingsStore = InMemorySettingsStore(
+            AppSettings(outputFolder: StoredFolderLocation(url: directory)),
+            publishesChanges: true
         )
         let viewModel = makeViewModel(outputFolder: directory, settingsStore: settingsStore)
 
@@ -681,7 +685,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let source = try makeFile(named: "Loop.m4a", in: directory)
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             makeResult(for: request)
         }
         let viewModel = makeViewModel(outputFolder: directory, converter: converter)
@@ -701,8 +705,9 @@ final class AudioConverterViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let source = try makeFile(named: "Loop.m4a", in: directory)
-        let settingsStore = FixtureSettingsStore(
-            settings: AppSettings(outputFolder: StoredFolderLocation(url: directory))
+        let settingsStore = InMemorySettingsStore(
+            AppSettings(outputFolder: StoredFolderLocation(url: directory)),
+            publishesChanges: true
         )
         let viewModel = makeViewModel(outputFolder: directory, settingsStore: settingsStore)
         viewModel.addFileURLs([source])
@@ -736,10 +741,11 @@ final class AudioConverterViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let source = try makeFile(named: "Loop.m4a", in: directory)
-        let settingsStore = FixtureSettingsStore(
-            settings: AppSettings(outputFolder: StoredFolderLocation(url: directory))
+        let settingsStore = InMemorySettingsStore(
+            AppSettings(outputFolder: StoredFolderLocation(url: directory)),
+            publishesChanges: true
         )
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             makeResult(for: request)
         }
         let viewModel = makeViewModel(
@@ -778,11 +784,12 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         let first = try makeFile(named: "First.m4a", in: directory)
         let second = try makeFile(named: "Second.m4a", in: directory)
-        let settingsStore = FixtureSettingsStore(
-            settings: AppSettings(outputFolder: StoredFolderLocation(url: directory))
+        let settingsStore = InMemorySettingsStore(
+            AppSettings(outputFolder: StoredFolderLocation(url: directory)),
+            publishesChanges: true
         )
         let admissionPreset = settingsStore.settings.audioPreset
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             // Durable change lands while the admitted run is in flight.
             try? settingsStore.updateSettings { settings in
                 settings.audioPreset = AudioPreset(
@@ -820,12 +827,13 @@ final class AudioConverterViewModelTests: XCTestCase {
 
         let first = try makeFile(named: "First.m4a", in: directory)
         let second = try makeFile(named: "Second.m4a", in: directory)
-        let settingsStore = FixtureSettingsStore(
-            settings: AppSettings(outputFolder: StoredFolderLocation(url: directory))
+        let settingsStore = InMemorySettingsStore(
+            AppSettings(outputFolder: StoredFolderLocation(url: directory)),
+            publishesChanges: true
         )
         let firstEntered = TestEvent()
         let releaseFirst = TestEvent()
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             if request.sourceURL == first {
                 firstEntered.signal()
                 await releaseFirst.parkUntilSignaled()
@@ -955,13 +963,14 @@ final class AudioConverterViewModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: archiveRoot, withIntermediateDirectories: true)
         let outputFolder = archiveRoot.appendingPathComponent("Out", isDirectory: true)
         let source = try makeFile(named: "Loop.m4a", in: directory)
-        let settingsStore = FixtureSettingsStore(
-            settings: AppSettings(
+        let settingsStore = InMemorySettingsStore(
+            AppSettings(
                 outputFolder: StoredFolderLocation(url: outputFolder),
                 archiveRoots: [StoredArchiveRoot(path: archiveRoot.path)]
-            )
+            ),
+            publishesChanges: true
         )
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             makeResult(for: request)
         }
         let viewModel = makeViewModel(
@@ -992,7 +1001,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let defaults = try makeUnreadableSettingsDefaults()
         let source = try makeFile(named: "Loop.m4a", in: directory)
-        let converter = RecordingViewModelConverter { request in
+        let converter = RecordingConverter { request in
             makeResult(for: request)
         }
         let viewModel = makeViewModel(
@@ -1026,7 +1035,7 @@ final class AudioConverterViewModelTests: XCTestCase {
         try settingsStore.saveSettings(AppSettings(outputFolder: StoredFolderLocation(url: directory)))
         let source = try makeFile(named: "Needs Helper.mp3", in: directory)
         let ffmpegURL = try makeFile(named: "ffmpeg", in: directory)
-        let converter = RecordingViewModelConverter { _ in
+        let converter = RecordingConverter { _ in
             throw AudioConversionError.missingFFmpeg(message: AudioConverterCopy.missingFFmpeg)
         }
         let viewModel = makeViewModel(outputFolder: directory, converter: converter, settingsStore: settingsStore)
@@ -1044,11 +1053,11 @@ final class AudioConverterViewModelTests: XCTestCase {
 
     private func makeViewModel(
         outputFolder: URL,
-        converter: RecordingViewModelConverter = RecordingViewModelConverter { request in
+        converter: RecordingConverter = RecordingConverter { request in
             makeResult(for: request)
         },
         settingsStore: (any SettingsStore)? = nil,
-        outputInboxStore: any OutputInboxStore = FixtureOutputInboxStore(),
+        outputInboxStore: any OutputInboxStore = EmptyOutputInboxStore(),
         helperProbe: HelperToolProbe = HelperToolProbe(
             runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             locator: HelperToolLocator(
@@ -1056,18 +1065,19 @@ final class AudioConverterViewModelTests: XCTestCase {
                 systemDirectories: []
             )
         ),
-        diagnostics: any Diagnostics = FixtureDiagnostics()
+        diagnostics: any Diagnostics = SilentDiagnostics()
     ) -> AudioConverterViewModel {
-        let settingsStore = settingsStore ?? FixtureSettingsStore(
-            settings: AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))
+        let settingsStore = settingsStore ?? InMemorySettingsStore(
+            AppSettings(outputFolder: StoredFolderLocation(url: outputFolder)),
+            publishesChanges: true
         )
         let appSettings = AppSettingsObserver(store: settingsStore)
         let context = ToolContext.testing(
             settingsStore: settingsStore,
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: outputInboxStore),
-            jobRunner: FixtureJobRunner(),
-            fileActions: FixtureFileActions(),
+            jobRunner: IdleJobRunner(),
+            fileActions: TestFileActions(),
             diagnostics: diagnostics,
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             appSettings: appSettings,
@@ -1122,135 +1132,6 @@ private func makeResult(for request: ConversionRequest) -> ConversionResult {
         spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
         converterPath: .native
     )
-}
-
-private final class FixtureSettingsStore: SettingsStore, @unchecked Sendable {
-    var settings: AppSettings
-    private let subject = PassthroughSubject<AppSettings, Never>()
-
-    init(settings: AppSettings) {
-        self.settings = settings
-    }
-
-    var settingsChanges: AnyPublisher<AppSettings, Never> {
-        subject.eraseToAnyPublisher()
-    }
-
-    func loadSettings() throws -> AppSettings {
-        settings
-    }
-
-    func saveSettings(_ settings: AppSettings) throws {
-        self.settings = settings
-        subject.send(settings)
-    }
-
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
-        update(&settings)
-        subject.send(settings)
-    }
-}
-
-private struct FixtureOutputInboxStore: OutputInboxStore {
-    func listItems() throws -> [OutputInboxItem] { [] }
-    func addItem(_ item: OutputInboxItem) throws {}
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private struct ThrowingFixtureOutputInboxStore: OutputInboxStore {
-    func listItems() throws -> [OutputInboxItem] { [] }
-    func addItem(_ item: OutputInboxItem) throws {
-        throw FixtureOutputInboxError.forced
-    }
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private enum FixtureOutputInboxError: LocalizedError {
-    case forced
-
-    var errorDescription: String? {
-        "forced inbox failure"
-    }
-}
-
-private struct FixtureJobRunner: JobRunning {
-    func listJobs() -> [Job] { [] }
-    func job(id: Job.ID) -> Job? { nil }
-    func enqueue(
-        title: String,
-        sourceToolID: HubTool,
-        activityVerb: String? = nil,
-        cancelTarget: InAppJobCancelTarget? = nil,
-        operation: @escaping @Sendable (JobProgress) async throws -> Void
-    ) -> Job {
-        Job(sourceToolID: sourceToolID, title: title)
-    }
-    func cancelJob(id: Job.ID) {}
-}
-
-private struct FixtureFileActions: FileActions {
-    @MainActor
-    func chooseOutputFolder() -> URL? { nil }
-
-    @MainActor
-    func chooseDirectory(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func chooseExecutable(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func chooseAudioFile(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func revealInFinder(_ url: URL) {}
-}
-
-private struct FixtureDiagnostics: Diagnostics {
-    func log(_ level: DiagnosticLevel, _ message: String) {}
-}
-
-private final class RecordingDiagnostics: Diagnostics, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedMessages: [String] = []
-
-    var messages: [String] {
-        lock.withLock { storedMessages }
-    }
-
-    func log(_ level: DiagnosticLevel, _ message: String) {
-        lock.withLock { storedMessages.append(message) }
-    }
-}
-
-private struct FakeExternalProcessRunner: ExternalProcessRunning {
-    var result: Result<ExternalProcessResult, Error>
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        try result.get()
-    }
-}
-
-private final class RecordingViewModelConverter: AudioConverting, @unchecked Sendable {
-    private let lock = NSLock()
-    private let handler: @Sendable (ConversionRequest) async throws -> ConversionResult
-    private var storedRequests: [ConversionRequest] = []
-
-    var requests: [ConversionRequest] {
-        lock.withLock { storedRequests }
-    }
-
-    init(handler: @escaping @Sendable (ConversionRequest) async throws -> ConversionResult) {
-        self.handler = handler
-    }
-
-    func convert(_ request: ConversionRequest) async throws -> ConversionResult {
-        lock.withLock {
-            storedRequests.append(request)
-        }
-        return try await handler(request)
-    }
 }
 
 private final class EmissionCounter: @unchecked Sendable {

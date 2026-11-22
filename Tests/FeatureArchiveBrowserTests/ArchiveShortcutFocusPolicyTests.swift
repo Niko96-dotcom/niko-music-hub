@@ -90,4 +90,28 @@ final class ArchiveShortcutFocusPolicyTests: XCTestCase {
         ArchiveShortcutFocusPolicy.claimArchiveKeyFocus()
         XCTAssertFalse(ArchiveShortcutFocusPolicy.allowsSongShortcuts(archiveFocused: true, firstResponder: nil))
     }
+
+    /// Space toggles the loaded preview when nothing else is selected (or the selection is the loaded song),
+    /// does nothing without a selection or a preview, and auditions a selection that is not loaded: after Down
+    /// to another song, Space loads that song, not the stale player (NMH-006).
+    func testSpaceResolvesFromSelectionAndLoadedPreview() {
+        let cases: [(name: String, selected: String?, loaded: String?, hasPreview: Bool, action: ArchiveSpacePreviewAction)] = [
+            ("no selection, preview loaded", nil, "a", true, .toggleLoaded),
+            ("no selection, no preview", nil, nil, false, .none),
+            ("selection differs from the loaded preview", "amber", "neon", true, .auditionSelected),
+            ("selection is the loaded preview", "neon", "neon", true, .toggleLoaded),
+            ("nothing loaded yet", "neon", nil, false, .auditionSelected)
+        ]
+        for testCase in cases {
+            XCTAssertEqual(
+                ArchiveSpacePreviewAction.resolve(
+                    selectedSongID: testCase.selected,
+                    loadedSongID: testCase.loaded,
+                    hasLoadedPreview: testCase.hasPreview
+                ),
+                testCase.action,
+                testCase.name
+            )
+        }
+    }
 }

@@ -1,6 +1,7 @@
 import AVFoundation
 import AppCore
 import FeatureAudioConverter
+import HubTestSupport
 import XCTest
 
 final class FFmpegAudioConverterTests: XCTestCase {
@@ -12,7 +13,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
         try writeTestWAV(to: sourceURL, sampleRate: 44100, bitDepth: 16, channelCount: 2)
 
-        let runner = RecordingRunner { request in
+        let runner = ScriptedProcessRunner { request in
             try writeTestWAV(
                 to: URL(fileURLWithPath: request.arguments.last ?? ""),
                 sampleRate: 44100,
@@ -69,7 +70,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         var preset = AudioPreset.cubaseDefault
         preset.bitDepth = 16
 
-        let runner = RecordingRunner { request in
+        let runner = ScriptedProcessRunner { request in
             try writeTestWAV(
                 to: URL(fileURLWithPath: request.arguments.last ?? ""),
                 sampleRate: 44100,
@@ -104,7 +105,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         try Data("source".utf8).write(to: sourceURL)
         let converter = FFmpegAudioConverter(
             ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
-            runner: RecordingRunner { _ in
+            runner: ScriptedProcessRunner { _ in
                 ExternalProcessResult(exitCode: 2, standardOutput: "", standardError: "decode failed")
             }
         )
@@ -136,7 +137,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         let sourceURL = directory.appendingPathComponent("Verified.m4a")
         let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
         try Data("source".utf8).write(to: sourceURL)
-        let runner = RecordingRunner { request in
+        let runner = ScriptedProcessRunner { request in
             try writeTestWAV(
                 to: URL(fileURLWithPath: request.arguments.last ?? ""),
                 sampleRate: 44100,
@@ -174,7 +175,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         try Data("source".utf8).write(to: sourceURL)
         let converter = FFmpegAudioConverter(
             ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
-            runner: RecordingRunner { request in
+            runner: ScriptedProcessRunner { request in
                 try writeTestWAV(
                     to: URL(fileURLWithPath: request.arguments.last ?? ""),
                     sampleRate: 48000,
@@ -221,7 +222,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         preset.channelMode = .stereo
         let converter = FFmpegAudioConverter(
             ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
-            runner: RecordingRunner { _ in
+            runner: ScriptedProcessRunner { _ in
                 XCTFail("Unsupported bit depth should fail before process launch")
                 return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
             }
@@ -252,7 +253,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         var preset = AudioPreset.cubaseDefault
         preset.bitDepth = 32
 
-        let runner = RecordingRunner { request in
+        let runner = ScriptedProcessRunner { request in
             try writeTestWAV(
                 to: URL(fileURLWithPath: request.arguments.last ?? ""),
                 sampleRate: 44100,
@@ -286,7 +287,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         let sourceURL = directory.appendingPathComponent("Mono Source.mp3")
         let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
         try Data("source".utf8).write(to: sourceURL)
-        let runner = RecordingRunner { request in
+        let runner = ScriptedProcessRunner { request in
             if request.arguments.last == sourceURL.path {
                 return ExternalProcessResult(
                     exitCode: 1,
@@ -331,7 +332,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         let sourceURL = directory.appendingPathComponent("Quad Source.mp3")
         let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
         try Data("source".utf8).write(to: sourceURL)
-        let runner = RecordingRunner { request in
+        let runner = ScriptedProcessRunner { request in
             if request.arguments.last == sourceURL.path {
                 return ExternalProcessResult(
                     exitCode: 1,
@@ -385,27 +386,6 @@ final class FFmpegAudioConverterTests: XCTestCase {
             .appendingPathComponent("OutsideCubaseHubTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
-    }
-}
-
-private final class RecordingRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private let handler: @Sendable (ExternalProcessRequest) throws -> ExternalProcessResult
-    private var storedRequests: [ExternalProcessRequest] = []
-
-    var requests: [ExternalProcessRequest] {
-        lock.withLock { storedRequests }
-    }
-
-    init(handler: @escaping @Sendable (ExternalProcessRequest) throws -> ExternalProcessResult) {
-        self.handler = handler
-    }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        lock.withLock {
-            storedRequests.append(request)
-        }
-        return try handler(request)
     }
 }
 

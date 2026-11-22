@@ -10,6 +10,10 @@ final class DownloadStallMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.checkStalled())
         clock.advance(by: 1)
         XCTAssertTrue(monitor.checkStalled())
+        XCTAssertEqual(
+            DownloadStallMonitor.stallErrorMessage,
+            "Download stalled — no progress for 2 minutes"
+        )
     }
 
     func testActivityResetsStallWindow() {
@@ -20,13 +24,6 @@ final class DownloadStallMonitorTests: XCTestCase {
         monitor.recordActivity()
         clock.advance(by: 119)
         XCTAssertFalse(monitor.checkStalled())
-    }
-
-    func testStallErrorMessage() {
-        XCTAssertEqual(
-            DownloadStallMonitor.stallErrorMessage,
-            "Download stalled — no progress for 2 minutes"
-        )
     }
 
     func testSlowHintAfter30Seconds() {
@@ -47,16 +44,6 @@ final class DownloadStallMonitorTests: XCTestCase {
             "Still working. This download has not reported new data."
         )
         XCTAssertEqual(DownloadStallMonitor.slowHintSeconds, 30)
-    }
-
-    func testFakeClockAdvancesWithoutSleep() {
-        let clock = FakeDownloadStallClock(start: Date())
-        let monitor = DownloadStallMonitor(clock: clock)
-        monitor.recordActivity()
-        for _ in 0..<5 {
-            clock.advance(by: 30)
-        }
-        XCTAssertTrue(monitor.checkStalled())
     }
 
     func testPostProcessingSilenceUsesThirtyMinuteCeilingAndHidesSlowHint() {

@@ -2,11 +2,12 @@ import AppCore
 import CoreTestSupport
 import Darwin
 @testable import FeatureDownloader
+import HubTestSupport
 import XCTest
 
 final class YtDlpDownloaderTests: XCTestCase {
     func testNonZeroExitKeepsTypedFailureWithoutOutputs() async throws {
-        let downloader = YtDlpDownloader(runner: NonZeroExitRunner())
+        let downloader = YtDlpDownloader(runner: ScriptedProcessRunner(output: "", exitCode: 1, error: "ERROR"))
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
             sourceURL: URL(string: "https://example.com")!,
@@ -22,7 +23,7 @@ final class YtDlpDownloaderTests: XCTestCase {
     }
 
     func testNonZeroExitWithEmptyStderrFallsBackToExitCodeMessage() async throws {
-        let downloader = YtDlpDownloader(runner: SilentNonZeroExitRunner())
+        let downloader = YtDlpDownloader(runner: ScriptedProcessRunner(output: "", exitCode: 3))
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
             sourceURL: URL(string: "https://example.com")!,
@@ -35,7 +36,7 @@ final class YtDlpDownloaderTests: XCTestCase {
     }
 
     func testInvokesConfiguredExecutableWithURLAsSingleArgument() async throws {
-        let runner = CapturingRunner()
+        let runner = ScriptedProcessRunner(output: "")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/tmp/helper tools/yt-dlp"),
@@ -45,14 +46,14 @@ final class YtDlpDownloaderTests: XCTestCase {
 
         _ = try await downloader.download(request) { _ in }
 
-        let invocation = try XCTUnwrap(runner.lastRequest)
+        let invocation = try XCTUnwrap(runner.requests.last)
         XCTAssertEqual(invocation.executableURL, request.ytDlpURL)
         XCTAssertEqual(invocation.arguments.last, request.sourceURL.absoluteString)
         XCTAssertFalse(invocation.arguments.contains("-c"))
     }
 
     func testDownloadAppliesBoundedNetworkRetries() async throws {
-        let runner = CapturingRunner()
+        let runner = ScriptedProcessRunner(output: "")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -62,24 +63,24 @@ final class YtDlpDownloaderTests: XCTestCase {
 
         _ = try await downloader.download(request) { _ in }
 
-        XCTAssertEqual(runner.lastRequest?.arguments.contains("--socket-timeout"), true)
-        XCTAssertEqual(runner.lastRequest?.arguments.contains("--retries"), true)
-        XCTAssertEqual(runner.lastRequest?.arguments.contains("--fragment-retries"), true)
-        XCTAssertEqual(runner.lastRequest?.arguments.contains("--extractor-retries"), true)
+        XCTAssertEqual(runner.requests.last?.arguments.contains("--socket-timeout"), true)
+        XCTAssertEqual(runner.requests.last?.arguments.contains("--retries"), true)
+        XCTAssertEqual(runner.requests.last?.arguments.contains("--fragment-retries"), true)
+        XCTAssertEqual(runner.requests.last?.arguments.contains("--extractor-retries"), true)
         XCTAssertEqual(
-            runner.lastRequest?.arguments.contains("best[height<=360][ext=mp4]/best[height<=360]/worst"),
+            runner.requests.last?.arguments.contains("best[height<=360][ext=mp4]/best[height<=360]/worst"),
             true
         )
-        XCTAssertEqual(runner.lastRequest?.arguments.contains("-f"), true)
-        XCTAssertNil(runner.lastRequest?.timeoutSeconds)
-        XCTAssertEqual(runner.lastRequest?.arguments.contains("--progress"), true)
-        XCTAssertEqual(runner.lastRequest?.arguments.contains("--progress-template"), true)
-        XCTAssertEqual(runner.lastRequest?.arguments.contains("--no-playlist"), true)
-        XCTAssertTrue(runner.lastRequest?.arguments.contains(YtDlpDownloadCommandBuilder.progressTemplate) ?? false)
+        XCTAssertEqual(runner.requests.last?.arguments.contains("-f"), true)
+        XCTAssertNil(runner.requests.last?.timeoutSeconds)
+        XCTAssertEqual(runner.requests.last?.arguments.contains("--progress"), true)
+        XCTAssertEqual(runner.requests.last?.arguments.contains("--progress-template"), true)
+        XCTAssertEqual(runner.requests.last?.arguments.contains("--no-playlist"), true)
+        XCTAssertTrue(runner.requests.last?.arguments.contains(YtDlpDownloadCommandBuilder.progressTemplate) ?? false)
     }
 
     func testDownloadDoesNotForceOverwriteExistingOutputs() async throws {
-        let runner = CapturingRunner()
+        let runner = ScriptedProcessRunner(output: "")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -89,7 +90,7 @@ final class YtDlpDownloaderTests: XCTestCase {
 
         _ = try await downloader.download(request) { _ in }
 
-        let arguments = try XCTUnwrap(runner.lastRequest?.arguments)
+        let arguments = try XCTUnwrap(runner.requests.last?.arguments)
         XCTAssertFalse(arguments.contains("--force-overwrites"))
         XCTAssertTrue(arguments.contains("--no-overwrites"))
         XCTAssertTrue(arguments.contains("--print"))
@@ -207,7 +208,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outputDir) }
         let fileURL = outputDir.appendingPathComponent("existing-\(UUID().uuidString).mp4")
         FileManager.default.createFile(atPath: fileURL.path, contents: Data("x".utf8))
-        let runner = AlreadyDownloadedRunner(markerPath: fileURL.path)
+        let runner = ScriptedProcessRunner(output: "[download] \(fileURL.path) has already been downloaded\n")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -227,7 +228,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: outputDir) }
         let missing = outputDir.appendingPathComponent("missing-\(UUID().uuidString).mp4")
-        let runner = AlreadyDownloadedRunner(markerPath: missing.path)
+        let runner = ScriptedProcessRunner(output: "[download] \(missing.path) has already been downloaded\n")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -245,7 +246,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outputDir) }
         let subdir = outputDir.appendingPathComponent("subdir-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
-        let runner = AlreadyDownloadedRunner(markerPath: subdir.path)
+        let runner = ScriptedProcessRunner(output: "[download] \(subdir.path) has already been downloaded\n")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -269,7 +270,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         }
         let outsideFile = outsideDir.appendingPathComponent("outside-\(UUID().uuidString).mp4")
         FileManager.default.createFile(atPath: outsideFile.path, contents: Data("x".utf8))
-        let runner = AlreadyDownloadedRunner(markerPath: outsideFile.path)
+        let runner = ScriptedProcessRunner(output: "[download] \(outsideFile.path) has already been downloaded\n")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -297,7 +298,7 @@ final class YtDlpDownloaderTests: XCTestCase {
             throw XCTSkip("Symlinks are not supported on this platform.")
         }
         let escapePath = linkURL.appendingPathComponent(outsideFile.lastPathComponent).path
-        let runner = AlreadyDownloadedRunner(markerPath: escapePath)
+        let runner = ScriptedProcessRunner(output: "[download] \(escapePath) has already been downloaded\n")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -341,7 +342,7 @@ final class YtDlpDownloaderTests: XCTestCase {
             .appendingPathComponent("ytdlp-partial-args-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: outputDir) }
-        let runner = CapturingRunner()
+        let runner = ScriptedProcessRunner(output: "")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -351,7 +352,7 @@ final class YtDlpDownloaderTests: XCTestCase {
 
         _ = try await downloader.download(request) { _ in }
 
-        let arguments = try XCTUnwrap(runner.lastRequest?.arguments)
+        let arguments = try XCTUnwrap(runner.requests.last?.arguments)
         let pathValues = arguments.indices.filter { arguments[$0] == "-P" }.map { arguments[$0 + 1] }
         XCTAssertEqual(pathValues.count, 2)
         XCTAssertTrue(pathValues.contains("home:\(outputDir.path)"))
@@ -459,7 +460,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: outputDir) }
         let missing = outputDir.appendingPathComponent("ghost-\(UUID().uuidString).mp4")
-        let runner = AlreadyDownloadedRunner(markerPath: missing.path)
+        let runner = ScriptedProcessRunner(output: "[download] \(missing.path) has already been downloaded\n")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -479,7 +480,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outputDir) }
         let scratchFile = scratchDir.appendingPathComponent("fragment-\(UUID().uuidString).mp4")
         FileManager.default.createFile(atPath: scratchFile.path, contents: Data("x".utf8))
-        let runner = AlreadyDownloadedRunner(markerPath: scratchFile.path)
+        let runner = ScriptedProcessRunner(output: "[download] \(scratchFile.path) has already been downloaded\n")
         let downloader = YtDlpDownloader(runner: runner)
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
@@ -647,7 +648,11 @@ final class YtDlpDownloaderTests: XCTestCase {
             .appendingPathComponent("ytdlp-permanent-timeout-path-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: outputDir) }
-        let downloader = YtDlpDownloader(runner: PermanentStderrTimeoutPathRunner())
+        let downloader = YtDlpDownloader(runner: ScriptedProcessRunner(
+            output: "[download] Destination: /fixture/Timeout [id].mp4\n",
+            exitCode: 1,
+            error: "ERROR: [youtube] abc: Video unavailable"
+        ))
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
             sourceURL: URL(string: "https://example.com")!,
@@ -666,7 +671,7 @@ final class YtDlpDownloaderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outputDir) }
         let progressStdout = (0..<200).map { _ in "[download]  45.2% of 10.0MiB at 1.0MiB/s ETA 00:05" }
             .joined(separator: "\n") + "\n[download] Destination: /tmp/final-\(UUID().uuidString).mp4\n"
-        let downloader = YtDlpDownloader(runner: ProgressStdoutFailureRunner(stdout: progressStdout, exitCode: 1))
+        let downloader = YtDlpDownloader(runner: ScriptedProcessRunner(output: progressStdout, exitCode: 1))
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
             sourceURL: URL(string: "https://example.com")!,
@@ -689,7 +694,7 @@ final class YtDlpDownloaderTests: XCTestCase {
             "ERROR: read timed out",
             "[download] Destination: /tmp/other.mp4",
         ].joined(separator: "\n") + "\n"
-        let downloader = YtDlpDownloader(runner: ProgressStdoutFailureRunner(stdout: stdout, exitCode: 1))
+        let downloader = YtDlpDownloader(runner: ScriptedProcessRunner(output: stdout, exitCode: 1))
         let request = DownloadRequest(
             ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
             sourceURL: URL(string: "https://example.com")!,
@@ -779,37 +784,6 @@ final class YtDlpDownloaderTests: XCTestCase {
     }
 }
 
-private struct NonZeroExitRunner: ExternalProcessRunning {
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        .init(exitCode: 1, standardOutput: "", standardError: "ERROR")
-    }
-}
-
-private struct SilentNonZeroExitRunner: ExternalProcessRunning {
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        .init(exitCode: 3, standardOutput: "", standardError: "")
-    }
-}
-
-private struct PermanentStderrTimeoutPathRunner: ExternalProcessRunning {
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        .init(
-            exitCode: 1,
-            standardOutput: "[download] Destination: /fixture/Timeout [id].mp4\n",
-            standardError: "ERROR: [youtube] abc: Video unavailable"
-        )
-    }
-}
-
-private struct ProgressStdoutFailureRunner: ExternalProcessRunning {
-    let stdout: String
-    let exitCode: Int32
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        .init(exitCode: exitCode, standardOutput: stdout, standardError: "")
-    }
-}
-
 private struct MixedPlaylistFailureRunner: ExternalProcessRunning {
     let existingPath: String
     let freshURL: URL
@@ -869,30 +843,6 @@ private final class MarkerThenHangRunner: StreamingExternalProcessRunning, @unch
         emittedMarker.signal()
         try await runUntilCancelled()
         throw CancellationError()
-    }
-}
-
-private struct AlreadyDownloadedRunner: ExternalProcessRunning {
-    let markerPath: String
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        .init(exitCode: 0, standardOutput: "[download] \(markerPath) has already been downloaded\n", standardError: "")
-    }
-}
-
-private final class CapturingRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var request: ExternalProcessRequest?
-
-    var lastRequest: ExternalProcessRequest? {
-        lock.withLock { request }
-    }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        lock.withLock {
-            self.request = request
-        }
-        return .init(exitCode: 0, standardOutput: "", standardError: "")
     }
 }
 

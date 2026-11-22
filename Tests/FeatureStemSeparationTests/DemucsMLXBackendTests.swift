@@ -172,7 +172,7 @@ final class DemucsMLXBackendTests: XCTestCase {
         _ = await secondTask.value
     }
 
-    func testSeparate_missingExecutable_returnsFailed() async {
+    func testSeparate_missingExecutable_returnsFailedWithHelperUnavailableReason() async {
         let request = StemSeparationBackendRequest(
             inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
             outputFolderURL: makeOutputFolder(),
@@ -192,37 +192,11 @@ final class DemucsMLXBackendTests: XCTestCase {
 
         let result = await backend.separate(request: request) { _, _ in }
 
-        guard case let .failed(message, _) = result else {
+        guard case let .failed(message, reason) = result else {
             XCTFail("Expected failure, got \(result)")
             return
         }
         XCTAssertEqual(message, StemSeparationHelperCopy.missingBody)
-    }
-
-    func testSeparate_missingExecutable_returnsHelperUnavailableReason() async {
-        let request = StemSeparationBackendRequest(
-            inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
-            outputFolderURL: makeOutputFolder(),
-            preset: .fast4
-        )
-        let settings = HelperToolSettings()
-        let emptyLocator = HelperToolLocator(
-            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-            systemDirectories: [],
-            isExecutable: { _ in false }
-        )
-        let backend = DemucsMLXBackend(
-            settings: settings,
-            commandBuilder: DemucsMLXCommandBuilder(locator: emptyLocator),
-            runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        )
-
-        let result = await backend.separate(request: request) { _, _ in }
-
-        guard case let .failed(_, reason) = result else {
-            XCTFail("Expected failure, got \(result)")
-            return
-        }
         XCTAssertEqual(reason, .helperUnavailable)
     }
 
@@ -272,73 +246,49 @@ final class DemucsMLXBackendTests: XCTestCase {
         XCTAssertTrue(message.contains("could not fetch weights"))
     }
 
-    func testSeparate_nonzeroExit_showsPlainSentenceWithLastCauseLineOnly() async {
-        let request = StemSeparationBackendRequest(
-            inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
-            outputFolderURL: makeOutputFolder(),
-            preset: .fast4
-        )
+    /// A failed run shows one plain sentence: the last cause line only (progress and traceback lines dropped), an
+    /// exception line kept even when it names a phase word (home folder shortened to ~), and no cause when stderr
+    /// held only progress.
+    func testSeparate_nonzeroExit_showsPlainSentenceWithTheCauseLine() async {
+        let cases: [(name: String, exitCode: Int32, errorLines: [String], message: String)] = [
+            (
+                "last cause line only", 1,
+                [
+                    "Downloading model weights...",
+                    "Tracks: 25%|██ | 1/4 [00:01<00:03, 1track/s]",
+                    "Traceback (most recent call last):",
+                    "  File \"/Users/niko/.venv/demucs_mlx/model.py\", line 88, in load_model",
+                    "ModelDownloadError: could not fetch weights",
+                    "Tracks: 50%|████ | 2/4 [00:02<00:02, 1track/s]"
+                ],
+                "Stem separation failed (demucs-mlx exit code 1): ModelDownloadError: could not fetch weights"
+            ),
+            (
+                "exception line that mentions a phase word", 1,
+                [
+                    "Traceback (most recent call last):",
+                    "  File \"\(NSHomeDirectory())/.venv/demucs_mlx/model.py\", line 88, in load_model",
+                    "RuntimeError: error loading model weights from \(NSHomeDirectory())/.cache/htdemucs"
+                ],
+                "Stem separation failed (demucs-mlx exit code 1): "
+                    + "RuntimeError: error loading model weights from ~/.cache/htdemucs"
+            ),
+            ("only progress output", 2, ["10%", "40%"], "Stem separation failed (demucs-mlx exit code 2).")
+        ]
         let settings = HelperToolSettings(demucsMlx: URL(fileURLWithPath: "/usr/local/bin/demucs-mlx"))
-        let runner = FakeStreamingRunner(
-            exitCode: 1,
-            outputLines: [],
-            errorLines: [
-                "Downloading model weights...",
-                "Tracks: 25%|██ | 1/4 [00:01<00:03, 1track/s]",
-                "Traceback (most recent call last):",
-                "  File \"/Users/niko/.venv/demucs_mlx/model.py\", line 88, in load_model",
-                "ModelDownloadError: could not fetch weights",
-                "Tracks: 50%|████ | 2/4 [00:02<00:02, 1track/s]"
-            ]
-        )
-        let backend = makeBackend(settings: settings, runner: runner)
+        for testCase in cases {
+            let request = StemSeparationBackendRequest(
+                inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
+                outputFolderURL: makeOutputFolder(),
+                preset: .fast4
+            )
+            let runner = FakeStreamingRunner(exitCode: testCase.exitCode, outputLines: [], errorLines: testCase.errorLines)
+            let backend = makeBackend(settings: settings, runner: runner)
 
-        let result = await backend.separate(request: request) { _, _ in }
+            let result = await backend.separate(request: request) { _, _ in }
 
-        XCTAssertEqual(result, .failed(
-            message: "Stem separation failed (demucs-mlx exit code 1): ModelDownloadError: could not fetch weights"
-        ))
-    }
-
-    func testSeparate_nonzeroExit_keepsExceptionLineThatMentionsAPhaseWord() async {
-        let request = StemSeparationBackendRequest(
-            inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
-            outputFolderURL: makeOutputFolder(),
-            preset: .fast4
-        )
-        let settings = HelperToolSettings(demucsMlx: URL(fileURLWithPath: "/usr/local/bin/demucs-mlx"))
-        let runner = FakeStreamingRunner(
-            exitCode: 1,
-            outputLines: [],
-            errorLines: [
-                "Traceback (most recent call last):",
-                "  File \"\(NSHomeDirectory())/.venv/demucs_mlx/model.py\", line 88, in load_model",
-                "RuntimeError: error loading model weights from \(NSHomeDirectory())/.cache/htdemucs"
-            ]
-        )
-        let backend = makeBackend(settings: settings, runner: runner)
-
-        let result = await backend.separate(request: request) { _, _ in }
-
-        XCTAssertEqual(result, .failed(
-            message: "Stem separation failed (demucs-mlx exit code 1): "
-                + "RuntimeError: error loading model weights from ~/.cache/htdemucs"
-        ))
-    }
-
-    func testSeparate_nonzeroExitWithOnlyProgressOutput_showsPlainSentence() async {
-        let request = StemSeparationBackendRequest(
-            inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
-            outputFolderURL: makeOutputFolder(),
-            preset: .fast4
-        )
-        let settings = HelperToolSettings(demucsMlx: URL(fileURLWithPath: "/usr/local/bin/demucs-mlx"))
-        let runner = FakeStreamingRunner(exitCode: 2, outputLines: [], errorLines: ["10%", "40%"])
-        let backend = makeBackend(settings: settings, runner: runner)
-
-        let result = await backend.separate(request: request) { _, _ in }
-
-        XCTAssertEqual(result, .failed(message: "Stem separation failed (demucs-mlx exit code 2)."))
+            XCTAssertEqual(result, .failed(message: testCase.message), testCase.name)
+        }
     }
 
     func testSeparate_unexpectedOutputLayout_returnsFailed() async {

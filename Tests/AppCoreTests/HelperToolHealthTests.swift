@@ -1,6 +1,7 @@
 import AppCore
 import CoreTestSupport
 import Foundation
+import HubTestSupport
 import XCTest
 
 /// One owner of helper status: probes on first ask, after a saved path

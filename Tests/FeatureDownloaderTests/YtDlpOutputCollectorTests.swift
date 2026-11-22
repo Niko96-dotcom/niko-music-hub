@@ -34,11 +34,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
 
         let marker = "NIKO_MUSIC_HUB_FILE:\(fileURL.path)"
         let splitIndex = marker.index(marker.startIndex, offsetBy: marker.count / 2)
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
 
         collector.consume(String(marker[..<splitIndex]))
         collector.consume(String(marker[splitIndex...]) + "\n")
@@ -55,11 +51,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
 
         let marker = "NIKO_MUSIC_HUB_FILE:\(fileURL.path)"
         let splitIndex = marker.index(marker.startIndex, offsetBy: marker.count / 2)
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
 
         collector.consume(String(marker[..<splitIndex]), from: .standardOutput)
         collector.consume("WARNING: something\n", from: .standardError)
@@ -74,11 +66,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fileURL) }
         FileManager.default.createFile(atPath: fileURL.path, contents: Data("x".utf8))
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
 
         collector.consume("NIKO_MUSIC_HUB_FILE:\(fileURL.path)", from: .standardOutput)
         collector.finishPendingLine(of: .standardOutput)
@@ -93,11 +81,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fileURL) }
         FileManager.default.createFile(atPath: fileURL.path, contents: Data("x".utf8))
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         collector.consume("NIKO_MUSIC_HUB_FILE:\(fileURL.path)")
 
         let urls = try collector.finish()
@@ -185,11 +169,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fileURL) }
         FileManager.default.createFile(atPath: fileURL.path, contents: Data("x".utf8))
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         collector.consume("NIKO_MUSIC_HUB_FILE:\(fileURL.path)\n")
 
         XCTAssertEqual(try collector.finish(), [fileURL])
@@ -203,11 +183,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         let fileURL = outputDir.appendingPathComponent("track-\(UUID().uuidString).mp4")
         FileManager.default.createFile(atPath: fileURL.path, contents: Data("x".utf8))
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         collector.consume("NIKO_MUSIC_HUB_FILE:\(fileURL.path)\n")
 
         XCTAssertEqual(try collector.finish(), [fileURL.standardizedFileURL])
@@ -223,11 +199,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         let fileURL = subdir.appendingPathComponent(fileName)
         FileManager.default.createFile(atPath: fileURL.path, contents: Data("x".utf8))
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         collector.consume("NIKO_MUSIC_HUB_FILE:sub/\(fileName)\n")
 
         XCTAssertEqual(try collector.finish(), [fileURL.standardizedFileURL])
@@ -250,11 +222,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
             throw XCTSkip("Symlinks are not supported on this platform.")
         }
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
 
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         let fileURL = outputDir.appendingPathComponent("track.mp4")
@@ -278,11 +246,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         let outsideFile = outsideDir.appendingPathComponent("unrelated-\(UUID().uuidString).mp4")
         FileManager.default.createFile(atPath: outsideFile.path, contents: Data("x".utf8))
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         collector.consume("NIKO_MUSIC_HUB_FILE:\(outsideFile.path)\n")
 
         XCTAssertTrue(try collector.finish().isEmpty)
@@ -298,11 +262,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outsideFile) }
         FileManager.default.createFile(atPath: outsideFile.path, contents: Data("x".utf8))
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         // Relative `..` that standardizes outside the output directory.
         collector.consume("NIKO_MUSIC_HUB_FILE:../\(outsideFile.lastPathComponent)\n")
 
@@ -324,19 +284,11 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         XCTAssertTrue(FileManager.default.createFile(atPath: existingFile.path, contents: Data("x".utf8)))
 
         // Control: the very same existing file is accepted through its absolute path.
-        let control = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let control = quietCollector(in: outputDir)
         control.consume("NIKO_MUSIC_HUB_FILE:\(existingFile.path)\n")
         XCTAssertEqual(try control.finish(), [existingFile.standardizedFileURL])
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         collector.consume("NIKO_MUSIC_HUB_FILE:~/\(fileName)\n")
 
         XCTAssertTrue(try collector.finish().isEmpty)
@@ -357,11 +309,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         let evilFile = evilDir.appendingPathComponent("track-\(UUID().uuidString).mp4")
         FileManager.default.createFile(atPath: evilFile.path, contents: Data("x".utf8))
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: barDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: barDir)
         collector.consume("NIKO_MUSIC_HUB_FILE:\(evilFile.path)\n")
 
         XCTAssertTrue(try collector.finish().isEmpty)
@@ -387,19 +335,11 @@ final class YtDlpOutputCollectorTests: XCTestCase {
             throw XCTSkip("Symlinks are not supported on this platform.")
         }
 
-        let absoluteCollector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let absoluteCollector = quietCollector(in: outputDir)
         absoluteCollector.consume("NIKO_MUSIC_HUB_FILE:\(linkURL.appendingPathComponent(outsideFile.lastPathComponent).path)\n")
         XCTAssertTrue(try absoluteCollector.finish().isEmpty)
 
-        let relativeCollector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let relativeCollector = quietCollector(in: outputDir)
         relativeCollector.consume("NIKO_MUSIC_HUB_FILE:link/\(outsideFile.lastPathComponent)\n")
         XCTAssertTrue(try relativeCollector.finish().isEmpty)
     }
@@ -415,11 +355,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: outputDir) }
 
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         collector.consume("NIKO_MUSIC_HUB_FILE:\(fileName)\n")
 
         XCTAssertTrue(try collector.finish().isEmpty)
@@ -432,11 +368,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outputDir) }
         let fileURL = outputDir.appendingPathComponent("track-\(UUID().uuidString).mp4")
         FileManager.default.createFile(atPath: fileURL.path, contents: Data("x".utf8))
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         collector.consume("[download] \(fileURL.path) has already been downloaded\n")
         collector.consume("NIKO_MUSIC_HUB_FILE:\(fileURL.path)\n")
         let collected = try collector.finishCollecting()
@@ -452,11 +384,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outputDir) }
         let fileURL = outputDir.appendingPathComponent("track-\(UUID().uuidString).mp4")
         FileManager.default.createFile(atPath: fileURL.path, contents: Data("x".utf8))
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         collector.consume("[download] Destination: \(fileURL.path)\n")
         collector.consume("NIKO_MUSIC_HUB_FILE:\(fileURL.path)\n")
         collector.consume("[download] \(fileURL.path) has already been downloaded\n")
@@ -473,11 +401,7 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         let fileName = "track-\(UUID().uuidString).mp4"
         let fileURL = outputDir.appendingPathComponent(fileName)
         FileManager.default.createFile(atPath: fileURL.path, contents: Data("x".utf8))
-        let collector = YtDlpOutputCollector(
-            outputDirectory: outputDir,
-            fileManager: .default,
-            progressHandler: { _ in }
-        )
+        let collector = quietCollector(in: outputDir)
         // Same normalized file via absolute skip marker then relative fresh destination.
         collector.consume("[download] \(fileURL.path) has already been downloaded\n")
         collector.consume("[download] Destination: \(fileName)\n")
@@ -509,5 +433,10 @@ final class YtDlpOutputCollectorTests: XCTestCase {
         let collected = try collector.finishCollecting()
         XCTAssertEqual(collected.count, 1)
         XCTAssertEqual(collected.first?.isAlreadyExisting, false)
+    }
+
+    /// A collector for `outputDirectory` that ignores progress.
+    private func quietCollector(in outputDirectory: URL) -> YtDlpOutputCollector {
+        YtDlpOutputCollector(outputDirectory: outputDirectory, fileManager: .default, progressHandler: { _ in })
     }
 }

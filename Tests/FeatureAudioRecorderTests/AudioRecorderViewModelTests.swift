@@ -15,7 +15,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let startEntered = expectation(description: "startup reached permission prompt")
         let stopEntered = expectation(description: "stop waits for prompt")
         let port = PromptPendingCapturePort(onStart: { startEntered.fulfill() }, onStop: { stopEntered.fulfill() })
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: directory), outputInbox: OutputInboxModel(store: inbox)
@@ -53,7 +53,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: directory),
-            outputInbox: OutputInboxModel(store: InMemoryOutputInboxStore())
+            outputInbox: OutputInboxModel(store: RecordingOutputInboxStore())
         )
         let recording = expectation(description: "recording only after readiness")
         var cancellable: AnyCancellable?
@@ -74,8 +74,8 @@ final class AudioRecorderViewModelTests: XCTestCase {
     }
 
     func testStartRecordingWhenPermissionDenied() async throws {
-        let port = DenyingCapturePort()
-        let outputInboxStore = InMemoryOutputInboxStore()
+        let port = StubCapturePort(permission: .denied(needsSettings: true))
+        let outputInboxStore = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
@@ -91,28 +91,10 @@ final class AudioRecorderViewModelTests: XCTestCase {
         }
     }
 
-    func testStartRecordingWhenIncompatibleMacOS() async throws {
-        let port = IncompatibleCapturePort()
-        let outputInboxStore = InMemoryOutputInboxStore()
-        let vm = AudioRecorderViewModel(
-            capturePort: port,
-            destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInbox: OutputInboxModel(store: outputInboxStore)
-        )
-
-        await vm.startRecording()
-
-        if case .incompatibleMacOS = vm.recordingState {
-            // pass
-        } else {
-            XCTFail("Expected .incompatibleMacOS but got \(vm.recordingState)")
-        }
-    }
-
     // NMH-043: the Dismiss action on error cards must hide the card.
     func testDismissErrorReturnsToIdle() async throws {
-        let port = StartFailingCapturePort(error: .writeError("disk full"))
-        let outputInboxStore = InMemoryOutputInboxStore()
+        let port = StubCapturePort(startError: .writeError("disk full"))
+        let outputInboxStore = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
@@ -137,8 +119,8 @@ final class AudioRecorderViewModelTests: XCTestCase {
 
     // NMH-043: the Dismiss action on the incompatible-macOS card must hide it.
     func testDismissIncompatibleMacOSReturnsToIdle() async throws {
-        let port = IncompatibleCapturePort()
-        let outputInboxStore = InMemoryOutputInboxStore()
+        let port = StubCapturePort(compatible: false)
+        let outputInboxStore = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
@@ -163,11 +145,11 @@ final class AudioRecorderViewModelTests: XCTestCase {
         let frozen = try XCTUnwrap(Calendar.current.date(from: DateComponents(
             year: 2020, month: 1, day: 2, hour: 3, minute: 4, second: 5
         )))
-        let port = MockAudioCapturePort()
+        let port = StubCapturePort()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInbox: OutputInboxModel(store: InMemoryOutputInboxStore()),
+            outputInbox: OutputInboxModel(store: RecordingOutputInboxStore()),
             now: { frozen }
         )
 
@@ -177,8 +159,8 @@ final class AudioRecorderViewModelTests: XCTestCase {
     }
 
     func testInitialMaxDurationMinutesSeededFromSettingsValue() {
-        let port = MockAudioCapturePort()
-        let outputInboxStore = InMemoryOutputInboxStore()
+        let port = StubCapturePort()
+        let outputInboxStore = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
@@ -237,7 +219,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
     }
 
     func testRecentOutputsShowTheFiveNewestTakesOnAppear() async throws {
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         for second in 1...6 {
             try inbox.addItem(OutputInboxItem(
                 fileURL: URL(fileURLWithPath: "/tmp/recorder-recent/take-\(second).wav"),
@@ -275,7 +257,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = WritingCapturePort(writesAudioFrames: true)
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -302,7 +284,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = WritingCapturePort(writesAudioFrames: true)
-        let inbox = ThrowingOutputInboxStore()
+        let inbox = RecordingOutputInboxStore(addError: OutputInboxTestError.forced)
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -327,7 +309,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempRoot) }
 
         let port = WritingCapturePort(writesAudioFrames: true)
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: missingOutputDirectory),
@@ -353,7 +335,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = NaturalEndCapturePort()
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -376,7 +358,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = NaturalEndCapturePort()
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -409,7 +391,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = WritingCapturePort(writesAudioFrames: true)
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let center = ShellJobStatusCenter(jobRunner: JobRunner())
         let vm = AudioRecorderViewModel(
             capturePort: port,
@@ -456,7 +438,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = DelayedStartCapturePort()
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -491,7 +473,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = StopFailingOnceCapturePort()
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -520,7 +502,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = WritingCapturePort(writesAudioFrames: false, inputFrameCount: 0)
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -543,13 +525,13 @@ final class AudioRecorderViewModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let port = StartFailingCapturePort(
-            error: .apiError("AudioDeviceStart not authorized (TCC)")
+        let port = StubCapturePort(
+            startError: .apiError("AudioDeviceStart not authorized (TCC)")
         )
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
-            outputInbox: OutputInboxModel(store: InMemoryOutputInboxStore())
+            outputInbox: OutputInboxModel(store: RecordingOutputInboxStore())
         )
 
         await vm.startRecording()
@@ -613,7 +595,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = WritingCapturePort(writesAudioFrames: false)
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -642,7 +624,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = WritingCapturePort(writesAudioFrames: true, writeErrorCount: 2)
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -675,7 +657,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         // The file holds 512 written frames at 44.1 kHz; the result claims 48 kHz, so the
         // verifier (not the write-error diagnostics) is what rejects the take.
         let port = WritingCapturePort(writesAudioFrames: true, reportedSampleRate: 48_000)
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -719,7 +701,7 @@ final class AudioRecorderViewModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let port = WritingCapturePort(writesAudioFrames: false)
-        let inbox = InMemoryOutputInboxStore()
+        let inbox = RecordingOutputInboxStore()
         let vm = AudioRecorderViewModel(
             capturePort: port,
             destination: .noProtectedRoots(at: tempDir),
@@ -737,97 +719,32 @@ final class AudioRecorderViewModelTests: XCTestCase {
     }
 }
 
-private final class DenyingCapturePort: AudioCapturePort, @unchecked Sendable {
+/// Answers permission and compatibility as given. A start throws `startError` or yields a take that ends at once;
+/// with a `startError` a stop throws too.
+private final class StubCapturePort: AudioCapturePort, @unchecked Sendable {
     var recording: Bool = false
+    private let permission: RecorderPermissionState
+    private let compatible: Bool
+    private let startError: RecorderError?
 
-    func checkPermission() async -> RecorderPermissionState {
-        .denied(needsSettings: true)
+    init(permission: RecorderPermissionState = .authorized, compatible: Bool = true, startError: RecorderError? = nil) {
+        self.permission = permission
+        self.compatible = compatible
+        self.startError = startError
     }
 
-    func requestPermission() async -> RecorderPermissionState {
-        .denied(needsSettings: true)
-    }
-
-    func isCompatibleMacOS() -> Bool {
-        true
-    }
+    func checkPermission() async -> RecorderPermissionState { permission }
+    func requestPermission() async -> RecorderPermissionState { permission }
+    func isCompatibleMacOS() -> Bool { compatible }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        AsyncStream { _ in }
+        if let startError { throw startError }
+        return AsyncStream { $0.finish() }
     }
 
     func stopRecording() async throws -> RecorderResult {
-        RecorderResult(outputURL: URL(fileURLWithPath: "/tmp/test.wav"), duration: 0, sampleRate: 44100, bitDepth: 24, channelCount: 2)
-    }
-}
-
-private final class IncompatibleCapturePort: AudioCapturePort, @unchecked Sendable {
-    var recording: Bool = false
-
-    func checkPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
-    func requestPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
-    func isCompatibleMacOS() -> Bool {
-        false
-    }
-
-    func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        AsyncStream { _ in }
-    }
-
-    func stopRecording() async throws -> RecorderResult {
-        RecorderResult(outputURL: URL(fileURLWithPath: "/tmp/test.wav"), duration: 0, sampleRate: 44100, bitDepth: 24, channelCount: 2)
-    }
-}
-
-private final class MockAudioCapturePort: AudioCapturePort, @unchecked Sendable {
-    var recording: Bool = false
-
-    func checkPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
-    func requestPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
-    func isCompatibleMacOS() -> Bool {
-        true
-    }
-
-    /// No test in this file starts it; a started take would end by itself at once.
-    func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        AsyncStream { $0.finish() }
-    }
-
-    func stopRecording() async throws -> RecorderResult {
-        RecorderResult(outputURL: URL(fileURLWithPath: "/tmp/test.wav"), duration: 0.1, sampleRate: 44100, bitDepth: 24, channelCount: 2)
-    }
-}
-
-private final class StartFailingCapturePort: AudioCapturePort, @unchecked Sendable {
-    var recording: Bool = false
-    private let error: RecorderError
-
-    init(error: RecorderError) {
-        self.error = error
-    }
-
-    func checkPermission() async -> RecorderPermissionState { .authorized }
-    func requestPermission() async -> RecorderPermissionState { .authorized }
-    func isCompatibleMacOS() -> Bool { true }
-
-    func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        throw error
-    }
-
-    func stopRecording() async throws -> RecorderResult {
-        throw RecorderError.apiError("No active recording")
+        if startError != nil { throw RecorderError.apiError("No active recording") }
+        return RecorderResult(outputURL: URL(fileURLWithPath: "/tmp/test.wav"), duration: 0.1, sampleRate: 44100, bitDepth: 24, channelCount: 2)
     }
 }
 
@@ -1211,33 +1128,5 @@ private final class StopFailingOnceCapturePort: AudioCapturePort, @unchecked Sen
         }
         try NaturalEndCapturePort.writeValidWAV(to: outputURL)
         return RecorderResult(outputURL: outputURL, duration: 0.1, sampleRate: 44_100, bitDepth: 24, channelCount: 2, frameCount: 512)
-    }
-}
-
-/// Locked: `outputInbox` reads it off the main actor while the view model writes on it.
-private final class InMemoryOutputInboxStore: OutputInboxStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [OutputInboxItem] = []
-
-    func listItems() throws -> [OutputInboxItem] { lock.withLock { items } }
-    func addItem(_ item: OutputInboxItem) throws { lock.withLock { items.append(item) } }
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private struct ThrowingOutputInboxStore: OutputInboxStore {
-    func listItems() throws -> [OutputInboxItem] { [] }
-    func addItem(_ item: OutputInboxItem) throws {
-        throw FixtureOutputInboxError.forced
-    }
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private enum FixtureOutputInboxError: LocalizedError {
-    case forced
-
-    var errorDescription: String? {
-        "forced inbox failure"
     }
 }

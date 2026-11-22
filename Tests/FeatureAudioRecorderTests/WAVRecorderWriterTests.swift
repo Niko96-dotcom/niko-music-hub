@@ -4,7 +4,7 @@ import XCTest
 @testable import FeatureAudioRecorder
 
 final class WAVRecorderWriterTests: XCTestCase {
-    func testWAVWriterCreatesFile() throws {
+    func testWAVWriterCreatesFileInThePresetFormat() throws {
         let tempDir = FileManager.default.temporaryDirectory
         let outputURL = tempDir.appendingPathComponent("test_writer_\(UUID().uuidString).wav")
 
@@ -17,44 +17,10 @@ final class WAVRecorderWriterTests: XCTestCase {
         XCTAssertEqual(result.bitDepth, 24)
         XCTAssertEqual(result.channelCount, 2)
 
-        try? FileManager.default.removeItem(at: outputURL)
-    }
-
-    func testWAVWriterHasCorrectSampleRate() throws {
-        let tempDir = FileManager.default.temporaryDirectory
-        let outputURL = tempDir.appendingPathComponent("test_samplerate_\(UUID().uuidString).wav")
-
-        let writer = try WAVRecorderWriter(outputURL: outputURL, preset: .cubaseDefault)
-        _ = try writer.finalize()
-
+        // The file on disk has the preset's format too.
         let audioFile = try AVAudioFile(forReading: outputURL)
         XCTAssertEqual(audioFile.fileFormat.sampleRate, 44100)
-
-        try? FileManager.default.removeItem(at: outputURL)
-    }
-
-    func testWAVWriterHasCorrectBitDepth() throws {
-        let tempDir = FileManager.default.temporaryDirectory
-        let outputURL = tempDir.appendingPathComponent("test_bitdepth_\(UUID().uuidString).wav")
-
-        let writer = try WAVRecorderWriter(outputURL: outputURL, preset: .cubaseDefault)
-        _ = try writer.finalize()
-
-        let audioFile = try AVAudioFile(forReading: outputURL)
-        let bitsPerChannel = audioFile.fileFormat.streamDescription.pointee.mBitsPerChannel
-        XCTAssertEqual(Int(bitsPerChannel), 24)
-
-        try? FileManager.default.removeItem(at: outputURL)
-    }
-
-    func testWAVWriterHasCorrectChannelCount() throws {
-        let tempDir = FileManager.default.temporaryDirectory
-        let outputURL = tempDir.appendingPathComponent("test_channels_\(UUID().uuidString).wav")
-
-        let writer = try WAVRecorderWriter(outputURL: outputURL, preset: .cubaseDefault)
-        _ = try writer.finalize()
-
-        let audioFile = try AVAudioFile(forReading: outputURL)
+        XCTAssertEqual(Int(audioFile.fileFormat.streamDescription.pointee.mBitsPerChannel), 24)
         XCTAssertEqual(audioFile.fileFormat.channelCount, 2)
 
         try? FileManager.default.removeItem(at: outputURL)
@@ -167,16 +133,5 @@ final class WAVRecorderWriterTests: XCTestCase {
 
         XCTAssertTrue(diagnostics.summary.contains("source=48000Hz/2ch"))
         XCTAssertTrue(diagnostics.summary.contains("output=44100Hz"))
-    }
-
-    func testFilenameOverride() throws {
-        let filename = RecordingOutputFile.generateOutputFilename(override: "My Recording.wav")
-        XCTAssertEqual(filename, "My Recording.wav")
-    }
-
-    func testFilenameAutoTimestamp() throws {
-        let filename = RecordingOutputFile.generateOutputFilename(override: nil)
-        XCTAssertTrue(filename.hasPrefix("Recording "))
-        XCTAssertTrue(filename.hasSuffix(".wav"))
     }
 }

@@ -3,39 +3,29 @@ import AppCore
 import XCTest
 
 final class DownloaderTrustAndErrorTests: XCTestCase {
-    func testTrustNoticeIsDisplayedInView() {
-        XCTAssertEqual(
-            DownloaderCopy.trustNotice,
-            "Downloads are for material you are allowed to access and save."
-        )
-    }
-
-    func testSourceURLIsDisplayedBeforeDownload() {
-        XCTAssertEqual(DownloaderCopy.sourceLabel, "Source")
-    }
-
-    func testOutputFolderIsDisplayedBeforeDownload() {
-        XCTAssertEqual(DownloaderCopy.destinationLabel, "Output folder")
-    }
-
-    func testDownloadButtonIsOnlyStartTrigger() {
-        XCTAssertEqual(DownloaderCopy.download, "Download")
-        XCTAssertEqual(DownloaderCopy.clear, "Clear")
-    }
-
-    func testToolLabelIsDownloaderNotPromotional() {
-        XCTAssertEqual(DownloaderCopy.toolLabel, "Downloader")
-    }
-
-    func testErrorMessagesAreActionable() {
-        XCTAssertEqual(
-            DownloaderCopy.ytDlpMissing,
-            "yt-dlp is not installed. Use Install Tools, or choose it in Settings → Helpers."
-        )
-        XCTAssertEqual(
-            DownloaderCopy.unsupportedURL,
-            "This URL is not supported or yt-dlp could not access it."
-        )
+    /// The visible copy: trust notice, labels, buttons, the actionable errors, retry guidance and the
+    /// secondary cancelled status.
+    func testDownloaderCopyStrings() {
+        let cases: [(name: String, actual: String, expected: String)] = [
+            ("trust notice", DownloaderCopy.trustNotice, "Downloads are for material you are allowed to access and save."),
+            ("source label", DownloaderCopy.sourceLabel, "Source"),
+            ("destination label", DownloaderCopy.destinationLabel, "Output folder"),
+            ("download button", DownloaderCopy.download, "Download"),
+            ("clear button", DownloaderCopy.clear, "Clear"),
+            ("tool label", DownloaderCopy.toolLabel, "Downloader"),
+            (
+                "yt-dlp missing", DownloaderCopy.ytDlpMissing,
+                "yt-dlp is not installed. Use Install Tools, or choose it in Settings → Helpers."
+            ),
+            ("unsupported URL", DownloaderCopy.unsupportedURL, "This URL is not supported or yt-dlp could not access it."),
+            ("retryable error", DownloaderCopy.retryableError, "Download failed (will retry): "),
+            ("permanent error", DownloaderCopy.permanentError, "Download failed (permanent): "),
+            ("canceled", DownloaderCopy.downloadCanceled, "Download canceled"),
+            ("canceled detail", DownloaderCopy.downloadCanceledDetail, "Download canceled. The Output Inbox was not updated.")
+        ]
+        for testCase in cases {
+            XCTAssertEqual(testCase.actual, testCase.expected, testCase.name)
+        }
     }
 
     /// The card follows the yt-dlp status, never the message text: each problem
@@ -72,34 +62,18 @@ final class DownloaderTrustAndErrorTests: XCTestCase {
         XCTAssertNotEqual(card.category, .helperTool)
     }
 
-    func testRetryableErrorHasGuidance() {
-        XCTAssertEqual(DownloaderCopy.retryableError, "Download failed (will retry): ")
-        XCTAssertEqual(DownloaderCopy.permanentError, "Download failed (permanent): ")
-    }
-
+    /// A blocked (HTTP 403) and a generic yt-dlp error each get their own card, never "URL not supported".
     @MainActor
-    func testHTTP403ErrorCardDoesNotClaimURLIsUnsupported() {
-        let card = DownloaderView.errorCard(
-            for: "Download failed: ERROR: unable to download video data: HTTP Error 403: Forbidden"
-        )
+    func testDownloadErrorCardsDoNotClaimTheURLIsUnsupported() {
+        let cases: [(message: String, label: String)] = [
+            ("Download failed: ERROR: unable to download video data: HTTP Error 403: Forbidden", "Download Temporarily Blocked"),
+            ("Download failed: ERROR: remote server closed the connection", "Download Failed")
+        ]
+        for testCase in cases {
+            let card = DownloaderView.errorCard(for: testCase.message)
 
-        XCTAssertEqual(card.label, "Download Temporarily Blocked")
-        XCTAssertEqual(card.category, .conversionFile)
-    }
-
-    @MainActor
-    func testGenericYtDlpErrorDoesNotClaimURLIsUnsupported() {
-        let card = DownloaderView.errorCard(for: "Download failed: ERROR: remote server closed the connection")
-
-        XCTAssertEqual(card.label, "Download Failed")
-        XCTAssertEqual(card.category, .conversionFile)
-    }
-
-    func testCanceledCopyIsSecondaryStatusNotFailure() {
-        XCTAssertEqual(DownloaderCopy.downloadCanceled, "Download canceled")
-        XCTAssertEqual(
-            DownloaderCopy.downloadCanceledDetail,
-            "Download canceled. The Output Inbox was not updated."
-        )
+            XCTAssertEqual(card.label, testCase.label, testCase.message)
+            XCTAssertEqual(card.category, .conversionFile, testCase.message)
+        }
     }
 }

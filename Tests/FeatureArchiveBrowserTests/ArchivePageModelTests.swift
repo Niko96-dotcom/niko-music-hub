@@ -47,4 +47,36 @@ final class ArchivePageModelTests: XCTestCase {
         XCTAssertNil(page.selectedSong)
         XCTAssertTrue(page.showsBoardPage, "a detail page whose song disappeared shows the board under it")
     }
+
+    /// Through the archive's intents (NMH-051): a list click selects without a detail, opening the detail in
+    /// the list keeps the list layout, and opening it from the board shows the board detail.
+    func testSelectAndOpenDetailSetTheLayoutTheyBelongTo() {
+        let cases: [(name: String, list: Bool, opensDetail: Bool, viewMode: ArchiveViewMode, listShowsDetail: Bool)] = [
+            ("select in the list", true, false, .list, false),
+            ("open detail in the list", true, true, .list, true),
+            ("open detail from the board", false, true, .boardDetail, false)
+        ]
+        for testCase in cases {
+            let song = Song(
+                folderPath: URL(fileURLWithPath: "/fixture/nmh-051/list-song", isDirectory: true),
+                originalFolderName: "List Song",
+                displayTitle: "List Song"
+            )
+            let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
+            viewModel.applyCatalogEdit(.load([song]))
+            if testCase.list {
+                viewModel.setBrowseLayout(list: true)
+            }
+
+            if testCase.opensDetail {
+                viewModel.openSongDetail(song)
+            } else {
+                viewModel.selectSong(song)
+            }
+
+            XCTAssertEqual(viewModel.page.selectedSong?.id, song.id, testCase.name)
+            XCTAssertEqual(viewModel.page.viewMode, testCase.viewMode, testCase.name)
+            XCTAssertEqual(viewModel.page.listShowsDetail, testCase.listShowsDetail, testCase.name)
+        }
+    }
 }
