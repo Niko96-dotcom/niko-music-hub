@@ -66,20 +66,45 @@ public struct TempoEstimate: Equatable, Sendable {
 }
 
 /// Reads the tempo of a tap run from the slope of a least-squares line of tap
-/// time over beat number.
+/// time over beat number, fitted to the run's start tap and the last
+/// `recentIntervalLimit` (12) accepted taps. BPM = 60 / slope.
 ///
 /// A person tapping along to a song lands early or late around the song's
 /// fixed beat grid, and those errors do not add up. Averaging the intervals
-/// between taps keeps every tap's jitter in the result; the slope of tap time
-/// against beat number cancels it. For twelve intervals of ordinary human
-/// jitter the slope lands three to four times closer to the song's tempo than
-/// the median interval does (`docs/bpm-tapper-algorithm.md`).
+/// between taps keeps every tap's jitter in the result; each tap's error
+/// appears in two neighbouring intervals with opposite signs, so the slope
+/// cancels it. For twelve intervals of ordinary human jitter (25-40 ms per tap)
+/// the slope lands three to four times closer to the song's tempo than the
+/// median interval does. Free tapping with no song comes out about equal for
+/// both, and at very loose jitter (60 ms) the two are on par.
 ///
-/// Every accepted tap carries a whole beat number. A tap within half a beat of
-/// the next grid beat is that beat. A tap on a later grid beat, within a
-/// quarter beat, is a missed beat and counts the beats it skipped. Any other
-/// tap is ignored. Three taps in a row at one spacing that does not fit the grid
-/// are a new tempo and start a new run from those taps.
+/// Every accepted tap carries a whole beat number. The first two spaced taps
+/// after the run's start are beats 1 and 2. From the third accepted tap on the
+/// fitted grid decides: a tap within `outlierTolerance` (half a beat) of the
+/// next beat is that beat; a tap within a quarter beat of a later grid beat is
+/// a missed beat and counts the beats it skipped (the band is tighter because a
+/// wrong beat number costs far more than one ignored tap); any other tap is
+/// ignored and the readout keeps its value. A tap exactly between two beats
+/// (a 3:1 dotted pattern, a mid-beat double tap) is ambiguous for any
+/// beat-counting estimator and is ignored; 2:1 triplet swing reads the
+/// underlying beat. That is the supported limit.
+///
+/// Gates: a tap spacing outside `minimumInterval`...`maximumInterval`
+/// (0.24-2.0 s, 25-250 BPM) is ignored. A pause of `pauseResetThreshold`
+/// (2.5 s) since the last tap of any kind starts a new run. The estimate is
+/// stable after `stableIntervalThreshold` (4) accepted intervals. Pause and
+/// tempo-change rules measure from the last tap of any kind, so one stray tap
+/// does not make every following interval look long.
+///
+/// Tempo change: a tap that is not the next beat records its spacing from the
+/// previous tap. Three such taps in a row at one spacing (within +-50 % of each
+/// other) are a new tempo, and the run restarts from those four taps as beats
+/// 0-3. Two are not enough: after two taps a missed beat and a tempo change by
+/// 1.5x look identical, and so do two exact two-beat gaps and half-time
+/// tapping. So 120 to 75 BPM is detected on the third slow tap, half-time
+/// tapping on the third two-beat gap, and a single missed beat never restarts
+/// the run. `TempoEstimatorTests` covers jitter, a missed beat, swing, a stray
+/// tap, both tempo changes and clock glitches.
 public struct TempoEstimator: Sendable {
     public let configuration: TempoEstimatorConfiguration
 

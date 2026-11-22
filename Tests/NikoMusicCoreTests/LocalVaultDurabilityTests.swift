@@ -16,7 +16,7 @@ import XCTest
 /// configured-vs-verified persistence split, plus a real-temp-fixture syscall
 /// acceptance check. This file proves barrier behavior only — never
 /// power-loss survival, which no test here can prove
-/// (see `docs/vault-durability.md`).
+/// (see `docs/vault-contract.md`).
 ///
 /// Covered elsewhere (not re-proven here): interrupted/relaunch recovery
 /// (`LocalVaultTransferEngineTests.recoverAtLaunch` paths), provider

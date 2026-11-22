@@ -6,7 +6,7 @@ import NikoMusicCore
 ///
 /// The stored keys mix catalog project IDs, song IDs and folder paths in
 /// several spellings, because older builds wrote and compared spellings
-/// (ADR 021). They are private to this type: callers describe a project with
+/// (docs/architecture.md, Keep Local pins). They are private to this type: callers describe a project with
 /// what they know, and matching, writing, removing and the stored form stay
 /// here. Settings store the value under the old key, `keepLocalProjectIDs`, as
 /// the same array of strings.
@@ -23,7 +23,7 @@ public struct KeepLocalPins: Equatable, Sendable {
         }
     }
 
-    /// What settings store. Only this type reads or builds it (ADR 021).
+    /// What settings store. Only this type reads or builds it (docs/architecture.md, Keep Local pins).
     private var storedKeys: Set<String>
     /// Canonical folder paths of the stored path keys, computed once per value
     /// so a check canonicalizes only the caller's folders.
@@ -44,7 +44,7 @@ public struct KeepLocalPins: Equatable, Sendable {
     }
 
     /// The number of stored keys, not of projects: one pin writes several
-    /// spellings, and an older pin cannot be grouped by project (ADR 021).
+    /// spellings, and an older pin cannot be grouped by project (docs/architecture.md, Keep Local pins).
     /// Diagnostics and the Review Keep Local count show it.
     public var storedKeyCount: Int {
         storedKeys.count

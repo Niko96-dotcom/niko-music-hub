@@ -3,7 +3,7 @@ import HubTestSupport
 import NikoMusicCore
 import XCTest
 
-/// ADR 021: one owner for Keep Local matching over the unchanged stored keys.
+/// Keep Local pins (docs/architecture.md): one owner for Keep Local matching over the unchanged stored keys.
 final class KeepLocalPinsTests: XCTestCase {
     private typealias Project = KeepLocalPins.Project
 

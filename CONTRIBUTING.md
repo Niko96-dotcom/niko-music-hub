@@ -1,86 +1,54 @@
 # Contributing
 
-Niko Music Hub is a native macOS SwiftUI app (Swift 6, SwiftPM). Keep product code in Swift and keep archive
-access read-only by default. This page is the way in; it links to the detail instead of repeating it.
+Niko Music Hub is a native macOS SwiftUI app (Swift 6, SwiftPM). Keep product code in Swift and archive access read-only. This page is the way in; it links to the detail.
 
 ## Reading order
 
-1. **Build and run.** `./script/dev.sh run` builds `dist/NikoMusicHub.app` and runs a disposable isolated copy
-   of it, with its logs in the terminal. More commands: [docs/local-dev-flow.md](docs/local-dev-flow.md).
-2. **The map.** [docs/architecture-map.md](docs/architecture-map.md): entry points, modules, main flows, state
-   owners, seams and gates, on one page.
-3. **The rules.** The table in [AGENTS.md](AGENTS.md#rules-and-what-enforces-them): each rule, what enforces it
-   and the doc that explains it. It is written for agents and people alike.
+1. **Build and run.** `./script/dev.sh run` builds `dist/NikoMusicHub.app` and runs a disposable isolated copy with its logs in the terminal. More: [docs/local-dev-flow.md](docs/local-dev-flow.md).
+2. **The rules.** [AGENTS.md](AGENTS.md): the five hard invariants, what enforces each, and the engineering rules.
+3. **The map.** [docs/architecture.md](docs/architecture.md): targets, entry points, state owners and the decisions behind them.
 4. **The UI contract.** [docs/design-contract.md](docs/design-contract.md), before you touch a SwiftUI view.
-5. **The gates** below, before you call a change done. Everything else: [docs/README.md](docs/README.md).
+5. **Project Vault.** [docs/vault-contract.md](docs/vault-contract.md), before you touch durability, authorization, recovery or restore.
+6. Everything else: [docs/README.md](docs/README.md).
 
 ## Gates
 
 ```bash
-./script/ci.sh              # link check, clean strict build, all tests, self-tests, release-script tests
-./script/e2e_user_smoke.sh  # drives the real app through the fixture archive
-./script/dev.sh check       # both, the smoke in strict UI mode
+./script/ci.sh                                   # link check, clean strict build, every test, release-script tests
+NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh   # drives two isolated copies of the real app through the fixture archive
+./script/dev.sh check                            # both
 ```
 
-- `ci.sh` builds into an empty scratch path and fails on any warning the build prints, except SwiftPM's
-  notices about a pinned dependency (`warning: 'sparkle': skipping cache due to an error` when two SwiftPM
-  processes share the package cache). Compiler, manifest, driver and linker warnings always fail it.
-- `ci.sh` skips host-only CoreAudio capture tests that need a usable system-audio capture device. Those tests
-  stay in the source suite; they are just not the always-on local gate.
-- Run `ci.sh` from an ordinary Terminal window. In a background or low-priority shell, four recorder probe
-  timing tests (`SystemAudioCapturePermissionProbeTests`, `SystemAudioTapInputLayoutTests`) can fail on
-  unchanged code.
-- The E2E smoke needs Accessibility and Screen Recording for the terminal that runs it; see
-  [docs/user-e2e.md](docs/user-e2e.md).
-- A release adds the exact-commit acceptance record: [docs/release.md](docs/release.md).
+- `ci.sh` generates the fixtures, then builds into an empty scratch path and fails on any warning, except SwiftPM's notices about a pinned dependency (for example `warning: 'sparkle': skipping cache due to an error`). It skips no test. `ci.sh --release` and `ci.sh --tsan` are the release gates.
+- Run both gates from an ordinary Terminal window. The smoke needs Accessibility and Screen Recording for that terminal and an unlocked screen ([docs/user-e2e.md](docs/user-e2e.md)). A background or low-priority shell can fail recorder timing tests on unchanged code.
+- For a scoped change, run the checks the change needs. Run both gates for integration and release work. A release also runs `script/release-all.sh` ([docs/release.md](docs/release.md)).
 
-Where the output lands:
-
-| Gate | Log and evidence |
+| Gate | Output |
 | --- | --- |
-| `./script/ci.sh` | stdout only; redirect it (`./script/ci.sh > ci.log 2>&1`) to keep it |
-| `./script/e2e_user_smoke.sh` | `.build/e2e-smoke.log`, `.build/e2e-public-ui.{log,txt,png}` |
+| `./script/ci.sh` | stdout; redirect it (`./script/ci.sh > ci.log 2>&1`) to keep it |
+| `./script/e2e_user_smoke.sh` | `.build/e2e-*.log`, `.build/e2e-*-ui.{txt,png}` |
 | `./script/dev.sh run` | the terminal: the isolated copy's stdout and stderr |
-| `script/release-all.sh` | `dist/release/` (artifacts, manifests, notary logs) |
+| `script/release-all.sh` | `dist/release/` |
 
-Accessibility dumps use `script/ui_probe.swift` (CoreGraphics window matching plus
-ApplicationServices AX).
+## The invariant guard
 
-## Rule tests
-
-The test target `RepoRuleTests` (`Tests/RepoRuleTests/`) holds the repository-rule tests. They read the
-source text and check the rules that the compiler cannot: who may build a guard, which strings a view may show, which module may
-import which. They check rules, not behavior, and each exists because the same mistake shipped more than
-once. Some behavior tests in the other targets (about 50 files) still read a source file inline; they test
-behavior and stay where they are. The rule tests stand on one helper, `SourceTree.swift` (files read once,
-matches with file and line), and every failure has one shape:
-
-```text
-Rule: Count copy. Sources/A.swift:3: `\(n) songs` counts without CountCopy. Why: … See: AGENTS.md row "Count copy"; … Fix: Use CountCopy.count(n, "song") …
-```
-
-When one fails:
-
-1. Read the message: it names the rule, the file and line, and why the rule exists.
-2. Follow `See:` to the [AGENTS.md](AGENTS.md#rules-and-what-enforces-them) row and its doc.
-3. Fix the code, not the check (`Fix:` says how). Change a check only when the rule itself changes, and
-   then change its doc in the same commit. Lists of allowed exceptions in a test carry a reason per
-   entry; add one only with a reason. Tests with "Detector" or "Matcher" in their name prove a detector on planted lines.
+One test reads source text: `Tests/NikoMusicHubKitTests/AppCoreTests/InvariantGuardTests.swift`. It guards the hard invariants the compiler cannot (output admission, real `UserDefaults`, pinned helpers and Sparkle, warnings). It is frozen. When it fails, fix the code, not the check. A lower allow-list count or a tighter pattern is fine; a wider one needs the owner.
 
 ## Where to look when something breaks
 
 | Flow | Start here |
 | --- | --- |
-| Launch | `NikoMusicHubMain` and `AppComposition.make()` ([map § Launch](docs/architecture-map.md#launch)); startup logs in the terminal of `./script/dev.sh run` |
-| Archive scan | `ArchiveScanOrchestrator`, `MusicArchiveScanner` ([map § Find a song](docs/architecture-map.md#find-a-song-and-open-its-project)); the scan summary line in the log |
-| Tool run | the tool's view model and `ToolOutputDestination` ([map § Run a tool](docs/architecture-map.md#run-a-tool-and-deliver-its-output), [architecture § tool work](docs/architecture.md#how-a-tool-runs-its-work)) |
-| Project Vault | `ProjectVaultOperationCoordinator`, `LiveProjectVaultRuntime`, the transfer journal ([map § Project Vault](docs/architecture-map.md#project-vault-archive-restore-recover), [vault-durability.md](docs/vault-durability.md)) |
-| Quit | `HubTerminationCoordinator` ([ADR 019](docs/decisions/019-running-work-and-quit.md)) |
-| Release | the failing gate's message in `script/release-all.sh` output ([release.md](docs/release.md), [release-validation.md](docs/release-validation.md)) |
+| Launch | `NikoMusicHubMain` and `AppComposition.make()`; startup logs in the terminal of `dev.sh run` |
+| Archive scan | `ArchiveScanOrchestrator`, `MusicArchiveScanner`; the scan summary line in the log |
+| Tool run | the tool's view model, `ToolOutputDestination`, `JobRunner` ([architecture § How a tool runs its work](docs/architecture.md#how-a-tool-runs-its-work)) |
+| Project Vault | `ProjectVaultOperationCoordinator`, `LiveProjectVaultRuntime`, the transfer journal ([vault-contract.md](docs/vault-contract.md)) |
+| Quit | `HubTerminationCoordinator` ([architecture § Running work and quit](docs/architecture.md#running-work-and-quit)) |
+| Release | the failing gate's message in the `release-all.sh` output ([release.md](docs/release.md)) |
+
+Accessibility dumps use `script/ui_probe.swift`.
 
 ## Git hygiene
 
-- Keep commits coherent and green.
-- Do not commit `.ai/runs/`, `.deslop/`, `.build/`, `dist/`, `DerivedData/`, `.DS_Store`, `.xcresult`, or personal scan logs.
-- Do not push unless the current task explicitly asks for it.
-- GitHub Actions are not required; paste local gate results into PRs instead.
+- Keep commits coherent and green. Do not push unless the task asks for it.
+- Do not commit `.ai/runs/`, `.deslop/`, `.build/`, `dist/`, `DerivedData/`, `.DS_Store`, `.xcresult` or personal scan logs.
+- GitHub Actions are not used; paste local gate results into a PR.

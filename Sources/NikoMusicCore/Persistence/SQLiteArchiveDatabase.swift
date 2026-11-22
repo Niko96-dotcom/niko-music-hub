@@ -29,7 +29,7 @@ import SQLite3
 /// keeps `sqlite3_db_filename` identical while the connection keeps the
 /// original inode open. FULL affects every catalog write: measure
 /// transfer-path timings rather than asserting no impact. See
-/// `docs/vault-durability.md` for the exact engine obligation.
+/// `docs/vault-contract.md` for the exact engine obligation.
 ///
 /// Primary sources:
 /// - https://www.sqlite.org/pragma.html#pragma_synchronous
@@ -73,7 +73,7 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
         // engine before `removeActiveCopy`). Ancestors above the immediate
         // parent created here are not synced: if the storage folder predates
         // the record, its ancestors' durability is an external assumption,
-        // not a proven claim. See `docs/vault-durability.md`.
+        // not a proven claim. See `docs/vault-contract.md`.
         try accessQueue.sync {
             try Self.configureWAL(at: databaseURL)
             let db = try Self.openConnection(at: databaseURL)
@@ -195,7 +195,7 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
     /// hardware power-loss guarantee. Ancestors above the immediate parent
     /// are not synced: if the storage folder predates the record, their
     /// durability is an external assumption, not a proven claim (see
-    /// `docs/vault-durability.md`).
+    /// `docs/vault-contract.md`).
     public func proveRecoveryPersistence() throws {
         try accessQueue.sync {
             // Reuse keeps the open-time binding: refreshing here would re-bind
@@ -324,7 +324,7 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
     /// catalog write pays a sync. Transfer records are low-frequency writes,
     /// but no read/write-throughput impact is asserted here: capture
     /// before/after transfer-path timings when touching this pragma set; see
-    /// `docs/vault-durability.md`.
+    /// `docs/vault-contract.md`.
     private static func configureDurability(on db: OpaquePointer) throws {
         guard sqlite3_exec(db, "PRAGMA synchronous = FULL;", nil, nil, nil) == SQLITE_OK else {
             throw StoreError.exec(SQLiteStatement.errorMessage(db))

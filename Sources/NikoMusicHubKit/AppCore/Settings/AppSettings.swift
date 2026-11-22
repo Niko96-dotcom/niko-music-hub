@@ -107,7 +107,7 @@ public struct VaultSettings: Equatable, Codable, Sendable {
     public var lastSuccessfulVerificationAt: Date?
     /// App metadata only. Paths are stable scan identifiers; pinning never writes
     /// into or changes a project folder. Stored under the key
-    /// `keepLocalProjectIDs` as the array of strings older builds read (ADR 021).
+    /// `keepLocalProjectIDs` as the array of strings older builds read (docs/architecture.md, Keep Local pins).
     public var keepLocalPins: KeepLocalPins
     /// Durable Keep Local review obligation. Set by settings repair when the
     /// pin list (or the whole Vault/settings blob) could not be read, so pins

@@ -207,7 +207,7 @@ public struct LocalVaultFlushSeam: Sendable {
 /// accepted the full persistence sequence on a qualified local filesystem.
 /// It is not a guarantee of hardware power-loss survival: drives may ignore
 /// flush requests, and only the hardware vendor's contract governs the
-/// platters. See `docs/vault-durability.md`.
+/// platters. See `docs/vault-contract.md`.
 ///
 /// The cloud (File Provider) contract is distinct: this barrier makes no
 /// claim about remote upload or sync. See `FileProviderArchiveStorage`.

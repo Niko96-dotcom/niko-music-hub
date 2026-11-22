@@ -10,6 +10,12 @@ import SwiftUI
 /// main window, as the Dock reveal did through observers in the open windows until 2026-11-09, so it still
 /// works with only the Help window open before the commands handed theirs; the main window is one scene,
 /// so asking twice opens it once. `AppComposition` builds the one instance.
+///
+/// Closing the main window (⌘W or the close button) does not quit the app. A click on the Dock icon then
+/// opens the main window again, and a minimized main window comes back the same way. SwiftUI reopens
+/// nothing for a `Window` scene, so `AppDelegate` answers the reopen itself
+/// (`applicationShouldHandleReopen`, through `reveal()`). The Dock menu uses the same reveal
+/// (`HubMainWindowTests`).
 @MainActor
 public final class HubMainWindowReveal {
     /// Who handed an `openWindow`.

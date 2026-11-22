@@ -21,6 +21,18 @@ public struct QuickAccessEntry: Identifiable, Hashable, Sendable {
 ///
 /// Provides the entries and divider-placement logic without requiring SwiftUI view
 /// instantiation, so `AppCoreTests` can assert routing (ROUT-01..05) and the groups (MBAR-04).
+///
+/// The menu bar status icon (a waveform) is a thin launcher. Each tool entry (Audio Recorder,
+/// WAV Converter, BPM Tapper, Downloader, Stem Separation) brings the app forward with that tool
+/// selected, and Output Inbox brings it forward with the Output Inbox panel revealed. Stem download
+/// workflows route to Stem Separation: there is no separate download-to-stems entry. The menu has no
+/// per-job controls (record, convert, download, separate): each tool page already owns permissions,
+/// progress, cancellation, drag-and-drop intake and error messaging, and a second control surface
+/// would duplicate that logic and let the menu and the tool view disagree. Routing goes through the
+/// headless `QuickAccessRouter`, which receives typed `QuickAccessCommand` values, drives
+/// `AppShellView` state, builds no tool view and stays out of the output-handoff allowlist.
+/// The Dock menu (Open, the tools, Output Inbox) uses the same entries and the reveal in
+/// `HubMainWindowReveal`.
 public enum MenuBarMenuModel {
     /// The menu bar's tool rows: its own curated order and symbols, not the sidebar's.
     /// Settings is omitted (⌘,).

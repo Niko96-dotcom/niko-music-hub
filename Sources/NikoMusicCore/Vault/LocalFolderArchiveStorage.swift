@@ -4,7 +4,7 @@ import Foundation
 /// volume. It makes no claim about cloud synchronization or independent backup.
 ///
 /// Durability proof is the local persistence barrier
-/// (`LocalVaultDurabilityBarrier`, see `docs/vault-durability.md`): `fsync`
+/// (`LocalVaultDurabilityBarrier`, see `docs/vault-contract.md`): `fsync`
 /// every file, then every directory deepest-first, then the promotion
 /// ancestors through the archive root, followed by a single terminal
 /// `F_FULLFSYNC` on the archive root (same device) draining prior syncs.
@@ -122,7 +122,7 @@ public struct LocalFolderArchiveStorage: ArchiveStorageProvider, Sendable {
         //
         // Barrier success means the OS accepted the full flush sequence on a
         // qualified local filesystem; it is not a guarantee of hardware
-        // power-loss survival. See `docs/vault-durability.md`.
+        // power-loss survival. See `docs/vault-contract.md`.
         try Task.checkCancellation()
         return try LocalVaultDurabilityBarrier(
             archiveRoot: root,

@@ -1,5 +1,18 @@
 import Foundation
 
+/// Derives a song's display title. A trustworthy named delivery supplies the base title ahead of a
+/// working folder name; without a usable named delivery the folder and CPR fallback applies. The title
+/// comes from the selected full-song delivery, including exports with no artist prefix
+/// (`New Song DEMO V2.wav` becomes `New Song`) and numeric titles (`404 DEMO V1.wav` becomes `404`).
+/// Artist and title case, numbers, hyphens and internal underscores are kept. The annotation suffix
+/// (version, production and writer-credit words) is removed, but ordinary words inside the title stay.
+/// A root-level export such as `sun stays up forever session bounce writer x writer.wav` ends its title
+/// at the paired `session bounce` label, which starts the suffix, including unparenthesized collaborator
+/// credits. A named full-song export (a session bounce, a mix) names the song over its folder when it
+/// sits in the song root, the Mixdown folder, or a folder of its own name
+/// (`idea session bounce/idea session bounce.wav`). A lowercase unstructured delivery title uses title
+/// case; any other delivery spelling and case are kept. A user-entered virtual title always overrides
+/// the result.
 public struct SongTitleResolver: Sendable {
     private static let stripTokenSet: Set<String> = [
         "mixdown", "mix", "master", "mastered", "mastering", "bounce", "bounced",

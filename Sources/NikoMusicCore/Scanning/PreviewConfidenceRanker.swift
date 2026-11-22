@@ -1,5 +1,32 @@
 import Foundation
 
+/// Ranks the audio files of a song as automatic preview candidates. These are filename, location and
+/// metadata heuristics with no song or artist exceptions, not an audio-content judgment; candidate
+/// explanations and manual preview selection stay available for ambiguous sessions.
+///
+/// - Full-song suitability is checked before scores, versions or modification dates. Stems, references,
+///   short clips and technical exports such as `for ableton` or `for mastering` cannot outrank a usable
+///   full-song mix. Partial exports, reference files, mastering handoffs (`NO LIM`, `NO CLIP`, premaster)
+///   and very short clips are penalized. Internal Ableton processed samples are not full-song bounces
+///   because their names contain "Bounce". Sample BPM labels and track-only artist fields are not song
+///   identities. `.asd` sidecars never become candidates.
+/// - Among usable full songs, exports in the song root or the Mixdown folder (and a root-level named
+///   export, which gets the same location evidence) beat imported audio in project subfolders, which keeps
+///   lower location confidence. A finished song inside Cubase's Audio folder stays eligible when no such
+///   export exists. A longer recording does not automatically beat a newer, plausible song-length revision.
+/// - Named deliveries such as `Artist - Song DEMO V2 (writers)` and `Artist - Song V2` are recognized,
+///   including exports with no production label. For them `demo`, `prod`, `mix` and an absent label are
+///   not a universal chronology: prefer a current delivery family, then its explicit revision, then
+///   modification time, format and duration. Version numbers compare only within the same cleaned
+///   artist and title (an old alternate's V8 must not beat today's main demo V2), and CPR save numbers do
+///   not override named delivery revisions.
+/// - WAV duration is read from RIFF chunks, including extra metadata and extended format chunks, never
+///   from an assumed 44-byte header. Other formats use native audio metadata. An unknown duration is
+///   neutral, and CloudStorage files are not opened for duration while scanning.
+/// - The same rules run on fresh scans and on cached automatic selections (`PreviewAutoSelectionNormalizer`
+///   reclassifies them and recalculates base titles). Manual preview choices, ignored candidates and
+///   virtual titles stay intact. A fresh scan refreshes duration metadata.
+/// - The card title comes from `SongTitleResolver`.
 public struct PreviewConfidenceRanker: Sendable {
     private static let negativeTokens = [
         "instr", "instrumental", "acapella", "vox only", "drums only",
