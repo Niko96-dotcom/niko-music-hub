@@ -64,7 +64,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         XCTAssertEqual(result.settings.musicRoots.map(\.id), [active.id, archive.id])
         XCTAssertEqual(result.settings.musicRoots.map(\.pathFallback), [active.pathFallback, archive.pathFallback])
         // Staged database carries the full snapshot and workflow metadata.
-        let stagedDatabase = try SQLiteArchiveDatabase(databaseURL: result.databaseURL)
+        let stagedDatabase = try SQLiteArchiveDatabase(databaseURL: result.database.url)
         XCTAssertEqual(try SQLiteArchiveIndexStore(database: stagedDatabase).loadLatest(), snapshot)
         XCTAssertEqual(
             try SQLiteSongUserMetadataStore(database: stagedDatabase).loadAll()["/tmp/Roundtrip"]?.workflowStatus,

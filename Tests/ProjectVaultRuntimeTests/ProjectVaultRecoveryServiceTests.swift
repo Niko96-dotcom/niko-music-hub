@@ -1,5 +1,6 @@
 @testable import AppCore
 import CryptoKit
+import Darwin
 import Foundation
 import HubTestSupport
 import NikoMusicCore
@@ -303,6 +304,89 @@ final class ProjectVaultRecoveryServiceTests: XCTestCase {
         )
     }
 
+    /// Fix round 1 of T3-6b, finding 3. `synchronize()` can report that the
+    /// suite did not write its file while the value still reads back from the
+    /// suite's cache. That report ends the import before success, with the same
+    /// cleanup as a failed read-back, and the bundle opens on another try.
+    func testImportFailsWhenTheSuiteReportsAFailedSynchronize() throws {
+        let fixture = try Fixture(tracker: tracker)
+        defer { fixture.remove() }
+        try fixture.seedDatabase()
+        let bundleURL = fixture.root.appendingPathComponent("bundle", isDirectory: true)
+        try fixture.service().exportRecoveryBundle(to: bundleURL)
+        let bundleBefore = try bundleHashes(at: bundleURL)
+        let suiteName = "\(ProjectVaultRecoveryService.recoveredSuitePrefix)unsynchronized-\(UUID().uuidString)"
+        tracker.append(suiteName)
+        let directory = fixture.supportBase
+            .appendingPathComponent("Isolated", isDirectory: true)
+            .appendingPathComponent(suiteName, isDirectory: true)
+
+        XCTAssertThrowsError(
+            try ProjectVaultRecoveryService.importRecoveredLibrary(
+                from: bundleURL,
+                supportBase: fixture.supportBase,
+                defaultsProvider: { UnsynchronizedDefaults(suiteName: $0) },
+                suiteName: suiteName
+            )
+        ) { error in
+            XCTAssertEqual(
+                error as? ProjectVaultRecoveryError,
+                .recoveredSettingsNotSaved(String(describing: UserDefaultsSettingsStore.SynchronizeFailed()))
+            )
+        }
+
+        // The double keeps the value, so a read-back alone would have passed.
+        XCTAssertNotNil(UnsynchronizedDefaults(suiteName: suiteName)?.data(forKey: "nikoMusicHub.settings"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "no library without its saved settings is left")
+        XCTAssertEqual(try bundleHashes(at: bundleURL), bundleBefore, "the bundle is untouched")
+        XCTAssertNoThrow(try ProjectVaultRecoveryService.importRecoveredLibrary(
+            from: bundleURL, supportBase: fixture.supportBase, defaultsProvider: fixture.defaultsProvider()
+        ))
+    }
+
+    /// Fix round 1 of T3-6b, finding 1. When the settings are not saved, the
+    /// recovered database is taken back only while its name still holds the
+    /// file this call published. Here a folder has taken the name: it and what
+    /// it holds stay, and the failure names the path.
+    func testAFailedSettingsSaveNeverRemovesWhatReplacedTheRecoveredDatabase() throws {
+        let fixture = try Fixture(tracker: tracker)
+        defer { fixture.remove() }
+        try fixture.seedDatabase()
+        let bundleURL = fixture.root.appendingPathComponent("bundle", isDirectory: true)
+        try fixture.service().exportRecoveryBundle(to: bundleURL)
+        let suiteName = "\(ProjectVaultRecoveryService.recoveredSuitePrefix)replaced-\(UUID().uuidString)"
+        let databaseURL = fixture.supportBase
+            .appendingPathComponent("Isolated", isDirectory: true)
+            .appendingPathComponent(suiteName, isDirectory: true)
+            .appendingPathComponent("archive-index.sqlite", isDirectory: false)
+        let sentinelURL = databaseURL.appendingPathComponent("someone-elses.txt", isDirectory: false)
+
+        XCTAssertThrowsError(
+            try ProjectVaultRecoveryService.importRecoveredLibrary(
+                from: bundleURL,
+                supportBase: fixture.supportBase,
+                defaultsProvider: {
+                    let defaults = WriteDroppingDefaults(suiteName: $0)
+                    // The save is where another process replaces the published database.
+                    defaults?.onSet = {
+                        XCTAssertEqual(Darwin.unlink(databaseURL.path), 0, "the recovered database was published")
+                        try? FileManager.default.createDirectory(at: databaseURL, withIntermediateDirectories: false)
+                        FileManager.default.createFile(atPath: sentinelURL.path, contents: Data("keep".utf8))
+                    }
+                    return defaults
+                },
+                suiteName: suiteName
+            )
+        ) { error in
+            guard case .recoveredSettingsNotSaved(let detail)? = error as? ProjectVaultRecoveryError else {
+                return XCTFail("expected recoveredSettingsNotSaved, got \(error)")
+            }
+            XCTAssertTrue(detail.contains(databaseURL.path), "the failure names what was left: \(detail)")
+        }
+
+        XCTAssertEqual(try Data(contentsOf: sentinelURL), Data("keep".utf8), "what replaced the database is as it was")
+    }
+
     /// A bundle as 1.9.1 writes it (`Fixtures/RecoveryBundle-1.9.1`, written by
     /// the export code 1.9.1 shipped) still verifies and opens as a separate library: its
     /// settings come back with Vault off, its catalog is complete, and the
@@ -392,8 +476,16 @@ final class ProjectVaultRecoveryServiceTests: XCTestCase {
     }
 
     /// A suite that accepts every write and keeps none, as a store that fails to persist does.
+    /// `@unchecked`: `onSet` is set once, before the suite is handed to the import, which runs on this thread.
     private final class WriteDroppingDefaults: UserDefaults, @unchecked Sendable {
-        override func set(_ value: Any?, forKey defaultName: String) {}
+        var onSet: () -> Void = {}
+
+        override func set(_ value: Any?, forKey defaultName: String) { onSet() }
+    }
+
+    /// A suite that keeps every write in its cache and reports that it did not reach the file.
+    private final class UnsynchronizedDefaults: UserDefaults, @unchecked Sendable {
+        override func synchronize() -> Bool { false }
     }
 
     private static func sha256Hex(_ data: Data) -> String {

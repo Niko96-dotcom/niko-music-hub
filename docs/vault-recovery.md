@@ -21,8 +21,12 @@ the Active copy and how restores behave is described in
   validates the manifest, the settings checksum, and the settings schema
   before writing anything. It then hashes and integrity-checks the database
   as the staged copy inside the new library folder and moves that exact file
-  into place without replacing anything. A copy that does not verify is
-  refused, its originals are left untouched, and nothing staged is kept.
+  into place without replacing anything. The file in place must be that same
+  file and hash the same again before the import counts as done; export ends
+  the same way. A copy that does not verify is refused, its originals are
+  left untouched, and nothing staged is kept. A database file with a `-wal`,
+  `-shm` or `-journal` beside it, also one that appears while it is copied,
+  is refused.
 
 ## What it never does
 
@@ -32,7 +36,9 @@ the Active copy and how restores behave is described in
   isolated library and never overwrites an occupied directory.
 - Never deletes anything: failed exports/imports remove only files the
   operation itself staged, and a damaged original is kept for manual DAW
-  recovery.
+  recovery. A file that already has its final name is taken back only while
+  that name still holds the very file the operation wrote; anything else
+  found there is left, and the failure names the path.
 - Never exposes internals in normal copy: verification failures report that
   the copy did not verify, not checksums.
 
@@ -64,9 +70,10 @@ confirmation only; Music Hub does not create or verify that backup for you.
    library** and choose the exported recovery folder (directory chooser).
 2. Music Hub validates the copy, then stages a NEW isolated library with its
    own settings and `archive-index.sqlite`. The current library is untouched.
-   The recovered settings are read back before the open counts as done: if
-   they were not saved, the open fails, the half-built library is removed,
-   and the recovery folder stays as it is for another try.
+   The recovered settings must reach the settings file and are read back
+   before the open counts as done: if they were not saved, the open fails,
+   the half-built library is removed, and the recovery folder stays as it is
+   for another try.
 3. The recovered library launches as a separate app instance with automation
    disabled and paused. This is an explicit separate library, not a silent
    replacement of your primary library. Nothing launches until you click and

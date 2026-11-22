@@ -49,8 +49,9 @@ public enum ProjectVaultRecoveryError: Error, Equatable, Sendable {
     case databaseIntegrityFailed(String)
     case recoveredSuiteUnavailable
     case recoveryDestinationOccupied(String)
-    /// The fresh suite did not give the recovered settings back after the save,
-    /// so a recovered library would start with other settings. The bundle is untouched.
+    /// The fresh suite reported that it did not write the recovered settings, or
+    /// did not give them back after the save, so a recovered library would start
+    /// with other settings. The bundle is untouched.
     case recoveredSettingsNotSaved(String)
     case ioFailed(String)
 }
@@ -117,8 +118,9 @@ public struct ProjectVaultRecoveryService: Sendable {
         try Self.writeBundle(database: database, settings: settings, to: bundleURL)
     }
 
-    /// Writes the bundle folder. A failure removes only the files this call
-    /// wrote, and the folder only while it is empty.
+    /// Writes the bundle folder. A failure withdraws only the files this call
+    /// wrote, each only while its name still holds that file (device and inode),
+    /// and the folder only while it is empty.
     static func writeBundle(database: SQLiteArchiveDatabase, settings: AppSettings, to bundleURL: URL) throws {
         do {
             try FileManager.default.createDirectory(at: bundleURL, withIntermediateDirectories: false)
@@ -127,23 +129,22 @@ public struct ProjectVaultRecoveryService: Sendable {
                 ? ProjectVaultRecoveryError.bundleOccupied(bundleURL.path)
                 : ProjectVaultRecoveryError.ioFailed("cannot create bundle directory \(bundleURL.path): \(error)")
         }
-        var written: [URL] = []
+        var written: [SQLiteArchiveDatabase.PublishedFile] = []
         var completed = false
         defer {
             if !completed {
-                written.forEach { try? FileManager.default.removeItem(at: $0) }
+                written.forEach { $0.withdraw() }
                 Darwin.rmdir(bundleURL.path)
             }
         }
-        let databaseURL = bundleURL.appendingPathComponent(databaseFileName, isDirectory: false)
-        let databaseDigest: String
+        let databaseFile: SQLiteArchiveDatabase.PublishedFile
         do {
-            // The hash of the exact file the backup verified and moved into place.
-            databaseDigest = try database.backup(to: databaseURL)
+            // Its hash is of the exact file the backup verified and moved into place.
+            databaseFile = try database.backup(to: bundleURL.appendingPathComponent(databaseFileName, isDirectory: false))
         } catch {
             throw ProjectVaultRecoveryError.databaseBackupFailed(String(describing: error))
         }
-        written.append(databaseURL)
+        written.append(databaseFile)
         do {
             // secondsSince1970 keeps the fractional seconds that ISO 8601 would cut.
             let encoder = JSONEncoder()
@@ -152,13 +153,16 @@ public struct ProjectVaultRecoveryService: Sendable {
             let settingsData = try encoder.encode(settings)
             let settingsURL = bundleURL.appendingPathComponent(settingsFileName, isDirectory: false)
             try settingsData.write(to: settingsURL, options: [.atomic])
-            written.append(settingsURL)
-            guard try Data(contentsOf: settingsURL) == settingsData else {
-                throw ProjectVaultRecoveryError.ioFailed("settings file bytes differ from encoded bytes")
+            // Read back through one descriptor. Only a file that holds the bytes
+            // written counts as written by this call; anything else is left.
+            let settingsFile = try SQLiteArchiveDatabase.PublishedFile(regularFileAt: settingsURL)
+            guard settingsFile.sha256 == sha256Hex(of: settingsData) else {
+                throw ProjectVaultRecoveryError.ioFailed("settings file bytes differ from encoded bytes; left as it is: \(settingsURL.path)")
             }
+            written.append(settingsFile)
             let manifest = Manifest(
                 version: bundleVersion, createdAt: Date(),
-                files: [databaseFileName: databaseDigest, settingsFileName: sha256Hex(of: settingsData)], note: scopeNote
+                files: [databaseFileName: databaseFile.sha256, settingsFileName: settingsFile.sha256], note: scopeNote
             )
             try encoder.encode(manifest).write(
                 to: bundleURL.appendingPathComponent(manifestFileName, isDirectory: false), options: [.atomic]
@@ -198,23 +202,26 @@ public struct ProjectVaultRecoveryService: Sendable {
         }
         let staged = try stageBundle(from: bundleURL, into: directory)
         do {
-            try UserDefaultsSettingsStore(userDefaults: suite).saveSettings(staged.settings)
-            // `UserDefaults` reports no failed write. So the suite is asked again,
-            // as the recovered library will ask it, before success is reported.
+            // A failed `synchronize()` ends the import: the value would still
+            // read back from the suite's cache. Then the suite is asked again, as
+            // the recovered library will ask it, before success is reported.
+            try UserDefaultsSettingsStore(userDefaults: suite).saveSettingsRequiringSynchronize(staged.settings)
             guard let reopened = defaults(suiteName) else { throw ProjectVaultRecoveryError.recoveredSuiteUnavailable }
             let saved = try UserDefaultsSettingsStore(userDefaults: reopened).loadSettings()
             guard saved == staged.settings, !saved.vault.isEnabled, saved.vault.automationEmergencyStop else {
                 throw ProjectVaultRecoveryError.ioFailed("the suite returned other settings than the ones saved")
             }
         } catch {
-            // Only what this call created: its database copy, and its folder while empty.
-            try? FileManager.default.removeItem(at: staged.databaseURL)
+            // Only what this call created: its database copy while the name still
+            // holds that file (device and inode), and its folder while empty.
+            let left = staged.database.withdraw()
+                ? "" : "; \(staged.database.url.path) could not be confirmed as the copy this call made and was left as it is"
             Darwin.rmdir(directory.path)
-            throw ProjectVaultRecoveryError.recoveredSettingsNotSaved(String(describing: error))
+            throw ProjectVaultRecoveryError.recoveredSettingsNotSaved(String(describing: error) + left)
         }
         return ProjectVaultRecoveredLibrary(
             settingsSuiteName: suiteName, supportDirectoryURL: directory,
-            databaseURL: staged.databaseURL, settings: staged.settings
+            databaseURL: staged.database.url, settings: staged.settings
         )
     }
 
@@ -222,7 +229,9 @@ public struct ProjectVaultRecoveryService: Sendable {
     /// database into the NEW folder `directory` under the name the app expects.
     /// Nothing is written before the manifest and the settings are valid, and
     /// the database is hashed and checked as the staged copy that is installed.
-    static func stageBundle(from bundleURL: URL, into directory: URL) throws -> (databaseURL: URL, settings: AppSettings) {
+    static func stageBundle(
+        from bundleURL: URL, into directory: URL
+    ) throws -> (database: SQLiteArchiveDatabase.PublishedFile, settings: AppSettings) {
         typealias Failure = ProjectVaultRecoveryError
         guard entryType(bundleURL) == S_IFDIR else { throw Failure.bundleNotFound(bundleURL.path) }
         let manifestURL = bundleURL.appendingPathComponent(manifestFileName, isDirectory: false)
@@ -232,6 +241,7 @@ public struct ProjectVaultRecoveryService: Sendable {
             throw Failure.manifestInvalid("bundle is missing expected files at \(bundleURL.path)")
         }
         // A sidecar says the database was opened after the export: the file alone may not be all of it.
+        // The install below looks again once its copy is made.
         for suffix in ["-wal", "-shm", "-journal"] where entryType(URL(fileURLWithPath: sourceDatabaseURL.path + suffix)) != nil {
             throw Failure.databaseIntegrityFailed("unexpected sidecar \(databaseFileName)\(suffix)")
         }
@@ -273,7 +283,10 @@ public struct ProjectVaultRecoveryService: Sendable {
         }
         let databaseURL = directory.appendingPathComponent(recoveredDatabaseFileName, isDirectory: false)
         do {
-            try SQLiteArchiveDatabase.installVerifiedCopy(of: sourceDatabaseURL, to: databaseURL, expectedSHA256: databaseDigest)
+            let database = try SQLiteArchiveDatabase.installVerifiedCopy(
+                of: sourceDatabaseURL, to: databaseURL, expectedSHA256: databaseDigest
+            )
+            return (database, settings)
         } catch {
             Darwin.rmdir(directory.path) // created above; it goes only while it is empty
             switch error as? SQLiteArchiveDatabase.BackupError {
@@ -284,7 +297,6 @@ public struct ProjectVaultRecoveryService: Sendable {
             default: throw Failure.ioFailed("cannot stage the recovered database: \(error)")
             }
         }
-        return (databaseURL, settings)
     }
 
     // MARK: - Helpers

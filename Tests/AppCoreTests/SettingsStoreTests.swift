@@ -556,6 +556,31 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.appearance, .dark)
     }
 
+    /// A suite can report that it did not write its file. `saveSettings` goes on as before; the save for
+    /// a caller that must know (opening a recovery copy) throws, and tells no subscriber of a save.
+    func testOnlyTheRequiringSaveFailsWhenTheSuiteReportsAFailedSynchronize() throws {
+        let suiteName = uniqueSuiteName()
+        let unsynchronized = try XCTUnwrap(UnsynchronizedDefaults(suiteName: suiteName))
+        defer { unsynchronized.removePersistentDomain(forName: suiteName) }
+        let store = UserDefaultsSettingsStore(userDefaults: unsynchronized)
+        var saved = AppSettings.default
+        saved.maxRecordingDurationMinutes = 45
+        var received: [AppSettings] = []
+        let subscription = store.settingsChanges.sink { received.append($0) }
+
+        XCTAssertNoThrow(try store.saveSettings(saved))
+        XCTAssertEqual(received, [saved])
+        XCTAssertThrowsError(try store.saveSettingsRequiringSynchronize(saved)) { error in
+            XCTAssertTrue(error is UserDefaultsSettingsStore.SynchronizeFailed, "got \(error)")
+        }
+        XCTAssertEqual(received, [saved], "a failed save is not announced")
+
+        let synchronized = makeStore(suiteName: uniqueSuiteName(), reset: true)
+        XCTAssertNoThrow(try synchronized.saveSettingsRequiringSynchronize(saved))
+        XCTAssertEqual(try synchronized.loadSettings(), saved)
+        withExtendedLifetime(subscription) {}
+    }
+
     private func makeStore(suiteName: String = UUID().uuidString, reset: Bool = false) -> UserDefaultsSettingsStore {
         let userDefaults = UserDefaults(suiteName: suiteName)!
         if reset {
@@ -567,6 +592,11 @@ final class SettingsStoreTests: XCTestCase {
     private func uniqueSuiteName() -> String {
         "OutsideCubaseHubTests.\(UUID().uuidString)"
     }
+}
+
+/// A suite that keeps every write in its cache and reports that it did not reach the file.
+private final class UnsynchronizedDefaults: UserDefaults, @unchecked Sendable {
+    override func synchronize() -> Bool { false }
 }
 
 private final class LockedSettingsFailures: @unchecked Sendable {

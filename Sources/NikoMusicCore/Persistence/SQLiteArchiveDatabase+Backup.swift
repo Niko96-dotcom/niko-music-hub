@@ -7,9 +7,15 @@ import SQLite3
 ///
 /// Both end in the same steps on ONE file inside an owned staging folder: a
 /// single SHA-256, a read-only `PRAGMA integrity_check`, and a move to the
-/// destination that never replaces. The live database is never raw-copied (SQLite
-/// online backup, normalized to a standalone DELETE-mode file), a source is only
-/// read, and a failure removes only what this call created.
+/// destination that never replaces. The staged file stays open from its hash to
+/// the move, and success is reported only when the destination is that same
+/// file (device and inode) and hashes the same again. The live database is
+/// never raw-copied (SQLite online backup, normalized to a standalone
+/// DELETE-mode file) and a source is only read.
+///
+/// Cleanup after a failure is the staging folder. A final name is never
+/// removed as a name: another process can put something else there. What this
+/// call published goes only through `PublishedFile.withdraw()`.
 public extension SQLiteArchiveDatabase {
     enum BackupError: Error, Equatable, Sendable {
         case destinationOccupied(String)
@@ -19,6 +25,64 @@ public extension SQLiteArchiveDatabase {
         case checksumMismatch(expected: String, actual: String)
         case integrityFailed(String)
         case ioFailed(String)
+    }
+
+    /// A file this code wrote under its final name: the SHA-256 of its bytes, and
+    /// the device and inode read through its open descriptor.
+    struct PublishedFile: Equatable, Sendable {
+        public let url: URL
+        public let sha256: String
+        let identity: FileIdentity
+
+        init(url: URL, sha256: String, identity: FileIdentity) {
+            self.url = url
+            self.sha256 = sha256
+            self.identity = identity
+        }
+
+        /// The regular file at `url`, opened without following a symlink and
+        /// hashed through that one descriptor. For a file the caller has just
+        /// written there: compare `sha256` with the bytes written before trusting it.
+        public init(regularFileAt url: URL) throws {
+            let handle = try SQLiteArchiveDatabase.openForReading(url)
+            guard let identity = FileIdentity(handle.fileDescriptor) else {
+                throw BackupError.integrityFailed("not a regular file: \(url.path)")
+            }
+            self.init(url: url, sha256: try SQLiteArchiveDatabase.sha256Hex(of: handle), identity: identity)
+        }
+
+        /// Takes the file back after a later step failed, and only this file:
+        /// `url` is unlinked while it still is the regular file with the recorded
+        /// device and inode. False when anything else is there, or nothing: that
+        /// stays as it is, and the caller reports the path.
+        @discardableResult
+        public func withdraw() -> Bool {
+            identity.unlink(url)
+        }
+    }
+
+    /// The device and inode of a regular file, read through an open descriptor and never through a name.
+    internal struct FileIdentity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+
+        /// nil when `descriptor` is not an open regular file.
+        init?(_ descriptor: Int32) {
+            var info = stat()
+            guard Darwin.fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+        }
+
+        /// Unlinks the name `url` only while it is this file: opened without
+        /// following a symlink, a regular file, the same device and inode. One
+        /// `unlink`, so never a folder and never what a folder holds.
+        func unlink(_ url: URL) -> Bool {
+            let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            guard descriptor >= 0 else { return false }
+            defer { Darwin.close(descriptor) }
+            return FileIdentity(descriptor) == self && Darwin.unlink(url.path) == 0
+        }
     }
 
     /// The two system calls of the promotion, each returning 0 or the errno. Tests
@@ -34,15 +98,15 @@ public extension SQLiteArchiveDatabase {
     }
 
     /// Exports a consistent standalone copy of the live database, including
-    /// un-checkpointed WAL frames, and returns the SHA-256 of the promoted file.
+    /// un-checkpointed WAL frames, and returns the promoted file with its SHA-256.
     /// `destinationURL` must not exist.
     @discardableResult
-    func backup(to destinationURL: URL) throws -> String {
+    func backup(to destinationURL: URL) throws -> PublishedFile {
         try backup(to: destinationURL, calls: BackupSystemCalls())
     }
 
     @discardableResult
-    internal func backup(to destinationURL: URL, calls: BackupSystemCalls) throws -> String {
+    internal func backup(to destinationURL: URL, calls: BackupSystemCalls) throws -> PublishedFile {
         try Self.stageVerifyPromote(to: destinationURL, expectedSHA256: nil, calls: calls) { staged in
             let descriptor = Darwin.open(staged.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, mode_t(0o600))
             guard descriptor >= 0, Darwin.close(descriptor) == 0 else {
@@ -54,16 +118,22 @@ public extension SQLiteArchiveDatabase {
 
     /// Installs a copy of the standalone database file at `sourceURL` (a recovery
     /// bundle's) as `destinationURL`, which must not exist. The copy must hash to
-    /// `expectedSHA256` and pass the integrity check before it moves.
-    static func installVerifiedCopy(of sourceURL: URL, to destinationURL: URL, expectedSHA256: String) throws {
+    /// `expectedSHA256` and pass the integrity check before it moves. A source
+    /// with a `-wal`, `-shm` or `-journal` beside it once the copy is made is
+    /// refused: the file alone may not be all of the database.
+    @discardableResult
+    static func installVerifiedCopy(of sourceURL: URL, to destinationURL: URL, expectedSHA256: String) throws -> PublishedFile {
         try installVerifiedCopy(of: sourceURL, to: destinationURL, expectedSHA256: expectedSHA256, calls: BackupSystemCalls())
     }
 
+    @discardableResult
     internal static func installVerifiedCopy(
         of sourceURL: URL, to destinationURL: URL, expectedSHA256: String, calls: BackupSystemCalls
-    ) throws {
-        _ = try stageVerifyPromote(to: destinationURL, expectedSHA256: expectedSHA256, calls: calls) { staged in
-            try exclusiveCopy(from: sourceURL, to: staged, expectedSHA256: nil, sync: calls.sync)
+    ) throws -> PublishedFile {
+        try stageVerifyPromote(to: destinationURL, expectedSHA256: expectedSHA256, calls: calls) { staged in
+            _ = try exclusiveCopy(from: openForReading(sourceURL), to: staged, sync: calls.sync)
+            // After the copy, so a sidecar that appeared while the source was read is seen too.
+            try rejectSidecars(of: sourceURL)
         }
     }
 
@@ -112,7 +182,7 @@ public extension SQLiteArchiveDatabase {
     /// integrity check read that file, and that file is what moves.
     private static func stageVerifyPromote(
         to destinationURL: URL, expectedSHA256: String?, calls: BackupSystemCalls, fill: (URL) throws -> Void
-    ) throws -> String {
+    ) throws -> PublishedFile {
         let parent = destinationURL.deletingLastPathComponent()
         let stagingDirectory = parent.appendingPathComponent(
             destinationURL.lastPathComponent + ".staging-\(UUID().uuidString)", isDirectory: true
@@ -135,61 +205,93 @@ public extension SQLiteArchiveDatabase {
         for suffix in ["-shm", "-journal"] where entryType(staged.path + suffix) == S_IFREG {
             try? FileManager.default.removeItem(atPath: staged.path + suffix)
         }
-        let digest = try sha256Hex(of: openForReading(staged))
+        // This descriptor stays open until the destination is confirmed: the hash
+        // is of the file it holds, and that file, not whatever has its name
+        // later, is what the destination must be. Open, its inode is not reused.
+        let stagedFile = try openForReading(staged)
+        defer { try? stagedFile.close() }
+        guard let stagedIdentity = FileIdentity(stagedFile.fileDescriptor) else {
+            throw BackupError.integrityFailed("not a regular file: \(staged.lastPathComponent)")
+        }
+        let digest = try sha256Hex(of: stagedFile)
         if let expectedSHA256, digest != expectedSHA256.lowercased() {
             throw BackupError.checksumMismatch(expected: expectedSHA256, actual: digest)
         }
         try verifyBackupFileIntegrity(at: staged)
         try rejectSidecars(of: destinationURL)
-        try promote(staged, to: destinationURL, digest: digest, calls: calls)
+        let published = PublishedFile(
+            url: destinationURL, sha256: digest,
+            identity: try promote(stagedFile, stagedIdentity, at: staged, to: destinationURL, calls: calls)
+        )
         do {
-            try rejectSidecars(of: destinationURL)
+            try confirm(published)
         } catch {
-            try? FileManager.default.removeItem(at: destinationURL) // created by the promotion above
+            // Only the file this call published, and only by its identity. Whatever else has the name stays.
+            published.withdraw()
             throw error
         }
-        return digest
+        return published
     }
 
     /// A move that never replaces (`RENAME_EXCL`). Where the volume has none
-    /// (exFAT, FAT, SMB): an exclusive-create copy, synced, that must hash like
-    /// the staged file. An existing destination is never overwritten.
-    private static func promote(_ staged: URL, to destination: URL, digest: String, calls: BackupSystemCalls) throws {
+    /// (exFAT, FAT, SMB): an exclusive-create copy, synced, read from the open
+    /// staged file. An existing destination is never overwritten. Returns the
+    /// identity of the file that now must have the final name.
+    private static func promote(
+        _ stagedFile: FileHandle, _ stagedIdentity: FileIdentity, at staged: URL, to destination: URL, calls: BackupSystemCalls
+    ) throws -> FileIdentity {
         let renameError = calls.rename(staged.path, destination.path)
-        guard renameError != 0 else { return }
+        guard renameError != 0 else { return stagedIdentity }
         if renameError == EEXIST { throw occupied(destination) }
         guard [ENOTSUP, EOPNOTSUPP, EINVAL, EXDEV].contains(renameError) else {
             throw BackupError.ioFailed("cannot promote backup to \(destination.path) (errno \(renameError))")
         }
-        try exclusiveCopy(from: staged, to: destination, expectedSHA256: digest, sync: calls.sync)
+        return try exclusiveCopy(from: stagedFile, to: destination, sync: calls.sync)
     }
 
-    private static func exclusiveCopy(
-        from source: URL, to destination: URL, expectedSHA256: String?, sync: (Int32) -> Int32
-    ) throws {
-        let input = try openForReading(source)
-        let descriptor = Darwin.open(destination.path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
+    /// The last step before success, for the move and the copy: the final name
+    /// holds the very file that was verified (or its copy, by identity), it
+    /// hashes the same through a descriptor that follows no symlink, and it has
+    /// no sidecar. Each refusal names the path.
+    private static func confirm(_ published: PublishedFile) throws {
+        let path = published.url.path
+        let handle = try openForReading(published.url)
+        guard FileIdentity(handle.fileDescriptor) == published.identity else {
+            throw BackupError.integrityFailed("\(path) is not the file that was verified and published; it was left as it is")
+        }
+        guard try sha256Hex(of: handle) == published.sha256 else {
+            throw BackupError.integrityFailed("the published file \(path) differs from the verified staged file")
+        }
+        try rejectSidecars(of: published.url)
+    }
+
+    /// Copies everything `input` holds into a new file at `destination`
+    /// (`O_EXCL`), synced, and returns the new file's identity. A copy that does
+    /// not complete is withdrawn by that identity.
+    private static func exclusiveCopy(from input: FileHandle, to destination: URL, sync: (Int32) -> Int32) throws -> FileIdentity {
+        let descriptor = Darwin.open(destination.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
         guard descriptor >= 0 else {
             let code = errno
             throw code == EEXIST ? occupied(destination) : BackupError.ioFailed("cannot create \(destination.path) (errno \(code))")
         }
-        // Created exclusively here, so it is owned: removed when the copy does not complete or verify.
         let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        guard let identity = FileIdentity(descriptor) else {
+            throw BackupError.ioFailed("cannot identify the new file \(destination.path); it was left as it is")
+        }
         do {
+            try input.seek(toOffset: 0)
             while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
                 try output.write(contentsOf: chunk)
             }
             let syncError = sync(descriptor)
             guard syncError == 0 else { throw BackupError.ioFailed("cannot sync \(destination.path) (errno \(syncError))") }
-            if let expectedSHA256, try sha256Hex(of: output) != expectedSHA256 {
-                throw BackupError.integrityFailed("the copy at \(destination.lastPathComponent) differs from the verified staged file")
-            }
             try output.close()
         } catch {
             try? output.close()
-            try? FileManager.default.removeItem(at: destination)
+            _ = identity.unlink(destination)
             throw (error as? BackupError) ?? BackupError.ioFailed("cannot copy to \(destination.path): \(error)")
         }
+        return identity
     }
 
     /// SQLite online backup of the live connection into the empty file `staged`,
@@ -259,9 +361,9 @@ public extension SQLiteArchiveDatabase {
         }
     }
 
-    /// Never follows a symlink.
+    /// Never follows a symlink, and never waits on a FIFO that has the name.
     private static func openForReading(_ url: URL) throws -> FileHandle {
-        let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { throw BackupError.ioFailed("cannot read \(url.path) (errno \(errno))") }
         return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     }

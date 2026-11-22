@@ -52,10 +52,30 @@ public struct UserDefaultsSettingsStore: SettingsStore, @unchecked Sendable {
         changeSubject.send(settings)
     }
 
+    /// `synchronize()` reported that the suite did not write the saved value to its file.
+    public struct SynchronizeFailed: Error, Equatable, Sendable {}
+
+    /// The save for a caller that reports success only for settings that reached
+    /// the suite's file (opening a recovery copy). `saveSettings` does not look
+    /// at what `synchronize()` returns, and a value that was not written still
+    /// reads back from the suite's cache.
+    public func saveSettingsRequiringSynchronize(_ settings: AppSettings) throws {
+        let synchronized = try Self.serializationLock.withLock {
+            try storeAndSynchronizeLocked(settings)
+        }
+        guard synchronized else { throw SynchronizeFailed() }
+        changeSubject.send(settings)
+    }
+
     private func saveSettingsLocked(_ settings: AppSettings) throws {
+        _ = try storeAndSynchronizeLocked(settings)
+    }
+
+    /// Returns what `synchronize()` reported.
+    private func storeAndSynchronizeLocked(_ settings: AppSettings) throws -> Bool {
         let data = try JSONEncoder().encode(settings)
         userDefaults.set(data, forKey: key)
-        userDefaults.synchronize()
+        return userDefaults.synchronize()
     }
 
     public func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {

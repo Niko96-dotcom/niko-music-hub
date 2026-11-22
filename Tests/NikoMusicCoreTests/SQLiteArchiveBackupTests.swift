@@ -275,7 +275,7 @@ final class SQLiteArchiveBackupTests: XCTestCase {
             return Darwin.renamex_np(staged, destination, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
         }
 
-        let digest = try database.backup(to: destinationURL, calls: calls)
+        let digest = try database.backup(to: destinationURL, calls: calls).sha256
 
         XCTAssertEqual(promoted.staged.count, 1, "one promotion")
         let staged = URL(fileURLWithPath: try XCTUnwrap(promoted.staged.first))
@@ -304,7 +304,7 @@ final class SQLiteArchiveBackupTests: XCTestCase {
                 defer { removeTemporaryRoot(root) }
                 let (database, _) = try seededDatabase(in: root)
                 let sourceURL = root.appendingPathComponent("bundle.sqlite", isDirectory: false)
-                let sourceDigest = try database.backup(to: sourceURL)
+                let sourceDigest = try database.backup(to: sourceURL).sha256
                 let destinationURL = root.appendingPathComponent("installed.sqlite", isDirectory: false)
                 let targetURL = root.appendingPathComponent("target.txt", isDirectory: false)
                 try Data("target".utf8).write(to: targetURL)
@@ -364,7 +364,7 @@ final class SQLiteArchiveBackupTests: XCTestCase {
             return Darwin.fcntl(descriptor, F_FULLFSYNC) == 0 || Darwin.fsync(descriptor) == 0 ? 0 : errno
         }
 
-        let digest = try database.backup(to: destinationURL, calls: calls)
+        let digest = try database.backup(to: destinationURL, calls: calls).sha256
 
         XCTAssertEqual(synced.staged.count, 1, "the copy is synced once")
         XCTAssertEqual(digest, promoted.digests.first)
@@ -417,7 +417,7 @@ final class SQLiteArchiveBackupTests: XCTestCase {
         defer { removeTemporaryRoot(root) }
         let (database, snapshot) = try seededDatabase(in: root)
         let sourceURL = root.appendingPathComponent("bundle.sqlite", isDirectory: false)
-        let sourceDigest = try database.backup(to: sourceURL)
+        let sourceDigest = try database.backup(to: sourceURL).sha256
         let sourceBytes = try Data(contentsOf: sourceURL)
         var damagedBytes = sourceBytes
         damagedBytes[0] ^= 0xFF // the SQLite signature
@@ -462,6 +462,249 @@ final class SQLiteArchiveBackupTests: XCTestCase {
             XCTAssertEqual(error as? SQLiteArchiveDatabase.BackupError, .destinationOccupied(installURL.path))
         }
         XCTAssertEqual(try Data(contentsOf: installURL), installedBytes)
+    }
+
+    // MARK: - After the promotion (fix round 1 of T3-6b)
+
+    /// Finding 1. Once the file has its final name, a late failure never
+    /// removes that name as a name. Here another process replaces the published
+    /// database with a folder, and a sidecar or a failed sync makes a late step
+    /// fail: the folder and what it holds stay, and the failure names the path.
+    func testALateFailureNeverRemovesWhatReplacedThePublishedFile() throws {
+        for path in ["the exclusive rename", "the exclusive copy", "the exclusive copy, not synced"] {
+            let root = temporaryRoot()
+            defer { removeTemporaryRoot(root) }
+            let (database, _) = try seededDatabase(in: root)
+            let destinationURL = root.appendingPathComponent("export.sqlite", isDirectory: false)
+            let sentinelURL = destinationURL.appendingPathComponent("someone-elses.txt", isDirectory: false)
+            let replace: @Sendable () -> Void = {
+                XCTAssertEqual(Darwin.unlink(destinationURL.path), 0, "the published file was there")
+                try? FileManager.default.createDirectory(at: destinationURL, withIntermediateDirectories: false)
+                FileManager.default.createFile(atPath: sentinelURL.path, contents: Data("keep".utf8))
+                FileManager.default.createFile(atPath: destinationURL.path + "-wal", contents: Data("wal".utf8))
+            }
+            var calls = SQLiteArchiveDatabase.BackupSystemCalls()
+            if path == "the exclusive rename" {
+                calls.rename = { staged, destination in
+                    guard Darwin.renamex_np(staged, destination, UInt32(RENAME_EXCL)) == 0 else { return errno }
+                    replace()
+                    return 0
+                }
+            } else {
+                calls.rename = { _, _ in ENOTSUP }
+                // The copy has its final name when it is synced.
+                calls.sync = { _ in replace(); return path == "the exclusive copy" ? 0 : EIO }
+            }
+
+            XCTAssertThrowsError(try database.backup(to: destinationURL, calls: calls), path) { error in
+                switch (path, error as? SQLiteArchiveDatabase.BackupError) {
+                case ("the exclusive copy, not synced", .ioFailed(let detail)?),
+                     ("the exclusive rename", .integrityFailed(let detail)?), ("the exclusive copy", .integrityFailed(let detail)?):
+                    XCTAssertTrue(detail.contains(destinationURL.path), "\(path): the failure names the path: \(detail)")
+                default: XCTFail("\(path): unexpected \(error)")
+                }
+            }
+
+            XCTAssertEqual(try Data(contentsOf: sentinelURL), Data("keep".utf8), "\(path): what replaced the file is as it was")
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: destinationURL.path + "-wal")), Data("wal".utf8), path)
+            try assertNoStagingLeftovers(in: root)
+        }
+    }
+
+    /// The other side of finding 1: the file this call published, still under
+    /// its name when a late check fails, is withdrawn (by its identity), and
+    /// nothing else goes.
+    func testALateFailureWithdrawsThePublishedFileWhileTheNameStillHoldsIt() throws {
+        let root = temporaryRoot()
+        defer { removeTemporaryRoot(root) }
+        let (database, _) = try seededDatabase(in: root)
+        let destinationURL = root.appendingPathComponent("export.sqlite", isDirectory: false)
+        let sidecarURL = URL(fileURLWithPath: destinationURL.path + "-wal")
+        var calls = SQLiteArchiveDatabase.BackupSystemCalls()
+        calls.rename = { staged, destination in
+            guard Darwin.renamex_np(staged, destination, UInt32(RENAME_EXCL)) == 0 else { return errno }
+            FileManager.default.createFile(atPath: destination + "-wal", contents: Data("wal".utf8))
+            return 0
+        }
+
+        XCTAssertThrowsError(try database.backup(to: destinationURL, calls: calls)) { error in
+            XCTAssertEqual(error as? SQLiteArchiveDatabase.BackupError, .integrityFailed("unexpected sidecar export.sqlite-wal"))
+        }
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destinationURL.path), "the published file is withdrawn")
+        XCTAssertEqual(try Data(contentsOf: sidecarURL), Data("wal".utf8), "the sidecar is not this call's")
+        try assertNoStagingLeftovers(in: root)
+    }
+
+    /// `withdraw()` removes one name, and only while it holds the published
+    /// file: not a file that has the same bytes, not a folder, not a symlink
+    /// to the file.
+    func testWithdrawRemovesOnlyTheFileItPublished() throws {
+        let root = temporaryRoot()
+        defer { removeTemporaryRoot(root) }
+        let (database, _) = try seededDatabase(in: root)
+        let destinationURL = root.appendingPathComponent("export.sqlite", isDirectory: false)
+        let published = try database.backup(to: destinationURL)
+        let bytes = try Data(contentsOf: destinationURL)
+        let asideURL = root.appendingPathComponent("aside.sqlite", isDirectory: false)
+        try FileManager.default.moveItem(at: destinationURL, to: asideURL)
+
+        try bytes.write(to: destinationURL) // the same bytes, another file
+        XCTAssertFalse(published.withdraw())
+        XCTAssertEqual(try Data(contentsOf: destinationURL), bytes)
+        try FileManager.default.removeItem(at: destinationURL)
+
+        try FileManager.default.createSymbolicLink(at: destinationURL, withDestinationURL: asideURL)
+        XCTAssertFalse(published.withdraw(), "a symlink to the published file is not the published file")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: destinationURL.path), asideURL.path)
+        try FileManager.default.removeItem(at: destinationURL)
+
+        try FileManager.default.createDirectory(at: destinationURL, withIntermediateDirectories: false)
+        try Data("keep".utf8).write(to: destinationURL.appendingPathComponent("inside.txt"))
+        XCTAssertFalse(published.withdraw())
+        XCTAssertEqual(try Data(contentsOf: destinationURL.appendingPathComponent("inside.txt")), Data("keep".utf8))
+        try FileManager.default.removeItem(at: destinationURL)
+
+        XCTAssertFalse(published.withdraw(), "nothing has the name")
+        try FileManager.default.moveItem(at: asideURL, to: destinationURL)
+        XCTAssertTrue(published.withdraw())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destinationURL.path))
+    }
+
+    /// Finding 2. What is verified is what is published, for the export and the
+    /// install, by the move and by the copy. A file that takes the staged
+    /// file's name after the verification (other bytes, or the same bytes in
+    /// another file), bytes changed in the verified file, or a file that takes
+    /// the final name, never end in a reported success.
+    func testOnlyTheVerifiedFileIsReportedAsPublished() throws {
+        let scenarios = [
+            "another file has the staged name at the move",
+            "a second file with the same bytes has the staged name at the move",
+            "the staged file changes after its hash",
+            "another file has the staged name at the copy",
+            "another file takes the final name after the copy",
+        ]
+        for operation in ["export", "install"] {
+            for scenario in scenarios {
+                let label = "\(operation): \(scenario)"
+                let root = temporaryRoot()
+                defer { removeTemporaryRoot(root) }
+                let (database, snapshot) = try seededDatabase(in: root)
+                let sourceURL = root.appendingPathComponent("bundle.sqlite", isDirectory: false)
+                let sourceDigest = try database.backup(to: sourceURL).sha256
+                let destinationURL = root.appendingPathComponent("out/published.sqlite", isDirectory: false)
+                let intruder = Data("not the verified database".utf8)
+                let move: @Sendable (String, String) -> Int32 = { staged, destination in
+                    Darwin.renamex_np(staged, destination, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+                }
+                var calls = SQLiteArchiveDatabase.BackupSystemCalls()
+                switch scenario {
+                case "another file has the staged name at the move":
+                    calls.rename = { staged, destination in
+                        XCTAssertEqual(Darwin.unlink(staged), 0)
+                        FileManager.default.createFile(atPath: staged, contents: intruder)
+                        return move(staged, destination)
+                    }
+                case "a second file with the same bytes has the staged name at the move":
+                    // The same bytes in another file are still not the file that was verified.
+                    calls.rename = { staged, destination in
+                        let sameBytes = FileManager.default.contents(atPath: staged)
+                        XCTAssertEqual(Darwin.unlink(staged), 0)
+                        FileManager.default.createFile(atPath: staged, contents: sameBytes)
+                        return move(staged, destination)
+                    }
+                case "the staged file changes after its hash":
+                    calls.rename = { staged, destination in
+                        let descriptor = Darwin.open(staged, O_WRONLY)
+                        XCTAssertEqual(Darwin.pwrite(descriptor, [UInt8(0x58)], 1, 200), 1)
+                        Darwin.close(descriptor)
+                        return move(staged, destination)
+                    }
+                case "another file has the staged name at the copy":
+                    calls.rename = { staged, _ in
+                        XCTAssertEqual(Darwin.unlink(staged), 0)
+                        FileManager.default.createFile(atPath: staged, contents: intruder)
+                        return ENOTSUP
+                    }
+                default:
+                    calls.rename = { _, _ in ENOTSUP }
+                    // The install also syncs its staged copy, before the destination exists.
+                    calls.sync = { _ in
+                        guard Darwin.unlink(destinationURL.path) == 0 else { return 0 }
+                        FileManager.default.createFile(atPath: destinationURL.path, contents: intruder)
+                        return 0
+                    }
+                }
+                let run = {
+                    operation == "export"
+                        ? try database.backup(to: destinationURL, calls: calls)
+                        : try SQLiteArchiveDatabase.installVerifiedCopy(
+                            of: sourceURL, to: destinationURL, expectedSHA256: sourceDigest, calls: calls
+                        )
+                }
+
+                if scenario == "another file has the staged name at the copy" {
+                    // The copy reads the verified file through its open descriptor, so the intruder is never read.
+                    let published = try run()
+                    XCTAssertEqual(published.sha256, Self.sha256Hex(atPath: destinationURL.path), label)
+                    try SQLiteArchiveDatabase.verifyBackupFileIntegrity(at: destinationURL)
+                    XCTAssertEqual(
+                        try SQLiteArchiveIndexStore(database: SQLiteArchiveDatabase(databaseURL: destinationURL)).loadLatest(),
+                        snapshot, label
+                    )
+                } else {
+                    XCTAssertThrowsError(try run(), label) { error in
+                        guard case .integrityFailed(let detail)? = error as? SQLiteArchiveDatabase.BackupError else {
+                            return XCTFail("\(label): expected integrityFailed, got \(error)")
+                        }
+                        XCTAssertTrue(detail.contains(destinationURL.path), "\(label): the failure names the path: \(detail)")
+                    }
+                    if scenario == "the staged file changes after its hash" {
+                        XCTAssertFalse(FileManager.default.fileExists(atPath: destinationURL.path),
+                            "\(label): this call's own file is withdrawn")
+                    } else if scenario.hasPrefix("a second file") {
+                        XCTAssertNoThrow(try SQLiteArchiveDatabase.verifyBackupFileIntegrity(at: destinationURL),
+                            "\(label): the other file is left as it is")
+                    } else {
+                        XCTAssertEqual(try Data(contentsOf: destinationURL), intruder, "\(label): the other file is left as it is")
+                    }
+                }
+                try assertNoStagingLeftovers(in: destinationURL.deletingLastPathComponent())
+                XCTAssertEqual(Self.sha256Hex(atPath: sourceURL.path), sourceDigest, "\(label): the source is only read")
+            }
+        }
+    }
+
+    /// Finding 4. A `-wal`, `-shm` or `-journal` that appears beside the
+    /// bundle's database while it is copied is seen after the copy, and the
+    /// install refuses: nothing is published and the bundle is only read.
+    func testInstallRefusesASourceSidecarThatAppearsWhileItCopies() throws {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let root = temporaryRoot()
+            defer { removeTemporaryRoot(root) }
+            let (database, _) = try seededDatabase(in: root)
+            let sourceURL = root.appendingPathComponent("bundle.sqlite", isDirectory: false)
+            let sourceDigest = try database.backup(to: sourceURL).sha256
+            let sidecarURL = URL(fileURLWithPath: sourceURL.path + suffix)
+            let destinationURL = root.appendingPathComponent("installed/archive-index.sqlite", isDirectory: false)
+            var calls = SQLiteArchiveDatabase.BackupSystemCalls()
+            // The staged copy is synced once the source has been read.
+            calls.sync = { _ in
+                FileManager.default.createFile(atPath: sidecarURL.path, contents: Data("late".utf8))
+                return 0
+            }
+
+            XCTAssertThrowsError(try SQLiteArchiveDatabase.installVerifiedCopy(
+                of: sourceURL, to: destinationURL, expectedSHA256: sourceDigest, calls: calls
+            ), suffix) { error in
+                XCTAssertEqual(error as? SQLiteArchiveDatabase.BackupError, .integrityFailed("unexpected sidecar bundle.sqlite\(suffix)"))
+            }
+
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destinationURL.path), "\(suffix): nothing is published")
+            try assertNoStagingLeftovers(in: destinationURL.deletingLastPathComponent())
+            XCTAssertEqual(try Data(contentsOf: sidecarURL), Data("late".utf8), "\(suffix): the bundle is only read")
+            XCTAssertEqual(Self.sha256Hex(atPath: sourceURL.path), sourceDigest)
+        }
     }
 
     func testVerifyRejectsSidecarsSymlinksAndForeignDatabase() throws {
