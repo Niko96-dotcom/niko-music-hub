@@ -87,6 +87,44 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
+    func testASecondCancelDuringStartupWaitsForTheFirstOnesDeviceStop() async throws {
+        // The first Cancel takes the tap and is still stopping its device. A second one
+        // finds no tap to take; it must not return while the device still runs.
+        let started = expectation(description: "first backend started")
+        let stopEntered = expectation(description: "the first stop reached the backend")
+        let stopLatch = FirstStopLatch(onEnter: { stopEntered.fulfill() })
+        let backend = FakeRecorderBackend(
+            behavior: .waitForExternalPCM,
+            onStart: { started.fulfill() },
+            onStop: { await stopLatch.holdFirstStop() }
+        )
+        let session = makeSession(core: [backend], timeout: .seconds(5))
+        let url = temporaryWAV()
+        let startTask = Task {
+            try await session.start(outputURL: url, preset: .cubaseDefault, maxDuration: nil, onLevel: { _ in }, onEnded: {})
+        }
+        await fulfillment(of: [started], timeout: 1)
+
+        let firstCancel = Task { await session.cancelStart() }
+        await fulfillment(of: [stopEntered], timeout: 1)
+        let secondReturned = LockedCounter()
+        let secondCancel = Task {
+            await session.cancelStart()
+            secondReturned.increment()
+        }
+        // Proves a negative: the second Cancel has nothing else to wait for.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(secondReturned.value, 0, "the second Cancel returned while the device was still stopping")
+
+        stopLatch.release()
+        await firstCancel.value
+        await secondCancel.value
+        await assertCancelled(startTask)
+        XCTAssertEqual(secondReturned.value, 1)
+        XCTAssertEqual(backend.stopCount, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testDefaultOutputChangeSchedulesOneDebouncedRebuild() async throws {
         let rebuilt = expectation(description: "rebuilt core audio started")
         let first = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))

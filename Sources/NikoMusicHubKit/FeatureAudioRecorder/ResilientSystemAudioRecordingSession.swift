@@ -39,6 +39,7 @@ actor ResilientSystemAudioRecordingSession: SystemAudioRecordingSession {
     private var generation = 0
     private var readinessGate: RecorderReadinessGate?
     private var routeRecoveryTask: Task<Void, Never>?
+    private var captureStop: Task<Void, Never>?
     private var failureReasons: [String] = []
     private var cancelled = false
     private var onEnded: (@Sendable () -> Void)?
@@ -118,18 +119,26 @@ actor ResilientSystemAudioRecordingSession: SystemAudioRecordingSession {
     /// start or rebuild that is still in flight return without starting another graph,
     /// and the pipeline drops every buffer that arrives after this point. The tap is
     /// taken before the await, so a start still pending on it leaves its stop to this
-    /// teardown; the tap's own stop latch keeps that start from capturing.
+    /// teardown; the tap's own stop latch keeps that start from capturing. The stop runs
+    /// in `captureStop`, so a second Stop or Cancel that finds no tap to take still waits
+    /// until the device of the first one is gone.
     private func tearDownCapture() async {
         cancelled = true
         state = .stopping
         generation += 1
         pipeline?.activate(generation: generation)
-        let current = backend
-        backend = nil
         readinessGate?.resolve(false)
         routeRecoveryTask?.cancel()
         routeRecoveryTask = nil
-        await current?.stop()
+        if let current = backend {
+            backend = nil
+            let earlier = captureStop
+            captureStop = Task {
+                await earlier?.value
+                await current.stop()
+            }
+        }
+        await captureStop?.value
     }
 
     /// False once a stop, a cancel or a newer graph replaced the tap of `tapGeneration`.
