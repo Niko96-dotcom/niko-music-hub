@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The local developer flow: run, check and install Niko Music Hub. docs/local-dev-flow.md explains it.
 set -euo pipefail
+# A CDPATH from the caller would let a relative `cd` land in another folder.
+unset CDPATH
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # A relative `verify-installed` path names an app in the caller's folder: resolve it before the cd.
@@ -70,17 +72,21 @@ cd_isolated_data() {
   local mode="$1" path component
   shift
   [[ "$HOME" == /* ]] && cd -P -- "$HOME" && [[ "$(pwd -P)" != / ]] || { echo "HOME is no usable home folder: '$HOME'" >&2; return 1; }
-  [[ "$mode" != create ]] || mkdir -p -- "Library/Application Support" || return 1
-  cd -P -- "Library/Application Support" 2>/dev/null || return 3
+  # Every relative operand starts with ./ so that it names an entry of the folder just verified, nothing else.
+  if [[ "$mode" == create && ! -d "./Library/Application Support" ]]; then
+    [[ ! -L ./Library && ! -L "./Library/Application Support" ]] || { echo "refusing to create Application Support behind a symlink in $HOME" >&2; return 1; }
+    mkdir -p -- "./Library/Application Support" || return 1
+  fi
+  cd -P -- "./Library/Application Support" 2>/dev/null || return 3
   path="$(pwd -P)"
   for component in "Niko Music Hub" Isolated "$@"; do
     path="$path/$component"
-    [[ ! -L "$component" ]] || { echo "refusing the symlink $path" >&2; return 1; }
-    if [[ ! -d "$component" ]]; then
+    [[ ! -L "./$component" ]] || { echo "refusing the symlink $path" >&2; return 1; }
+    if [[ ! -d "./$component" ]]; then
       [[ "$mode" == create ]] || return 3
-      mkdir -- "$component" || return 1
+      mkdir -- "./$component" || return 1
     fi
-    cd -P -- "$component" && [[ "$(pwd -P)" == "$path" ]] || { echo "refusing $path: it resolves elsewhere" >&2; return 1; }
+    cd -P -- "./$component" && [[ "$(pwd -P)" == "$path" ]] || { echo "refusing $path: it resolves elsewhere" >&2; return 1; }
   done
 }
 

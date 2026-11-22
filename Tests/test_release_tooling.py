@@ -1283,6 +1283,18 @@ class DevShTests(SandboxTestCase):
         self.assert_ok(self.dev("run", "--real-defaults"))
         self.assertEqual(self.call_lines("write ") + self.call_lines("read "), [], "--real-defaults must seed nothing")
 
+    def test_a_caller_cdpath_cannot_redirect_the_isolated_data_folder(self) -> None:
+        # With CDPATH set, a relative `cd Library/…` would pick the decoy's folder before the home's.
+        isolated = self.home / "Library/Application Support/Niko Music Hub/Isolated"
+        decoy = self.base / "decoy"
+        (decoy / "Library/Application Support").mkdir(parents=True)
+        self.assert_ok(self.dev("run", CDPATH=str(decoy)))
+        [(suite, folder)] = self.seeded_output_folders()
+        self.assertEqual(folder, isolated / suite / "Output")
+        self.assertEqual(sorted(decoy.rglob("*")), [decoy / "Library", decoy / "Library/Application Support"],
+                         "nothing may be created or removed in the CDPATH folder")
+        self.assertFalse((isolated / suite).exists(), "the run's data folder must go with its suite")
+
     def test_a_caller_named_suite_is_never_seeded_or_removed(self) -> None:
         # NSGlobalDomain passes the suite name check; a seed there would land in the person's global preferences.
         isolated = self.home / "Library/Application Support/Niko Music Hub/Isolated"
