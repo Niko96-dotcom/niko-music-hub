@@ -94,6 +94,9 @@ protocol VaultActivityCommandRunning: Sendable {
 struct FoundationVaultActivityCommandRunner: VaultActivityCommandRunning {
     /// Standard output above this size is not parsed: the run is `.failed`.
     static let maximumOutputBytes = 1_048_576
+    /// Tests only: runs on the run's queue when the tool has ended and its output is
+    /// whole, just before the run decides its result.
+    var beforeResult: (@Sendable () -> Void)?
 
     func status(
         executable: String,
@@ -104,12 +107,17 @@ struct FoundationVaultActivityCommandRunner: VaultActivityCommandRunning {
         guard timeout > 0 else { return .timedOut }
         guard !Task.isCancelled else { return .cancelled }
 
-        let run = VaultActivityCommandRun(executable: executable, arguments: arguments, timeout: timeout)
-        return await withTaskCancellationHandler {
+        let run = VaultActivityCommandRun(
+            executable: executable, arguments: arguments, deadline: .now() + timeout, beforeResult: beforeResult
+        )
+        let result = await withTaskCancellationHandler {
             await run.start()
         } onCancel: {
             run.cancel()
         }
+        // The run decided on its queue. A cancellation or the time limit can have come
+        // between that decision and this line, so the rule is applied once more here.
+        return run.settled(result, cancelled: Task.isCancelled)
     }
 }
 
@@ -118,13 +126,21 @@ struct FoundationVaultActivityCommandRunner: VaultActivityCommandRunning {
 /// tool ended and both pipes reached end of file with standard output inside the limit.
 /// The time limit, a cancellation, output above the limit and a failed read end the run
 /// at once with their own result and send the tool SIGTERM; the first result wins.
+/// A result only moves toward uncertain: `settled` turns `.exited` into `.cancelled` or
+/// `.timedOut` when the task was cancelled or the time limit passed first, also when
+/// their own blocks still wait on `queue` behind the step that reads the tool's end.
 ///
-/// `@unchecked`: every stored `var` is read and written only on `queue`.
+/// `@unchecked`: `cancelRequested` is read and written only under `cancellationLock`;
+/// every other stored `var` is read and written only on `queue`.
 private final class VaultActivityCommandRun: @unchecked Sendable {
     private let executable: String
     private let arguments: [String]
-    private let timeout: TimeInterval
+    /// The end of the time limit, on the clock of the timer on `queue`.
+    private let deadline: DispatchTime
+    private let beforeResult: (@Sendable () -> Void)?
     private let queue = DispatchQueue(label: "com.nikomusichub.vault-activity-command")
+    private let cancellationLock = NSLock()
+    private var cancelRequested = false
     private var continuation: CheckedContinuation<VaultActivityCommandStatus, Never>?
     private var result: VaultActivityCommandStatus?
     private var process: Process?
@@ -135,10 +151,11 @@ private final class VaultActivityCommandRun: @unchecked Sendable {
     private var output = Data()
     private var hasDiagnostics = false
 
-    init(executable: String, arguments: [String], timeout: TimeInterval) {
+    init(executable: String, arguments: [String], deadline: DispatchTime, beforeResult: (@Sendable () -> Void)?) {
         self.executable = executable
         self.arguments = arguments
-        self.timeout = timeout
+        self.deadline = deadline
+        self.beforeResult = beforeResult
     }
 
     func start() async -> VaultActivityCommandStatus {
@@ -153,7 +170,19 @@ private final class VaultActivityCommandRun: @unchecked Sendable {
     }
 
     func cancel() {
+        // Recorded at once, not in the queued block: a result that `queue` decides
+        // meanwhile reads it.
+        cancellationLock.withLock { cancelRequested = true }
         queue.async { self.finish(.cancelled) }
+    }
+
+    /// `.exited` stands only when the task was not cancelled and the time limit has not
+    /// passed; every other result stays. The run applies this when it decides (`finish`),
+    /// and the caller again when it has the result.
+    func settled(_ result: VaultActivityCommandStatus, cancelled: Bool) -> VaultActivityCommandStatus {
+        guard case .exited = result else { return result }
+        if cancelled { return .cancelled }
+        return DispatchTime.now() < deadline ? result : .timedOut
     }
 
     private func launch() {
@@ -165,7 +194,10 @@ private final class VaultActivityCommandRun: @unchecked Sendable {
             return finish(.failed)
         }
         // Another helper launched meanwhile must not inherit a write end: it would hold
-        // back this run's end of file. `Process` still hands the tool its two.
+        // back this run's end of file. `Process` still hands the tool its two. Darwin has
+        // no `pipe2`, so a helper spawned between `pipe` and this line can inherit one; the
+        // run then ends at its time limit, as uncertain. A child of Foundation's `Process`
+        // never does: it gets only its three standard descriptors (seen on macOS 27.0).
         for descriptor in outputPipe + diagnosticsPipe { _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC) }
 
         let process = Process()
@@ -197,7 +229,7 @@ private final class VaultActivityCommandRun: @unchecked Sendable {
         read(diagnosticsPipe[0], isOutput: false)
         let timedOut = DispatchWorkItem { [weak self] in self?.finish(.timedOut) }
         timeoutWorkItem = timedOut
-        queue.asyncAfter(deadline: .now() + timeout, execute: timedOut)
+        queue.asyncAfter(deadline: deadline, execute: timedOut)
     }
 
     private func read(_ descriptor: Int32, isOutput: Bool) {
@@ -234,13 +266,15 @@ private final class VaultActivityCommandRun: @unchecked Sendable {
     }
 
     private func completeIfEnded() {
-        guard let exitCode, sources.isEmpty else { return }
+        guard result == nil, let exitCode, sources.isEmpty else { return }
         guard let text = String(data: output, encoding: .utf8) else { return finish(.failed) }
+        beforeResult?()
         finish(.exited(exitCode, output: text, hasDiagnostics: hasDiagnostics))
     }
 
-    private func finish(_ result: VaultActivityCommandStatus) {
+    private func finish(_ proposed: VaultActivityCommandStatus) {
         guard self.result == nil else { return }
+        let result = settled(proposed, cancelled: cancellationLock.withLock { cancelRequested })
         self.result = result
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil

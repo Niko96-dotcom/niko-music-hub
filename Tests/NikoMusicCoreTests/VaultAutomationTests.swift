@@ -248,6 +248,51 @@ final class VaultAutomationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: launched.path))
     }
 
+    func testCancellationWhileTheRunDecidesItsResultIsCancelledNeverClear() async throws {
+        let deciding = TestEvent()
+        let cancelled = TestEvent()
+        let runner = FoundationVaultActivityCommandRunner(beforeResult: {
+            deciding.signal()
+            blockUntil(cancelled, "the cancellation")
+        })
+        // Exit 1 without output is lsof's "nothing open": the result that must not win.
+        let task = Task { await runner.status(executable: "/usr/bin/false", arguments: [], timeout: 10) }
+        do {
+            try await deciding.wait("the run to decide its result")
+        } catch {
+            cancelled.signal()
+            throw error
+        }
+        // The tool has ended and its output is whole. `cancel()` runs the handler here;
+        // the handler's block on the run's queue waits behind the step that is held.
+        task.cancel()
+        cancelled.signal()
+
+        let result = try await waitFor("the cancelled run", task)
+        XCTAssertEqual(result, .cancelled)
+        let mapped = await openFileStatus(for: result)
+        XCTAssertEqual(mapped, .uncertain("probe-cancelled"))
+    }
+
+    func testTimeLimitThatPassedWhileTheRunDecidesItsResultIsTimedOutNeverClear() async {
+        let timeout: TimeInterval = 1
+        let held = TestEvent()
+        let runner = FoundationVaultActivityCommandRunner(beforeResult: {
+            // Holds the run's queue past the time limit, which began before this step:
+            // the timer's block is due and waits behind it.
+            let late = DispatchTime.now() + timeout
+            while DispatchTime.now() < late { usleep(1_000) }
+            held.signal()
+        })
+
+        let result = await runner.status(executable: "/usr/bin/false", arguments: [], timeout: timeout)
+
+        XCTAssertTrue(held.hasHappened, "the tool must end inside the time limit, or the timer decides and this test proves nothing")
+        XCTAssertEqual(result, .timedOut)
+        let mapped = await openFileStatus(for: result)
+        XCTAssertEqual(mapped, .uncertain("probe-timed-out"))
+    }
+
     func testActivityCommandOutputAboveTheLimitIsUncertain() async {
         let limit = FoundationVaultActivityCommandRunner.maximumOutputBytes
         let runner = FoundationVaultActivityCommandRunner()
