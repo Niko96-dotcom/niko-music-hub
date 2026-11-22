@@ -10,6 +10,9 @@ set -euo pipefail
 LIVE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$LIVE_ROOT"
 MODE="" PUBLISH=false DRY_RUN_PUBLISH=false STAGE_SRC="" MOUNT_DIR=""
+# The digest of the DMG bytes verify_dmg mounted and checked, and of the appcast the feed validator read: feed
+# generation, feed validation and publication all require these exact bytes.
+CANDIDATE_DMG_SHA256="" VALIDATED_APPCAST_SHA256=""
 VALIDATED_ASSETS=() VALIDATED_DIGESTS=()
 RELEASE_DIR="${NMH_RELEASE_DIR:-$LIVE_ROOT/dist/release}"
 LOG_FILE="${NMH_RELEASE_LOG:-}"
@@ -50,34 +53,57 @@ require_clean_release_worktree() {
   [[ -z "$status" ]] || die "release artifacts require a completely clean working tree, including untracked files; use ./script/dev.sh run for dirty local development builds ($1)"
 }
 
-# A checkout filter (smudge/clean from .gitattributes or local config) can change checked-out bytes while
-# `git status` stays clean. Every tracked file of the pinned checkout must hold the commit's raw blob bytes,
-# compared without filters; the release metadata files are also compared one by one with `cmp`.
+# Git for the pin: never through replacement objects (refs/replace/*), which can make HEAD name the commit while
+# its tree, its blobs and the index all agree on substitute files. main also exports GIT_NO_REPLACE_OBJECTS=1 and
+# drops the GIT_* variables that would show git another repository, index, object store or config.
+pin_git() {
+  GIT_NO_REPLACE_OBJECTS=1 git --no-replace-objects "$@"
+}
+
+# A checkout filter (smudge/clean from .gitattributes or local config) or a replacement object can change the
+# checked-out bytes while `git status` stays clean. The pinned checkout must hold exactly the commit's own tree:
+# every path of `ls-tree -r $COMMIT` a regular file with that mode and the unfiltered hash of that blob, the index
+# the same entries and nothing else, nothing unmerged. The release metadata files are also compared with `cmp`.
 require_pinned_bytes() {
-  local root="$1" rel mode object stage path digest i=0
-  local -a paths=() objects=()
+  local root="$1" rel entry mode type object stage path digest i=0
+  local -a paths=() objects=() tree=() index=()
+  [[ "$(pin_git -C "$root" rev-parse HEAD)" == "$COMMIT" ]] || die "pinned checkout HEAD is not $COMMIT: $root"
   for rel in VERSION BUNDLE_ID RELEASE_ARCHITECTURES Package.swift SPARKLE_PUBLIC_ED_KEY; do
-    if git -C "$root" cat-file -e "$COMMIT:$rel" 2>/dev/null; then
+    if pin_git -C "$root" cat-file -e "$COMMIT:$rel" 2>/dev/null; then
       [[ -f "$root/$rel" && ! -L "$root/$rel" ]] || die "pinned checkout is missing $rel of $COMMIT: $root"
-      git -C "$root" cat-file blob "$COMMIT:$rel" | cmp -s - "$root/$rel" || die "pinned $rel differs from the blob of $COMMIT (a checkout filter?); refusing to read release metadata from it"
+      pin_git -C "$root" cat-file blob "$COMMIT:$rel" | cmp -s - "$root/$rel" || die "pinned $rel differs from the blob of $COMMIT (a checkout filter or a replacement object?); refusing to read release metadata from it"
     else
       [[ ! -e "$root/$rel" && ! -L "$root/$rel" ]] || die "pinned checkout has $rel, which $COMMIT does not track: $root"
     fi
   done
-  while IFS= read -r -d '' rel; do
-    read -r mode object stage _ <<<"$rel" || true
-    path="${rel#*$'\t'}"
-    [[ "$mode" == 100644 || "$mode" == 100755 ]] || die "pinned checkout tracks $path as mode $mode; release checkouts hold regular files only"
-    [[ "$stage" == 0 ]] || die "pinned checkout has an unmerged entry for $path"
-    [[ "$path" != *$'\n'* ]] || die "pinned checkout tracks a path with a newline; refusing"
-    paths+=("$path") objects+=("$object")
-  done < <(git -C "$root" ls-files -s -z)
-  (( ${#paths[@]} > 0 )) || die "pinned checkout tracks no files: $root"
-  [[ "$(git -C "$root" ls-tree -r --full-tree "$COMMIT" | wc -l | tr -d ' ')" == "${#paths[@]}" ]] || die "pinned index does not list exactly the files of $COMMIT: $root"
+  while IFS= read -r -d '' entry; do
+    read -r mode type object <<<"${entry%%$'\t'*}" || true
+    path="${entry#*$'\t'}"
+    [[ "$path" != *$'\n'* ]] || die "pinned commit $COMMIT tracks a path with a newline; refusing"
+    [[ "$type" == blob && ( "$mode" == 100644 || "$mode" == 100755 ) ]] || die "pinned commit $COMMIT tracks $path as $type mode $mode; release checkouts hold regular files only"
+    [[ -f "$root/$path" && ! -L "$root/$path" ]] || die "pinned checkout is missing $path of $COMMIT, or it is not a regular file: $root"
+    if [[ "$mode" == 100755 ]]; then
+      [[ -x "$root/$path" ]] || die "pinned $path is not executable, but $COMMIT tracks it as mode 100755"
+    else
+      [[ ! -x "$root/$path" ]] || die "pinned $path is executable, but $COMMIT tracks it as mode 100644"
+    fi
+    paths+=("$path") objects+=("$object") tree+=("$mode $object 0"$'\t'"$path")
+  done < <(pin_git -C "$root" ls-tree -r -z --full-tree "$COMMIT")
+  (( ${#paths[@]} > 0 )) || die "pinned commit $COMMIT lists no files: $root"
+  while IFS= read -r -d '' entry; do
+    read -r mode object stage <<<"${entry%%$'\t'*}" || true
+    [[ "$stage" == 0 ]] || die "pinned checkout has an unmerged entry for ${entry#*$'\t'}"
+    index+=("$entry")
+  done < <(pin_git -C "$root" ls-files -s -z)
+  (( ${#index[@]} == ${#tree[@]} )) || die "pinned index does not list exactly the files of $COMMIT (an extra or a missing tracked path): $root"
+  for i in "${!tree[@]}"; do
+    [[ "${index[i]}" == "${tree[i]}" ]] || die "pinned index entry '${index[i]}' is not the entry '${tree[i]}' of $COMMIT; refusing"
+  done
+  i=0
   while IFS= read -r digest; do
-    [[ "$digest" == "${objects[i]}" ]] || die "pinned ${paths[i]} differs from the blob of $COMMIT (a checkout filter?); refusing"
+    [[ "$digest" == "${objects[i]}" ]] || die "pinned ${paths[i]} differs from the blob of $COMMIT (a checkout filter or a replacement object?); refusing"
     i=$((i + 1))
-  done < <(cd "$root" && printf '%s\n' "${paths[@]}" | git hash-object --no-filters --stdin-paths)
+  done < <(printf '%s\n' "${paths[@]}" | pin_git -C "$root" hash-object --no-filters --stdin-paths)
   (( i == ${#paths[@]} )) || die "could not hash every pinned file of $COMMIT: $root"
 }
 
@@ -244,7 +270,7 @@ notarize() {
 # exact build, configuration, commit, executable bytes and architectures, a valid signature, and for a public
 # release the identity, the stapled tickets and Gatekeeper for the app and the DMG.
 verify_dmg() {
-  local dmg="$1" label="$2" name installed binary_sha
+  local dmg="$1" label="$2" name installed binary_sha mount_base verified_before verified_after
   name="$(basename "$dmg")" installed="$RELEASE_DIR/install-smoke-$2/NikoMusicHub.app"
   [[ "$MODE" != public || "$name" == "NikoMusicHub-$VERSION.dmg" ]] || die "public artifact name mismatch: $name"
   [[ -f "$dmg.sha256" && "$(awk 'END {print NR}' "$dmg.sha256")" == 1 ]] || die "checksum file must exist and hold exactly one line: $dmg.sha256"
@@ -252,7 +278,11 @@ verify_dmg() {
   [[ "$(awk '{name = $2; sub(/^\*/, "", name); print name}' "$dmg.sha256")" == "$name" ]] || die "checksum file does not name $name"
   (cd "$(dirname "$dmg")" && shasum -a 256 -c "$name.sha256")
   [[ ! -e "$(dirname "$installed")" ]] || die "install smoke directory already exists: $(dirname "$installed")"
-  MOUNT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nmh-release-mount.XXXXXX")"
+  verified_before="$(sha256_of "$dmg")" || exit 1
+  # Absolute from the start: cleanup changes directory before it detaches and removes the mount point.
+  mount_base="${TMPDIR:-/tmp}"
+  [[ "$mount_base" == /* ]] || mount_base="$PWD/$mount_base"
+  MOUNT_DIR="$(mktemp -d "$mount_base/nmh-release-mount.XXXXXX")"
   hdiutil attach "$dmg" -mountpoint "$MOUNT_DIR" -nobrowse -readonly -quiet
   [[ -d "$MOUNT_DIR/NikoMusicHub.app" ]] || die "artifact layout invalid: NikoMusicHub.app missing in $name"
   mkdir -p "$(dirname "$installed")"
@@ -273,6 +303,15 @@ verify_dmg() {
     run "staple-$label-dmg" xcrun stapler validate "$dmg"
     run "spctl-$label-dmg" spctl --assess --type open --context context:primary-signature --verbose "$dmg"
   fi
+  # The bytes that were mounted and checked: hashed before the mount and again at the end, so a DMG replaced
+  # meanwhile is refused; the candidate's digest is what feed and publication must carry.
+  verified_after="$(sha256_of "$dmg")" || exit 1
+  [[ "$verified_after" == "$verified_before" ]] || die "$name changed while it was verified (sha256 $verified_before, now $verified_after); refusing it"
+  if [[ "$label" == candidate ]]; then
+    CANDIDATE_DMG_SHA256="$verified_after"
+  elif [[ "$verified_after" != "$CANDIDATE_DMG_SHA256" ]]; then
+    die "$label $name is not the verified candidate (sha256 $verified_after, verified ${CANDIDATE_DMG_SHA256:-none})"
+  fi
   log "$label artifact verified: $name build_id=$BUILD_ID"
 }
 
@@ -287,8 +326,8 @@ find_generate_appcast() {
 # Runs on the stapled DMG only: the enclosure signature covers the exact published bytes. The public private key
 # comes only from the Keychain; a local test feed only from an explicit throwaway key file.
 generate_update_feed() {
-  local dmg="${1:?missing dmg}" notes="${2:?missing release notes}" app="${3:?missing candidate app}"
-  local workspace="$RELEASE_DIR/appcast-workspace" tool download_prefix
+  local dmg="${1:?missing dmg}" notes="${2:?missing release notes}"
+  local workspace="$RELEASE_DIR/appcast-workspace" tool download_prefix signed_before signed_after
   local -a key_options=()
   if [[ "$MODE" == "local-only" ]]; then
     [[ -n "${NMH_SPARKLE_PRIVATE_KEY_FILE:-}" ]] || { echo "local-only update feed generation requires NMH_SPARKLE_PRIVATE_KEY_FILE" >&2; return 1; }
@@ -308,18 +347,37 @@ generate_update_feed() {
   mkdir -p "$workspace"
   cp "$dmg" "$workspace/$ARTIFACT_NAME"
   cp "$notes" "$workspace/${ARTIFACT_NAME%.dmg}.md"
+  # generate_appcast signs the copy: it must be the verified candidate before and after the signing.
+  signed_before="$(sha256_of "$workspace/$ARTIFACT_NAME")" || exit 1
+  [[ "$signed_before" == "$CANDIDATE_DMG_SHA256" ]] || die "the DMG given to generate_appcast is not the verified candidate (sha256 $signed_before, verified ${CANDIDATE_DMG_SHA256:-none}); refusing to sign it"
   "$tool" "${key_options[@]}" --download-url-prefix "$download_prefix" --link "$(nmh_release_repository_url)" \
     --embed-release-notes -o "$workspace/appcast.xml" "$workspace"
+  signed_after="$(sha256_of "$workspace/$ARTIFACT_NAME")" || exit 1
+  [[ "$signed_after" == "$signed_before" ]] || die "the DMG changed while generate_appcast signed it (sha256 $signed_before, now $signed_after); refusing"
   cp "$workspace/appcast.xml" "$APPCAST"
+}
+
+# validate_update_feed <app>: the validator checks $APPCAST against $DMG and the candidate app. Both files are
+# hashed before and after it reads them and must not change; the DMG must be the verified candidate, and the
+# appcast's digest is kept for publication.
+validate_update_feed() {
+  local app="$1" dmg_before appcast_before dmg_after appcast_after
+  dmg_before="$(sha256_of "$DMG")" || exit 1
+  appcast_before="$(sha256_of "$APPCAST")" || exit 1
+  [[ "$dmg_before" == "$CANDIDATE_DMG_SHA256" ]] || die "$DMG is not the verified candidate (sha256 $dmg_before, verified ${CANDIDATE_DMG_SHA256:-none}); refusing to validate a feed for it"
   "$ROOT/script/validate-update-feed.py" \
     --appcast "$APPCAST" \
-    --artifact "$dmg" \
+    --artifact "$DMG" \
     --app "$app" \
     --version "$VERSION" \
     --build-number "$BUILD_NUMBER" \
     --minimum-macos "$MIN_MACOS_VERSION" \
     --architectures "$RELEASE_ARCHITECTURES" \
-    --expected-enclosure-url "$download_prefix$ARTIFACT_NAME"
+    --expected-enclosure-url "$(nmh_release_download_url_prefix "$TAG")$ARTIFACT_NAME" 2>&1 | tee -a "$LOG_FILE"
+  dmg_after="$(sha256_of "$DMG")" || exit 1
+  appcast_after="$(sha256_of "$APPCAST")" || exit 1
+  [[ "$dmg_after" == "$dmg_before" && "$appcast_after" == "$appcast_before" ]] || die "the DMG or the appcast changed while the feed validator read them; refusing to publish"
+  VALIDATED_APPCAST_SHA256="$appcast_after"
 }
 
 verify_remote_release_tag() {
@@ -380,7 +438,8 @@ verify_hosted_release_asset_bytes() {
 }
 
 # record_validated_assets: the SHA-256 of the DMG, its .sha256 and the appcast, taken right after the feed
-# validator passed. The DMG's digest must still be the one its checksum file names (verified by verify_dmg).
+# validator passed. The DMG must still be the verified candidate, its checksum file must name it, and the appcast
+# must be the bytes the validator read.
 record_validated_assets() {
   local asset digest
   VALIDATED_ASSETS=("$DMG" "$DMG.sha256" "$APPCAST") VALIDATED_DIGESTS=()
@@ -388,7 +447,9 @@ record_validated_assets() {
     digest="$(sha256_of "$asset")" || exit 1
     VALIDATED_DIGESTS+=("$digest")
   done
-  [[ "${VALIDATED_DIGESTS[0]}" == "$(awk 'NR == 1 {print $1}' "$DMG.sha256")" ]] || die "$DMG changed after its checksum was verified; refusing to publish"
+  [[ -n "$CANDIDATE_DMG_SHA256" && "${VALIDATED_DIGESTS[0]}" == "$CANDIDATE_DMG_SHA256" ]] || die "$DMG changed after it was verified (sha256 ${VALIDATED_DIGESTS[0]}, verified ${CANDIDATE_DMG_SHA256:-none}); refusing to publish"
+  [[ "$(awk 'NR == 1 {print $1}' "$DMG.sha256")" == "$CANDIDATE_DMG_SHA256" ]] || die "$DMG.sha256 does not name the verified candidate's digest; refusing to publish"
+  [[ -n "$VALIDATED_APPCAST_SHA256" && "${VALIDATED_DIGESTS[2]}" == "$VALIDATED_APPCAST_SHA256" ]] || die "$APPCAST changed after the feed validator read it; refusing to publish"
 }
 
 # require_validated_assets_unchanged: re-hash the three validated assets. main calls it as the step right
@@ -396,6 +457,7 @@ record_validated_assets() {
 require_validated_assets_unchanged() {
   local i digest
   (( ${#VALIDATED_ASSETS[@]} == 3 && ${#VALIDATED_DIGESTS[@]} == 3 )) || die "publication needs the three validated assets and their digests"
+  [[ -n "$CANDIDATE_DMG_SHA256" && "${VALIDATED_DIGESTS[0]}" == "$CANDIDATE_DMG_SHA256" ]] || die "publication needs the verified candidate DMG"
   for i in 0 1 2; do
     digest="$(sha256_of "${VALIDATED_ASSETS[i]}")" || exit 1
     [[ "$digest" == "${VALIDATED_DIGESTS[i]}" ]] || die "${VALIDATED_ASSETS[i]} changed after validation (sha256 $digest, validated ${VALIDATED_DIGESTS[i]}); refusing to publish"
@@ -462,6 +524,18 @@ if [[ "$MODE" == "public" ]]; then
     [[ -z "${!var:-}" ]] || die "public release refuses $var; a public build takes its identity, key, feed and signing only from the pinned commit (test feeds only in --local-only)"
   done
 fi
+# Git environment that would show git another repository, index, object store, history or config than the
+# checkout's own: public refuses it, local-only drops it. Replacement objects stay off for every git call.
+for var in $(compgen -e); do
+  case "$var" in
+    GIT_CONFIG_NOSYSTEM) ;; # only drops the system config file
+    GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE|GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_COMMON_DIR|GIT_NAMESPACE|GIT_REPLACE_REF_BASE|GIT_GRAFT_FILE|GIT_SHALLOW_FILE|GIT_CONFIG|GIT_CONFIG_*)
+      [[ "$MODE" != public ]] || die "public release refuses $var; git must read the pinned checkout's own repository, objects and config"
+      unset "$var"
+      ;;
+  esac
+done
+export GIT_NO_REPLACE_OBJECTS=1
 require_clean_release_worktree "$LIVE_ROOT"
 if [[ "$MODE" == "public" ]]; then
   [[ -n "${NMH_DEVELOPER_ID_APPLICATION:-}" ]] || die "public release requires NMH_DEVELOPER_ID_APPLICATION"
@@ -471,15 +545,15 @@ fi
 
 # Pin: gates, build, signing, notarization and the feed run from a detached worktree of the exact commit, so a
 # concurrent change or branch move in this checkout cannot enter the artifact. No live file is read after this.
-COMMIT="$(git -C "$LIVE_ROOT" rev-parse HEAD)"
+COMMIT="$(pin_git -C "$LIVE_ROOT" rev-parse HEAD)"
 STAGE_SRC="$RELEASE_DIR.$$.pinned-source"
 [[ ! -e "$STAGE_SRC" ]] || die "pinned worktree path already exists: $STAGE_SRC"
 trap cleanup EXIT
 mkdir -p "$(dirname "$STAGE_SRC")"
-git -C "$LIVE_ROOT" worktree add --detach "$STAGE_SRC" "$COMMIT" >/dev/null 2>&1 || die "could not create the pinned worktree of $COMMIT at $STAGE_SRC"
-[[ -f "$STAGE_SRC/.git" && "$(git -C "$STAGE_SRC" rev-parse HEAD)" == "$COMMIT" ]] || die "pinned worktree $STAGE_SRC is not a checkout of $COMMIT"
-require_clean_release_worktree "$STAGE_SRC"
+pin_git -C "$LIVE_ROOT" worktree add --detach "$STAGE_SRC" "$COMMIT" >/dev/null 2>&1 || die "could not create the pinned worktree of $COMMIT at $STAGE_SRC"
+[[ -f "$STAGE_SRC/.git" && "$(pin_git -C "$STAGE_SRC" rev-parse HEAD)" == "$COMMIT" ]] || die "pinned worktree $STAGE_SRC is not a checkout of $COMMIT"
 require_pinned_bytes "$STAGE_SRC"
+require_clean_release_worktree "$STAGE_SRC"
 ROOT="$STAGE_SRC"
 cmp -s "${BASH_SOURCE[0]}" "$ROOT/script/release-all.sh" || die "running release-all.sh differs from pinned commit $COMMIT; refusing to continue with mixed live/pinned logic"
 # git ls-remote and gh find their repository from the working directory: make it the pinned checkout, never
@@ -491,8 +565,8 @@ source "$ROOT/script/lib/app_lifecycle.sh" --release-env
 VERSION="$(nmh_release_version)"
 BUNDLE_ID="$(nmh_bundle_id)"
 TAG="v$VERSION"
-SHORT_COMMIT="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
-BUILD_NUMBER="$(git -C "$ROOT" rev-list --count HEAD)"
+SHORT_COMMIT="$(pin_git -C "$ROOT" rev-parse --short=12 "$COMMIT")"
+BUILD_NUMBER="$(pin_git -C "$ROOT" rev-list --count "$COMMIT")"
 BUILD_ID="$VERSION+$SHORT_COMMIT"
 RELEASE_ARCHITECTURES="$(nmh_release_architectures)"
 MIN_MACOS_VERSION="$(nmh_release_min_macos_version)"
@@ -509,7 +583,7 @@ if [[ "$MODE" == "public" ]]; then
   [[ -n "$SPARKLE_PUBLIC_KEY" ]] || die "public release requires SPARKLE_PUBLIC_ED_KEY so the published feed matches the shipped app"
   # Key continuity: the resolved key is the pinned commit's blob, byte for byte (whitespace aside); the bundle's
   # SUPublicEDKey is held to the same key by require_update_keys after the build.
-  PINNED_SPARKLE_KEY="$(git -C "$ROOT" cat-file blob "$COMMIT:SPARKLE_PUBLIC_ED_KEY" 2>/dev/null | tr -d '[:space:]')" || PINNED_SPARKLE_KEY=""
+  PINNED_SPARKLE_KEY="$(pin_git -C "$ROOT" cat-file blob "$COMMIT:SPARKLE_PUBLIC_ED_KEY" 2>/dev/null | tr -d '[:space:]')" || PINNED_SPARKLE_KEY=""
   [[ "$SPARKLE_PUBLIC_KEY" == "$PINNED_SPARKLE_KEY" ]] || die "public release Sparkle public key mismatch: the resolved key differs from SPARKLE_PUBLIC_ED_KEY of $COMMIT; refusing to build or publish"
   if [[ "$PUBLISH" == true ]]; then
     release_preflight "$ROOT"
@@ -542,6 +616,10 @@ printf 'version=%s\nbundle_id=%s\ncommit=%s\ntag=%s\nbuild_id=%s\nbuild_number=%
   "$VERSION" "$BUNDLE_ID" "$COMMIT" "$TAG" "$BUILD_ID" "$BUILD_NUMBER" "$RELEASE_ARCHITECTURES" "$MIN_MACOS_VERSION" \
   "$SIGNING_IDENTITY" "$MODE" "$STAGE_SRC" | tee -a "$LOG_FILE"
 
+# The pinned checkout again, right before the gates: a file changed after the pin (during the live-feed request,
+# say) must not reach a gate, and nothing untracked may join it.
+require_pinned_bytes "$ROOT"
+require_clean_release_worktree "$ROOT"
 log "version, release notes and public-tree hygiene"
 run version-verify "$ROOT/script/release-version-verify.sh"
 RELEASE_NOTES="$RELEASE_DIR/NikoMusicHub-$VERSION-release-notes.md"
@@ -555,6 +633,8 @@ run release-config "$ROOT/script/ci.sh" --release
 run thread-sanitizer "$ROOT/script/ci.sh" --tsan
 
 log "build app bundle"
+# And right before the build: a tracked file a gate changed must not be built or sourced.
+require_pinned_bytes "$ROOT"
 # app_lifecycle.sh takes its root from its own path, so SwiftPM builds in <pinned>/.build into <pinned>/dist; the
 # app is then staged into the release output, which outlives the pinned worktree.
 export NMH_DIST_DIR="$ROOT/dist/release-build" NMH_MARKETING_VERSION="$VERSION" NMH_BUILD_VERSION="$BUILD_NUMBER" \
@@ -614,7 +694,8 @@ elif [[ "$MODE" == "local-only" && -z "${NMH_SPARKLE_PRIVATE_KEY_FILE:-}" ]]; th
   APPCAST=""
   echo "LOCAL-ONLY: update feed skipped; set NMH_SPARKLE_PRIVATE_KEY_FILE to a throwaway private key and configure its matching SPARKLE_PUBLIC_ED_KEY to generate a test feed" | tee -a "$LOG_FILE"
 else
-  run update-feed generate_update_feed "$DMG" "$RELEASE_NOTES" "$APP"
+  run update-feed generate_update_feed "$DMG" "$RELEASE_NOTES"
+  validate_update_feed "$APP"
   if [[ "$MODE" == public ]]; then
     record_validated_assets
   fi

@@ -62,6 +62,14 @@ ElementTree.register_namespace("sparkle", SPARKLE_NS)
 
 # MARK: PATH stubs
 
+# Replaces a DMG and writes a matching checksum file, so only a carried digest can tell.
+SWAP_DMG_SH = r'''swap_dmg() {
+  printf 'replaced-after-verification' >"$1"
+  (cd "$(dirname "$1")" && /usr/bin/shasum -a 256 "$(basename "$1")" >"$(basename "$1").sha256")
+  echo "dmg-swapped $1" >>"$NMHT_CALLS"
+}
+'''
+
 GIT_WRAPPER = r'''#!/bin/bash
 # Test git: logs the remote of every network subcommand and refuses each remote outside the sandbox.
 args=("$@") dir=. i=0
@@ -142,6 +150,12 @@ CURL_STUB = r'''#!/bin/bash
 echo "curl $*" >>"$NMHT_CALLS"
 if [[ "$*" == *--write-out* ]]; then printf '%s' "${NMHT_NOTARY_HTTP:-403}"; exit 0; fi
 [[ -z "${NMHT_CURL_FAIL:-}" ]] || exit 22
+# The live-feed request runs in the pinned checkout: change one of its files meanwhile.
+if [[ -n "${NMHT_MUTATE_PINNED_ON_FEED:-}" ]]; then
+  mkdir -p "$(dirname "$PWD/$NMHT_MUTATE_PINNED_ON_FEED")"
+  printf '# changed during the live-feed request\n' >>"$PWD/$NMHT_MUTATE_PINNED_ON_FEED"
+  echo "pinned-mutated $PWD/$NMHT_MUTATE_PINNED_ON_FEED" >>"$NMHT_CALLS"
+fi
 printf '<?xml version="1.0" standalone="yes"?><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>NikoMusicHub</title>\n'
 for build in ${NMHT_LIVE_BUILDS:-1}; do printf '<item><sparkle:version>%s</sparkle:version></item>\n' "$build"; done
 printf '</channel></rss>\n'
@@ -153,6 +167,7 @@ echo "hdiutil $*" >>"$NMHT_CALLS"
 case "${1:-}" in
   create) printf 'fixture-dmg-bytes' >"${@: -1}" ;;
   attach)
+    [[ -z "${NMHT_ATTACH_FAIL:-}" ]] || { echo "test hdiutil: attach failing on request" >&2; exit 1; }
     mount="" prev=""
     for arg in "$@"; do [[ "$prev" != -mountpoint ]] || mount="$arg"; prev="$arg"; done
     cp -R "$NMHT_RELEASE_DIR/build/NikoMusicHub.app" "$mount/NikoMusicHub.app"
@@ -189,7 +204,9 @@ case "$*" in
 esac
 exit 0
 ''',
-    "spctl": '#!/bin/bash\necho "spctl $*" >>"$NMHT_CALLS"\n',
+    # The DMG's Gatekeeper check is the last step of its verification.
+    "spctl": '#!/bin/bash\necho "spctl $*" >>"$NMHT_CALLS"\n' + SWAP_DMG_SH +
+             '[[ -z "${NMHT_SWAP_AT_SPCTL:-}" || "${@: -1}" != "$NMHT_SWAP_AT_SPCTL" ]] || swap_dmg "$NMHT_SWAP_AT_SPCTL"\n',
     "lipo": '#!/bin/bash\necho "lipo $*" >>"$NMHT_CALLS"\n[[ "${1:-}" != -archs ]] || echo arm64\n',
     "swift": '#!/bin/bash\necho "swift $* DEVELOPER_DIR=${DEVELOPER_DIR:-}" >>"$NMHT_CALLS"\n'
              '[[ "$*" != *--version* ]] || echo "Swift version ${NMHT_SWIFT_VERSION:-6.99.0}"\n',
@@ -224,12 +241,18 @@ fi
 ''',
     "script/e2e_user_smoke.sh": '#!/usr/bin/env bash\n# FIXTURE-ONLY gate.\n'
                                 'root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"\n'
-                                'echo "gate-e2e strict=${NMH_STRICT_UI_E2E:-} root=$root" >>"$NMHT_CALLS"\n',
+                                'echo "gate-e2e strict=${NMH_STRICT_UI_E2E:-} root=$root" >>"$NMHT_CALLS"\n'
+                                '[[ -z "${NMHT_MUTATE_PINNED_IN_GATE:-}" ]] || '
+                                'printf "# changed by a gate\\n" >>"$root/$NMHT_MUTATE_PINNED_IN_GATE"\n',
     "script/validate-update-feed.py": '#!/usr/bin/env python3\n'
                                       '# FIXTURE-ONLY: the fixture app carries the real public key, whose private half is not here.\n'
                                       'import os, sys\n'
                                       'with open(os.environ["NMHT_CALLS"], "a", encoding="utf-8") as log:\n'
                                       '    log.write("validate-update-feed " + " ".join(sys.argv[1:]) + "\\n")\n'
+                                      'swap = os.environ.get("NMHT_SWAP_AT_VALIDATE")\n'
+                                      'if swap and os.path.isfile(swap):\n'
+                                      '    import subprocess\n'
+                                      '    subprocess.run(["/bin/bash", "-c", os.environ["NMHT_SWAP_DMG_SH"] + \'swap_dmg "$1"\', "bash", swap], check=True)\n'
                                       'print("update feed validated (fixture stub)")\n',
     "script/fixture-generate-appcast.sh": r'''#!/usr/bin/env bash
 # FIXTURE-ONLY generate_appcast: records its arguments and writes an empty feed to -o.
@@ -237,6 +260,13 @@ set -euo pipefail
 echo "generate_appcast $*" >>"$NMHT_CALLS"
 out="" prev=""
 for arg in "$@"; do [[ "$prev" != -o ]] || out="$arg"; prev="$arg"; done
+# Replace a DMG while the feed is being signed: the release output's, or the copy being signed ("workspace").
+if [[ -n "${NMHT_SWAP_AT_FEED:-}" ]]; then
+  eval "$NMHT_SWAP_DMG_SH"
+  target="$NMHT_SWAP_AT_FEED"
+  [[ "$target" != workspace ]] || target="$(ls "${@: -1}"/*.dmg)"
+  swap_dmg "$target"
+fi
 printf '<rss version="2.0"><channel><title>Fixture</title></channel></rss>\n' >"$out"
 ''',
 }
@@ -321,7 +351,7 @@ class SandboxTestCase(unittest.TestCase):
         env = {
             "PATH": f"{self.bin}:{SYSTEM_PATH}", "HOME": str(self.home), "TMPDIR": str(self.tmp),
             "PYTHONUSERBASE": USER_BASE, "PYTHONDONTWRITEBYTECODE": "1", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8",
-            "NMHT_CALLS": str(self.calls), "NMHT_SANDBOX": str(self.base),
+            "NMHT_CALLS": str(self.calls), "NMHT_SANDBOX": str(self.base), "NMHT_SWAP_DMG_SH": SWAP_DMG_SH,
             "GIT_ALLOW_PROTOCOL": "file", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
             "GIT_AUTHOR_NAME": "Release Test", "GIT_AUTHOR_EMAIL": "release-test@example.invalid",
             "GIT_COMMITTER_NAME": "Release Test", "GIT_COMMITTER_EMAIL": "release-test@example.invalid",
@@ -537,6 +567,15 @@ class ReleaseAllTests(SandboxTestCase):
             with self.subTest(var=var):
                 result = self.release("--public", "--dry-run-publish", **{var: self.base / "override"})
                 self.assert_refused_before_the_gates(result, f"public release refuses {var};")
+        # Git environment that would show git another repository, index, object store or config.
+        for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                    "GIT_COMMON_DIR", "GIT_REPLACE_REF_BASE", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_COUNT",
+                    "GIT_CONFIG_PARAMETERS"):
+            with self.subTest(var=var):
+                self.reset_calls()
+                result = self.release("--public", "--dry-run-publish", **{var: self.base / "override"})
+                self.assert_refused_before_the_gates(result, f"public release refuses {var}; git must read")
+                self.assertEqual(self.call_lines("git-remote"), [])
         # The refusal comes first, even ahead of the clean-tree check.
         (self.repo / "untracked.txt").write_text("dirty\n", encoding="utf-8")
         result = self.release("--public", "--dry-run-publish", NMH_RELEASE_TEST_MODE=1)
@@ -602,7 +641,9 @@ class ReleaseAllTests(SandboxTestCase):
 
     def test_public_refuses_a_bad_build_before_the_dmg(self) -> None:
         rows = [
-            ("resolved key differs from the commit", {"NMHT_RESOLVED_KEY": ALT_KEY},
+            # The fixture's key override exists only after the full lifecycle is sourced, so the early key check still
+            # sees the commit's key and only the built bundle carries the other one.
+            ("bundle key differs from the commit", {"NMHT_RESOLVED_KEY": ALT_KEY},
              f"bundle SUPublicEDKey '{ALT_KEY}' is not SPARKLE_PUBLIC_ED_KEY '{SNAPSHOT_KEY}'"),
             ("another signing identity", {"NMHT_AUTHORITY": "Developer ID Application: Someone Else (OTHER)"},
              f"signature authority is not {IDENTITY}"),
@@ -675,6 +716,126 @@ class ReleaseAllTests(SandboxTestCase):
             handle.write("# live edit\n")
         self.assert_refused_before_the_gates(self.release("--local-only"), "running release-all.sh differs from pinned commit")
 
+    def test_a_resolved_key_that_differs_from_the_commit_is_refused_before_the_gates(self) -> None:
+        self.release_fixture()
+        # A lifecycle whose key resolver answers another key already in the release-env part main sources first.
+        lifecycle = (self.repo / "script/lib/app_lifecycle.sh").read_text(encoding="utf-8")
+        marker = '[[ "${1:-}" == "--release-env" ]] && return 0\n'
+        self.assertEqual(lifecycle.count(marker), 1)
+        self.commit_change("script/lib/app_lifecycle.sh", lifecycle.replace(
+            marker, f"nmh_sparkle_public_ed_key() {{ printf '%s\\n' {ALT_KEY}; }}\n" + marker))
+        result = self.release("--public", "--dry-run-publish")
+        self.assert_refused_before_the_gates(
+            result, f"public release Sparkle public key mismatch: the resolved key differs from SPARKLE_PUBLIC_ED_KEY of {self.pinned}")
+        self.assertNotIn("bundle SUPublicEDKey", result.stderr)
+        for absent in ("codesign", "xcrun", "notarytool", "hdiutil", "generate_appcast"):
+            self.assertNotIn(absent, self.log())
+        self.assertFalse(self.release_dir.exists(), "no release log or output before the refusal")
+
+    def test_replacement_objects_cannot_substitute_the_pinned_tree(self) -> None:
+        self.release_fixture()
+        # A replacement commit with the same parents and a substitute Package.swift, enabled only in new
+        # worktrees: the live checkout turns replacement off, and a post-checkout hook turns it on in the pinned
+        # worktree and checks the substitute out there.
+        script = r"""set -euo pipefail
+cd "$1"
+pinned="$(git rev-parse HEAD)"
+evil="$(mktemp "$TMPDIR/evil.XXXXXX")"
+{ git cat-file blob HEAD:Package.swift; printf '// substituted\n'; } >"$evil"
+export GIT_INDEX_FILE="$TMPDIR/evil-index"
+git read-tree HEAD
+git update-index --cacheinfo "100644,$(git hash-object -w "$evil"),Package.swift"
+tree="$(git write-tree)"
+unset GIT_INDEX_FILE
+commit="$(git cat-file commit HEAD | sed "1s/^tree .*/tree $tree/" | git hash-object -t commit -w --stdin)"
+git replace "$pinned" "$commit"
+git config extensions.worktreeConfig true
+git config core.useReplaceRefs false
+cat >.git/hooks/post-checkout <<'HOOK'
+#!/bin/bash
+unset GIT_NO_REPLACE_OBJECTS GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+git config --worktree core.useReplaceRefs true
+git read-tree -u --reset HEAD
+HOOK
+chmod +x .git/hooks/post-checkout
+"""
+        self.assert_ok(self.bash(script, self.repo))
+        real = subprocess.run(["git", "-C", str(self.repo), "--no-replace-objects", "cat-file", "blob", f"{self.pinned}:Package.swift"],
+                              env=self.env({}), capture_output=True, check=True).stdout
+        # The premise: HEAD names the commit, the checkout holds the substitute and git calls it clean.
+        probe = self.base / "probe"
+        self.git(self.repo, "worktree", "add", "--detach", probe, self.pinned)
+        self.assertEqual(self.git(probe, "rev-parse", "HEAD"), self.pinned)
+        self.assertIn(b"// substituted", (probe / "Package.swift").read_bytes())
+        self.assertEqual(self.git(probe, "status", "--porcelain=v1", "--untracked-files=all"), "")
+        self.git(self.repo, "worktree", "remove", "--force", probe)
+        self.assertEqual(self.git(self.repo, "status", "--porcelain=v1", "--untracked-files=all"), "")
+        self.assertNotIn(b"// substituted", real)
+        for args in (("--public", "--dry-run-publish"), ("--local-only",)):
+            with self.subTest(args=args):
+                self.reset_calls()
+                result = self.release(*args)
+                self.assert_refused_before_the_gates(result, f"pinned Package.swift differs from the blob of {self.pinned}")
+                self.assertNotIn("release identity", result.stdout)
+
+    def test_pinned_files_changed_after_the_pin_are_refused_before_the_gates_and_the_build(self) -> None:
+        rows = [
+            ("a gate script changed during the live-feed request", {"NMHT_MUTATE_PINNED_ON_FEED": "script/ci.sh"},
+             "pinned script/ci.sh differs from the blob of", False),
+            ("an untracked source added during the live-feed request", {"NMHT_MUTATE_PINNED_ON_FEED": "Sources/Evil.swift"},
+             "release artifacts require a completely clean working tree", False),
+            ("the lifecycle changed by a gate", {"NMHT_MUTATE_PINNED_IN_GATE": "script/lib/app_lifecycle.sh"},
+             "pinned script/lib/app_lifecycle.sh differs from the blob of", True),
+        ]
+        for index, (label, env, needle, gates_ran) in enumerate(rows):
+            with self.subTest(label):
+                self.release_fixture(f"repo{index}")
+                self.reset_calls()
+                result = self.release("--public", "--dry-run-publish", **env)
+                self.assert_fails(result, needle)
+                gates = [gate.split(" root=")[0] for gate in self.call_lines("gate-")]
+                self.assertEqual(gates, ["gate-ci args=", "gate-e2e strict=1", "gate-ci args=--release", "gate-ci args=--tsan"]
+                                 if gates_ran else [])
+                for absent in ("fixture-build", "codesign", "notarytool submit", "hdiutil", "generate_appcast"):
+                    self.assertNotIn(absent, self.log())
+                self.assert_nothing_left()
+
+    def test_a_dmg_replaced_after_its_verification_is_neither_signed_into_the_feed_nor_uploaded(self) -> None:
+        name = f"NikoMusicHub-{VERSION}.dmg"
+        rows = [
+            ("replaced at the end of its verification", "NMHT_SWAP_AT_SPCTL", None, f"{name} changed while it was verified", False),
+            ("the copy replaced while generate_appcast signs it", "NMHT_SWAP_AT_FEED", "workspace",
+             "the DMG changed while generate_appcast signed it", True),
+            ("replaced while the feed is generated", "NMHT_SWAP_AT_FEED", None, f"/{name} is not the verified candidate", True),
+            ("replaced while the feed validator reads it", "NMHT_SWAP_AT_VALIDATE", None,
+             "the DMG or the appcast changed while the feed validator read them", True),
+        ]
+        for index, (label, var, value, needle, feed_ran) in enumerate(rows):
+            with self.subTest(label):
+                hosted = self.publish_fixture(f"repo{index}")
+                self.reset_calls()
+                result = self.release("--public", "--publish", NMHT_HOSTED=hosted, **{var: value or self.dmg()})
+                self.assert_fails(result, needle)
+                self.assertTrue(self.call_lines("dmg-swapped "), "the swap must have happened")
+                self.assertEqual(bool(self.call_lines("generate_appcast ")), feed_ran)
+                self.assertEqual([line.split()[1] for line in self.call_lines("gh ")], ["auth"])
+                self.assertFalse(hosted.exists())
+                self.assert_nothing_left()
+
+    def test_a_failed_attach_with_a_relative_tmpdir_leaves_no_mount_folder(self) -> None:
+        self.release_fixture()
+        # The DMG is verified from the pinned checkout, so ".." is <repo>/dist there and <base> after cleanup's cd.
+        # The script starts in the sandbox, so even bash's here-document files stay inside it.
+        result = self.run_cmd([self.repo / "script/release-all.sh", "--local-only"], cwd=self.tmp, TMPDIR="..",
+                              NMHT_ATTACH_FAIL=1, NMH_RELEASE_DIR=self.release_dir, NMHT_RELEASE_DIR=self.release_dir)
+        self.assert_fails(result, "attach failing on request")
+        (attach,) = self.call_lines("hdiutil attach ")
+        mount = attach.split(" -mountpoint ")[1].split(" ")[0]
+        self.assertTrue(mount.startswith(f"{self.repo}/dist/") and "/nmh-release-mount." in mount, attach)
+        self.assertIn(f"hdiutil detach {mount} -quiet -force", self.log())
+        self.assertEqual(list(self.base.rglob("nmh-release-mount.*")), [])
+        self.assert_nothing_left()
+
     def publish_fixture(self, name: str) -> Path:
         self.release_fixture(name)
         self.git(self.repo, "tag", "v0.0.1", "HEAD~1")
@@ -734,6 +895,17 @@ class ReleaseAllTests(SandboxTestCase):
         bundle_file.write_text(f"{BUNDLE_ID}\n", encoding="utf-8")
         self.assert_ok(self.release("--local-only", NMH_VERSION_FILE=version_file, NMH_BUNDLE_ID_FILE=bundle_file,
                                     NMH_SPARKLE_PUBLIC_ED_KEY=ALT_KEY))
+        self.assert_nothing_left()
+        # Local-only drops the git environment public refuses: the pin is still this checkout's HEAD.
+        other = self.base / "other-repo"
+        other.mkdir()
+        self.git(other, "init", "-q")
+        self.git(other, "commit", "-q", "--allow-empty", "-m", "other")
+        self.reset_calls()
+        self.assert_ok(self.release("--local-only", GIT_DIR=other / ".git", GIT_INDEX_FILE=self.base / "no-index",
+                                    GIT_CONFIG_COUNT=1, GIT_CONFIG_KEY_0="core.useReplaceRefs", GIT_CONFIG_VALUE_0="true"))
+        (build,) = self.call_lines("fixture-build ")
+        self.assertEqual(BUILD_LINE.match(build).group(4), self.pinned)
         self.assert_nothing_left()
 
     def test_a_local_feed_is_signed_only_with_an_explicit_throwaway_key(self) -> None:
@@ -800,6 +972,51 @@ class ReleaseHelperFunctionTests(SandboxTestCase):
                                f"{notarize}\nnotarize app /dev/null")
             self.assertEqual(result.returncode, 0, f"run {attempt}: {tail(result)}")
 
+    def test_the_pinned_checkout_must_hold_exactly_the_commit_tree(self) -> None:
+        functions = 'die() { echo "$*" >&2; exit 1; }\n' + "".join(
+            shell_function(RELEASE_ALL, name) for name in ("pin_git", "require_pinned_bytes"))
+        rows = [
+            ("the commit's own checkout", "", None),
+            ("an extra tracked path", "printf 'x\\n' >extra.txt; git add extra.txt",
+             "pinned index does not list exactly the files of"),
+            ("a missing file", "rm notes.txt", "pinned checkout is missing notes.txt"),
+            ("an executable bit the commit lacks", "chmod +x notes.txt", "pinned notes.txt is executable, but"),
+            ("a lost executable bit", "chmod -x tool.sh", "pinned tool.sh is not executable, but"),
+            ("a changed file", "printf 'changed\\n' >>notes.txt", "pinned notes.txt differs from the blob of"),
+            ("an unmerged entry",
+             'blob="$(git rev-parse HEAD:notes.txt)"; printf "0 %s\\tnotes.txt\\n100644 %s 1\\tnotes.txt\\n100644 %s 2\\tnotes.txt\\n" '
+             '"$(printf 0%.0s {1..40})" "$blob" "$blob" | git update-index --index-info',
+             "pinned checkout has an unmerged entry for notes.txt"),
+            ("a tracked symlink", "ln -s notes.txt link; git add link; git commit -qm link",
+             "tracks link as blob mode 120000; release checkouts hold regular files only"),
+            # Replacement objects on, as git uses them by default: the index, the files and every replaced read agree.
+            ("a replacement commit",
+             'printf "changed\\n" >notes.txt; git add notes.txt; tree="$(git write-tree)"; '
+             'git replace HEAD "$(git cat-file commit HEAD | sed "1s/^tree .*/tree $tree/" | git hash-object -t commit -w --stdin)"; '
+             '[[ -z "$(git status --porcelain)" ]]',
+             "' is not the entry '100644 "),
+        ]
+        for index, (label, change, needle) in enumerate(rows):
+            with self.subTest(label):
+                repo = self.base / f"pin{index}"
+                repo.mkdir()
+                (repo / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+                (repo / "notes.txt").write_text("notes\n", encoding="utf-8")
+                (repo / "tool.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+                (repo / "tool.sh").chmod(0o755)
+                self.git(repo, "init", "-q")
+                self.git(repo, "add", ".")
+                self.git(repo, "commit", "-qm", "pinned")
+                result = self.bash(f"set -euo pipefail\ncd {shlex.quote(str(repo))}\n{change}\n"
+                                   f'COMMIT="$(git --no-replace-objects rev-parse HEAD)"\n{functions}\n'
+                                   f'require_pinned_bytes {shlex.quote(str(repo))}\necho pinned-ok')
+                if needle is None:
+                    self.assert_ok(result)
+                    self.assertIn("pinned-ok", result.stdout)
+                else:
+                    self.assert_fails(result, needle)
+                    self.assertNotIn("pinned-ok", result.stdout)
+
     def test_the_preflight_asks_the_selected_developer_dir_for_its_swift(self) -> None:
         # Function level: /usr/bin/python3 is an xcrun shim, so a whole run cannot select a made-up DEVELOPER_DIR.
         selected = self.base / "SelectedDeveloper"
@@ -813,7 +1030,7 @@ class ReleaseHelperFunctionTests(SandboxTestCase):
         probe = self.base / "tool-probe"
         result = self.bash(f"set -euo pipefail\n{shell_function(RELEASE_ALL, 'generate_update_feed')}\n"
                            f"find_generate_appcast() {{ touch {probe}; return 1; }}\n"
-                           f"MODE=local-only RELEASE_DIR={self.base}\ngenerate_update_feed /dev/null /dev/null /dev/null")
+                           f"MODE=local-only RELEASE_DIR={self.base}\ngenerate_update_feed /dev/null /dev/null")
         self.assert_fails(result, "local-only update feed generation requires NMH_SPARKLE_PRIVATE_KEY_FILE")
         self.assertFalse(probe.exists(), "the signing tool must not be resolved without an explicit test key")
 
