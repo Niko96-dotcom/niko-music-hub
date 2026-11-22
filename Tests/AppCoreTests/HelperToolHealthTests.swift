@@ -81,12 +81,29 @@ final class HelperToolHealthTests: XCTestCase {
         XCTAssertEqual(fixture.runner.count, 2, "Must start one probe for yt-dlp, not a duplicate")
         XCTAssertFalse(fixture.health.probing.contains(.ytDlp))
     }
+
+    /// The Helpers strip lists the three helpers in order and flags each one that is not ready.
+    func testHealthStripFlagsEveryMissingHelperAndNoReadyOne() {
+        let cases: [(name: String, status: HelperToolsHealthStripModel, needsSetup: Bool)] = [
+            ("all missing", HelperToolsHealthStripModel.make(ytDlp: .missing, ffmpeg: .missing, demucsMLX: .missing), true),
+            ("all ready", HelperToolsHealthStripModel.make(
+                ytDlp: .available(version: "2024.01.01"),
+                ffmpeg: .available(version: "7.0"),
+                demucsMLX: .available(version: "demucs-mlx")
+            ), false),
+        ]
+        for testCase in cases {
+            XCTAssertEqual(testCase.status.items.map(\.label), ["yt-dlp", "FFmpeg", "demucs-mlx"], testCase.name)
+            XCTAssertTrue(testCase.status.items.allSatisfy { $0.needsSetup == testCase.needsSetup }, testCase.name)
+            XCTAssertEqual(testCase.status.anyNeedsSetup, testCase.needsSetup, testCase.name)
+        }
+    }
 }
 
 @MainActor
 private struct HealthFixture {
     let store: UserDefaultsSettingsStore
-    let runner = CountingRunner()
+    let runner = ScriptedProcessRunner(output: "2027.01.01\n")
     let health: HelperToolHealth
 
     /// `ignoresFallback`: the locator finds a helper only at its saved path.
@@ -108,22 +125,5 @@ private struct HealthFixture {
             ),
             appSettings: AppSettingsObserver(store: store)
         )
-    }
-}
-
-private final class CountingRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var paths: [String] = []
-
-    /// Signalled after each probe run is recorded.
-    let ran = TestEvent()
-
-    var count: Int { lock.withLock { paths.count } }
-    var requestedPaths: [String] { lock.withLock { paths } }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        lock.withLock { paths.append(request.executableURL.path) }
-        ran.signal()
-        return ExternalProcessResult(exitCode: 0, standardOutput: "2027.01.01\n", standardError: "")
     }
 }

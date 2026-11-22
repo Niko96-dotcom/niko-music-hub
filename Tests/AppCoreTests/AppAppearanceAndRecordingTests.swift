@@ -3,16 +3,17 @@ import SwiftUI
 import XCTest
 
 final class AppAppearanceTests: XCTestCase {
-    func testPreferredColorSchemeMapping() {
-        XCTAssertNil(AppAppearance.followSystem.preferredColorScheme)
-        XCTAssertEqual(AppAppearance.light.preferredColorScheme, .light)
-        XCTAssertEqual(AppAppearance.dark.preferredColorScheme, .dark)
-    }
-
-    func testNSAppearanceNameMapping() {
-        XCTAssertNil(AppAppearance.followSystem.nsAppearanceName)
-        XCTAssertEqual(AppAppearance.light.nsAppearanceName, .aqua)
-        XCTAssertEqual(AppAppearance.dark.nsAppearanceName, .darkAqua)
+    /// Follow System sets no scheme and no AppKit appearance; Light and Dark set both.
+    func testAppearanceMapsToSwiftUISchemeAndAppKitName() {
+        let cases: [(appearance: AppAppearance, scheme: ColorScheme?, name: NSAppearance.Name?)] = [
+            (.followSystem, nil, nil),
+            (.light, .light, .aqua),
+            (.dark, .dark, .darkAqua),
+        ]
+        for testCase in cases {
+            XCTAssertEqual(testCase.appearance.preferredColorScheme, testCase.scheme, "\(testCase.appearance)")
+            XCTAssertEqual(testCase.appearance.nsAppearanceName, testCase.name, "\(testCase.appearance)")
+        }
     }
 }
 

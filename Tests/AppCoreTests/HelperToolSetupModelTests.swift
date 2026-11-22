@@ -209,7 +209,7 @@ final class HelperToolSetupModelTests: XCTestCase {
             key: "settings"
         )
         let health = HelperToolHealth(
-            probe: HelperToolProbe(runner: VersionAnsweringRunner(), referenceDate: Date(timeIntervalSince1970: 1_800_000_000), locator: locator),
+            probe: HelperToolProbe(runner: ScriptedProcessRunner(output: "2027.01.01\n"), referenceDate: Date(timeIntervalSince1970: 1_800_000_000), locator: locator),
             appSettings: AppSettingsObserver(store: store)
         )
         health.check(.ytDlp)
@@ -1037,12 +1037,5 @@ private final class GatedProbeRunner: ExternalProcessRunning, @unchecked Sendabl
             }
             cont?.resume(throwing: CancellationError())
         }
-    }
-}
-
-/// Answers every helper's version check with a current yt-dlp version.
-private struct VersionAnsweringRunner: ExternalProcessRunning {
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        ExternalProcessResult(exitCode: 0, standardOutput: "2027.01.01\n", standardError: "")
     }
 }

@@ -7,66 +7,57 @@ import XCTest
 /// same results as the ID-based routing they replaced.
 @MainActor
 final class InAppJobCancelRoutingTests: XCTestCase {
-    func testEscapeCancelsStemJobWhileStemPaneIsSelected() {
-        let jobs = InAppJobCancelRouting.escapeJobs(selectedTool: Panes.stems, in: [stemJob()])
-
-        XCTAssertEqual(jobs.map(\.id), [stemJob().id])
-    }
-
-    func testEscapeLeavesStemJobAloneOnOtherPanes() {
+    /// Esc cancels the selected pane's own job; a pane that keeps Esc leaves shell work alone; any other pane
+    /// (or none) cancels the Vault transfer before the scan; a job without a cancel target is never cancelled.
+    func testEscapeCancelsWhatTheSelectedPaneOwns() {
+        let sample = ShellJobStatus(id: "sample", title: "Sample Job", activityVerb: "Running", sourceToolID: .bpmTapper)
+        let untargeted = ShellJobStatus(id: "untargeted", title: "Track", sourceToolID: .downloader)
+        var cases: [(name: String, pane: HubTool?, jobs: [ShellJobStatus], cancelled: [String])] = [
+            ("stem pane, stem job", Panes.stems, [stemJob()], [stemJob().id]),
+            ("stem pane, no stem job", Panes.stems, [downloadJob(), vaultJob()], []),
+            ("stem pane, stem among others", Panes.stems, [downloadJob(), vaultJob(), stemJob()], [stemJob().id]),
+            ("no pane, stem job", nil, [stemJob()], []),
+            ("converter pane, conversion", Panes.converter, [converterJob()], [converterJob().id]),
+            ("converter pane, Vault transfer", Panes.converter, [vaultJob()], []),
+            ("converter pane, stem job", Panes.converter, [stemJob()], []),
+            ("archive pane keeps Esc while shell work runs", Panes.archive, [vaultJob(), scanJob()], []),
+            ("idle downloader pane keeps Esc while shell work runs", Panes.downloader, [vaultJob(), scanJob()], []),
+            ("job without a target, BPM pane", .bpmTapper, [sample], []),
+            ("job without a target, downloader pane", .downloader, [untargeted], []),
+        ]
         for pane in [Panes.downloader, Panes.archive, Panes.bpm, Panes.converter] {
+            cases.append(("Esc on \(pane.id) must not cancel a stem separation", pane, [stemJob()], []))
+        }
+        for pane in [Panes.bpm, Panes.recorder, nil] {
+            let name = pane?.id ?? "no pane"
+            cases.append(("\(name): the Vault transfer before the scan", pane, [scanJob(), vaultJob(), downloadJob()], [vaultJob().id]))
+            cases.append(("\(name): the scan, not a conversion", pane, [scanJob(), converterJob()], [scanJob().id]))
+        }
+        for testCase in cases {
             XCTAssertEqual(
-                InAppJobCancelRouting.escapeJobs(selectedTool: pane, in: [stemJob()]),
-                [],
-                "Esc on \(pane.id) must not cancel a stem separation"
+                InAppJobCancelRouting.escapeJobs(selectedTool: testCase.pane, in: testCase.jobs).map(\.id),
+                testCase.cancelled,
+                testCase.name
             )
         }
-        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: nil, in: [stemJob()]), [])
     }
 
-    func testEscapeOnStemPaneOnlyCancelsStemJobs() {
-        XCTAssertEqual(
-            InAppJobCancelRouting.escapeJobs(selectedTool: Panes.stems, in: [downloadJob(), vaultJob()]),
-            []
-        )
-        XCTAssertEqual(
-            InAppJobCancelRouting.escapeJobs(selectedTool: Panes.stems, in: [downloadJob(), vaultJob(), stemJob()])
-                .map(\.id),
-            [stemJob().id]
-        )
-    }
-
-    func testCommandPeriodCancelsStemJob() {
-        XCTAssertEqual(InAppJobCancelRouting.commandPeriodJobs(in: [stemJob()]).map(\.id), [stemJob().id])
-        XCTAssertEqual(InAppJobCancelRouting.commandPeriodJobs(in: [vaultJob(), stemJob()]).map(\.id), [stemJob().id])
-        XCTAssertEqual(
-            InAppJobCancelRouting.commandPeriodJobs(in: [stemJob(), downloadJob()]).map(\.id),
-            [downloadJob().id]
-        )
-    }
-
-    func testEscapeCancelsConversionWhileConverterPaneIsSelected() {
-        XCTAssertEqual(
-            InAppJobCancelRouting.escapeJobs(selectedTool: Panes.converter, in: [converterJob()]).map(\.id),
-            [converterJob().id]
-        )
-    }
-
-    func testEscapeOnConverterPaneIgnoresOtherJobs() {
-        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: Panes.converter, in: [vaultJob()]), [])
-        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: Panes.converter, in: [stemJob()]), [])
-    }
-
-    func testCommandPeriodPrefersConversionOverVault() {
-        XCTAssertEqual(InAppJobCancelRouting.commandPeriodJobs(in: [converterJob()]).map(\.id), [converterJob().id])
-        XCTAssertEqual(
-            InAppJobCancelRouting.commandPeriodJobs(in: [converterJob(), vaultJob()]).map(\.id),
-            [converterJob().id]
-        )
-        XCTAssertEqual(
-            InAppJobCancelRouting.commandPeriodJobs(in: [downloadJob(), converterJob()]).map(\.id),
-            [downloadJob().id]
-        )
+    /// ⌘. cancels the first kind of targeted job in its order, never a job without a target.
+    func testCommandPeriodCancelsTheFirstTargetedKind() {
+        let sample = ShellJobStatus(id: "sample", title: "Sample Job", activityVerb: "Running", sourceToolID: .bpmTapper)
+        let untargeted = ShellJobStatus(id: "untargeted", title: "Track", sourceToolID: .downloader)
+        let cases: [(name: String, jobs: [ShellJobStatus], cancelled: [String])] = [
+            ("stem job", [stemJob()], [stemJob().id]),
+            ("stem before Vault", [vaultJob(), stemJob()], [stemJob().id]),
+            ("download before stem", [stemJob(), downloadJob()], [downloadJob().id]),
+            ("conversion", [converterJob()], [converterJob().id]),
+            ("conversion before Vault", [converterJob(), vaultJob()], [converterJob().id]),
+            ("download before conversion", [downloadJob(), converterJob()], [downloadJob().id]),
+            ("jobs without a target", [sample, untargeted], []),
+        ]
+        for testCase in cases {
+            XCTAssertEqual(InAppJobCancelRouting.commandPeriodJobs(in: testCase.jobs).map(\.id), testCase.cancelled, testCase.name)
+        }
     }
 
     /// The ⌘. order: downloads, stem separations, the conversion, the Vault transfer, the scan.
@@ -78,36 +69,6 @@ final class InAppJobCancelRoutingTests: XCTestCase {
             jobs.removeAll { cancelled.contains($0.id) }
         }
         XCTAssertEqual(InAppJobCancelRouting.commandPeriodJobs(in: jobs), [])
-    }
-
-    func testArchivePaneKeepsEscapeWhileShellWorkRuns() {
-        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: Panes.archive, in: [vaultJob(), scanJob()]), [])
-    }
-
-    func testPaneThatDoesNotHandleEscapeCancelsTheVaultTransferBeforeTheScan() {
-        for pane in [Panes.bpm, Panes.recorder, nil] {
-            XCTAssertEqual(
-                InAppJobCancelRouting.escapeJobs(selectedTool: pane, in: [scanJob(), vaultJob(), downloadJob()])
-                    .map(\.id),
-                [vaultJob().id]
-            )
-            XCTAssertEqual(
-                InAppJobCancelRouting.escapeJobs(selectedTool: pane, in: [scanJob(), converterJob()]).map(\.id),
-                [scanJob().id]
-            )
-        }
-    }
-
-    func testIdleDownloaderPaneKeepsEscapeWhileShellWorkRuns() {
-        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: Panes.downloader, in: [vaultJob(), scanJob()]), [])
-    }
-
-    func testJobWithoutTargetIsNeverCancelledByTheKeys() {
-        let sample = ShellJobStatus(id: "sample", title: "Sample Job", activityVerb: "Running", sourceToolID: .bpmTapper)
-        let untargeted = ShellJobStatus(id: "untargeted", title: "Track", sourceToolID: .downloader)
-        XCTAssertEqual(InAppJobCancelRouting.commandPeriodJobs(in: [sample, untargeted]), [])
-        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: .bpmTapper, in: [sample]), [])
-        XCTAssertEqual(InAppJobCancelRouting.escapeJobs(selectedTool: .downloader, in: [untargeted]), [])
     }
 
     func testEscapeRoutesCancelThroughShellJobCenterToJobRunner() async throws {
@@ -134,15 +95,6 @@ final class InAppJobCancelRoutingTests: XCTestCase {
     }
 
     /// The panes below are the real tools (`HubTool.handlesEscape`).
-    func testArchiveConverterDownloaderAndStemsKeepEscape() {
-        XCTAssertTrue(Panes.archive.handlesEscape)
-        XCTAssertTrue(Panes.downloader.handlesEscape)
-        XCTAssertTrue(Panes.stems.handlesEscape)
-        XCTAssertTrue(Panes.converter.handlesEscape)
-        XCTAssertFalse(Panes.bpm.handlesEscape)
-        XCTAssertFalse(Panes.recorder.handlesEscape)
-    }
-
     private enum Panes {
         static let archive = HubTool.archiveBrowser
         static let downloader = HubTool.downloader

@@ -4,8 +4,8 @@ import XCTest
 
 final class OutputInboxStoreTests: XCTestCase {
     func testPersistsAddedItems() throws {
-        let store = try makeStore()
-        let fileURL = try makeExistingFile(named: "sample.wav")
+        let store = InboxScratch.store()
+        let fileURL = try InboxScratch.existingFile(named: "sample.wav")
         let item = OutputInboxItem(
             fileURL: fileURL,
             sourceToolID: .wavConverter,
@@ -22,10 +22,10 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testAddItemsPersistsWholeBatchWithOneChangeCall() throws {
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
         let changes = TestEvent()
         let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
-        let urls = try (1...4).map { try makeExistingFile(named: "batch-\($0).wav") }
+        let urls = try (1...4).map { try InboxScratch.existingFile(named: "batch-\($0).wav") }
         let batch = urls.map {
             OutputInboxItem(fileURL: $0, sourceToolID: .wavConverter, status: .available)
         }
@@ -39,9 +39,9 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testAddItemsUpsertsExistingRowsKeepingIdentity() throws {
-        let store = try makeStore()
-        let existingURL = try makeExistingFile(named: "already.wav")
-        let newURL = try makeExistingFile(named: "new.wav")
+        let store = InboxScratch.store()
+        let existingURL = try InboxScratch.existingFile(named: "already.wav")
+        let newURL = try InboxScratch.existingFile(named: "new.wav")
         let original = OutputInboxItem(
             fileURL: existingURL,
             sourceToolID: .wavConverter,
@@ -72,15 +72,15 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testAddItemsFailedSaveLeavesStoredInboxUnchanged() throws {
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         let storeURL = directory.appendingPathComponent("inbox.json")
         let store = JSONOutputInboxStore(storageURL: storeURL)
-        let keptURL = try makeExistingFile(named: "kept.wav")
+        let keptURL = try InboxScratch.existingFile(named: "kept.wav")
         try store.addItem(OutputInboxItem(fileURL: keptURL, sourceToolID: .wavConverter, status: .available))
         let before = try Data(contentsOf: storeURL)
         let batch = try (1...3).map {
             OutputInboxItem(
-                fileURL: try makeExistingFile(named: "lost-\($0).wav"),
+                fileURL: try InboxScratch.existingFile(named: "lost-\($0).wav"),
                 sourceToolID: .wavConverter,
                 status: .available
             )
@@ -105,9 +105,9 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testUpdatesExistingItem() throws {
-        let store = try makeStore()
+        let store = InboxScratch.store()
         var item = OutputInboxItem(
-            fileURL: try makeExistingFile(named: "updated.wav"),
+            fileURL: try InboxScratch.existingFile(named: "updated.wav"),
             sourceToolID: .wavConverter,
             status: .pending
         )
@@ -123,8 +123,8 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testAddItemDedupesByStandardizedFileURLAndSourceTool() throws {
-        let store = try makeStore()
-        let fileURL = try makeExistingFile(named: "dupe.wav")
+        let store = InboxScratch.store()
+        let fileURL = try InboxScratch.existingFile(named: "dupe.wav")
         let alternateURL = fileURL
             .deletingLastPathComponent()
             .appendingPathComponent("subfolder")
@@ -169,15 +169,15 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testNewestItemsAppearFirst() throws {
-        let store = try makeStore()
+        let store = InboxScratch.store()
         let older = OutputInboxItem(
-            fileURL: try makeExistingFile(named: "older.wav"),
+            fileURL: try InboxScratch.existingFile(named: "older.wav"),
             sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 100),
             status: .available
         )
         let newer = OutputInboxItem(
-            fileURL: try makeExistingFile(named: "newer.wav"),
+            fileURL: try InboxScratch.existingFile(named: "newer.wav"),
             sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 200),
             status: .available
@@ -191,8 +191,8 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testMarksMissingFiles() throws {
-        let store = try makeStore()
-        let missingURL = temporaryDirectory().appendingPathComponent("missing.wav")
+        let store = InboxScratch.store()
+        let missingURL = InboxScratch.directory().appendingPathComponent("missing.wav")
         let item = OutputInboxItem(
             fileURL: missingURL,
             sourceToolID: .wavConverter,
@@ -205,35 +205,9 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(try store.listItems().first?.status, .missing)
     }
 
-    func testLoadRefreshedItemsFlipsAvailabilityInOnePass() throws {
-        let store = try makeStore()
-        let pending = OutputInboxItem(
-            fileURL: try makeExistingFile(named: "single-pass.wav"),
-            sourceToolID: .wavConverter,
-            createdAt: Date(timeIntervalSince1970: 100),
-            status: .pending
-        )
-        let gone = OutputInboxItem(
-            fileURL: temporaryDirectory().appendingPathComponent("single-pass-missing.wav"),
-            sourceToolID: .wavConverter,
-            createdAt: Date(timeIntervalSince1970: 200),
-            status: .available
-        )
-        try store.addItem(pending)
-        try store.addItem(gone)
-
-        let snapshot = try store.loadRefreshedItems()
-
-        XCTAssertEqual(snapshot.map(\.fileURL.lastPathComponent), ["single-pass-missing.wav", "single-pass.wav"])
-        XCTAssertEqual(snapshot.first?.status, .missing)
-        XCTAssertEqual(snapshot.last?.status, .available)
-        XCTAssertEqual(snapshot.last?.id, pending.id, "single pass must preserve record identity")
-        XCTAssertEqual(try store.listItems(), snapshot, "single pass must persist exactly what it returns")
-    }
-
     func testCorruptInboxJSONIsQuarantinedWithExactBytes() throws {
         let badBytes = Data("{not-json".utf8)
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
         try FileManager.default.createDirectory(
             at: storeURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -271,7 +245,7 @@ final class OutputInboxStoreTests: XCTestCase {
 
     func testAddItemRecoversFromCorruptJSONInSameCall() throws {
         let badBytes = Data("[broken".utf8)
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
         try FileManager.default.createDirectory(
             at: storeURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -295,7 +269,7 @@ final class OutputInboxStoreTests: XCTestCase {
     func testRealIOFailuresStillThrowWithoutQuarantine() throws {
         // A directory at the storage path is an I/O failure, not bad JSON:
         // it must throw and must not be moved aside.
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
         try FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
         let store = JSONOutputInboxStore(storageURL: storeURL)
 
@@ -304,7 +278,7 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testSaveSweepsStaleAtomicWriteTemporariesButKeepsFreshOnes() throws {
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
         let directory = storeURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let stale = directory.appendingPathComponent("inbox.json.sb-deadbeef-stale")
@@ -331,8 +305,8 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testRefreshAvailabilityTreatsDirectoriesAsMissing() throws {
-        let store = try makeStore()
-        let directoryURL = temporaryDirectory().appendingPathComponent("not-a-file.wav", isDirectory: true)
+        let store = InboxScratch.store()
+        let directoryURL = InboxScratch.directory().appendingPathComponent("not-a-file.wav", isDirectory: true)
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let item = OutputInboxItem(
             fileURL: directoryURL,
@@ -347,8 +321,8 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testConcurrentAddsPreserveEveryItem() async throws {
-        let store = try makeStore()
-        let baseDirectory = temporaryDirectory()
+        let store = InboxScratch.store()
+        let baseDirectory = InboxScratch.directory()
 
         try await withThrowingTaskGroup(of: Void.self) { group in
             for index in 0..<40 {
@@ -370,11 +344,11 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testRefreshAvailabilityDoesNotNotifyWhenItemsAreUnchanged() throws {
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
         let changes = TestEvent()
         let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
         let item = OutputInboxItem(
-            fileURL: try makeExistingFile(named: "stable.wav"),
+            fileURL: try InboxScratch.existingFile(named: "stable.wav"),
             sourceToolID: .wavConverter,
             status: .available
         )
@@ -388,7 +362,7 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testPatchBPMMetadataAppliesKeysAndPreservesUnrelatedFields() throws {
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("bpm.wav")
@@ -422,7 +396,7 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testPatchBPMMetadataSkipsRemovedRowWithoutResurrection() throws {
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("trimmed.wav")
@@ -453,7 +427,7 @@ final class OutputInboxStoreTests: XCTestCase {
 
     func testPatchBPMMetadataSkipsWhenUnavailable() throws {
         for status in [OutputInboxItemStatus.pending, .missing, .failed] {
-            let directory = temporaryDirectory()
+            let directory = InboxScratch.directory()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: directory) }
             // The file exists so only the status gate is under test.
@@ -476,7 +450,7 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testPatchBPMMetadataSkipsWhenURLChanged() throws {
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let oldFile = directory.appendingPathComponent("old.wav")
@@ -505,7 +479,7 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testPatchBPMMetadataSkipsWhenFileGone() throws {
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("vanished.wav")
@@ -527,7 +501,7 @@ final class OutputInboxStoreTests: XCTestCase {
     }
 
     func testPatchBPMMetadataPreservesConcurrentMetadataWrites() throws {
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("live.wav")
@@ -564,7 +538,7 @@ final class OutputInboxStoreTests: XCTestCase {
 
     func testPatchBPMMetadataPropagatesStoreFailures() throws {
         // A directory at the storage path is an I/O failure, not bad JSON.
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
         try FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
         let store = JSONOutputInboxStore(storageURL: storeURL)
 
@@ -580,7 +554,7 @@ final class OutputInboxStoreTests: XCTestCase {
 
     func testPatchBPMMetadataNotifiesWhenCorruptPayloadQuarantined() throws {
         let badBytes = Data("{corrupt-patch".utf8)
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("inbox.json")
@@ -623,26 +597,5 @@ final class OutputInboxStoreTests: XCTestCase {
             bpmMetadata: ["bpm": "120.0"]
         )
         XCTAssertFalse(applied, "the safe default must skip, never list+upsert")
-    }
-
-    private func makeStore() throws -> JSONOutputInboxStore {
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
-        return JSONOutputInboxStore(storageURL: storeURL)
-    }
-
-    private func makeExistingFile(named name: String) throws -> URL {
-        let url = temporaryDirectory().appendingPathComponent(name)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try Data("audio".utf8).write(to: url)
-        return url
-    }
-
-    private func temporaryDirectory() -> URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("OutsideCubaseHubTests")
-            .appendingPathComponent(UUID().uuidString)
     }
 }

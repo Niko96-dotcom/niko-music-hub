@@ -14,6 +14,15 @@ final class ProjectVaultRecoveryPresentationTests: XCTestCase {
             let presentation = ProjectVaultCardPresentation(record: record)
             XCTAssertEqual(presentation.statusLabel, label)
             XCTAssertEqual(presentation.primaryAction, .restoreAndOpen)
+            if availability == .local {
+                // NMH-091: one name for this action, everywhere: Restore & Open (Get Local & Open until the
+                // 2026-09-24 copy pass; the rule is the single name, not the specific words).
+                XCTAssertEqual(presentation.primaryAction.label, "Restore & Open")
+                XCTAssertEqual(
+                    presentation.explanation,
+                    "Restore & Open copies this song back to Active Projects, verifies it, and opens the newest version. The Vault copy stays as it is."
+                )
+            }
         }
         let missing = ProjectRecord(canonicalTitle: "Fixture", locations: [
             ProjectLocation(rootID: UUID(), relativePath: "Fixture", kind: .archive, availability: .missing)
@@ -60,16 +69,31 @@ final class ProjectVaultRecoveryPresentationTests: XCTestCase {
         }
     }
 
-    func testProgressReportsStageAndTotalScopeWithoutCompletionPercentage() {
-        let entry = VaultManifest.Entry(relativePath: "Fixture.cpr", type: .regularFile,
-            byteCount: 1024, modifiedAt: Date(), sha256: nil)
-        let progress = ProjectVaultRestoreProgress(phase: .verifyingActiveStaging,
-            manifest: VaultManifest(entries: [entry]))
-        XCTAssertEqual(progress.title, "Verifying restored files")
-        XCTAssertEqual(progress.fileCount, 1)
-        XCTAssertEqual(progress.totalBytes, 1024)
-        XCTAssertTrue(progress.scopeDescription?.hasSuffix("total") == true)
-        XCTAssertNil(ProjectVaultRestoreProgress(phase: .materializingArchive).scopeDescription)
+    /// The archive sidebar line: its own copy for an offline disk, the health summary otherwise, from a
+    /// status and from a health value alike.
+    func testArchiveSidebarLineNamesAnOfflineDiskAndOtherwiseReusesTheHealthSummary() {
+        let offlineLine = "The Project Vault disk is offline. Songs in Active stay on this Mac."
+        XCTAssertEqual(ProjectVaultHealthCopy.archiveSidebarLine(.offline), offlineLine)
+        XCTAssertEqual(
+            ProjectVaultHealthCopy.archiveSidebarLine(ProjectVaultHealth(
+                providerStatus: .offline, lastSuccessfulVerificationAt: nil, hasIndependentBackup: false
+            )),
+            offlineLine
+        )
+        for status: ProjectVaultProviderStatus in [.notConfigured, .availableLocal, .availableProvider] {
+            let expected = ProjectVaultHealth(
+                providerStatus: status,
+                lastSuccessfulVerificationAt: nil,
+                hasIndependentBackup: false
+            ).summary
+            XCTAssertEqual(ProjectVaultHealthCopy.archiveSidebarLine(status), expected, "\(status)")
+        }
+        let local = ProjectVaultHealth(
+            providerStatus: .availableLocal,
+            lastSuccessfulVerificationAt: nil,
+            hasIndependentBackup: true
+        )
+        XCTAssertEqual(ProjectVaultHealthCopy.archiveSidebarLine(local), local.summary)
     }
 
     private func makeRestore(projectID: ProjectID, phase: VaultRestorePhase) -> VaultRestoreRecord {

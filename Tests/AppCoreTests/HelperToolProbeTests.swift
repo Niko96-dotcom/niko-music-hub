@@ -14,14 +14,14 @@ final class HelperToolProbeTests: XCTestCase {
 
     private func probe(
         executables: Set<String>,
-        runner: any ExternalProcessRunning = ProbeRunner(.failure(ProbeError.notCalled)),
+        runner: any ExternalProcessRunning = ScriptedProcessRunner(.failure(ProbeError.notCalled)),
         referenceDate: Date? = nil
     ) -> HelperToolProbe {
         HelperToolProbe(runner: runner, referenceDate: referenceDate, locator: locator(executables: executables))
     }
 
-    private static func output(_ text: String, exitCode: Int32 = 0, error: String = "") -> ProbeRunner {
-        ProbeRunner(.success(ExternalProcessResult(exitCode: exitCode, standardOutput: text, standardError: error)))
+    private static func output(_ text: String, exitCode: Int32 = 0, error: String = "") -> ScriptedProcessRunner {
+        ScriptedProcessRunner(output: text, exitCode: exitCode, error: error)
     }
 
     // MARK: - Missing
@@ -48,7 +48,7 @@ final class HelperToolProbeTests: XCTestCase {
     func testADeletedSavedPathFallsBackToTheSystemFolder() async {
         let fixture = "/fixture/bin/yt-dlp"
         let settings = HelperToolSettings(ytDlp: URL(fileURLWithPath: "/deleted/yt-dlp"))
-        let runner = RecordingProbeRunner(output: "2027.01.01\n")
+        let runner = ScriptedProcessRunner(output: "2027.01.01\n")
         let probe = probe(executables: [fixture], runner: runner, referenceDate: Date(timeIntervalSince1970: 1_800_000_000))
 
         let status = await probe.status(of: .ytDlp, settings: settings)
@@ -60,7 +60,7 @@ final class HelperToolProbeTests: XCTestCase {
     // MARK: - yt-dlp
 
     func testYtDlpReadyWithItsVersionAndAFiveSecondTimeout() async {
-        let runner = RecordingProbeRunner(output: "2027.01.01\n")
+        let runner = ScriptedProcessRunner(output: "2027.01.01\n")
         let executable = URL(fileURLWithPath: "/usr/local/bin/yt-dlp")
         let probe = probe(executables: [executable.path], runner: runner, referenceDate: Date(timeIntervalSince1970: 1_800_000_000))
 
@@ -101,19 +101,10 @@ final class HelperToolProbeTests: XCTestCase {
         XCTAssertEqual(status, .outdated(current: "2026.07.04", minimumExpected: "2026.08.19"))
     }
 
-    func testYtDlpBrokenWhenTheProcessThrows() async {
-        let executable = URL(fileURLWithPath: "/usr/local/bin/yt-dlp")
-        let probe = probe(executables: [executable.path], runner: ProbeRunner(.failure(ProbeError.expected)))
-
-        let status = await probe.status(of: .ytDlp, settings: HelperToolSettings(ytDlp: executable))
-
-        XCTAssertEqual(status, .broken(message: "Expected process failure"))
-    }
-
     // MARK: - FFmpeg
 
     func testFFmpegReadyWithItsFirstLineAndAFifteenSecondTimeout() async {
-        let runner = RecordingProbeRunner(output: "ffmpeg version 8.1 Copyright\nconfiguration: test")
+        let runner = ScriptedProcessRunner(output: "ffmpeg version 8.1 Copyright\nconfiguration: test")
         let executable = URL(fileURLWithPath: "/fixture/bin/ffmpeg")
         let probe = probe(executables: [executable.path], runner: runner)
 
@@ -125,37 +116,10 @@ final class HelperToolProbeTests: XCTestCase {
         ])
     }
 
-    func testFFmpegBrokenWithItsErrorOutput() async {
-        let executable = URL(fileURLWithPath: "/fixture/bin/ffmpeg")
-        let probe = probe(executables: [executable.path], runner: Self.output("", exitCode: 1, error: "bad helper"))
-
-        let status = await probe.status(of: .ffmpeg, settings: HelperToolSettings(ffmpeg: executable))
-
-        XCTAssertEqual(status, .broken(message: "bad helper"))
-    }
-
-    func testFFmpegBrokenWhenTheRunnerThrows() async {
-        let executable = URL(fileURLWithPath: "/fixture/bin/ffmpeg")
-        let probe = probe(executables: [executable.path], runner: ProbeRunner(.failure(ProbeError.expected)))
-
-        let status = await probe.status(of: .ffmpeg, settings: HelperToolSettings(ffmpeg: executable))
-
-        XCTAssertEqual(status, .broken(message: "Expected process failure"))
-    }
-
-    func testAFailedRunWithNoOutputNamesTheHelperAndItsExitCode() async {
-        let executable = URL(fileURLWithPath: "/fixture/bin/ffmpeg")
-        let probe = probe(executables: [executable.path], runner: Self.output("", exitCode: 3))
-
-        let status = await probe.status(of: .ffmpeg, settings: HelperToolSettings(ffmpeg: executable))
-
-        XCTAssertEqual(status, .broken(message: "FFmpeg exited with code 3."))
-    }
-
     // MARK: - demucs-mlx
 
     func testDemucsReadyNamesItsFirstModelWithAThirtySecondTimeout() async {
-        let runner = RecordingProbeRunner(output: "htdemucs\tStandard 4-source HTDemucs\n")
+        let runner = ScriptedProcessRunner(output: "htdemucs\tStandard 4-source HTDemucs\n")
         let configured = URL(fileURLWithPath: "/custom/demucs-mlx")
         let probe = probe(executables: [configured.path], runner: runner)
 
@@ -167,42 +131,31 @@ final class HelperToolProbeTests: XCTestCase {
         ])
     }
 
-    func testDemucsBrokenWithItsErrorOutput() async {
-        let executable = URL(fileURLWithPath: "/fixture/bin/demucs-mlx")
-        let probe = probe(executables: [executable.path], runner: Self.output("", exitCode: 1, error: "Python module not found"))
+    // MARK: - Broken
 
-        let status = await probe.status(of: .demucsMlx, settings: HelperToolSettings())
-
-        XCTAssertEqual(status, .broken(message: "Python module not found"))
-    }
-}
-
-private struct ProbeRunner: ExternalProcessRunning {
-    let result: Result<ExternalProcessResult, ProbeError>
-
-    init(_ result: Result<ExternalProcessResult, ProbeError>) {
-        self.result = result
-    }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        try result.get()
-    }
-}
-
-private final class RecordingProbeRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private let output: String
-    private var recorded: [ExternalProcessRequest] = []
-
-    var requests: [ExternalProcessRequest] { lock.withLock { recorded } }
-
-    init(output: String) {
-        self.output = output
-    }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        lock.withLock { recorded.append(request) }
-        return ExternalProcessResult(exitCode: 0, standardOutput: output, standardError: "")
+    /// A helper that is found but fails its check is broken, with the failure in its own words.
+    func testABrokenHelperReportsItsFailure() async {
+        let ytDlp = URL(fileURLWithPath: "/usr/local/bin/yt-dlp")
+        let ffmpeg = URL(fileURLWithPath: "/fixture/bin/ffmpeg")
+        let demucs = URL(fileURLWithPath: "/fixture/bin/demucs-mlx")
+        let cases: [(name: String, tool: HelperTool, executable: URL, settings: HelperToolSettings, runner: ScriptedProcessRunner, message: String)] = [
+            ("yt-dlp process throws", .ytDlp, ytDlp, HelperToolSettings(ytDlp: ytDlp),
+             ScriptedProcessRunner(.failure(ProbeError.expected)), "Expected process failure"),
+            ("FFmpeg error output", .ffmpeg, ffmpeg, HelperToolSettings(ffmpeg: ffmpeg),
+             Self.output("", exitCode: 1, error: "bad helper"), "bad helper"),
+            ("FFmpeg runner throws", .ffmpeg, ffmpeg, HelperToolSettings(ffmpeg: ffmpeg),
+             ScriptedProcessRunner(.failure(ProbeError.expected)), "Expected process failure"),
+            // A failed run with no output names the helper and its exit code.
+            ("FFmpeg silent exit", .ffmpeg, ffmpeg, HelperToolSettings(ffmpeg: ffmpeg),
+             Self.output("", exitCode: 3), "FFmpeg exited with code 3."),
+            ("demucs-mlx error output from the system folder", .demucsMlx, demucs, HelperToolSettings(),
+             Self.output("", exitCode: 1, error: "Python module not found"), "Python module not found"),
+        ]
+        for testCase in cases {
+            let status = await probe(executables: [testCase.executable.path], runner: testCase.runner)
+                .status(of: testCase.tool, settings: testCase.settings)
+            XCTAssertEqual(status, .broken(message: testCase.message), testCase.name)
+        }
     }
 }
 

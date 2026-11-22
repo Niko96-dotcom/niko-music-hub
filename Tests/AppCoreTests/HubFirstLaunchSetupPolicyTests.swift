@@ -7,88 +7,32 @@ import XCTest
 /// never set archiveOnboardingCompleted, so the new-user sheet must not greet
 /// them: it also requires empty music roots and a disabled Vault.
 final class HubFirstLaunchSetupPolicyTests: XCTestCase {
-    func testDefaultsPresentSetup() {
-        XCTAssertTrue(HubFirstLaunchSetupPolicy.shouldPresentSetup(
-            store: FixtureSettingsStore(AppSettings()),
-            runtimeAllowsAutoSetup: true
-        ))
-    }
-
-    func testRuntimeVetoHidesSetup() {
-        XCTAssertFalse(HubFirstLaunchSetupPolicy.shouldPresentSetup(
-            store: FixtureSettingsStore(AppSettings()),
-            runtimeAllowsAutoSetup: false
-        ))
-    }
-
-    func testSetupAssistantShownHidesSetup() {
-        var settings = AppSettings()
-        settings.setupAssistantShown = true
-        XCTAssertFalse(HubFirstLaunchSetupPolicy.shouldPresentSetup(
-            store: FixtureSettingsStore(settings),
-            runtimeAllowsAutoSetup: true
-        ))
-    }
-
-    func testArchiveOnboardingCompletedHidesSetup() {
-        var settings = AppSettings()
-        settings.archiveOnboardingCompleted = true
-        XCTAssertFalse(HubFirstLaunchSetupPolicy.shouldPresentSetup(
-            store: FixtureSettingsStore(settings),
-            runtimeAllowsAutoSetup: true
-        ))
-    }
-
-    func testConfiguredMusicRootHidesSetup() {
-        var settings = AppSettings()
-        settings.musicRoots = [
-            StoredMusicRoot(role: .scanOnly, url: URL(fileURLWithPath: "/Volumes/Music", isDirectory: true))
+    func testOnlyAnUntouchedSetupOnARuntimeThatAllowsItPresentsSetup() {
+        func settings(_ change: (inout AppSettings) -> Void) -> AppSettings {
+            var settings = AppSettings()
+            change(&settings)
+            return settings
+        }
+        let cases: [(name: String, store: FixedSettingsStore, runtimeAllowsAutoSetup: Bool, presents: Bool)] = [
+            ("defaults", FixedSettingsStore(AppSettings()), true, true),
+            ("runtime veto", FixedSettingsStore(AppSettings()), false, false),
+            ("setup assistant shown", FixedSettingsStore(settings { $0.setupAssistantShown = true }), true, false),
+            ("archive onboarding completed", FixedSettingsStore(settings { $0.archiveOnboardingCompleted = true }), true, false),
+            ("configured music root", FixedSettingsStore(settings {
+                $0.musicRoots = [StoredMusicRoot(role: .scanOnly, url: URL(fileURLWithPath: "/Volumes/Music", isDirectory: true))]
+            }), true, false),
+            ("enabled Vault", FixedSettingsStore(settings { $0.vault.isEnabled = true }), true, false),
+            ("unreadable store", FixedSettingsStore(loadFails: true), true, false),
         ]
-        XCTAssertFalse(HubFirstLaunchSetupPolicy.shouldPresentSetup(
-            store: FixtureSettingsStore(settings),
-            runtimeAllowsAutoSetup: true
-        ))
+        for testCase in cases {
+            XCTAssertEqual(
+                HubFirstLaunchSetupPolicy.shouldPresentSetup(
+                    store: testCase.store,
+                    runtimeAllowsAutoSetup: testCase.runtimeAllowsAutoSetup
+                ),
+                testCase.presents,
+                testCase.name
+            )
+        }
     }
-
-    func testEnabledVaultHidesSetup() {
-        var settings = AppSettings()
-        settings.vault.isEnabled = true
-        XCTAssertFalse(HubFirstLaunchSetupPolicy.shouldPresentSetup(
-            store: FixtureSettingsStore(settings),
-            runtimeAllowsAutoSetup: true
-        ))
-    }
-
-    func testThrowingStoreHidesSetup() {
-        XCTAssertFalse(HubFirstLaunchSetupPolicy.shouldPresentSetup(
-            store: ThrowingSettingsStore(),
-            runtimeAllowsAutoSetup: true
-        ))
-    }
-}
-
-private struct FixtureSettingsStore: SettingsStore {
-    let settings: AppSettings
-
-    init(_ settings: AppSettings) {
-        self.settings = settings
-    }
-
-    func loadSettings() throws -> AppSettings { settings }
-
-    func saveSettings(_ settings: AppSettings) throws {}
-
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {}
-}
-
-private struct ThrowingSettingsStore: SettingsStore {
-    enum LoadFailure: Error {
-        case unreadable
-    }
-
-    func loadSettings() throws -> AppSettings { throw LoadFailure.unreadable }
-
-    func saveSettings(_ settings: AppSettings) throws {}
-
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {}
 }

@@ -16,7 +16,7 @@ final class OutputInboxRefreshTests: XCTestCase {
 
     @MainActor
     func testRefreshRunsOffMainThreadAndPublishesLatestSnapshot() async throws {
-        let files = try (0..<5).map { try makeExistingFile(named: "offmain-\($0).wav") }
+        let files = try (0..<5).map { try InboxScratch.existingFile(named: "offmain-\($0).wav") }
         let items = files.enumerated().map { index, url in
             OutputInboxItem(
                 fileURL: url,
@@ -56,7 +56,7 @@ final class OutputInboxRefreshTests: XCTestCase {
     @MainActor
     func testRequestBurstsCoalesceIntoOneFollowUpPass() async throws {
         let first = OutputInboxItem(
-            fileURL: temporaryDirectory().appendingPathComponent("first.wav"),
+            fileURL: InboxScratch.directory().appendingPathComponent("first.wav"),
             sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 100),
             status: .available
@@ -71,7 +71,7 @@ final class OutputInboxRefreshTests: XCTestCase {
         // State written while the first pass is in-flight must be observed,
         // and the two extra requests must collapse into a single follow-up.
         let second = OutputInboxItem(
-            fileURL: temporaryDirectory().appendingPathComponent("second.wav"),
+            fileURL: InboxScratch.directory().appendingPathComponent("second.wav"),
             sourceToolID: .wavConverter,
             createdAt: Date(timeIntervalSince1970: 200),
             status: .available
@@ -94,8 +94,8 @@ final class OutputInboxRefreshTests: XCTestCase {
     // MARK: - Concurrent updates are not overwritten
 
     func testConcurrentAddsDuringAvailabilityRefreshArePreserved() async throws {
-        let store = try makeStore()
-        let base = temporaryDirectory()
+        let store = InboxScratch.store()
+        let base = InboxScratch.directory()
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         for index in 0..<10 {
             let url = base.appendingPathComponent("seed-\(index).wav")
@@ -136,9 +136,9 @@ final class OutputInboxRefreshTests: XCTestCase {
     // MARK: - Identity, order, error visibility, recovery, no cap
 
     func testLoadRefreshedItemsPreservesIdentityAndNewestFirstOrder() throws {
-        let store = try makeStore()
-        let existing = try makeExistingFile(named: "kept.wav")
-        let missing = temporaryDirectory().appendingPathComponent("gone.wav")
+        let store = InboxScratch.store()
+        let existing = try InboxScratch.existingFile(named: "kept.wav")
+        let missing = InboxScratch.directory().appendingPathComponent("gone.wav")
         let kept = OutputInboxItem(
             fileURL: existing,
             sourceToolID: .wavConverter,
@@ -163,11 +163,12 @@ final class OutputInboxRefreshTests: XCTestCase {
         XCTAssertEqual(byName["kept.wav"]?.status, .available, "existing pending file becomes available")
         XCTAssertEqual(byName["gone.wav"]?.id, gone.id)
         XCTAssertEqual(byName["gone.wav"]?.status, .missing)
+        XCTAssertEqual(try store.listItems(), snapshot, "single pass must persist exactly what it returns")
     }
 
     func testLoadRefreshedItemsMatchesTwoStepRefresh() throws {
         let makePair = { () throws -> (JSONOutputInboxStore, URL) in
-            let directory = self.temporaryDirectory()
+            let directory = InboxScratch.directory()
             let storage = directory.appendingPathComponent("inbox.json")
             let file = directory.appendingPathComponent("track.wav")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -204,11 +205,11 @@ final class OutputInboxRefreshTests: XCTestCase {
     }
 
     func testLoadRefreshedItemsSavesAStatusFlipWithoutAnEcho() throws {
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
         let changes = TestEvent()
         let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
         try store.addItem(OutputInboxItem(
-            fileURL: try makeExistingFile(named: "flip.wav"),
+            fileURL: try InboxScratch.existingFile(named: "flip.wav"),
             sourceToolID: .wavConverter,
             status: .pending
         ))
@@ -228,7 +229,7 @@ final class OutputInboxRefreshTests: XCTestCase {
 
     func testCorruptInboxJSONIsQuarantinedInSameCall() throws {
         let badBytes = Data("{not-json".utf8)
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         let storage = directory.appendingPathComponent("inbox.json")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try badBytes.write(to: storage)
@@ -273,7 +274,7 @@ final class OutputInboxRefreshTests: XCTestCase {
     @MainActor
     func testModelSurfacesQuarantineWarningOnceThenClears() async throws {
         let badBytes = Data("{not-json".utf8)
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         let storage = directory.appendingPathComponent("inbox.json")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try badBytes.write(to: storage)
@@ -315,8 +316,8 @@ final class OutputInboxRefreshTests: XCTestCase {
 
     func testRefreshKeepsRecordsWithinMissingCap() throws {
         // 300 missing rows sit under the bound, so every record survives.
-        let store = try makeStore()
-        let base = temporaryDirectory()
+        let store = InboxScratch.store()
+        let base = InboxScratch.directory()
         for index in 0..<300 {
             try store.addItem(OutputInboxItem(
                 fileURL: base.appendingPathComponent("row-\(index).wav"),
@@ -336,7 +337,7 @@ final class OutputInboxRefreshTests: XCTestCase {
 
     func testRefreshPrunesOnlyOldestMissingBeyondBound() throws {
         let bound = JSONOutputInboxStore.maxRetainedMissingCount
-        let directory = temporaryDirectory()
+        let directory = InboxScratch.directory()
         let storage = directory.appendingPathComponent("inbox.json")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Five available outputs older than every missing row: all must
@@ -404,7 +405,7 @@ final class OutputInboxRefreshTests: XCTestCase {
     /// many there are, because the files come back when the drive is reconnected.
     func testRowsOnAnUnmountedVolumeAreNeverTrimmed() throws {
         let bound = JSONOutputInboxStore.maxRetainedMissingCount
-        let storage = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storage = InboxScratch.directory().appendingPathComponent("inbox.json")
         let store = JSONOutputInboxStore(storageURL: storage)
         let volume = URL(fileURLWithPath: "/Volumes/NMH Unplugged \(UUID().uuidString)", isDirectory: true)
         XCTAssertFalse(FileManager.default.fileExists(atPath: volume.path))
@@ -429,11 +430,11 @@ final class OutputInboxRefreshTests: XCTestCase {
     /// folder is gone are kept whatever their age.
     func testCapCountsOnlyRowsWhoseFolderStillExists() throws {
         let bound = JSONOutputInboxStore.maxRetainedMissingCount
-        let storage = temporaryDirectory().appendingPathComponent("inbox.json")
+        let storage = InboxScratch.directory().appendingPathComponent("inbox.json")
         let store = JSONOutputInboxStore(storageURL: storage)
-        let present = temporaryDirectory()
+        let present = InboxScratch.directory()
         try FileManager.default.createDirectory(at: present, withIntermediateDirectories: true)
-        let removedFolder = temporaryDirectory().appendingPathComponent("Removed Output Folder")
+        let removedFolder = InboxScratch.directory().appendingPathComponent("Removed Output Folder")
         let unreachable = (0..<(bound + 50)).map { index in
             OutputInboxItem(
                 fileURL: removedFolder.appendingPathComponent("old-\(index).wav"),
@@ -487,28 +488,6 @@ final class OutputInboxRefreshTests: XCTestCase {
         try JSONDecoder().decode([OutputInboxItem].self, from: Data(contentsOf: store.trimmedArchiveURL))
     }
 
-    // MARK: - Helpers
-
-    private func makeStore() throws -> JSONOutputInboxStore {
-        let storeURL = temporaryDirectory().appendingPathComponent("inbox.json")
-        return JSONOutputInboxStore(storageURL: storeURL)
-    }
-
-    private func makeExistingFile(named name: String) throws -> URL {
-        let url = temporaryDirectory().appendingPathComponent(name)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try Data("audio".utf8).write(to: url)
-        return url
-    }
-
-    private func temporaryDirectory() -> URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("OutsideCubaseHubTests")
-            .appendingPathComponent(UUID().uuidString)
-    }
 }
 
 /// In-memory `OutputInboxStore` with a gate on the first `loadRefreshedItems()`

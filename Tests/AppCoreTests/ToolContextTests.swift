@@ -40,66 +40,15 @@ private extension ToolContext {
     @MainActor
     static func testFixture() -> ToolContext {
         ToolContext.testing(
-            settingsStore: FixtureSettingsStore(),
+            settingsStore: FixedSettingsStore(
+                AppSettings(outputFolder: StoredFolderLocation(url: URL(fileURLWithPath: "/tmp/Niko Music Hub/Inbox")))
+            ),
             preferences: InMemoryPreferenceStore(),
-            outputInbox: OutputInboxModel(store: FixtureOutputInboxStore()),
-            jobRunner: FixtureJobRunner(),
-            fileActions: FixtureFileActions(),
-            diagnostics: FixtureDiagnostics(),
+            outputInbox: OutputInboxModel(store: EmptyOutputInboxStore()),
+            jobRunner: IdleJobRunner(),
+            fileActions: NoFileActions(),
+            diagnostics: SilentDiagnostics(),
             processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         )
     }
-}
-
-private struct FixtureSettingsStore: SettingsStore {
-    func loadSettings() throws -> AppSettings {
-        AppSettings(outputFolder: StoredFolderLocation(url: URL(fileURLWithPath: "/tmp/Niko Music Hub/Inbox")))
-    }
-
-    func saveSettings(_ settings: AppSettings) throws {}
-
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {}
-}
-
-private struct FixtureOutputInboxStore: OutputInboxStore {
-    func listItems() throws -> [OutputInboxItem] { [] }
-    func addItem(_ item: OutputInboxItem) throws {}
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private struct FixtureJobRunner: JobRunning {
-    func listJobs() -> [Job] { [] }
-    func job(id: Job.ID) -> Job? { nil }
-    func enqueue(
-        title: String,
-        sourceToolID: HubTool,
-        activityVerb: String? = nil,
-        cancelTarget: InAppJobCancelTarget? = nil,
-        operation: @escaping @Sendable (JobProgress) async throws -> Void
-    ) -> Job {
-        Job(sourceToolID: sourceToolID, title: title)
-    }
-    func cancelJob(id: Job.ID) {}
-}
-
-private struct FixtureFileActions: FileActions {
-    @MainActor
-    func chooseOutputFolder() -> URL? { nil }
-
-    @MainActor
-    func chooseDirectory(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func chooseExecutable(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func chooseAudioFile(prompt: String) -> URL? { nil }
-
-    @MainActor
-    func revealInFinder(_ url: URL) {}
-}
-
-private struct FixtureDiagnostics: Diagnostics {
-    func log(_ level: DiagnosticLevel, _ message: String) {}
 }

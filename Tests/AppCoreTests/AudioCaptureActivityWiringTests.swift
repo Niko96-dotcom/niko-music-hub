@@ -56,7 +56,7 @@ final class AudioCaptureActivityWiringTests: XCTestCase {
 
     private static func makeContext(outputFolder: URL) -> ToolContext {
         ToolContext.testing(
-            settingsStore: FixedSettingsStore(settings: AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))),
+            settingsStore: FixedSettingsStore(AppSettings(outputFolder: StoredFolderLocation(url: outputFolder))),
             preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: EmptyOutputInboxStore()),
             jobRunner: JobRunner(),
@@ -93,30 +93,4 @@ private final class TakeUntilStoppedCapturePort: AudioCapturePort, @unchecked Se
         AsyncStream { _ in }
     }
     func stopRecording() async throws -> RecorderResult { throw CancellationError() }
-}
-
-private struct FixedSettingsStore: SettingsStore {
-    let settings: AppSettings
-    func loadSettings() throws -> AppSettings { settings }
-    func saveSettings(_ settings: AppSettings) throws {}
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {}
-}
-
-private struct EmptyOutputInboxStore: OutputInboxStore {
-    func listItems() throws -> [OutputInboxItem] { [] }
-    func addItem(_ item: OutputInboxItem) throws {}
-    func updateItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
-}
-
-private struct NoFileActions: FileActions {
-    @MainActor func chooseOutputFolder() -> URL? { nil }
-    @MainActor func chooseDirectory(prompt: String) -> URL? { nil }
-    @MainActor func chooseExecutable(prompt: String) -> URL? { nil }
-    @MainActor func chooseAudioFile(prompt: String) -> URL? { nil }
-    @MainActor func revealInFinder(_ url: URL) {}
-}
-
-private struct SilentDiagnostics: Diagnostics {
-    func log(_ level: DiagnosticLevel, _ message: String) {}
 }

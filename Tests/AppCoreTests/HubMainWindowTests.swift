@@ -1,11 +1,22 @@
 @testable import AppCore
 import XCTest
 
+/// The main window's title, and how the Dock reveals it.
+///
 /// The Dock menu and a Dock click reveal the main window through every `openWindow` that is held: the Tools
 /// menu commands' (they exist with no window open) and each open window's. Until 2026-11-09 the open windows
 /// answered a notification instead; their actions are the same fallback without one.
 @MainActor
-final class HubMainWindowRevealTests: XCTestCase {
+final class HubMainWindowTests: XCTestCase {
+    func testMainWindowTitleUsesToolTitleOrAppFallback() {
+        XCTAssertEqual(HubMainWindowTitle.resolved(selectedToolID: .archiveBrowser), "Archive Browser")
+        XCTAssertEqual(HubMainWindowTitle.resolved(selectedToolID: .downloader), "Downloader")
+        XCTAssertEqual(HubMainWindowTitle.resolved(selectedToolID: nil), "Niko Music Hub")
+        // Clears the repositioned lights (zoom ends ~85) + 14pt gap.
+        XCTAssertEqual(HubShellLayout.titleBarLeadingInset, 99)
+        XCTAssertEqual(HubShellLayout.trafficAxisX, 31)
+    }
+
     func testWithNoWindowOpenTheToolsCommandsOpenTheMainWindow() {
         let reveal = HubMainWindowReveal()
         var opened: [String] = []

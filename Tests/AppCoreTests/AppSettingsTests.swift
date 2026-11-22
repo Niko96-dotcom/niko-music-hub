@@ -1,12 +1,51 @@
 import AppCore
 import Combine
 import Foundation
+import NikoMusicCore
 import XCTest
 
-/// `UserDefaultsSettingsStore` sends a change outside its lock, so when two saves run at once the older
-/// save's notice can arrive after the newer one's. The mirror must still end on what is stored.
+/// `AppSettings` values and the observer that mirrors the stored ones.
 @MainActor
-final class AppSettingsObserverOrderTests: XCTestCase {
+final class AppSettingsTests: XCTestCase {
+    func testArchiveRootsSetterToleratesDuplicateScanOnlyRoots() {
+        let path = "/Volumes/Music/Archive"
+        var settings = AppSettings.default
+        settings.musicRoots = [
+            StoredMusicRoot(role: .scanOnly, url: URL(fileURLWithPath: path, isDirectory: true)),
+            StoredMusicRoot(role: .scanOnly, url: URL(fileURLWithPath: path, isDirectory: true)),
+            StoredMusicRoot(role: .active, url: URL(fileURLWithPath: "/Volumes/Music/Active", isDirectory: true)),
+        ]
+
+        // Previously trapped in Dictionary(uniqueKeysWithValues:) on the duplicate path.
+        settings.archiveRoots = [StoredArchiveRoot(path: path)]
+
+        let scanRoots = settings.musicRoots.filter { $0.role == .scanOnly }
+        XCTAssertEqual(scanRoots.count, 1)
+        XCTAssertEqual(settings.musicRoots.filter { $0.role == .active }.count, 1, "Vault roots are retained")
+        XCTAssertEqual(settings.archiveRoots.map(\.path), [path])
+    }
+
+    func testArchiveRootsSetterKeepsExistingBookmarkForSamePath() {
+        let path = "/Volumes/Music/Archive"
+        let bookmark = Data("bookmark".utf8)
+        var settings = AppSettings.default
+        settings.musicRoots = [
+            StoredMusicRoot(
+                role: .scanOnly,
+                url: URL(fileURLWithPath: path, isDirectory: true),
+                securityScopedBookmark: bookmark
+            ),
+        ]
+
+        settings.archiveRoots = [StoredArchiveRoot(path: path)]
+
+        XCTAssertEqual(settings.musicRoots.first?.securityScopedBookmark, bookmark)
+    }
+
+    // MARK: - Observer order
+
+    /// `UserDefaultsSettingsStore` sends a change outside its lock, so when two saves run at once the older
+    /// save's notice can arrive after the newer one's. The mirror must still end on what is stored.
     func testAnOlderNoticeThatArrivesLastLeavesTheLastSaveShown() async {
         var older = AppSettings.default
         older.maxRecordingDurationMinutes = 30

@@ -158,8 +158,8 @@ final class HubShellSessionTests: XCTestCase {
 
     func testShowMenuBarExtraKeepsLiveStateWhenSaveFails() throws {
         let session = HubShellSession(
-            preferences: MockPreferenceStore(),
-            settingsStore: SaveFailingSettingsStore()
+            preferences: InMemoryPreferenceStore(),
+            settingsStore: FixedSettingsStore(saveFails: true)
         )
         XCTAssertTrue(session.showMenuBarExtra)
 
@@ -169,7 +169,7 @@ final class HubShellSessionTests: XCTestCase {
     }
 
     func testRestoreSelectedToolID() throws {
-        let store = MockPreferenceStore()
+        let store = InMemoryPreferenceStore()
 
         let session = HubShellSession(preferences: store)
         XCTAssertNil(session.selectedToolID)
@@ -235,38 +235,9 @@ final class HubShellSessionTests: XCTestCase {
     }
 }
 
-private final class MockPreferenceStore: PreferenceStore, @unchecked Sendable {
-    private var bools: [String: Bool] = [:]
-    private var datas: [String: Data] = [:]
-    private var strings: [String: String] = [:]
-
-    func bool(forKey key: String) -> Bool? { bools[key] }
-    func set(_ value: Bool, forKey key: String) { bools[key] = value }
-    func data(forKey key: String) -> Data? { datas[key] }
-    func set(_ data: Data, forKey key: String) { datas[key] = data }
-    func string(forKey key: String) -> String? { strings[key] }
-    func set(_ value: String, forKey key: String) { strings[key] = value }
-    func removeObject(forKey key: String) {
-        bools.removeValue(forKey: key)
-        datas.removeValue(forKey: key)
-        strings.removeValue(forKey: key)
-    }
-}
-
-private struct SaveFailingSettingsStore: SettingsStore {
-    enum SaveFailure: Error {
-        case paused
-    }
-
-    func loadSettings() throws -> AppSettings { .default }
-    func saveSettings(_ settings: AppSettings) throws { throw SaveFailure.paused }
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws { throw SaveFailure.paused }
-}
-
-
 extension HubShellSessionTests {
     func testSetupRequestIsPresentedOncePerSequence() {
-        let session = HubShellSession(preferences: MockPreferenceStore())
+        let session = HubShellSession(preferences: InMemoryPreferenceStore())
         session.presentSetup(forRequest: 1)
         XCTAssertTrue(session.isSetupPresented)
         session.dismissSetup()

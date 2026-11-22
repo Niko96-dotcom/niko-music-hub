@@ -13,12 +13,6 @@ final class YtDlpVersionPolicyTests: XCTestCase {
         XCTAssertFalse(YtDlpVersionPolicy.isStale(version: "2026.11.01", referenceDate: reference))
     }
 
-    func testMinimumExpectedVersionIsDateFormatted() {
-        let reference = Date(timeIntervalSince1970: 1_800_000_000)
-        let minimum = YtDlpVersionPolicy.minimumExpectedVersion(referenceDate: reference)
-        XCTAssertTrue(minimum.contains("."))
-    }
-
     func testBoundaryVersionIsNotStaleAndMatchesMinimumAtAnyTimeOfDay() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))

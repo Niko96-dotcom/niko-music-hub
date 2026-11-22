@@ -27,7 +27,7 @@ Dock menu (Open, the tools, Output Inbox) uses the same reveal. `AppComposition`
 `HubMainWindowReveal` (AppCore); the delegate gets it through `HubAppDelegateServices`. It opens the
 main window through every `openWindow` it holds: the Tools menu commands', which exist even with no
 window open, and that of each open window (main, Help, Settings), which takes its action back when it
-closes (`HubMainWindowRevealTests`).
+closes (`HubMainWindowTests`).
 
 ## Why direct job controls are not in the menu (v1.8)
 
