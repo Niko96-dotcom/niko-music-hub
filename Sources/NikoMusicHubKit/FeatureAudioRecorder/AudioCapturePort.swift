@@ -63,9 +63,10 @@ public struct RecorderResult: Sendable {
     public let channelCount: Int
     public let frameCount: Int64
     public let diagnostics: RecorderDiagnostics?
-    /// The take is exact digital silence and the permission probe proved macOS withheld
-    /// system audio. The file is still saved; the UI adds the permission card.
-    public let silentBecauseCaptureWasBlocked: Bool
+    /// Every written sample was exact zero. A denied system-audio permission looks like
+    /// this, and so does a take where nothing played. The file is still saved; the UI
+    /// adds the "check permission" card.
+    public let isDigitalSilence: Bool
 
     public init(
         outputURL: URL,
@@ -75,7 +76,7 @@ public struct RecorderResult: Sendable {
         channelCount: Int,
         frameCount: Int64 = 0,
         diagnostics: RecorderDiagnostics? = nil,
-        silentBecauseCaptureWasBlocked: Bool = false
+        isDigitalSilence: Bool = false
     ) {
         self.outputURL = outputURL
         self.duration = duration
@@ -84,10 +85,10 @@ public struct RecorderResult: Sendable {
         self.channelCount = channelCount
         self.frameCount = frameCount
         self.diagnostics = diagnostics
-        self.silentBecauseCaptureWasBlocked = silentBecauseCaptureWasBlocked
+        self.isDigitalSilence = isDigitalSilence
     }
 
-    func markingSilentBecauseCaptureWasBlocked() -> RecorderResult {
+    func markingDigitalSilence() -> RecorderResult {
         RecorderResult(
             outputURL: outputURL,
             duration: duration,
@@ -96,16 +97,14 @@ public struct RecorderResult: Sendable {
             channelCount: channelCount,
             frameCount: frameCount,
             diagnostics: diagnostics,
-            silentBecauseCaptureWasBlocked: true
+            isDigitalSilence: true
         )
     }
 }
 
 public struct RecorderDiagnostics: Equatable, Sendable {
-    public let selectedBackend: String
-    public let attemptedBackends: [String]
+    public let startAttemptCount: Int
     public let coreAudioRebuildCount: Int
-    public let screenCaptureKitFallbackCount: Int
     public let routeChangeCount: Int
     public let startupTimeoutCount: Int
     public let outputDeviceUID: String
@@ -125,10 +124,8 @@ public struct RecorderDiagnostics: Equatable, Sendable {
     public let writeErrorCount: Int
 
     public init(
-        selectedBackend: String = "",
-        attemptedBackends: [String] = [],
+        startAttemptCount: Int = 0,
         coreAudioRebuildCount: Int = 0,
-        screenCaptureKitFallbackCount: Int = 0,
         routeChangeCount: Int = 0,
         startupTimeoutCount: Int = 0,
         outputDeviceUID: String,
@@ -147,10 +144,8 @@ public struct RecorderDiagnostics: Equatable, Sendable {
         converterErrorCount: Int = 0,
         writeErrorCount: Int = 0
     ) {
-        self.selectedBackend = selectedBackend
-        self.attemptedBackends = attemptedBackends
+        self.startAttemptCount = startAttemptCount
         self.coreAudioRebuildCount = coreAudioRebuildCount
-        self.screenCaptureKitFallbackCount = screenCaptureKitFallbackCount
         self.routeChangeCount = routeChangeCount
         self.startupTimeoutCount = startupTimeoutCount
         self.outputDeviceUID = outputDeviceUID
@@ -171,7 +166,7 @@ public struct RecorderDiagnostics: Equatable, Sendable {
     }
 
     public var summary: String {
-        "backend=\(selectedBackend), attempted=\(attemptedBackends.joined(separator: ",")), coreRebuilds=\(coreAudioRebuildCount), screenFallbacks=\(screenCaptureKitFallbackCount), routeChanges=\(routeChangeCount), startupTimeouts=\(startupTimeoutCount), callbacks=\(ioCallbackCount), inputCallbacks=\(inputBufferCallbackCount), outputCallbacks=\(outputBufferCallbackCount), zeroBuffers=\(zeroBufferCallbackCount), inputBytes=\(inputByteCount), inputFrames=\(inputFrameCount), convertedFrames=\(convertedFrameCount), writtenFrames=\(writtenFrameCount), converterErrors=\(converterErrorCount), writeErrors=\(writeErrorCount), source=\(Int(tapSampleRate))Hz/\(tapChannelCount)ch, output=\(Int(outputSampleRate))Hz, outputDevice=\(outputDeviceUID)"
+        "startAttempts=\(startAttemptCount), coreRebuilds=\(coreAudioRebuildCount), routeChanges=\(routeChangeCount), startupTimeouts=\(startupTimeoutCount), callbacks=\(ioCallbackCount), inputCallbacks=\(inputBufferCallbackCount), outputCallbacks=\(outputBufferCallbackCount), zeroBuffers=\(zeroBufferCallbackCount), inputBytes=\(inputByteCount), inputFrames=\(inputFrameCount), convertedFrames=\(convertedFrameCount), writtenFrames=\(writtenFrameCount), converterErrors=\(converterErrorCount), writeErrors=\(writeErrorCount), source=\(Int(tapSampleRate))Hz/\(tapChannelCount)ch, output=\(Int(outputSampleRate))Hz, outputDevice=\(outputDeviceUID)"
     }
 }
 

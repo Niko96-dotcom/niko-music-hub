@@ -1,11 +1,6 @@
 import AVFAudio
 import Foundation
 
-enum RecorderCaptureBackendIdentity: String, Sendable {
-    case coreAudio = "core-audio"
-    case screenCaptureKit = "screen-capture-kit"
-}
-
 struct RecorderBackendMetadata: Sendable {
     let outputDeviceUID: String
     let sourceSampleRate: Double
@@ -29,7 +24,7 @@ typealias RecorderPCMWriterFactory = @Sendable (URL, AudioPreset) throws -> any 
 let wavRecorderWriterFactory: RecorderPCMWriterFactory = { try WAVRecorderWriter(outputURL: $0, preset: $1) }
 
 /// One serialized conversion-and-writing boundary for the complete logical take.
-/// Backend replacement changes only the accepted generation; it never replaces the writer.
+/// A tap rebuild changes only the accepted generation; it never replaces the writer.
 /// `@unchecked`: every `var` is read and written only under `lock`; IO queues call `accept`.
 final class RecorderPCMWriterPipeline: @unchecked Sendable {
     private enum FinalizationState {
@@ -191,7 +186,7 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
         let snapshot = diagnostics.snapshot()
         guard writer.writtenFrameCount > 0 else {
             let error = RecorderError.noAudioCaptured(
-                "The recorder tried both system-audio capture methods, but macOS did not deliver audio frames. "
+                "macOS did not deliver any audio frames to the recorder. "
                     + "Start audio playback and try again. If it keeps happening, allow Niko Music Hub in System Settings → Privacy & Security → Screen & System Audio Recording. Diagnostics: \(snapshot.summary)."
             )
             finalizationState = .failed(error)
@@ -233,7 +228,7 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
         return message.contains(keptPartialTakeNote(url))
     }
 
-    /// Capture ended on its own (route loss with no working fallback). Keep the
+    /// Capture ended on its own (a route change whose tap rebuild failed). Keep the
     /// take when audio already reached disk: finalizing caches the result, so the
     /// follow-up `stop()` hands the recording to the user instead of an error.
     /// Only an empty take is discarded.
@@ -254,7 +249,8 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
 
     /// True until a written buffer carried at least one nonzero sample. A take that is
     /// exact digital silence is what a Core Audio tap delivers when macOS withholds
-    /// system-audio capture, and also what it delivers when nothing is playing.
+    /// system-audio capture, and also what it delivers when nothing is playing. This
+    /// reads the source bytes, not the float level meter, which shows 0 for integer PCM.
     var containsOnlyDigitalSilence: Bool {
         lock.withLock { !capturedNonZeroSample }
     }
@@ -355,10 +351,8 @@ private final class RecorderConverterInputState {
 /// `@unchecked`: every `var` is read and written only under `lock`.
 final class RecorderSessionDiagnostics: @unchecked Sendable {
     private let lock = NSLock()
-    private var selectedBackend = ""
-    private var attemptedBackends: [String] = []
+    private var startAttemptCount = 0
     private var coreAudioRebuildCount = 0
-    private var screenCaptureKitFallbackCount = 0
     private var routeChangeCount = 0
     private var startupTimeoutCount = 0
     private var outputDeviceUID = ""
@@ -375,16 +369,8 @@ final class RecorderSessionDiagnostics: @unchecked Sendable {
     private var converterErrorCount = 0
     private var writeErrorCount = 0
 
-    func recordAttempt(_ backend: RecorderCaptureBackendIdentity) {
-        lock.withLock { attemptedBackends.append(backend.rawValue) }
-    }
-
-    func select(_ backend: RecorderCaptureBackendIdentity) {
-        lock.withLock { selectedBackend = backend.rawValue }
-    }
-
+    func recordStartAttempt() { lock.withLock { startAttemptCount += 1 } }
     func recordCoreAudioRebuild() { lock.withLock { coreAudioRebuildCount += 1 } }
-    func recordScreenCaptureKitFallback() { lock.withLock { screenCaptureKitFallbackCount += 1 } }
     func recordRouteChange() { lock.withLock { routeChangeCount += 1 } }
     func recordStartupTimeout() { lock.withLock { startupTimeoutCount += 1 } }
     func recordStructuralNoData() {
@@ -421,10 +407,8 @@ final class RecorderSessionDiagnostics: @unchecked Sendable {
     func snapshot() -> RecorderDiagnostics {
         lock.withLock {
             RecorderDiagnostics(
-                selectedBackend: selectedBackend,
-                attemptedBackends: attemptedBackends,
+                startAttemptCount: startAttemptCount,
                 coreAudioRebuildCount: coreAudioRebuildCount,
-                screenCaptureKitFallbackCount: screenCaptureKitFallbackCount,
                 routeChangeCount: routeChangeCount,
                 startupTimeoutCount: startupTimeoutCount,
                 outputDeviceUID: outputDeviceUID,

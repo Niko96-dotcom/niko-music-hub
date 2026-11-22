@@ -74,8 +74,9 @@ public final class AudioRecorderViewModel: ObservableObject {
     @Published public private(set) var lastRecordedURL: URL?
     @Published public private(set) var showSaveConfirmation = false
     @Published public private(set) var handoffWarningMessage: String?
-    /// The last take was saved, but it is silent because macOS withheld system audio.
-    @Published public private(set) var savedRecordingIsSilentFromBlockedCapture = false
+    /// The last take was saved, but it is exact digital silence: either nothing played or
+    /// macOS withheld system audio. The permission card asks the person to check.
+    @Published public private(set) var savedRecordingIsSilent = false
     /// The failed take's file when audio recorded before the error is still on disk.
     @Published public private(set) var keptPartialTakeURL: URL?
     @Published private var stoppingBeforeCapture = false
@@ -174,7 +175,7 @@ public final class AudioRecorderViewModel: ObservableObject {
 
         isStartInFlight = true
         defer { isStartInFlight = false }
-        savedRecordingIsSilentFromBlockedCapture = false
+        savedRecordingIsSilent = false
 
         let permission = await capturePort.checkPermission()
         guard case .authorized = permission else {
@@ -451,11 +452,10 @@ public final class AudioRecorderViewModel: ObservableObject {
         currentLevel = nil
         refreshProposedFilename()
         HubAccessibilityAnnouncer.announce(HubAccessibilityCopy.recordingStopped)
-        if result.silentBecauseCaptureWasBlocked {
-            // The take is kept (and handed off) like any other; the card explains why
-            // it is silent.
-            savedRecordingIsSilentFromBlockedCapture = true
-            error = .permissionDenied
+        if result.isDigitalSilence {
+            // The take is kept (and handed off) like any other. Silence does not prove a
+            // denial, so no error is set; the card only asks to check the permission.
+            savedRecordingIsSilent = true
             recordingState = .permissionNeeded
         }
     }
@@ -484,7 +484,7 @@ public final class AudioRecorderViewModel: ObservableObject {
     public func dismissError() {
         error = nil
         keptPartialTakeURL = nil
-        savedRecordingIsSilentFromBlockedCapture = false
+        savedRecordingIsSilent = false
         recordingState = .idle
     }
 

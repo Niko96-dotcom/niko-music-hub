@@ -1,6 +1,5 @@
 @testable import NikoMusicHubKit
 import AVFAudio
-import ScreenCaptureKit
 import XCTest
 
 final class RecorderPermissionTests: XCTestCase {
@@ -11,108 +10,6 @@ final class RecorderPermissionTests: XCTestCase {
             XCTAssertFalse(compatible)
         } else {
             XCTAssertTrue(compatible)
-        }
-    }
-
-    // MARK: - Probe verdict
-
-    func testProbeHearingItsOwnToneIsAuthorized() {
-        let evidence = SystemAudioCapturePermissionEvidence(
-            referenceSecondsRendered: 0.05,
-            tapDeliveredNonZeroSample: true
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .authorized)
-    }
-
-    func testProbeReadingZerosWhileItsToneRendersIsBlocked() {
-        let evidence = SystemAudioCapturePermissionEvidence(
-            tapSecondsBeforeTone: 0.05,
-            tapSecondsDuringWarmup: 0.2,
-            tapSecondsObservedAfterWarmup: 0.4,
-            referenceSecondsRendered: 0.7,
-            referenceSecondsRenderedAfterWarmup: 0.45
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .blocked)
-    }
-
-    func testProbeWithoutTapFramesIsInconclusive() {
-        // Empty IO buffers are the known route failure, not a permission signature.
-        let evidence = SystemAudioCapturePermissionEvidence(
-            referenceSecondsRendered: 1.3,
-            referenceSecondsRenderedAfterWarmup: 1,
-            tapStructuralNoDataCallbacks: 105
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .inconclusive)
-    }
-
-    func testProbeWithStructuralGapsAfterWarmupIsInconclusive() {
-        let evidence = SystemAudioCapturePermissionEvidence(
-            tapSecondsDuringWarmup: 0.2,
-            tapSecondsObservedAfterWarmup: 0.5,
-            referenceSecondsRendered: 0.9,
-            referenceSecondsRenderedAfterWarmup: 0.5,
-            tapStructuralNoDataCallbacks: 1,
-            tapStructuralNoDataCallbacksAfterWarmup: 1
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .inconclusive)
-    }
-
-    func testProbeWhoseToneStoppedRenderingIsInconclusive() {
-        // Zeros only prove a block while the tone is provably rendering into the tap.
-        let evidence = SystemAudioCapturePermissionEvidence(
-            tapSecondsDuringWarmup: 0.2,
-            tapSecondsObservedAfterWarmup: 1,
-            referenceSecondsRendered: 0.25,
-            referenceSecondsRenderedAfterWarmup: 0.05
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .inconclusive)
-    }
-
-    func testProbeWithTooLittleSilentTapAudioAfterWarmupIsInconclusive() {
-        // Startup zeros before the tone and during warm-up never count.
-        let evidence = SystemAudioCapturePermissionEvidence(
-            tapSecondsBeforeTone: 1,
-            tapSecondsDuringWarmup: 0.2,
-            tapSecondsObservedAfterWarmup: 0.1,
-            referenceSecondsRendered: 1,
-            referenceSecondsRenderedAfterWarmup: 0.8
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .inconclusive)
-    }
-
-    // MARK: - ScreenCaptureKit authorization failures
-
-    func testScreenCaptureKitUserDeclinedIsAPermissionFailure() {
-        let error = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.userDeclined.rawValue)
-        XCTAssertTrue(ScreenCaptureKitAudioSession.isCapturePermissionFailure(error, screenCaptureAccessGranted: { true }))
-    }
-
-    func testOtherScreenCaptureKitFailureWithAccessGrantedIsNotAPermissionFailure() {
-        let error = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.noCaptureSource.rawValue)
-        XCTAssertFalse(ScreenCaptureKitAudioSession.isCapturePermissionFailure(error, screenCaptureAccessGranted: { true }))
-    }
-
-    func testScreenCaptureKitFailureWithFailedPreflightIsAPermissionFailure() {
-        let error = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.noCaptureSource.rawValue)
-        XCTAssertTrue(ScreenCaptureKitAudioSession.isCapturePermissionFailure(error, screenCaptureAccessGranted: { false }))
-    }
-
-    func testScreenCaptureKitStopBeforeStreamExistsKeepsStartFromCapturing() async {
-        // cancelStart can stop the session while it has no stream yet; start must not begin a capture afterwards.
-        let session = ScreenCaptureKitAudioSession()
-        await session.stop()
-        let callbacks = RecorderBackendCallbacks(
-            onPCM: { _, _, _, _ in true },
-            onStructuralNoData: { _ in },
-            onMetadata: { _ in },
-            onRouteChange: {},
-            onFailure: { _ in }
-        )
-        do {
-            try await session.start(generation: 1, callbacks: callbacks)
-            XCTFail("A stopped session must not start capturing")
-        } catch {
-            XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)")
         }
     }
 

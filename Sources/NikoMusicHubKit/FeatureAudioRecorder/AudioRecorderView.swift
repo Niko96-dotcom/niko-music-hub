@@ -371,20 +371,24 @@ public struct AudioRecorderView: View {
     private var permissionSection: some View {
         if viewModel.recordingState == .permissionNeeded {
             VStack(alignment: .leading, spacing: 12) {
-                Label("Permission Required", systemImage: "lock.shield")
+                Label(
+                    viewModel.savedRecordingIsSilent ? "Recording Is Silent" : "Permission Required",
+                    systemImage: "lock.shield"
+                )
                     .font(HubDesignSystem.Typography.sectionTitle())
                     .foregroundStyle(HubDesignSystem.Colors.danger)
+
+                if viewModel.savedRecordingIsSilent {
+                    Text("The recording was saved, but it is silent. If audio was playing, macOS may be blocking system-audio capture.")
+                        .font(HubDesignSystem.Typography.bodySmall())
+                        .foregroundStyle(HubDesignSystem.Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 Text("Audio Recorder captures your Mac's system audio (not your microphone). In System Settings, enable Niko Music Hub under Screen & System Audio Recording.")
                     .font(HubDesignSystem.Typography.bodySmall())
                     .foregroundStyle(HubDesignSystem.Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-
-                if viewModel.savedRecordingIsSilentFromBlockedCapture {
-                    Text("The recording was saved, but it is silent.")
-                        .font(HubDesignSystem.Typography.bodySmall())
-                        .foregroundStyle(HubDesignSystem.Palette.textSecondary)
-                }
 
                 HStack(spacing: HubDesignSystem.Spacing.controlGap) {
                     HubLabeledButton(
@@ -581,7 +585,7 @@ public struct AudioRecorderView: View {
         case .idle:
             return ""
         case .permissionNeeded:
-            return "Permission required"
+            return viewModel.savedRecordingIsSilent ? "Recording is silent" : "Permission required"
         case .incompatibleMacOS(let version):
             return "macOS \(version) not supported"
         case .starting:

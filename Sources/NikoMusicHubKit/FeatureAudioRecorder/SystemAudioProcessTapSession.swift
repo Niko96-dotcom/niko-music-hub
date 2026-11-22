@@ -18,8 +18,6 @@ enum SystemAudioTapError: LocalizedError {
 /// RecorderPCMWriterPipeline through RecorderBackendCallbacks.
 /// `@unchecked`: the Core Audio IDs, IO proc and listeners change only under `lifecycleLock`, the capture state only under `stateLock`.
 final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBackend {
-    let identity = RecorderCaptureBackendIdentity.coreAudio
-
     private struct PropertyRegistration {
         let objectID: AudioObjectID
         var address: AudioObjectPropertyAddress
@@ -30,9 +28,7 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
     private let lifecycleLock = NSRecursiveLock()
     private let ioQueue = DispatchQueue(label: "NikoMusicHub.SystemAudioProcessTapSession.io", qos: .userInitiated)
     private let listenerQueue = DispatchQueue(label: "NikoMusicHub.SystemAudioProcessTapSession.listeners")
-    /// Published the moment the tap exists (it mutes from creation), outside
-    /// `lifecycleLock`, so `releaseMute` never waits for a stuck HAL call.
-    private let tapObject = ProcessTapObjectCell()
+    private var tapID: AudioObjectID = kAudioObjectUnknown
     private var aggregateDeviceID: AudioObjectID = kAudioObjectUnknown
     private var anchorDeviceID: AudioObjectID = kAudioObjectUnknown
     private var ioProcID: AudioDeviceIOProcID?
@@ -44,28 +40,22 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
     private var generation = 0
     private var running = false
     private var propertyRegistrations: [PropertyRegistration] = []
-    private let makeTapDescription: @Sendable () -> CATapDescription
     private let hal: SystemAudioTapHAL
 
-    /// The recorder taps every process; the permission probe taps only this process.
-    init(
-        makeTapDescription: @escaping @Sendable () -> CATapDescription = {
-            SystemAudioTapConfiguration.makeGlobalTapDescription()
-        },
-        hal: SystemAudioTapHAL = .live
-    ) {
-        self.makeTapDescription = makeTapDescription
+    init(hal: SystemAudioTapHAL = .live) {
         self.hal = hal
     }
 
     deinit { tearDown() }
 
     func start(generation: Int, callbacks: RecorderBackendCallbacks) async throws {
-        try startSynchronously(generation: generation, callbacks: callbacks)
+        try startGraph(generation: generation, callbacks: callbacks)
     }
 
-    /// Blocking form for callers that run HAL work on their own queue (the permission probe).
-    func startSynchronously(generation: Int, callbacks: RecorderBackendCallbacks) throws {
+    func stop() async { tearDown() }
+
+    /// Blocking HAL work under `lifecycleLock`, which async code may not take directly.
+    private func startGraph(generation: Int, callbacks: RecorderBackendCallbacks) throws {
         lifecycleLock.lock()
         defer { lifecycleLock.unlock() }
         guard !stateLock.withLock({ running }) else {
@@ -74,35 +64,21 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
 
         do {
             let processTap = try createProcessTap()
-            guard tapObject.publish(processTap.id) else {
-                hal.destroyProcessTap(processTap.id)
-                throw Self.muteReleasedError
-            }
-            try throwIfMuteReleased()
+            tapID = processTap.id
             let outputDevice = try readDefaultSystemOutputDevice()
-            try throwIfMuteReleased()
             anchorDeviceID = outputDevice.id
-            try throwIfMuteReleased()
             aggregateDeviceID = try createAggregateDevice(
                 tapUID: processTap.uid,
                 outputDeviceUID: outputDevice.uid
             )
-            try throwIfMuteReleased()
             // kAudioTapPropertyFormat describes the mixer's format (48 kHz here even
             // when the speakers run at 44.1 kHz), but the IO proc runs on the
             // aggregate's clock, i.e. its main sub-device, and drift compensation
             // resamples the tap into that clock. Labeling the frames with the tap's
             // rate made every recording on a 44.1 kHz device play 8.8 % fast and sharp
             // (a 440 Hz tone came back at 479 Hz), so take the rate from the aggregate.
-            // Every HAL use below is bracketed by a mute check: a check before the
-            // call skips a tap/aggregate that releaseMute already destroyed, and a
-            // check after observes a release that landed during the call so the late
-            // return tears down instead of starting a device on a destroyed tap.
-            // releaseMute never waits on lifecycleLock, preserving the deadline.
             let tapFormat = try readTapStreamDescription(tapID: processTap.id)
-            try throwIfMuteReleased()
             let aggregateSampleRate = try readNominalSampleRate(deviceID: aggregateDeviceID)
-            try throwIfMuteReleased()
             let streamDescription = SystemAudioTapConfiguration.deliveredStreamDescription(
                 tapFormat: tapFormat,
                 aggregateSampleRate: aggregateSampleRate
@@ -114,83 +90,32 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
             // streams (an audio interface's mics), ahead of the tap's. Only the tap's
             // buffers may reach the pipeline; an unrecognized layout fails this attempt.
             let aggregateInputs = try readInputStreamChannels(deviceID: aggregateDeviceID, of: "aggregate device")
-            try throwIfMuteReleased()
             let outputDeviceInputs = try readInputStreamChannels(deviceID: outputDevice.id, of: "output device")
-            try throwIfMuteReleased()
             let inputLayout = try SystemAudioTapInputLayout.resolve(
                 aggregateInputChannels: aggregateInputs,
                 outputDeviceInputChannels: outputDeviceInputs,
                 tapFormat: tapFormat
             )
 
-            try establishRunning(
-                generation: generation,
-                callbacks: callbacks,
-                format: deliveredFormat,
-                tapInput: SystemAudioTapInputSelector(layout: inputLayout)
-            )
-            try throwIfMuteReleased()
+            stateLock.withLock {
+                self.generation = generation
+                self.callbacks = callbacks
+                sourceFormat = deliveredFormat
+                tapInput = SystemAudioTapInputSelector(layout: inputLayout)
+                running = true
+            }
             callbacks.onMetadata(RecorderBackendMetadata(
                 outputDeviceUID: outputDevice.uid,
                 sourceSampleRate: deliveredFormat.sampleRate,
                 sourceChannelCount: Int(deliveredFormat.channelCount)
             ))
-            try throwIfMuteReleased()
             try installIOProc(deviceID: aggregateDeviceID)
-            try throwIfMuteReleased()
             try installPropertyListeners(anchorDeviceID: outputDevice.id)
-            try throwIfMuteReleased()
             try startDevice(deviceID: aggregateDeviceID)
-            try throwIfMuteReleased()
         } catch {
             tearDown()
             throw error
         }
-    }
-
-    func stop() async { tearDown() }
-
-    func stopSynchronously() { tearDown() }
-
-    /// Destroys the process tap right away, from any thread, without `lifecycleLock`: a
-    /// start stuck in a later HAL call must not keep the app muted. The stuck start
-    /// notices when it returns, tears down the rest, and can never publish a tap again.
-    func releaseMute() {
-        // Hold stateLock across running + take so establishRunning (check + set
-        // under the same lock) is atomic against this: either the start sets
-        // running before the release destroys the tap (and its next guard aborts),
-        // or the release wins and the start never sets running.
-        let id: AudioObjectID?
-        stateLock.lock()
-        running = false
-        id = tapObject.take(permanently: true)
-        stateLock.unlock()
-        if let id {
-            hal.destroyProcessTap(id)
-        }
-    }
-
-    private static let muteReleasedError = RecorderError.apiError("Tap released while starting")
-
-    private func throwIfMuteReleased() throws {
-        if tapObject.isReleased { throw Self.muteReleasedError }
-    }
-
-    /// Sets running only while the mute is still held, atomically against releaseMute.
-    private func establishRunning(
-        generation: Int,
-        callbacks: RecorderBackendCallbacks,
-        format: AVAudioFormat,
-        tapInput: SystemAudioTapInputSelector
-    ) throws {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        if tapObject.isReleased { throw Self.muteReleasedError }
-        self.generation = generation
-        self.callbacks = callbacks
-        sourceFormat = format
-        self.tapInput = tapInput
-        running = true
     }
 
     private func tearDown() {
@@ -209,8 +134,9 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
             hal.destroyAggregateDevice(aggregateDeviceID)
             aggregateDeviceID = kAudioObjectUnknown
         }
-        if let id = tapObject.take(permanently: false) {
-            hal.destroyProcessTap(id)
+        if tapID != kAudioObjectUnknown {
+            hal.destroyProcessTap(tapID)
+            tapID = kAudioObjectUnknown
         }
         anchorDeviceID = kAudioObjectUnknown
         stateLock.withLock {
@@ -221,7 +147,7 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
     }
 
     private func createProcessTap() throws -> (id: AudioObjectID, uid: String) {
-        let description = makeTapDescription()
+        let description = SystemAudioTapConfiguration.makeGlobalTapDescription()
         description.uuid = UUID()
         let (status, id) = hal.createProcessTap(description)
         guard status == noErr else {
@@ -272,7 +198,6 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
     }
 
     private func installIOProc(deviceID: AudioObjectID) throws {
-        try throwIfMuteReleased()
         let (status, procID) = hal.createIOProc(deviceID, ioQueue) { [weak self] _, inputData, _, _, _ in
             self?.handleAudio(inputData)
         }
@@ -283,7 +208,6 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
     }
 
     private func startDevice(deviceID: AudioObjectID) throws {
-        try throwIfMuteReleased()
         guard let ioProcID else { throw RecorderError.apiError("IO proc not installed") }
         let status = hal.startDevice(deviceID, ioProcID)
         guard status == noErr else {
@@ -324,31 +248,26 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
 
     private func installPropertyListeners(anchorDeviceID: AudioObjectID) throws {
         let system = AudioObjectID(kAudioObjectSystemObject)
-        try throwIfMuteReleased()
         try addPropertyListener(
             objectID: system,
             selector: kAudioHardwarePropertyDefaultSystemOutputDevice,
             scope: kAudioObjectPropertyScopeGlobal
         )
-        try throwIfMuteReleased()
         try addPropertyListener(
             objectID: system,
             selector: kAudioHardwarePropertyDefaultOutputDevice,
             scope: kAudioObjectPropertyScopeGlobal
         )
-        try throwIfMuteReleased()
         try addPropertyListener(
             objectID: anchorDeviceID,
             selector: kAudioDevicePropertyNominalSampleRate,
             scope: kAudioObjectPropertyScopeGlobal
         )
-        try throwIfMuteReleased()
         try addPropertyListener(
             objectID: anchorDeviceID,
             selector: kAudioDevicePropertyDeviceIsAlive,
             scope: kAudioObjectPropertyScopeGlobal
         )
-        try throwIfMuteReleased()
         try addPropertyListener(
             objectID: anchorDeviceID,
             selector: kAudioDevicePropertyStreamConfiguration,
@@ -356,7 +275,6 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
         )
         // The device's input streams precede the tap in the aggregate's input list, so a
         // change there reshapes the list: rebuild with a freshly resolved layout.
-        try throwIfMuteReleased()
         try addPropertyListener(
             objectID: anchorDeviceID,
             selector: kAudioDevicePropertyStreamConfiguration,
@@ -529,49 +447,6 @@ private enum LiveOutputDevice {
             throw SystemAudioTapError.osStatus(status, context: "Could not read output device UID")
         }
         return (deviceID, uid as String)
-    }
-}
-
-/// The process tap's object ID, handed out for destruction exactly once.
-/// `@unchecked`: `state` is read and written only under `lock`.
-final class ProcessTapObjectCell: @unchecked Sendable {
-    private enum State {
-        case empty
-        case holding(AudioObjectID)
-        case released
-    }
-
-    private let lock = NSLock()
-    private var state = State.empty
-
-    var isReleased: Bool {
-        lock.withLock {
-            if case .released = state { return true }
-            return false
-        }
-    }
-
-    /// False once the mute was released: the caller must destroy `id` itself.
-    func publish(_ id: AudioObjectID) -> Bool {
-        lock.withLock {
-            if case .released = state { return false }
-            state = .holding(id)
-            return true
-        }
-    }
-
-    /// The tap to destroy, if any. `permanently` also refuses every later `publish`.
-    func take(permanently: Bool) -> AudioObjectID? {
-        lock.withLock {
-            let held: AudioObjectID?
-            if case .holding(let id) = state { held = id } else { held = nil }
-            if permanently {
-                state = .released
-            } else if held != nil {
-                state = .empty
-            }
-            return held
-        }
     }
 }
 
