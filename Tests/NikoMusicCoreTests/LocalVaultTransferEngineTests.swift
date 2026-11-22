@@ -1278,71 +1278,85 @@ final class LocalVaultTransferEngineTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: record.stagingURL.path))
     }
 
-    // A build before 1.5.0 copied Finder's `.DS_Store` files into the Vault copy
+    // v1.4.1 and v1.4.2 copied Finder's `.DS_Store` files into the Vault copy
     // and listed them in the manifest. Every check now leaves those files out,
     // so such a copy never matches its manifest: it is never verified and never
-    // authorizes removal. Nothing rewrites the manifest or deletes from the copy.
+    // authorizes removal. A transfer those versions left unfinished is held with
+    // its staging folder where it was. Nothing rewrites the manifest or deletes
+    // from the copy; the person's Retry copies the project again and keeps the
+    // old staging folder.
 
     func testLaunchRecoveryNeverVerifiesAnOldLayoutCopyThatListsDSStore() async throws {
-        let fixture = try Fixture()
-        defer { fixture.remove() }
-        try Data("root metadata".utf8).write(to: fixture.source.appendingPathComponent(".DS_Store"))
-        try Data("nested metadata".utf8).write(
-            to: fixture.source.appendingPathComponent("Audio/.DS_Store")
-        )
-        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
-        let now = Date(timeIntervalSince1970: 22_500)
-        var record = try failedDurabilityRecord(fixture: fixture, retryCount: 0, updatedAt: now)
-        let oldLayoutManifest = try legacyManifestIncludingExactDSStore(at: record.stagingURL)
-        record.plantJournalState(.awaitingProviderDurability)
-        record.error = nil
-        record.manifestID = oldLayoutManifest.id
-        record.manifest = oldLayoutManifest
-        try store.save(record)
-        let sourceBefore = try fixture.snapshot(at: record.sourceURL)
-        let copyBefore = try fixture.snapshot(at: record.stagingURL)
-        XCTAssertNotNil(copyBefore[".DS_Store"])
-        let removalAdmissions = VaultFaultPointRecorder()
-        let recovery = try LocalVaultTransferEngine(
-            activeRoot: fixture.active,
-            archiveRoot: fixture.archive,
-            store: store,
-            provider: PromotionDurabilityProvider(archiveRoot: fixture.archive),
-            now: { now },
-            writeAdmission: allowVaultWrites,
-            removalAdmission: { _ in removalAdmissions.increment() }
-        )
+        for phase in [VaultTransferState.awaitingProviderDurability, .promotingArchiveGeneration] {
+            let fixture = try Fixture()
+            defer { fixture.remove() }
+            try Data("root metadata".utf8).write(to: fixture.source.appendingPathComponent(".DS_Store"))
+            try Data("nested metadata".utf8).write(
+                to: fixture.source.appendingPathComponent("Audio/.DS_Store")
+            )
+            let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+            let now = Date(timeIntervalSince1970: 22_500)
+            var record = try failedDurabilityRecord(fixture: fixture, retryCount: 0, updatedAt: now)
+            let oldLayoutManifest = try legacyManifestIncludingExactDSStore(at: record.stagingURL)
+            record.plantJournalState(phase)
+            record.error = nil
+            record.manifestID = oldLayoutManifest.id
+            record.manifest = oldLayoutManifest
+            try store.save(record)
+            let sourceBefore = try fixture.snapshot(at: record.sourceURL)
+            let copyBefore = try fixture.snapshot(at: record.stagingURL)
+            XCTAssertNotNil(copyBefore[".DS_Store"])
+            let removalAdmissions = VaultFaultPointRecorder()
+            let provider = PromotionDurabilityProvider(archiveRoot: fixture.archive)
+            let recovery = try LocalVaultTransferEngine(
+                activeRoot: fixture.active,
+                archiveRoot: fixture.archive,
+                store: store,
+                provider: provider,
+                now: { now },
+                writeAdmission: allowVaultWrites,
+                removalAdmission: { _ in removalAdmissions.increment() }
+            )
 
-        let results = await recovery.recoverAtLaunch()
+            let results = await recovery.recoverAtLaunch()
 
-        let recovered = try XCTUnwrap(results.first)
-        XCTAssertEqual(results.count, 1)
-        XCTAssertEqual(recovered.id, record.id)
-        XCTAssertEqual(recovered.state, .failedRecoverable)
-        XCTAssertEqual(recovered.error?.reason, .integrityMismatch)
-        XCTAssertEqual(recovered.error?.origin, .promotingArchiveGeneration)
-        XCTAssertEqual(recovered.manifest, oldLayoutManifest, "the manifest is never rewritten")
-        XCTAssertEqual(try store.record(id: record.id), recovered)
-        XCTAssertNil(try store.verifiedArchiveGeneration(projectID: record.projectID))
-        XCTAssertEqual(try fixture.snapshot(at: record.sourceURL), sourceBefore)
-        XCTAssertEqual(
-            try fixture.snapshot(at: record.destinationURL),
-            copyBefore,
-            "the copy keeps every byte, the `.DS_Store` files too"
-        )
+            let barrierCount = await provider.barrierCount()
+            let recovered = try XCTUnwrap(results.first)
+            XCTAssertEqual(results.count, 1)
+            XCTAssertEqual(recovered.id, record.id)
+            XCTAssertEqual(recovered.state, .failedRecoverable)
+            XCTAssertEqual(recovered.error?.reason, .integrityMismatch)
+            XCTAssertEqual(recovered.error?.origin, phase)
+            XCTAssertEqual(recovered.manifest, oldLayoutManifest, "the manifest is never rewritten")
+            XCTAssertEqual(try store.record(id: record.id), recovered)
+            XCTAssertNil(try store.verifiedArchiveGeneration(projectID: record.projectID))
+            XCTAssertEqual(try fixture.snapshot(at: record.sourceURL), sourceBefore)
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: record.destinationURL.path),
+                "\(phase): old-layout staging is never renamed to a generation"
+            )
+            XCTAssertTrue(FileManager.default.fileExists(atPath: record.stagingURL.path), "\(phase)")
+            XCTAssertEqual(
+                try fixture.snapshot(at: record.stagingURL),
+                copyBefore,
+                "\(phase): the staging folder stays where it was and keeps every byte, the `.DS_Store` files too"
+            )
+            XCTAssertEqual(barrierCount, 0, "\(phase): the provider is not asked about a copy no check can verify")
 
-        do {
-            _ = try await recovery.removeActiveCopy(after: recovered)
-            XCTFail("an unverified copy must not authorize removal")
-        } catch {
-            XCTAssertEqual(error as? LocalVaultTransferError, .missingPersistedArchiveEvidence)
+            do {
+                _ = try await recovery.removeActiveCopy(after: recovered)
+                XCTFail("an unverified copy must not authorize removal")
+            } catch {
+                XCTAssertEqual(error as? LocalVaultTransferError, .missingPersistedArchiveEvidence)
+            }
+            XCTAssertEqual(removalAdmissions.count, 0)
+            XCTAssertEqual(try store.record(id: record.id), recovered)
+            XCTAssertEqual(try fixture.snapshot(at: record.sourceURL), sourceBefore)
+            XCTAssertEqual(try fixture.snapshot(at: record.stagingURL), copyBefore)
         }
-        XCTAssertEqual(removalAdmissions.count, 0)
-        XCTAssertEqual(try store.record(id: record.id), recovered)
-        XCTAssertEqual(try fixture.snapshot(at: record.sourceURL), sourceBefore)
     }
 
-    func testExhaustedOldLayoutTransferIsKeptAsSavedAndARetryNeverVerifiesIt() async throws {
+    func testExhaustedOldLayoutTransferIsKeptAsSavedAndARetryCopiesTheProjectAgainKeepingTheOldStaging() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try Data("root metadata".utf8).write(to: fixture.source.appendingPathComponent(".DS_Store"))
@@ -1382,15 +1396,75 @@ final class LocalVaultTransferEngineTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.destinationURL.path))
         XCTAssertEqual(barriersAtLaunch, 0)
 
+        // The person's Retry never verifies the old copy. It sets the old
+        // staging folder aside, whole, and copies the project again.
         let retriedValue = await recovery.retryRecoverableTransfer(id: record.id)
 
         let retried = try XCTUnwrap(retriedValue)
+        XCTAssertEqual(retried.state, .archiveVerified)
+        XCTAssertNil(retried.error)
+        let newManifest = try XCTUnwrap(retried.manifest)
+        XCTAssertNotEqual(newManifest.id, oldLayoutManifest.id)
+        XCTAssertFalse(newManifest.entries.contains { $0.relativePath.hasSuffix(".DS_Store") })
+        XCTAssertEqual(try store.verifiedArchiveGeneration(projectID: record.projectID), retried)
+        try VaultManifestBuilder().verifyArchive(newManifest, at: record.destinationURL)
+        var copyWithoutMetadata = copyBefore
+        copyWithoutMetadata[".DS_Store"] = nil
+        copyWithoutMetadata["Audio/.DS_Store"] = nil
+        XCTAssertEqual(try fixture.snapshot(at: record.destinationURL), copyWithoutMetadata)
+        XCTAssertEqual(retried.preservedArchiveCopies?.count, 1)
+        let keptStaging = try XCTUnwrap(retried.preservedArchiveCopies?.first)
+        XCTAssertEqual(
+            try fixture.snapshot(at: keptStaging),
+            copyBefore,
+            "the old staging folder is kept with every byte, the `.DS_Store` files too"
+        )
+        XCTAssertEqual(try fixture.snapshot(at: record.sourceURL), sourceBefore)
+    }
+
+    /// The restart copies only a project that still matches the saved hashes.
+    /// A project that changed since leaves the transfer held and its staging
+    /// folder where it was.
+    func testRetryOfAnOldLayoutTransferIsRefusedWhenTheProjectChangedSinceTheCopy() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try Data("root metadata".utf8).write(to: fixture.source.appendingPathComponent(".DS_Store"))
+        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+        let now = Date(timeIntervalSince1970: 23_200)
+        var record = try failedDurabilityRecord(fixture: fixture, retryCount: 7, updatedAt: now)
+        let oldLayoutManifest = try legacyManifestIncludingExactDSStore(at: record.stagingURL)
+        record.manifestID = oldLayoutManifest.id
+        record.manifest = oldLayoutManifest
+        record.nextRetryAt = nil
+        try store.save(record)
+        try Data("a newer save".utf8).write(to: fixture.source.appendingPathComponent("Artist Song.cpr"))
+        let sourceBefore = try fixture.snapshot(at: record.sourceURL)
+        let copyBefore = try fixture.snapshot(at: record.stagingURL)
+        let provider = PromotionDurabilityProvider(archiveRoot: fixture.archive)
+        let engine = try LocalVaultTransferEngine(
+            activeRoot: fixture.active,
+            archiveRoot: fixture.archive,
+            store: store,
+            provider: provider,
+            now: { now },
+            writeAdmission: { _, _ in XCTFail("nothing may be written for a refused retry") }
+        )
+
+        let retriedValue = await engine.retryRecoverableTransfer(id: record.id)
+
+        let retried = try XCTUnwrap(retriedValue)
+        let barrierCount = await provider.barrierCount()
         XCTAssertEqual(retried.state, .failedRecoverable)
-        XCTAssertEqual(retried.error?.reason, .integrityMismatch)
+        XCTAssertEqual(retried.error?.reason, .sourceMutated)
+        XCTAssertEqual(retried.error?.origin, .awaitingProviderDurability)
         XCTAssertEqual(retried.manifest, oldLayoutManifest)
+        XCTAssertNil(retried.preservedArchiveCopies)
+        XCTAssertEqual(try store.record(id: record.id), retried)
         XCTAssertNil(try store.verifiedArchiveGeneration(projectID: record.projectID))
         XCTAssertEqual(try fixture.snapshot(at: record.sourceURL), sourceBefore)
-        XCTAssertEqual(try fixture.snapshot(at: record.destinationURL), copyBefore)
+        XCTAssertEqual(try fixture.snapshot(at: record.stagingURL), copyBefore)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.destinationURL.path))
+        XCTAssertEqual(barrierCount, 0)
     }
 
     func testRemovalRefusesAVerifiedOldLayoutCopyThatListsDSStore() async throws {

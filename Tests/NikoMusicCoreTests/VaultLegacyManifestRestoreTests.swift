@@ -101,8 +101,9 @@ final class VaultLegacyManifestRestoreTests: XCTestCase {
             let persisted = try XCTUnwrap(try store.restoreRecord(id: restoreID))
             XCTAssertEqual(persisted.failureReason, .legacyProjectionEvidenceUnavailable, "\(invocation)")
             XCTAssertEqual(persisted.reviewGenerationURL, fixture.generation, "\(invocation)")
-            XCTAssertEqual(persisted.phase, .materializingArchive, "\(invocation)")
+            XCTAssertEqual(persisted.phase, .copyingToActiveStaging, "\(invocation): no step back to download")
             XCTAssertNil(persisted.completedAt, "\(invocation)")
+            XCTAssertEqual(provider.localityCount, 1, "\(invocation): held on the first answer")
             XCTAssertEqual(provider.prepareCount, 0, "\(invocation)")
             XCTAssertEqual(provider.materializeCount, 0, "\(invocation)")
             XCTAssertTrue(admission.requests.isEmpty, "\(invocation)")
@@ -110,6 +111,312 @@ final class VaultLegacyManifestRestoreTests: XCTestCase {
             XCTAssertEqual(sideEffects.catalogCount, 0, "\(invocation)")
             XCTAssertEqual(sideEffects.openCount, 0, "\(invocation)")
         }
+    }
+
+    /// The copy is local again on the second question. The first answer already
+    /// holds the restore, so launch neither loops nor copies; the person's
+    /// retry then restores it.
+    func testLegacyCopyingPhaseIsHeldOnTheFirstNonlocalAnswerOfAProviderWhoseAnswerChanges() async throws {
+        let fixture = try LegacyProjectionFixture()
+        defer { fixture.remove() }
+        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+        try store.save(fixture.legacyTransfer)
+        let restoreID = UUID()
+        let stagingURL = fixture.stagingURL(restoreID: restoreID)
+        let destinationURL = fixture.active.appendingPathComponent("Restored/Legacy Song", isDirectory: true)
+        try store.saveRestore(VaultRestoreRecord(
+            id: restoreID,
+            projectID: fixture.projectID,
+            archiveGenerationURL: fixture.generation,
+            stagingURL: stagingURL,
+            destinationURL: destinationURL,
+            manifest: fixture.legacyManifest,
+            archiveTransferID: fixture.legacyTransfer.id,
+            archiveTransferState: .archiveVerified,
+            requiresArchiveMaterialization: true,
+            phase: .copyingToActiveStaging
+        ))
+        let provider = LegacyProviderSpy(localities: [.materializationRequired, .fullyLocalCurrent])
+        let admission = LegacyAdmissionSpy()
+        let sideEffects = LegacyRestoreSideEffectSpy()
+        let engine = fixture.engine(
+            store: store,
+            provider: provider,
+            sideEffects: sideEffects,
+            admission: { request, operation in
+                admission.record(request)
+                try await operation()
+            }
+        )
+
+        let firstLaunch = await engine.recoverAtLaunch()
+
+        let held = try XCTUnwrap(try store.restoreRecord(id: restoreID))
+        XCTAssertEqual(firstLaunch.map(\.id), [restoreID])
+        XCTAssertEqual(held.failureReason, .legacyProjectionEvidenceUnavailable)
+        XCTAssertEqual(held.phase, .copyingToActiveStaging)
+        XCTAssertNil(held.completedAt)
+        XCTAssertEqual(provider.localityCount, 1, "the first non-local answer ends the launch attempt")
+        XCTAssertEqual(provider.prepareCount, 0)
+        XCTAssertEqual(provider.materializeCount, 0)
+        XCTAssertTrue(admission.requests.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stagingURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destinationURL.path))
+
+        let secondLaunch = await engine.recoverAtLaunch()
+
+        XCTAssertTrue(secondLaunch.isEmpty, "a held restore is not resumed at launch")
+        XCTAssertEqual(provider.localityCount, 1)
+        XCTAssertEqual(try store.restoreRecord(id: restoreID), held)
+        XCTAssertTrue(admission.requests.isEmpty)
+        XCTAssertEqual(sideEffects.catalogCount, 0)
+        XCTAssertEqual(sideEffects.openCount, 0)
+
+        let completed = try await engine.retryRestore(id: restoreID)
+
+        XCTAssertEqual(completed.id, restoreID)
+        XCTAssertNotNil(completed.completedAt)
+        XCTAssertNil(completed.failureReason)
+        XCTAssertNil(completed.error)
+        XCTAssertEqual(try store.restoreRecord(id: restoreID), completed)
+        XCTAssertEqual(provider.materializeCount, 0)
+        XCTAssertEqual(admission.requests.map(\.projection), [.liveSource(fixture.generation)])
+        XCTAssertEqual(
+            try Data(contentsOf: destinationURL.appendingPathComponent("Legacy Song.cpr")),
+            Data("legacy-cubase".utf8)
+        )
+        XCTAssertEqual(sideEffects.openCount, 1)
+    }
+
+    /// A restore claimed a moment ago is tied to its transfer again after the
+    /// provider awaits: the transfer row can go or change while the files of
+    /// the Vault copy still match.
+    func testFreshLegacyRestoreIsRefusedWhenItsTransferGoesOrChangesDuringAProviderAwait() async throws {
+        enum Change: CaseIterable { case rowRemoved, noLongerVerified, manifestReplaced }
+        enum Window: CaseIterable { case whileMaterializing, beforeTheCopyIsAdmitted }
+
+        for window in Window.allCases {
+            for change in Change.allCases {
+                let fixture = try LegacyProjectionFixture()
+                defer { fixture.remove() }
+                let database = try SQLiteArchiveDatabase(databaseURL: fixture.databaseURL)
+                let store = try SQLiteVaultTransferStore(database: database)
+                try store.save(fixture.legacyTransfer)
+                let generationBefore = try fixture.generationSnapshot()
+                let transfer = fixture.legacyTransfer
+                let changeTransfer: @Sendable () throws -> Void = {
+                    switch change {
+                    case .rowRemoved:
+                        try sqliteDeleteTransferRow(database, id: transfer.id)
+                    case .noLongerVerified:
+                        var changed = transfer
+                        changed.plantJournalState(.failedRecoverable)
+                        try store.save(changed)
+                    case .manifestReplaced:
+                        var changed = transfer
+                        let replacement = VaultManifest(
+                            createdAt: fixture.legacyManifest.createdAt,
+                            entries: fixture.legacyManifest.entries
+                        )
+                        changed.manifestID = replacement.id
+                        changed.manifest = replacement
+                        try store.save(changed)
+                    }
+                }
+                // Locality is asked before and after `prepareForRead`, then
+                // once more in front of the copy.
+                let provider = LegacyProviderSpy(locality: .fullyLocalCurrent, onLocalityCall: { call in
+                    if window == .beforeTheCopyIsAdmitted, call == 3 { try changeTransfer() }
+                }, onPrepareForRead: {
+                    if window == .whileMaterializing { try changeTransfer() }
+                })
+                let admission = LegacyAdmissionSpy()
+                let sideEffects = LegacyRestoreSideEffectSpy()
+                let hashSpy = LegacyHashSpy()
+                let engine = fixture.engine(
+                    store: store,
+                    provider: provider,
+                    sideEffects: sideEffects,
+                    admission: { request, operation in
+                        admission.record(request)
+                        try await operation()
+                    },
+                    manifestBuilder: VaultManifestBuilder(contentHasher: hashSpy.hash)
+                )
+                let name = "\(window)/\(change)"
+
+                do {
+                    _ = try await engine.restoreAndOpen(
+                        projectID: fixture.projectID,
+                        destinationRelativePath: "Restored/Legacy Song"
+                    )
+                    XCTFail("\(name) must be refused")
+                } catch {
+                    XCTAssertEqual(error as? LocalVaultRestoreError, .archiveTransferBindingUnavailable, name)
+                }
+
+                let restore = try XCTUnwrap(try store.recoverableRestoreRecords().first, name)
+                XCTAssertEqual(restore.failureReason, .archiveTransferBindingUnavailable, name)
+                XCTAssertNil(restore.completedAt, name)
+                switch window {
+                case .whileMaterializing:
+                    XCTAssertEqual(restore.phase, .materializingArchive, name)
+                    XCTAssertEqual(hashSpy.openCount, 0, "\(name): refused before the copy is read")
+                case .beforeTheCopyIsAdmitted:
+                    XCTAssertEqual(restore.phase, .copyingToActiveStaging, name)
+                }
+                XCTAssertTrue(admission.requests.isEmpty, "\(name): refused before the copy is admitted")
+                XCTAssertFalse(FileManager.default.fileExists(
+                    atPath: fixture.active.appendingPathComponent(".niko-staging").path
+                ), name)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: restore.destinationURL.path), name)
+                XCTAssertEqual(sideEffects.catalogCount, 0, name)
+                XCTAssertEqual(sideEffects.openCount, 0, name)
+                XCTAssertEqual(try fixture.generationSnapshot(), generationBefore, "\(name): the files still match")
+                // A typed blocker: launch does not resume it.
+                let resumed = await engine.recoverAtLaunch()
+                XCTAssertTrue(resumed.isEmpty, name)
+                XCTAssertTrue(admission.requests.isEmpty, name)
+            }
+        }
+    }
+
+    /// Only a legacy manifest needs the transfer journal for a restore that was
+    /// just claimed. Without it, that restore waits for review.
+    func testFreshLegacyRestoreWithoutATransferJournalWaitsForReview() async throws {
+        for hasAllocationEvidence in [false, true] {
+            let fixture = try LegacyProjectionFixture(useAllocationAwareManifest: hasAllocationEvidence)
+            defer { fixture.remove() }
+            let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+            try store.save(fixture.legacyTransfer)
+            let admission = LegacyAdmissionSpy()
+            let sideEffects = LegacyRestoreSideEffectSpy()
+            let hashSpy = LegacyHashSpy()
+            let engine = LocalVaultRestoreEngine(
+                activeRoot: fixture.active,
+                archiveRoot: fixture.root.appendingPathComponent("Archive"),
+                activeRootID: UUID(),
+                resolver: store,
+                store: store,
+                transferStore: nil,
+                provider: LegacyProviderSpy(locality: .fullyLocalCurrent),
+                catalog: sideEffects,
+                projectOpener: sideEffects,
+                writeAdmission: { request, operation in
+                    admission.record(request)
+                    try await operation()
+                },
+                manifestBuilder: VaultManifestBuilder(contentHasher: hashSpy.hash)
+            )
+
+            guard !hasAllocationEvidence else {
+                let completed = try await engine.restoreAndOpen(
+                    projectID: fixture.projectID,
+                    destinationRelativePath: "Restored/Legacy Song"
+                )
+                XCTAssertNotNil(completed.completedAt, "a manifest with allocation sizes restores as before")
+                XCTAssertNil(completed.failureReason)
+                continue
+            }
+            do {
+                _ = try await engine.restoreAndOpen(
+                    projectID: fixture.projectID,
+                    destinationRelativePath: "Restored/Legacy Song"
+                )
+                XCTFail("a legacy restore without its transfer journal must wait for review")
+            } catch {
+                XCTAssertEqual(error as? LocalVaultRestoreError, .archiveLocalityUnavailable)
+            }
+
+            let restore = try XCTUnwrap(try store.recoverableRestoreRecords().first)
+            XCTAssertEqual(restore.failureReason, .legacyProjectionEvidenceUnavailable)
+            XCTAssertEqual(restore.phase, .materializingArchive)
+            XCTAssertNil(restore.completedAt)
+            XCTAssertEqual(hashSpy.openCount, 0)
+            XCTAssertTrue(admission.requests.isEmpty)
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: fixture.active.appendingPathComponent(".niko-staging").path
+            ))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: restore.destinationURL.path))
+            XCTAssertEqual(sideEffects.catalogCount, 0)
+            XCTAssertEqual(sideEffects.openCount, 0)
+        }
+    }
+
+    /// A copy with a changed file of the same size passes the locality check
+    /// and fails the hash. Launch leaves that restore alone; the person's
+    /// retry hashes the whole copy again before anything is copied, and
+    /// restores once the copy is repaired.
+    func testRetryOfALegacyCopyWithSameSizeChangeVerifiesItInFullAndClearsTheBlockerOnceRepaired() async throws {
+        let fixture = try LegacyProjectionFixture()
+        defer { fixture.remove() }
+        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+        try store.save(fixture.legacyTransfer)
+        let projectFile = fixture.generation.appendingPathComponent("Legacy Song.cpr")
+        let original = try Data(contentsOf: projectFile)
+        try Data("LEGACY-CUBASE".utf8).write(to: projectFile)
+        XCTAssertEqual(try Data(contentsOf: projectFile).count, original.count)
+        let admission = LegacyAdmissionSpy()
+        let sideEffects = LegacyRestoreSideEffectSpy()
+        let hashSpy = LegacyHashSpy()
+        let engine = fixture.engine(
+            store: store,
+            provider: LocalFolderArchiveStorage(root: fixture.root.appendingPathComponent("Archive")),
+            sideEffects: sideEffects,
+            admission: { request, operation in
+                // The whole Vault copy is hashed before the copy is admitted.
+                XCTAssertGreaterThanOrEqual(hashSpy.openCount, 3)
+                admission.record(request)
+                try await operation()
+            },
+            manifestBuilder: VaultManifestBuilder(contentHasher: hashSpy.hash)
+        )
+
+        do {
+            _ = try await engine.restoreAndOpen(
+                projectID: fixture.projectID,
+                destinationRelativePath: "Restored/Legacy Song"
+            )
+            XCTFail("a changed copy must not restore")
+        } catch {
+            XCTAssertEqual(error as? LocalVaultRestoreError, .legacyProjectionIdentityMismatch)
+        }
+        let blocked = try XCTUnwrap(try store.recoverableRestoreRecords().first)
+        XCTAssertEqual(blocked.failureReason, .legacyProjectionIdentityMismatch)
+        XCTAssertEqual(hashSpy.openCount, 1)
+
+        let resumed = await engine.recoverAtLaunch()
+        XCTAssertTrue(resumed.isEmpty, "launch does not hash the changed copy again")
+        XCTAssertEqual(hashSpy.openCount, 1)
+
+        do {
+            _ = try await engine.retryRestore(id: blocked.id)
+            XCTFail("a retry of the unrepaired copy must fail its verification")
+        } catch {
+            XCTAssertEqual(error as? LocalVaultRestoreError, .legacyProjectionIdentityMismatch)
+        }
+        XCTAssertEqual(hashSpy.openCount, 2, "the retry hashes the copy again")
+        XCTAssertEqual(try store.restoreRecord(id: blocked.id)?.failureReason, .legacyProjectionIdentityMismatch)
+        XCTAssertEqual(try store.restoreRecord(id: blocked.id)?.phase, .materializingArchive)
+        XCTAssertTrue(admission.requests.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: fixture.active.appendingPathComponent(".niko-staging").path
+        ))
+        XCTAssertEqual(sideEffects.openCount, 0)
+
+        try original.write(to: projectFile)
+        let completed = try await engine.retryRestore(id: blocked.id)
+
+        XCTAssertEqual(completed.id, blocked.id)
+        XCTAssertNotNil(completed.completedAt)
+        XCTAssertNil(completed.failureReason)
+        XCTAssertNil(completed.error)
+        XCTAssertEqual(try store.restoreRecord(id: blocked.id), completed)
+        XCTAssertTrue(try store.recoverableRestoreRecords().isEmpty)
+        XCTAssertEqual(admission.requests.map(\.target), [.active])
+        XCTAssertEqual(try Data(contentsOf: completed.destinationURL.appendingPathComponent("Legacy Song.cpr")), original)
+        XCTAssertEqual(sideEffects.catalogCount, 1)
+        XCTAssertEqual(sideEffects.openCount, 1)
     }
 
     func testLegacyCopyThatNoLongerMatchesItsManifestWaitsForReviewBeforeAnyCopy() async throws {
@@ -202,8 +509,8 @@ final class VaultLegacyManifestRestoreTests: XCTestCase {
         }
     }
 
-    /// A build before 1.5.0 copied Finder's `.DS_Store` files and listed them
-    /// in the manifest. A check leaves those files out, so that copy never
+    /// v1.4.1 and v1.4.2 copied Finder's `.DS_Store` files and listed them in
+    /// the manifest. A check leaves those files out, so that copy never
     /// matches its manifest and a restore never copies from it.
     func testRestoreOfAnOldLayoutCopyThatListsDSStoreFailsClosed() async throws {
         for hasAllocationEvidence in [true, false] {
@@ -688,7 +995,7 @@ private struct LegacyProjectionFixture {
         try Data("legacy-cubase".utf8).write(to: generation.appendingPathComponent("Legacy Song.cpr"))
         let observed = try VaultManifestBuilder().build(at: generation)
         if listsDSStore {
-            // The copy and its manifest as a build before 1.5.0 left them.
+            // The copy and its manifest as v1.4.1 and v1.4.2 left them.
             let metadata = Data("finder metadata".utf8)
             try metadata.write(to: generation.appendingPathComponent(".DS_Store"))
             let project = try XCTUnwrap(observed.entries.first)
@@ -805,12 +1112,34 @@ private final class FailingOnceTransferReadSpy: VaultTransferStoring, @unchecked
 private final class LegacyProviderSpy: ArchiveStorageProvider, @unchecked Sendable {
     enum Outcome { case locality(ArchiveStorageLocality), failure }
     private let lock = NSLock()
-    private let outcome: Outcome
+    /// One answer per locality question; the last one repeats.
+    private let outcomes: [Outcome]
+    private let onLocalityCall: @Sendable (Int) throws -> Void
+    private let onPrepareForRead: @Sendable () throws -> Void
+    private var storedLocalityCount = 0
     private var storedPrepareCount = 0
     private var storedMaterializeCount = 0
 
-    init(locality: ArchiveStorageLocality) { outcome = .locality(locality) }
-    init(outcome: Outcome) { self.outcome = outcome }
+    init(
+        locality: ArchiveStorageLocality,
+        onLocalityCall: @escaping @Sendable (Int) throws -> Void = { _ in },
+        onPrepareForRead: @escaping @Sendable () throws -> Void = {}
+    ) {
+        outcomes = [.locality(locality)]
+        self.onLocalityCall = onLocalityCall
+        self.onPrepareForRead = onPrepareForRead
+    }
+    init(localities: [ArchiveStorageLocality]) {
+        outcomes = localities.map(Outcome.locality)
+        onLocalityCall = { _ in }
+        onPrepareForRead = {}
+    }
+    init(outcome: Outcome) {
+        outcomes = [outcome]
+        onLocalityCall = { _ in }
+        onPrepareForRead = {}
+    }
+    var localityCount: Int { lock.withLock { storedLocalityCount } }
     var prepareCount: Int { lock.withLock { storedPrepareCount } }
     var materializeCount: Int { lock.withLock { storedMaterializeCount } }
 
@@ -818,12 +1147,20 @@ private final class LegacyProviderSpy: ArchiveStorageProvider, @unchecked Sendab
         .init(waitsForDurability: false, supportsMaterialization: true, supportsEviction: false)
     }
     func currentLocality(at location: URL, manifest: VaultManifest) async throws -> ArchiveStorageLocality {
-        switch outcome {
+        let call = lock.withLock { () -> Int in
+            storedLocalityCount += 1
+            return storedLocalityCount
+        }
+        try onLocalityCall(call)
+        switch outcomes[min(call, outcomes.count) - 1] {
         case .locality(let locality): return locality
         case .failure: throw LegacyTestError.provider
         }
     }
-    func prepareForRead(_ location: URL) async throws { lock.withLock { storedPrepareCount += 1 } }
+    func prepareForRead(_ location: URL) async throws {
+        lock.withLock { storedPrepareCount += 1 }
+        try onPrepareForRead()
+    }
     func prepareForWrite(at root: URL) async throws {}
     func waitUntilDurable(_ location: URL) async throws -> VaultDurability { .verifiedLocal }
     func materialize(_ location: URL) async throws { lock.withLock { storedMaterializeCount += 1 } }
@@ -867,6 +1204,15 @@ private final class LegacyRestoreSideEffectSpy: ActiveProjectLocationPersisting,
 }
 
 private enum LegacyTestError: Error { case stop, persistence, provider }
+
+private func sqliteDeleteTransferRow(_ database: SQLiteArchiveDatabase, id: UUID) throws {
+    try database.withConnection { db in
+        guard sqlite3_exec(db, "DELETE FROM vault_transfers WHERE id='\(id.uuidString)';", nil, nil, nil) == SQLITE_OK,
+              sqlite3_changes(db) == 1 else {
+            throw LegacyTestError.persistence
+        }
+    }
+}
 
 private func sqliteRestoreRowCount(_ database: SQLiteArchiveDatabase) throws -> Int {
     try database.withConnection { db in

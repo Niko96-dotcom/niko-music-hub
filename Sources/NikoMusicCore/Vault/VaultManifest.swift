@@ -184,6 +184,27 @@ public enum VaultManifestError: LocalizedError, Equatable, Sendable {
 }
 
 extension VaultManifest {
+    /// Whether this manifest lists a Finder `.DS_Store` file. v1.4.1 and v1.4.2
+    /// copied those files into the Vault copy and listed them; every build and
+    /// check since leaves them out, so a copy with such a manifest never
+    /// matches it.
+    var listsIgnoredMetadataFiles: Bool {
+        entries.contains(where: Self.isIgnoredMetadataFile)
+    }
+
+    /// `hasSameImmutableContent(as:)` with the `.DS_Store` files this manifest
+    /// lists left out, as a build of `observed` left them out.
+    func hasSameArchivedContent(as observed: VaultManifest) -> Bool {
+        VaultManifest(id: id, createdAt: createdAt, entries: entries.filter { !Self.isIgnoredMetadataFile($0) })
+            .hasSameImmutableContent(as: observed)
+    }
+
+    private static func isIgnoredMetadataFile(_ entry: Entry) -> Bool {
+        entry.type == .regularFile
+            && entry.relativePath.split(separator: "/", omittingEmptySubsequences: false).last
+                == Substring(VaultArchiveContentPolicy.ignoredMetadataFileName)
+    }
+
     /// Stable content identity deliberately excludes mutable filesystem metadata
     /// and allocation evidence. Manifest UUID plus this identity is what binds
     /// a restore to the verified transfer it was started from.

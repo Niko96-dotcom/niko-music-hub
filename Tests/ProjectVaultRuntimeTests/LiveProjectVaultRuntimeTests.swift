@@ -167,6 +167,91 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: preserved.appendingPathComponent(projectFile.relativePath)), Data("surviving partial contents".utf8))
     }
 
+    /// Recover sets the Active folder aside for a restore of the Vault copy. A
+    /// manifest of v1.4.1 or v1.4.2 has no allocation or extended-attribute
+    /// sizes, so it can project less than the copy needs. The restore's own
+    /// question, the Vault copy as it is on disk, is asked first: with free
+    /// space between the two estimates nothing moves.
+    func testRecoverInterruptedArchiveMovesNothingWhenOnlyTheLegacyManifestEstimateFits() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true, transferFreeSpaceReserveGiB: 1)
+        let archiver = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener())
+        let before = try VaultManifestBuilder().build(at: fixture.project)
+        let snapshot = try await archiver.archive(song: fixture.song, trigger: .backupCopy)
+        var record = try XCTUnwrap(snapshot.transfer)
+        let manifest = try XCTUnwrap(record.manifest)
+        let legacyManifest = VaultManifest(
+            id: manifest.id,
+            createdAt: manifest.createdAt,
+            entries: manifest.entries.map {
+                .init(
+                    relativePath: $0.relativePath,
+                    type: $0.type,
+                    byteCount: $0.byteCount,
+                    modifiedAt: $0.modifiedAt,
+                    sha256: $0.sha256
+                )
+            },
+            archiveLayout: manifest.archiveLayout
+        )
+        record.manifest = legacyManifest
+        record.plantJournalState(.recoveryRequired)
+        record.error = .init(origin: .removingActiveCopy, reason: .unknown, message: "Interrupted")
+        try fixture.transferStore().save(record)
+        let saved = try XCTUnwrap(try fixture.transferStore().record(id: record.id))
+        let regularEntry = try XCTUnwrap(legacyManifest.entries.first { $0.type == .regularFile })
+        let archivedFile = record.destinationURL
+            .appendingPathComponent(legacyManifest.archiveRelativePath(for: regularEntry.relativePath))
+        let xattr = [UInt8](repeating: 9, count: 128 * 1_024)
+        let setResult = archivedFile.withUnsafeFileSystemRepresentation { path in
+            xattr.withUnsafeBytes { bytes in
+                setxattr(path, "com.niko.recover-live-projection", bytes.baseAddress, bytes.count, 0, 0)
+            }
+        }
+        XCTAssertEqual(setResult, 0)
+        let projectionProbe = XattrLiveCapacityProbe(availableCapacityBytes: .max)
+        let manifestEstimate = try projectionProbe.conservativeProjectedBytes(
+            manifest: legacyManifest,
+            targetRootURL: fixture.active
+        )
+        let liveEstimate = try projectionProbe.conservativeProjectedBytes(
+            sourceURL: record.destinationURL,
+            targetRootURL: fixture.active
+        )
+        XCTAssertGreaterThan(liveEstimate, manifestEstimate)
+        let floorBytes: Int64 = 1_073_741_824
+        let recorder = RuntimeRecordingOpener()
+        let tight = try fixture.runtime(
+            capacityProbe: XattrLiveCapacityProbe(availableCapacityBytes: manifestEstimate + floorBytes),
+            projectOpener: recorder
+        )
+
+        do {
+            _ = try await tight.recoverInterruptedArchive(snapshot: snapshot)
+            XCTFail("the restore would be refused, so Recover must not set the Active folder aside")
+        } catch {
+            XCTAssertEqual(error as? VaultWriteAdmissionError, .postponed(.insufficientArchiveCapacity))
+        }
+
+        XCTAssertEqual(try fixture.transferStore().record(id: record.id), saved, "the record is as saved")
+        try VaultManifestBuilder().verify(before, at: fixture.project)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: fixture.active.appendingPathComponent(".niko-recovery").path
+        ))
+        XCTAssertTrue(try fixture.transferStore().recoverableRestoreRecords().isEmpty)
+        XCTAssertTrue(recorder.opened.isEmpty)
+
+        // With room for the copy as it is on disk, the same Recover finishes.
+        let roomy = try fixture.runtime(
+            capacityProbe: XattrLiveCapacityProbe(availableCapacityBytes: liveEstimate + floorBytes),
+            projectOpener: RuntimeNoopVaultProjectOpener()
+        )
+        let restored = try await roomy.recoverInterruptedArchive(snapshot: snapshot)
+        XCTAssertNotNil(restored.completedAt)
+        XCTAssertEqual(try fixture.transferStore().record(id: record.id)?.preservedActiveCopies?.count, 1)
+    }
+
     func testRecoverInterruptedArchiveSettingsFailureFailsClosedBeforeBytesMove() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }

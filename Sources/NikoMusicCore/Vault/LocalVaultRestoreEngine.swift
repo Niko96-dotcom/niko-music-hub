@@ -138,7 +138,8 @@ public actor LocalVaultRestoreEngine {
     private let activeRootID: UUID
     private let resolver: any VaultArchiveGenerationResolving
     private let store: any VaultRestoreStoring
-    /// Reads the verified transfer a resumed restore is tied to.
+    /// Reads the verified transfer a resumed restore, or any restore of a
+    /// legacy manifest, is tied to.
     private let transferStore: (any VaultTransferStoring)?
     private let provider: any ArchiveStorageProvider
     private let catalog: any ActiveProjectLocationPersisting
@@ -376,15 +377,17 @@ public actor LocalVaultRestoreEngine {
                         }
                         throw LocalVaultRestoreError.archiveLocalityUnavailable
                     }
-                    if requiresArchiveTransferBinding {
-                        try requireArchiveTransferBinding(&record)
-                    }
+                    try requireArchiveTransferBindingBeforeCopy(
+                        &record,
+                        resumed: requiresArchiveTransferBinding
+                    )
                     try validateArchiveGeneration(record.archiveGenerationURL)
                     do {
                         try manifestBuilder.verifyArchive(manifest, at: record.archiveGenerationURL)
                     } catch VaultManifestError.mismatch where isLegacyManifest {
                         // An older Vault copy that no longer matches its
-                        // manifest waits for review; launch does not retry it.
+                        // manifest waits for review. Launch does not retry it;
+                        // Retry Restore runs this full check again first.
                         try markLegacyProjectionIdentityMismatchReview(&record)
                         throw LocalVaultRestoreError.legacyProjectionIdentityMismatch
                     }
@@ -407,8 +410,16 @@ public actor LocalVaultRestoreEngine {
                             throw LocalVaultRestoreError.fromLocalityFailure(error)
                         }
                         guard locality == .fullyLocalCurrent else {
-                            // `materializingArchive` holds a legacy manifest
-                            // for review there instead of downloading it.
+                            if Self.lacksAllocationEvidence(record.manifest) {
+                                // The engine never downloads a legacy manifest's
+                                // copy. It waits for review on this first answer
+                                // and keeps its phase: going back to
+                                // `materializingArchive` would ask the provider
+                                // again, and one whose answer changes could then
+                                // copy at launch or keep this loop running.
+                                try markLegacyProjectionReview(&record)
+                                throw LocalVaultRestoreError.archiveLocalityUnavailable
+                            }
                             try checkAndSave(&record, to: .materializingArchive)
                             continue
                         }
@@ -417,6 +428,12 @@ public actor LocalVaultRestoreEngine {
                         &record,
                         requiresArchiveTransferBinding: requiresArchiveTransferBinding
                     )
+                    if record.failureReason == .legacyProjectionEvidenceUnavailable {
+                        // The copy came from local files and matches the
+                        // manifest, so the review above is answered.
+                        record.failureReason = nil
+                        record.error = nil
+                    }
                     try checkAndSave(&record, to: .verifyingActiveStaging)
                 case .verifyingActiveStaging:
                     try inject(.verifyingActiveStaging, record)
@@ -532,9 +549,7 @@ public actor LocalVaultRestoreEngine {
         let recordForValidation = record
         let fileManager = SendableFileManager(self.fileManager)
         let volumeIdentifier = self.volumeIdentifier
-        if requiresArchiveTransferBinding {
-            try requireArchiveTransferBinding(&record)
-        }
+        try requireArchiveTransferBindingBeforeCopy(&record, resumed: requiresArchiveTransferBinding)
         try await writeAdmission(VaultWriteAdmissionRequest(
             target: .active,
             sourceURL: sourceURL,
@@ -740,6 +755,29 @@ public actor LocalVaultRestoreEngine {
     ) throws {
         record.failureReason = .legacyProjectionIdentityMismatch
         try persist(&record)
+    }
+
+    /// The binding check in front of the copy: after the last provider `await`
+    /// of `materializingArchive`, and again right before the copy is admitted.
+    /// A resumed restore is always checked. A restore claimed a moment ago is
+    /// checked when its manifest is a legacy one: the transfer row can go or
+    /// change during a provider `await` while the files still match, and such
+    /// a copy is restored only while the journal holds the exact verified
+    /// transfer. A legacy restore that names no transfer waits for review.
+    private func requireArchiveTransferBindingBeforeCopy(
+        _ record: inout VaultRestoreRecord,
+        resumed: Bool
+    ) throws {
+        if !resumed {
+            guard Self.lacksAllocationEvidence(record.manifest) else { return }
+            guard transferStore != nil,
+                  record.archiveTransferID != nil,
+                  record.archiveTransferState != nil else {
+                try markLegacyProjectionReview(&record)
+                throw LocalVaultRestoreError.archiveLocalityUnavailable
+            }
+        }
+        try requireArchiveTransferBinding(&record)
     }
 
     private func requireArchiveTransferBinding(_ record: inout VaultRestoreRecord) throws {
