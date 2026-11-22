@@ -201,6 +201,48 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
         XCTAssertEqual(hal.destroyedTaps, [FakeTapHAL.tapID])
     }
 
+    func testStopBeforeStartKeepsTheTapFromCapturing() async {
+        // Ported from the ScreenCaptureKit fallback: a stop can reach the tap's lock while
+        // the session has no graph yet; the start that follows must not capture.
+        let hal = FakeTapHAL(tapIsAudible: true)
+        let session = SystemAudioProcessTapSession(hal: hal.hal)
+        await session.stop()
+
+        await assertStartIsCancelled(session, DeliveryRecord())
+
+        XCTAssertEqual(hal.createdObjectCount, 0, "no HAL object for a stopped session")
+        XCTAssertTrue(hal.startCalls.isEmpty)
+    }
+
+    func testAStoppedTapNeverStartsAgain() async throws {
+        let hal = FakeTapHAL(tapIsAudible: true)
+        let session = SystemAudioProcessTapSession(hal: hal.hal)
+        let record = DeliveryRecord()
+        try await session.start(generation: 1, callbacks: record.callbacks)
+        try await record.pcmDelivered.wait("a PCM buffer")
+        await session.stop()
+
+        await assertStartIsCancelled(session, record)
+
+        XCTAssertEqual(hal.startCalls.count, 1, "only the first start reached the device")
+        XCTAssertFalse(hal.deviceIsRunning)
+        XCTAssertEqual(hal.liveObjectCount, 0)
+    }
+
+    private func assertStartIsCancelled(
+        _ session: SystemAudioProcessTapSession,
+        _ record: DeliveryRecord,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        do {
+            try await session.start(generation: 2, callbacks: record.callbacks)
+            XCTFail("A stopped tap must not start capturing", file: file, line: line)
+        } catch {
+            XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)", file: file, line: line)
+        }
+    }
+
     // MARK: Helpers
 
     private func tapFormat(interleaved: Bool) -> AudioStreamBasicDescription {
@@ -244,7 +286,7 @@ private final class DeliveryRecord: @unchecked Sendable {
     var callbacks: RecorderBackendCallbacks {
         RecorderBackendCallbacks(
             onPCM: { [self] generation, format, buffer, bytes in
-                let nonZero = RecorderPCMWriterPipeline.containsNonZeroSample(buffer)
+                let nonZero = RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24)
                 lock.withLock {
                     value.pcm += 1
                     value.channels = format.channelCount
@@ -294,140 +336,5 @@ private final class SyntheticBufferList {
 
     func withPointer<R>(_ body: (UnsafePointer<AudioBufferList>) throws -> R) rethrows -> R {
         try body(list.unsafePointer)
-    }
-}
-
-/// Stands in for the HAL objects of one tap graph. A started device delivers 10 ms float
-/// buffers until it is stopped. Like the real aggregate, the output device's own input
-/// streams (an audio interface's mics) come first in every IO buffer list and the tap's
-/// stereo stream comes last.
-private final class FakeTapHAL: @unchecked Sendable {
-    static let tapID = AudioObjectID(0x7FFF_FF10)
-    static let aggregateID = AudioObjectID(0x7FFF_FF11)
-    private static let outputDeviceID = AudioObjectID(0x7FFF_FF12)
-    private static let fakeIOProc: AudioDeviceIOProcID = { _, _, _, _, _, _, _ in noErr }
-
-    private let lock = NSLock()
-    private let tapIsAudible: Bool
-    private let outputDeviceInputChannels: [UInt32]
-    private let interfaceInputIsLive: Bool
-    private let aggregateInputChannelsOverride: [UInt32]?
-    private var tapDestroys: [AudioObjectID] = []
-    private var aggregateDestroys: [AudioObjectID] = []
-    private var ioBlock: AudioDeviceIOBlock?
-    private var ioQueue: DispatchQueue?
-    private var delivery: Task<Void, Never>?
-    private var startCallIDs: [AudioObjectID] = []
-
-    /// `outputDeviceInputChannels`: the output device's input streams (a UAD2 has one
-    /// 10-channel stream). `interfaceInputIsLive` fills them with nonzero "mic" signal.
-    /// `aggregateInputChannels` overrides the aggregate's reported input streams.
-    init(
-        tapIsAudible: Bool = false,
-        outputDeviceInputChannels: [UInt32] = [],
-        interfaceInputIsLive: Bool = false,
-        aggregateInputChannels: [UInt32]? = nil
-    ) {
-        self.tapIsAudible = tapIsAudible
-        self.outputDeviceInputChannels = outputDeviceInputChannels
-        self.interfaceInputIsLive = interfaceInputIsLive
-        self.aggregateInputChannelsOverride = aggregateInputChannels
-    }
-
-    private var aggregateInputChannels: [UInt32] {
-        aggregateInputChannelsOverride ?? outputDeviceInputChannels + [2]
-    }
-
-    var destroyedTaps: [AudioObjectID] { lock.withLock { tapDestroys } }
-    var destroyedAggregates: [AudioObjectID] { lock.withLock { aggregateDestroys } }
-    var startCalls: [AudioObjectID] { lock.withLock { startCallIDs } }
-
-    private func startDelivering() {
-        let task = Task.detached { [self] in
-            let frames = 480
-            let streams = aggregateInputChannels
-            let storage = streams.map { UnsafeMutablePointer<Float>.allocate(capacity: frames * Int($0)) }
-            let list = AudioBufferList.allocate(maximumBuffers: max(1, streams.count))
-            let output = UnsafeMutablePointer<AudioBufferList>.allocate(capacity: 1)
-            let time = UnsafeMutablePointer<AudioTimeStamp>.allocate(capacity: 1)
-            defer {
-                storage.forEach { $0.deallocate() }
-                free(list.unsafeMutablePointer)
-                output.deallocate()
-                time.deallocate()
-            }
-            time.initialize(to: AudioTimeStamp())
-            output.initialize(to: AudioBufferList())
-            let tapIndex = streams.count - 1
-            while !Task.isCancelled {
-                guard let (block, queue) = lock.withLock({ ioBlock.map { ($0, ioQueue!) } }) else { return }
-                list.count = streams.count
-                for (index, channels) in streams.enumerated() {
-                    let count = frames * Int(channels)
-                    let value: Float = index == tapIndex
-                        ? (tapIsAudible ? 0.001 : 0)
-                        : (interfaceInputIsLive ? 0.25 : 0)
-                    storage[index].update(repeating: value, count: count)
-                    list[index] = AudioBuffer(
-                        mNumberChannels: channels,
-                        mDataByteSize: UInt32(count * MemoryLayout<Float>.size),
-                        mData: storage[index]
-                    )
-                }
-                queue.sync { block(time, list.unsafePointer, time, output, time) }
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-        }
-        lock.withLock { delivery = task }
-    }
-
-    var hal: SystemAudioTapHAL {
-        SystemAudioTapHAL(
-            createProcessTap: { _ in (noErr, Self.tapID) },
-            destroyProcessTap: { [self] id in lock.withLock { tapDestroys.append(id) } },
-            readDefaultSystemOutputDevice: { (Self.outputDeviceID, "fake-output") },
-            createAggregateDevice: { _ in (noErr, Self.aggregateID) },
-            destroyAggregateDevice: { [self] id in lock.withLock { aggregateDestroys.append(id) } },
-            readTapFormat: { _ in
-                var format = AudioStreamBasicDescription()
-                format.mSampleRate = 48_000
-                format.mFormatID = kAudioFormatLinearPCM
-                format.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked
-                format.mBytesPerPacket = 8
-                format.mFramesPerPacket = 1
-                format.mBytesPerFrame = 8
-                format.mChannelsPerFrame = 2
-                format.mBitsPerChannel = 32
-                return (noErr, format)
-            },
-            readNominalSampleRate: { _ in (noErr, 48_000) },
-            readInputStreamChannels: { [self] deviceID in
-                switch deviceID {
-                case Self.aggregateID: (noErr, aggregateInputChannels)
-                case Self.outputDeviceID: (noErr, outputDeviceInputChannels)
-                default: (kAudioHardwareBadObjectError, [])
-                }
-            },
-            createIOProc: { [self] _, queue, block in
-                lock.withLock {
-                    ioBlock = block
-                    ioQueue = queue
-                }
-                return (noErr, Self.fakeIOProc)
-            },
-            destroyIOProc: { [self] _, _ in
-                lock.withLock { ioBlock = nil }
-            },
-            startDevice: { [self] deviceID, _ in
-                lock.withLock { startCallIDs.append(deviceID) }
-                startDelivering()
-                return noErr
-            },
-            stopDevice: { [self] _, _ in
-                lock.withLock { delivery }?.cancel()
-            },
-            addPropertyListener: { _, _, _, _ in noErr },
-            removePropertyListener: { _, _, _, _ in }
-        )
     }
 }

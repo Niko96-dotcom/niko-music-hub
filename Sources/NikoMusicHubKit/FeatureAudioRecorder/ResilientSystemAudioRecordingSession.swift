@@ -115,16 +115,35 @@ actor ResilientSystemAudioRecordingSession: SystemAudioRecordingSession {
     }
 
     /// Stops the current graph for good. `cancelled` and the new generation make every
-    /// start or rebuild that is still in flight return without starting another graph.
+    /// start or rebuild that is still in flight return without starting another graph,
+    /// and the pipeline drops every buffer that arrives after this point. The tap is
+    /// taken before the await, so a start still pending on it leaves its stop to this
+    /// teardown; the tap's own stop latch keeps that start from capturing.
     private func tearDownCapture() async {
         cancelled = true
         state = .stopping
         generation += 1
+        pipeline?.activate(generation: generation)
+        let current = backend
+        backend = nil
         readinessGate?.resolve(false)
         routeRecoveryTask?.cancel()
         routeRecoveryTask = nil
-        await backend?.stop()
-        backend = nil
+        await current?.stop()
+    }
+
+    /// False once a stop, a cancel or a newer graph replaced the tap of `tapGeneration`.
+    private func isCurrent(_ tapGeneration: Int) -> Bool {
+        !cancelled && generation == tapGeneration
+    }
+
+    /// Stops a tap this attempt does not keep. A tap that `tearDownCapture` already took
+    /// is stopped there. `backend` stays set during the await, so a teardown that runs
+    /// meanwhile also waits for this tap to be gone.
+    private func discard(_ tap: any RecorderCaptureBackend) async {
+        guard backend === tap else { return }
+        await tap.stop()
+        if backend === tap { backend = nil }
     }
 
     /// A second, fresh tap graph often starts where the first one stalled (a device that
@@ -166,23 +185,34 @@ actor ResilientSystemAudioRecordingSession: SystemAudioRecordingSession {
         do {
             try await tap.start(generation: tapGeneration, callbacks: callbacks)
         } catch {
-            failureReasons.append("Core Audio start: \(error.localizedDescription)")
-            await tap.stop()
+            if isCurrent(tapGeneration) {
+                failureReasons.append("Core Audio start: \(error.localizedDescription)")
+            }
+            await discard(tap)
+            return false
+        }
+        // Stop or Cancel can land while the start is pending: never accept that tap.
+        guard isCurrent(tapGeneration) else {
+            await discard(tap)
             return false
         }
         let ready = await gate.wait(timeout: configuration.startupTimeout)
+        // The first buffer can open the gate just before a stop; the stop wins.
+        guard isCurrent(tapGeneration) else {
+            await discard(tap)
+            return false
+        }
         // A write can fail after the first buffer opened the gate but before this resumes;
         // its writeFailed hop then saw a starting state, so check the pipeline itself.
         if ready, pipeline.writeFailure == nil {
             state = .running
             return true
         }
-        if cancelled { return false } // tearDownCapture already performed the physical stop.
         if pipeline.writeFailure == nil {
             diagnostics.recordStartupTimeout()
             failureReasons.append("Core Audio readiness timeout")
         }
-        await tap.stop()
+        await discard(tap)
         return false
     }
 

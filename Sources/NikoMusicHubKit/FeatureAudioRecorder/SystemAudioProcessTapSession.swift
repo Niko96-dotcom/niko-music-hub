@@ -16,7 +16,8 @@ enum SystemAudioTapError: LocalizedError {
 
 /// One replaceable Core Audio graph. It owns no file writer; PCM is synchronously handed to
 /// RecorderPCMWriterPipeline through RecorderBackendCallbacks.
-/// `@unchecked`: the Core Audio IDs, IO proc and listeners change only under `lifecycleLock`, the capture state only under `stateLock`.
+/// Single-use: after the first `stop()` it never starts again.
+/// `@unchecked`: the Core Audio IDs, IO proc, listeners and `stopped` change only under `lifecycleLock`, the capture state only under `stateLock`.
 final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBackend {
     private struct PropertyRegistration {
         let objectID: AudioObjectID
@@ -39,6 +40,10 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
     private var callbacks: RecorderBackendCallbacks?
     private var generation = 0
     private var running = false
+    /// Latched by the first `stop()`, also one that finds no graph yet, and never cleared.
+    /// A start that takes `lifecycleLock` after that stop creates no HAL object, so no
+    /// system-audio capture can begin after Stop or Cancel.
+    private var stopped = false
     private var propertyRegistrations: [PropertyRegistration] = []
     private let hal: SystemAudioTapHAL
 
@@ -52,12 +57,21 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
         try startGraph(generation: generation, callbacks: callbacks)
     }
 
-    func stop() async { tearDown() }
+    func stop() async { stopForGood() }
+
+    private func stopForGood() {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        stopped = true
+        tearDown()
+    }
 
     /// Blocking HAL work under `lifecycleLock`, which async code may not take directly.
     private func startGraph(generation: Int, callbacks: RecorderBackendCallbacks) throws {
         lifecycleLock.lock()
         defer { lifecycleLock.unlock() }
+        // A stop that took the lock first: create nothing.
+        guard !stopped else { throw CancellationError() }
         guard !stateLock.withLock({ running }) else {
             throw RecorderError.apiError("Core Audio backend already active")
         }
@@ -111,6 +125,9 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
             ))
             try installIOProc(deviceID: aggregateDeviceID)
             try installPropertyListeners(anchorDeviceID: outputDevice.id)
+            // The lock is held since the first check, so this holds today; it stays as the
+            // last gate before capture begins, and the catch below destroys what was built.
+            guard !stopped else { throw CancellationError() }
             try startDevice(deviceID: aggregateDeviceID)
         } catch {
             tearDown()

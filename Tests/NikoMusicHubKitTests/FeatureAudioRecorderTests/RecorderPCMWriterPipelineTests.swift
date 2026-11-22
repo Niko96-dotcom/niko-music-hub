@@ -208,6 +208,79 @@ final class RecorderPCMWriterPipelineTests: XCTestCase {
         XCTAssertEqual(level.average, 0.75 / Float(frames * 2), accuracy: 0.00001)
     }
 
+    // MARK: - Silence is what the file stores
+
+    /// One LSB of the 24-bit file, as a float sample.
+    private static let lsb24 = Float(1) / Float(1 << 23)
+
+    func testFloatSamplesThatQuantizeToZeroMakeASilentTakeAndAnAllZeroFile() throws {
+        let buffer = try makeFloatBuffer(frames: 256, value: 0.3 * Self.lsb24)
+        buffer.floatChannelData![1][7] = -0.5 * Self.lsb24 // rounds half up, to 0
+
+        let (silent, stored) = try writeAndReadBack([buffer])
+
+        XCTAssertTrue(silent, "nonzero source floats that store as 0 are silence")
+        XCTAssertEqual(stored.filter { $0 != 0 }.count, 0, "the file is all zero")
+    }
+
+    func testNegativeZeroMakesASilentTake() throws {
+        let (silent, stored) = try writeAndReadBack([try makeFloatBuffer(frames: 256, value: -0.0)])
+
+        XCTAssertTrue(silent, "-0.0 has nonzero bytes but stores as 0")
+        XCTAssertEqual(stored.filter { $0 != 0 }.count, 0)
+    }
+
+    func testOneStoredNonZeroSampleMakesTheTakeAudible() throws {
+        let buffer = try makeFloatBuffer(frames: 256)
+        buffer.floatChannelData![0][100] = 0.5 * Self.lsb24 // rounds half up, to 1
+
+        let (silent, stored) = try writeAndReadBack([buffer])
+
+        XCTAssertFalse(silent)
+        XCTAssertEqual(stored.filter { $0 != 0 }, [Self.lsb24], "exactly that one sample is nonzero in the file")
+    }
+
+    func testAudioBeforeARouteRebuildKeepsTheTakeAudible() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pipeline-silence-rebuild-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pipeline = try RecorderPCMWriterPipeline(
+            outputURL: url,
+            preset: .cubaseDefault,
+            diagnostics: RecorderSessionDiagnostics(),
+            onLevel: { _ in }
+        )
+        let audible = try makeFloatBuffer(frames: 256, value: 0.25)
+        let silence = try makeFloatBuffer(frames: 256)
+        pipeline.activate(generation: 1)
+        XCTAssertTrue(pipeline.accept(generation: 1, sourceFormat: audible.format, buffer: audible, inputByteCount: 2_048))
+        pipeline.activate(generation: 2) // the rebuilt graph
+        XCTAssertTrue(pipeline.accept(generation: 2, sourceFormat: silence.format, buffer: silence, inputByteCount: 2_048))
+
+        XCTAssertFalse(pipeline.containsOnlyDigitalSilence, "a rebuild never resets what the file holds")
+    }
+
+    /// Feeds `buffers` through a pipeline with the real WAV writer and returns its silence
+    /// flag and every sample of the finalized file.
+    private func writeAndReadBack(_ buffers: [AVAudioPCMBuffer]) throws -> (silent: Bool, stored: [Float]) {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pipeline-silence-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pipeline = try RecorderPCMWriterPipeline(
+            outputURL: url,
+            preset: .cubaseDefault,
+            diagnostics: RecorderSessionDiagnostics(),
+            onLevel: { _ in }
+        )
+        pipeline.activate(generation: 1)
+        for buffer in buffers {
+            XCTAssertTrue(pipeline.accept(generation: 1, sourceFormat: buffer.format, buffer: buffer, inputByteCount: 2_048))
+        }
+        let silent = pipeline.containsOnlyDigitalSilence
+        _ = try pipeline.finalize()
+        return (silent, try readSamples(url).channels.flatMap { $0 })
+    }
+
     private func makeFloatBuffer(frames: AVAudioFrameCount, value: Float = 0) throws -> AVAudioPCMBuffer {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100, channels: 2, interleaved: false))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))

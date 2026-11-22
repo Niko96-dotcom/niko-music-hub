@@ -760,6 +760,226 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         XCTAssertEqual(try inbox.listItems().count, 1)
     }
 
+    // MARK: - Stop and Cancel while a tap start is pending (no capture may outlive them)
+
+    // Each pending start is the real tap session on a fake HAL. The tap's stop latch keeps
+    // a start that lost the race from creating anything; the session's re-checks keep a
+    // start that won it from being accepted after Stop or Cancel.
+
+    func testCancelWhileTheFirstStartIsPendingCreatesNoCapture() async throws {
+        let tap = ParkedStartTap(.beforeTheTap)
+        let session = makeSession(core: [tap], timeout: .seconds(5))
+        let url = temporaryWAV()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let startTask = Task {
+            try await session.start(outputURL: url, preset: .cubaseDefault, maxDuration: nil, onLevel: { _ in }, onEnded: {})
+        }
+
+        try await tap.parked.wait("the first start to be pending")
+        await session.cancelStart()
+        tap.release.signal()
+        await assertCancelled(startTask)
+        try await tap.startReturned.wait("the pending start to return")
+
+        assertNoCaptureStarted(tap)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testCancelAfterTheFirstTapStartedFailsTheStartAndLeavesNoCaptureRunning() async throws {
+        // The tap won its lock and delivers audio, but the session has not seen the start
+        // return yet when Cancel lands. The start must not report a running take.
+        let tap = ParkedStartTap(.afterTheTap)
+        let session = makeSession(core: [tap], timeout: .seconds(5))
+        let url = temporaryWAV()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let startTask = Task {
+            try await session.start(outputURL: url, preset: .cubaseDefault, maxDuration: nil, onLevel: { _ in }, onEnded: {})
+        }
+
+        try await tap.parked.wait("the first tap to have started")
+        try await tap.wrotePCM.wait("the tap's first buffer to open the readiness gate")
+        await session.cancelStart()
+        tap.release.signal()
+        await assertCancelled(startTask)
+
+        XCTAssertEqual(tap.hal.startCalls.count, 1)
+        assertNoCaptureRunning(tap)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testStopWhileTheFirstRebuildStartIsPendingStartsNoCapture() async throws {
+        let pending = ParkedStartTap(.beforeTheTap)
+        let url = temporaryWAV()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let (result, laterGraph) = try await endTakeWhileARebuildStartIsPending(pending, asRetry: false, ending: .stop, url: url)
+
+        assertNoCaptureStarted(pending)
+        XCTAssertEqual(laterGraph.startCount, 0, "no retry after Stop")
+        XCTAssertEqual(try XCTUnwrap(result).frameCount, 256)
+        XCTAssertEqual(try AVAudioFile(forReading: url).length, 256, "the take was finalized once; nothing reached it later")
+    }
+
+    func testCancelWhileTheFirstRebuildStartIsPendingStartsNoCapture() async throws {
+        let pending = ParkedStartTap(.beforeTheTap)
+        let url = temporaryWAV()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let (_, laterGraph) = try await endTakeWhileARebuildStartIsPending(pending, asRetry: false, ending: .cancel, url: url)
+
+        assertNoCaptureStarted(pending)
+        XCTAssertEqual(laterGraph.startCount, 0, "no retry after Cancel")
+    }
+
+    func testStopAfterTheRebuildTapStartedLeavesNoCaptureRunning() async throws {
+        let pending = ParkedStartTap(.afterTheTap)
+        let url = temporaryWAV()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let (result, laterGraph) = try await endTakeWhileARebuildStartIsPending(pending, asRetry: false, ending: .stop, url: url)
+
+        XCTAssertEqual(pending.hal.startCalls.count, 1)
+        assertNoCaptureRunning(pending)
+        XCTAssertEqual(laterGraph.startCount, 0)
+        let take = try XCTUnwrap(result)
+        XCTAssertGreaterThanOrEqual(take.frameCount, 256)
+        XCTAssertEqual(try AVAudioFile(forReading: url).length, AVAudioFramePosition(take.frameCount), "nothing reached the take after Stop")
+    }
+
+    func testCancelWhileTheRetryStartIsPendingStartsNoCapture() async throws {
+        let pending = ParkedStartTap(.beforeTheTap)
+        let url = temporaryWAV()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        _ = try await endTakeWhileARebuildStartIsPending(pending, asRetry: true, ending: .cancel, url: url)
+
+        assertNoCaptureStarted(pending)
+    }
+
+    @MainActor
+    func testStopWhileTheRetryStartIsPendingSavesOneTakeAndStartsNoCapture() async throws {
+        let first = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
+        let retry = ParkedStartTap(.beforeTheTap)
+        let session = makeSession(
+            core: [first, FakeRecorderBackend(behavior: .startFailure), retry],
+            timeout: .seconds(5),
+            debounce: .milliseconds(1)
+        )
+        let adapter = CoreAudioTapAdapter(sessionFactory: { session })
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pending-retry-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let inbox = RecordingOutputInboxStore()
+        let viewModel = AudioRecorderViewModel(
+            capturePort: adapter,
+            destination: .noProtectedRoots(at: directory),
+            outputInbox: OutputInboxModel(store: inbox)
+        )
+        let recording = expectation(description: "view model is recording")
+        var cancellable: AnyCancellable?
+        cancellable = viewModel.$recordingState.sink { state in
+            if state == .recording { recording.fulfill() }
+        }
+        defer { cancellable?.cancel() }
+
+        await viewModel.startRecording()
+        await fulfillment(of: [recording], timeout: 1)
+        first.emitRouteChange()
+        try await retry.parked.wait("the retry's start to be pending")
+        await viewModel.stopRecording()
+        retry.release.signal()
+        try await retry.startReturned.wait("the pending retry start to return")
+        try await Task.sleep(for: .milliseconds(100)) // Same negative as above.
+
+        assertNoCaptureStarted(retry)
+        let items = try inbox.listItems()
+        XCTAssertEqual(items.count, 1, "one take, saved once")
+        let saved = try XCTUnwrap(items.first?.fileURL)
+        XCTAssertEqual(try AVAudioFile(forReading: saved).length, 256, "only the audio from before Stop")
+    }
+
+    func testStaleRebuildGraphThatTurnsReadyLateIsTornDownAndNeverWrites() async throws {
+        let recovered = expectation(description: "the retry wrote PCM")
+        let first = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
+        let late = FakeRecorderBackend(behavior: .waitForExternalPCM)
+        let retry = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100), onPCM: { recovered.fulfill() })
+        let session = makeSession(core: [first, late, retry], timeout: .milliseconds(50), debounce: .milliseconds(1))
+        let url = temporaryWAV()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await start(session, url: url)
+
+        first.emitRouteChange()
+        await fulfillment(of: [recovered], timeout: 2)
+        late.emitPCM(frames: 256, amplitude: 0.25) // the timed-out graph delivers after all
+        let result = try await session.stop()
+
+        XCTAssertEqual(late.stopCount, 1, "the timed-out graph was torn down")
+        XCTAssertEqual(result.frameCount, 512, "only the first graph and the retry are in the take")
+    }
+
+    private enum TakeEnding { case stop, cancel }
+
+    /// Records audio through a fake first graph and changes the output route. `pending` is
+    /// the rebuild's first attempt or, with `asRetry`, the retry after a first attempt that
+    /// fails to start. The take ends while `pending` is parked; then its start is released.
+    /// `laterGraph` is what a further attempt would start.
+    private func endTakeWhileARebuildStartIsPending(
+        _ pending: ParkedStartTap,
+        asRetry: Bool,
+        ending: TakeEnding,
+        url: URL
+    ) async throws -> (result: RecorderResult?, laterGraph: FakeRecorderBackend) {
+        let first = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
+        let laterGraph = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
+        let graphs: [any RecorderCaptureBackend] = asRetry
+            ? [first, FakeRecorderBackend(behavior: .startFailure), pending, laterGraph]
+            : [first, pending, laterGraph]
+        let session = makeSession(core: graphs, timeout: .seconds(5), debounce: .milliseconds(1))
+        try await start(session, url: url)
+
+        first.emitRouteChange()
+        try await pending.parked.wait("the rebuild's start to be pending")
+        if pending.hold == .afterTheTap {
+            try await pending.wrotePCM.wait("the rebuild tap's first buffer to open the readiness gate")
+        }
+        var result: RecorderResult?
+        switch ending {
+        case .stop: result = try await session.stop()
+        case .cancel: await session.cancelStart()
+        }
+        pending.release.signal()
+        try await pending.startReturned.wait("the pending start to return")
+        // Proves a negative, as above: after the start returns, the rebuild only returns.
+        try await Task.sleep(for: .milliseconds(100))
+        return (result, laterGraph)
+    }
+
+    private func assertCancelled(
+        _ task: Task<Void, any Error>,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        do {
+            try await task.value
+            XCTFail("Expected cancellation", file: file, line: line)
+        } catch is CancellationError {
+            // expected
+        } catch {
+            XCTFail("Unexpected error: \(error)", file: file, line: line)
+        }
+    }
+
+    private func assertNoCaptureStarted(_ tap: ParkedStartTap, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(tap.hal.createdObjectCount, 0, "a start that lost to Stop or Cancel creates no HAL object", file: file, line: line)
+        XCTAssertTrue(tap.hal.startCalls.isEmpty, "no device start after Stop or Cancel", file: file, line: line)
+    }
+
+    private func assertNoCaptureRunning(_ tap: ParkedStartTap, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(tap.hal.deviceIsRunning, "the device was stopped", file: file, line: line)
+        XCTAssertEqual(tap.hal.liveObjectCount, 0, "every HAL object was destroyed", file: file, line: line)
+    }
+
     @MainActor
     private func makeViewModel(
         core: FakeRecorderBackend,
@@ -794,7 +1014,7 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
 
     /// `core` lists the tap graphs in start order; once it is used up, every start fails.
     private func makeSession(
-        core: [FakeRecorderBackend],
+        core: [any RecorderCaptureBackend],
         timeout: Duration = .milliseconds(20),
         debounce: Duration = .milliseconds(5),
         writerFactory: RecorderPCMWriterFactory? = nil
@@ -825,9 +1045,9 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
 
 private final class BackendFactoryQueue: @unchecked Sendable {
     private let lock = NSLock()
-    private var backends: [FakeRecorderBackend]
+    private var backends: [any RecorderCaptureBackend]
 
-    init(backends: [FakeRecorderBackend]) { self.backends = backends }
+    init(backends: [any RecorderCaptureBackend]) { self.backends = backends }
 
     func next() -> any RecorderCaptureBackend {
         lock.lock()
@@ -958,6 +1178,54 @@ private final class FakeRecorderBackend: @unchecked Sendable, RecorderCaptureBac
         }
         let bytes = Int64(frames) * Int64(format.streamDescription.pointee.mBytesPerFrame)
         _ = callbacks.onPCM(snapshot.0, format, buffer, bytes)
+    }
+}
+
+/// The real tap session on a fake HAL, with its start held by the test. `.beforeTheTap`
+/// holds it before the tap takes its lifecycle lock, so a stop gets there first;
+/// `.afterTheTap` holds it after the device started, before the recording session sees the
+/// start return.
+private final class ParkedStartTap: @unchecked Sendable, RecorderCaptureBackend {
+    enum Hold { case beforeTheTap, afterTheTap }
+
+    let hal: FakeTapHAL
+    let parked = TestEvent()
+    let release = TestEvent()
+    let startReturned = TestEvent()
+    /// Signals each buffer the recording session wrote from this tap.
+    let wrotePCM = TestEvent()
+    let hold: Hold
+    private let tap: SystemAudioProcessTapSession
+
+    init(_ hold: Hold) {
+        let hal = FakeTapHAL(tapIsAudible: true)
+        self.hal = hal
+        self.hold = hold
+        tap = SystemAudioProcessTapSession(hal: hal.hal)
+    }
+
+    func start(generation: Int, callbacks: RecorderBackendCallbacks) async throws {
+        defer { startReturned.signal() }
+        if hold == .beforeTheTap { await park() }
+        let watched = RecorderBackendCallbacks(
+            onPCM: { [wrotePCM] generation, format, buffer, bytes in
+                let wrote = callbacks.onPCM(generation, format, buffer, bytes)
+                if wrote { wrotePCM.signal() }
+                return wrote
+            },
+            onStructuralNoData: callbacks.onStructuralNoData,
+            onMetadata: callbacks.onMetadata,
+            onRouteChange: callbacks.onRouteChange
+        )
+        try await tap.start(generation: generation, callbacks: watched)
+        if hold == .afterTheTap { await park() }
+    }
+
+    func stop() async { await tap.stop() }
+
+    private func park() async {
+        parked.signal()
+        await release.parkUntilSignaled()
     }
 }
 

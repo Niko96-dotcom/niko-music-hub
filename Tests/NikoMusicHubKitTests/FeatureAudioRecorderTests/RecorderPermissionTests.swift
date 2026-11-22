@@ -17,20 +17,42 @@ final class RecorderPermissionTests: XCTestCase {
 
     func testExactZeroFloatBufferIsDigitalSilence() throws {
         let buffer = try makeFloatBuffer(frames: 256)
-        XCTAssertFalse(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
     }
 
     func testQuietFloatSampleIsNotDigitalSilence() throws {
         let buffer = try makeFloatBuffer(frames: 256)
         buffer.floatChannelData![1][200] = 0.000_01
-        XCTAssertTrue(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertTrue(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
+    }
+
+    func testFloatSamplesThatRoundToZeroIn24BitAreDigitalSilence() throws {
+        let lsb = Float(1) / Float(1 << 23)
+        let buffer = try makeFloatBuffer(frames: 256)
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        channels[0][10] = 0.49 * lsb
+        channels[1][20] = -0.5 * lsb // rounds half up, to 0
+        channels[0][30] = -0.0
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
+
+        channels[1][40] = 0.5 * lsb // rounds half up, to 1
+        XCTAssertTrue(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
+    }
+
+    func testNegativeZeroIsDigitalSilence() throws {
+        let buffer = try makeFloatBuffer(frames: 256)
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        for channel in 0..<2 {
+            for frame in 0..<256 { channels[channel][frame] = -0.0 }
+        }
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
     }
 
     func testSamplesBeyondFrameLengthAreIgnored() throws {
         let buffer = try makeFloatBuffer(frames: 256)
         buffer.floatChannelData![0][255] = 0.5
         buffer.frameLength = 128
-        XCTAssertFalse(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
     }
 
     func testInterleavedInt16NonZeroSampleIsDetected() throws {
@@ -39,9 +61,9 @@ final class RecorderPermissionTests: XCTestCase {
         buffer.frameLength = 64
         let samples = try XCTUnwrap(buffer.int16ChannelData)[0]
         for index in 0..<128 { samples[index] = 0 }
-        XCTAssertFalse(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
         samples[127] = 1
-        XCTAssertTrue(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertTrue(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
     }
 
     func testDigitalSilenceFlagClearsOnceRealAudioWasWritten() throws {
