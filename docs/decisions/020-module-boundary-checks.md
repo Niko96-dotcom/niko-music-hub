@@ -25,7 +25,7 @@ real tree, test targets included.
 1. The product builds pass `--explicit-target-dependency-import-check error`:
    `script/ci.sh` (with the test targets) and `nmh_build_bundle` in
    `script/lib/app_lifecycle.sh` (dev bundle, E2E smoke, local install and the
-   release bundle). `dev.sh check` runs `ci.sh`, so it follows. `Tests/test_release_scripts.sh` pins the bundle build
+   release bundle). `dev.sh check` runs `ci.sh`, so it follows. `Tests/test_release_tooling.py` pins the bundle build
    line with the flag.
 2. `ModuleBoundarySourceTests.testNikoMusicCoreImportsOnlyAllowedFrameworks`
    pins Core's imports to Foundation, Darwin, SQLite3, AVFoundation, CryptoKit

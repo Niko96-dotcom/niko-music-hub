@@ -13,7 +13,7 @@
 - [ ] `./script/public-tree-hygiene.sh` passed.
 - [ ] `./script/ci.sh` passed.
 - [ ] `./script/e2e_user_smoke.sh` passed.
-- [ ] `Tests/test_release_scripts.sh` passed.
+- [ ] `Tests/test_release_tooling.py` passed.
 - [ ] `./script/ci.sh --release` passed.
 - [ ] `./script/ci.sh --tsan` passed.
 - [ ] `./script/release-all.sh --public --dry-run-publish` rehearsed on the exact commit (before tagging; it accepts a missing tag).

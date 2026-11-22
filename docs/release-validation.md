@@ -86,16 +86,14 @@ cat dist/release/snapshot-provenance.json
 # pinned_commit must equal the Commit in dist/release/*-release-report.md
 ```
 
-Behavioral regression (disposable fixture, stubbed side effects, live-source and
-original-UAT mutation between stages) runs without signing/publication. The
-release engineering regression gate at the end of `./script/ci.sh` (and therefore
-`./script/release-all.sh`, which runs `ci.sh` first) already executes all of these,
-so a failing suite fails the canonical gate. To run them alone:
+Behavioral regression (`Tests/test_release_tooling.py`: a disposable fixture repository, stubbed
+side effects, live-source mutation during the gates) runs without network, Keychain, signing or
+publication. The release engineering regression gate at the end of `./script/ci.sh` (and therefore
+`./script/release-all.sh`, which runs `ci.sh` first) already executes it, so a failing test fails
+the canonical gate. To run it alone:
 
 ```bash
-/usr/bin/python3 -m unittest discover -s Tests -p 'test_release_pipeline_provenance.py'
-/usr/bin/python3 Tests/test_release_provenance.py
-bash Tests/test_release_scripts.sh
+/usr/bin/python3 Tests/test_release_tooling.py -v
 ```
 
 ## Hosted Artifact Truth

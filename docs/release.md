@@ -150,9 +150,9 @@ isolated snapshot with isolated `.build`/output (`script/lib/release_snapshot.sh
   are never touched). `snapshot-provenance.json` is copied into `RELEASE_DIR` for review;
   release outputs/logs remain reviewable.
 
-Behavioral coverage lives in `Tests/test_release_pipeline_provenance.py` (disposable temp
-git fixture, stubbed side effects, live-source and original-UAT mutation between stages);
-`./script/ci.sh` runs it together with `Tests/test_release_provenance.py`.
+Behavioral coverage lives in `Tests/test_release_tooling.py` (disposable temp git fixture,
+stubbed side effects, live-source mutation during the gates, no network or Keychain);
+`./script/ci.sh` runs it.
 
 ## Version Bump
 
