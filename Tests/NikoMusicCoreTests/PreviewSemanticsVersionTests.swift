@@ -53,19 +53,10 @@ final class PreviewSemanticsVersionTests: XCTestCase {
         let epoch = Date(timeIntervalSince1970: 1_700_000_000)
         for (offset, name) in [(200.0, "Bright Lights mix.wav"), (100.0, "Night Drive mix.wav")] {
             let file = folder.appendingPathComponent("Mixdown/\(name)")
-            try Self.silentWAV(seconds: 30).write(to: file)
+            try TestAudio.silentWAV(sampleRate: 44_100, frames: 44_100 * 30).write(to: file)
             try fm.setAttributes([.modificationDate: epoch.addingTimeInterval(offset)], ofItemAtPath: file.path)
         }
         return try XCTUnwrap(MusicArchiveScanner().scan(roots: [root]).songs.first)
-    }
-
-    private static func silentWAV(seconds: Int) -> Data {
-        func le32(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
-        func le16(_ value: UInt16) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
-        let payload = Data(count: 44_100 * 2 * seconds)
-        var data = Data("RIFF".utf8) + le32(UInt32(36 + payload.count)) + Data("WAVEfmt ".utf8) + le32(16)
-        data += le16(1) + le16(1) + le32(44_100) + le32(88_200) + le16(2) + le16(16)
-        return data + Data("data".utf8) + le32(UInt32(payload.count)) + payload
     }
 
     func testHidingTheTitlePreviewIsRefreshedAtLaunch() throws {

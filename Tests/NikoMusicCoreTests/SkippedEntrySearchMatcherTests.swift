@@ -39,35 +39,6 @@ final class SkippedEntrySearchMatcherTests: XCTestCase {
         XCTAssertEqual(match.score, 55)
     }
 
-    func testFindsLooseFileByLabelToken() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
-
-        let matches = SkippedEntrySearchMatcher.search("LOOSE_FILE.txt", in: result.skippedEntries)
-        XCTAssertEqual(matches.first?.entry.label, "LOOSE_FILE.txt")
-        XCTAssertFalse(matches.contains(where: { $0.entry.label == "README.md" }))
-        XCTAssertTrue(matches.first?.matchSummary.contains("skipped label") == true)
-    }
-
-    func testFindsLooseFileByNormalizedLabelQuery() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
-
-        let matches = SkippedEntrySearchMatcher.search("loose file", in: result.skippedEntries)
-        XCTAssertEqual(matches.first?.entry.label, "LOOSE_FILE.txt")
-    }
-
-    func testFindsLooseFileByFuzzyLabelSubsequence() throws {
-        try CubaseFixtures.ensureGenerated()
-        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot])
-
-        let matches = SkippedEntrySearchMatcher.search("lse fle", in: result.skippedEntries)
-        XCTAssertEqual(matches.map(\.entry.label), ["LOOSE_FILE.txt"])
-        XCTAssertTrue(matches.first?.matchSummary.contains("fuzzy skipped label") == true)
-    }
-
     func testAllTokensMustMatchAcrossLabelAndReason() {
         let entry = SkippedScanEntry(
             kind: .nonFolderAtRoot,
@@ -78,20 +49,25 @@ final class SkippedEntrySearchMatcherTests: XCTestCase {
         XCTAssertFalse(SkippedEntrySearchMatcher.search("LOOSE_FILE root", in: [entry]).isEmpty)
     }
 
-    func testGenericFileTokenDoesNotMatchUnrelatedSkippedReadme() throws {
+    func testFixtureArchiveSkippedEntryQueries() throws {
         try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
+        let skipped = try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot]).skippedEntries
 
-        let matches = SkippedEntrySearchMatcher.search("file", in: result.skippedEntries)
-        XCTAssertEqual(matches.map(\.entry.label), ["LOOSE_FILE.txt"])
-    }
+        let byLabel = SkippedEntrySearchMatcher.search("LOOSE_FILE.txt", in: skipped)
+        XCTAssertEqual(byLabel.first?.entry.label, "LOOSE_FILE.txt", "label token")
+        XCTAssertFalse(byLabel.contains(where: { $0.entry.label == "README.md" }), "label token")
+        XCTAssertTrue(byLabel.first?.matchSummary.contains("skipped label") == true, "label token")
 
-    func testGenericFolderTokenDoesNotMatchAllRootSkippedEntries() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
+        XCTAssertEqual(SkippedEntrySearchMatcher.search("loose file", in: skipped).first?.entry.label, "LOOSE_FILE.txt",
+                       "normalized label query")
 
-        XCTAssertTrue(SkippedEntrySearchMatcher.search("folder", in: result.skippedEntries).isEmpty)
+        let fuzzy = SkippedEntrySearchMatcher.search("lse fle", in: skipped)
+        XCTAssertEqual(fuzzy.map(\.entry.label), ["LOOSE_FILE.txt"], "fuzzy label subsequence")
+        XCTAssertTrue(fuzzy.first?.matchSummary.contains("fuzzy skipped label") == true, "fuzzy label subsequence")
+
+        XCTAssertEqual(SkippedEntrySearchMatcher.search("file", in: skipped).map(\.entry.label), ["LOOSE_FILE.txt"],
+                       "a generic file token does not match the unrelated skipped README")
+        XCTAssertTrue(SkippedEntrySearchMatcher.search("folder", in: skipped).isEmpty,
+                      "a generic folder token does not match every root skipped entry")
     }
 }

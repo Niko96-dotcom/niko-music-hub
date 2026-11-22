@@ -32,10 +32,7 @@ final class PreviewConfidenceRankerTests: XCTestCase {
     // MARK: - Fixture integration
 
     func testNeonHookPrefersFullMixOverInstrumental() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
-        let neon = try XCTUnwrap(result.songs.first { $0.displayTitle == "Neon Hook" })
+        let neon = try XCTUnwrap(try fixtureSongs().first { $0.displayTitle == "Neon Hook" })
         let main = try XCTUnwrap(neon.previewCandidates.first)
         XCTAssertFalse(main.fileName.lowercased().contains("instr"))
         XCTAssertTrue(main.fileName.contains("v3") || main.fileName.lowercased().contains("mix"))
@@ -43,19 +40,13 @@ final class PreviewConfidenceRankerTests: XCTestCase {
     }
 
     func testSecondSongPrefersMixdownOverInstr() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
-        let second = try XCTUnwrap(result.songs.first { $0.displayTitle == "Second Song" })
+        let second = try XCTUnwrap(try fixtureSongs().first { $0.displayTitle == "Second Song" })
         let main = try XCTUnwrap(second.previewCandidates.first)
         XCTAssertTrue(main.fileName.lowercased().contains("mixdown"))
     }
 
     func testPreviewRankingLabFixtureScenarios() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
-        let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Preview Ranking Lab" })
+        let lab = try XCTUnwrap(try fixtureSongs().first { $0.originalFolderName == "Preview Ranking Lab" })
         let main = try XCTUnwrap(lab.previewCandidates.first)
 
         XCTAssertEqual(main.fileName, "Lab Song v3 mix.wav")
@@ -105,43 +96,90 @@ final class PreviewConfidenceRankerTests: XCTestCase {
         XCTAssertEqual(rankedExtensions[0].confidenceScore, rankedExtensions[1].confidenceScore)
     }
 
-    func testEqualScoreVersionTiebreakLabFixtureDecidesByVersion() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
-        let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Version Tiebreak" })
-        let main = try XCTUnwrap(lab.previewCandidates.first)
-        let runnerUp = try XCTUnwrap(lab.previewCandidates.dropFirst().first)
+    func testEqualScoreTiebreakLabFixturesDecideByTheirFactor() throws {
+        let songs = try fixtureSongs()
+        let cases: [(folder: String, winner: String, factor: PreviewRankingDecidingFactor)] = [
+            ("Equal Score Version Tiebreak", "Tie Song v3 mix.wav", .version),
+            ("Equal Score Extension Tiebreak", "Tie Song mix.flac", .extensionFormat),
+            ("Equal Score Duration Tiebreak", "Tie Song mix long.wav", .duration),
+        ]
+        for (folder, winner, factor) in cases {
+            let lab = try XCTUnwrap(songs.first { $0.originalFolderName == folder }, folder)
+            let main = try XCTUnwrap(lab.previewCandidates.first, folder)
+            let runnerUp = try XCTUnwrap(lab.previewCandidates.dropFirst().first, folder)
 
-        XCTAssertEqual(main.fileName, "Tie Song v3 mix.wav")
-        XCTAssertEqual(main.confidenceScore, runnerUp.confidenceScore)
-        XCTAssertEqual(ranker.decidingFactor(winner: main, runnerUp: runnerUp), .version)
+            XCTAssertEqual(main.fileName, winner, folder)
+            XCTAssertEqual(main.confidenceScore, runnerUp.confidenceScore, folder)
+            XCTAssertEqual(ranker.decidingFactor(winner: main, runnerUp: runnerUp), factor, folder)
+        }
     }
 
-    func testEqualScoreExtensionTiebreakLabFixtureDecidesByExtension() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
-        let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Extension Tiebreak" })
-        let main = try XCTUnwrap(lab.previewCandidates.first)
-        let runnerUp = try XCTUnwrap(lab.previewCandidates.dropFirst().first)
+    // Wave A acceptance: production maturity ranking, stem/drum demotion, title inference.
 
-        XCTAssertEqual(main.fileName, "Tie Song mix.flac")
-        XCTAssertEqual(main.confidenceScore, runnerUp.confidenceScore)
-        XCTAssertEqual(ranker.decidingFactor(winner: main, runnerUp: runnerUp), .extensionFormat)
+    func test90sRavePrefersMasterOverSessionBounce() throws {
+        let song = try XCTUnwrap(try fixtureSongs().first { $0.originalFolderName == "90s Rave" })
+        let main = try XCTUnwrap(song.previewCandidates.first)
+
+        XCTAssertEqual(song.displayTitle, "Graffiti")
+        XCTAssertEqual(main.fileName, "Graffiti master.wav")
+        XCTAssertTrue(main.confidenceReasons.contains("maturity:master"))
     }
 
-    func testEqualScoreTiebreakLabFixtureDecidesByDuration() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let result = try scanner.scan(roots: [CubaseFixtures.archiveRoot])
-        let lab = try XCTUnwrap(result.songs.first { $0.originalFolderName == "Equal Score Duration Tiebreak" })
-        let main = try XCTUnwrap(lab.previewCandidates.first)
-        let runnerUp = try XCTUnwrap(lab.previewCandidates.dropFirst().first)
+    func testAnneMonstersPrefersFullMixOverDrums() throws {
+        let song = try XCTUnwrap(try fixtureSongs().first { $0.originalFolderName == "Amber Moth" })
+        let main = try XCTUnwrap(song.previewCandidates.first)
 
-        XCTAssertEqual(main.fileName, "Tie Song mix long.wav")
-        XCTAssertEqual(main.confidenceScore, runnerUp.confidenceScore)
-        XCTAssertEqual(ranker.decidingFactor(winner: main, runnerUp: runnerUp), .duration)
+        XCTAssertEqual(song.displayTitle, "Amber Moth")
+        XCTAssertEqual(main.fileName, "Amber Moth master mix.wav")
+        XCTAssertFalse(main.fileName.lowercased().contains("drum"))
+    }
+
+    func testPreviewRankingLabUsesDeliveryTitle() throws {
+        let song = try XCTUnwrap(try fixtureSongs().first { $0.originalFolderName == "Preview Ranking Lab" })
+        XCTAssertEqual(song.displayTitle, "Lab Song")
+    }
+
+    private func fixtureSongs() throws -> [Song] {
+        try CubaseFixtures.ensureGenerated()
+        return try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot]).songs
+    }
+
+    // MARK: - Project context from CPR versions
+
+    func testBuildsAnchorAndTitleTokensFromCPRs() {
+        let versions = [
+            ProjectVersion(
+                filePath: URL(fileURLWithPath: "/tmp/GLÜHWURM - 90s HEART V4.cpr"),
+                fileName: "GLÜHWURM - 90s HEART V4 (Glühwurm, Writer).cpr",
+                modifiedAt: .distantPast,
+                detectedVersionNumber: 4
+            ),
+        ]
+        let context = PreviewRankingProjectContext.from(projectVersions: versions)
+        XCTAssertEqual(context.anchorCPRVersion, 4)
+        XCTAssertTrue(context.titleTokens.contains("90s"))
+        XCTAssertTrue(context.titleTokens.contains("heart"))
+    }
+
+    func testAnchorFollowsTheDetectedCPRVersion() {
+        let cases: [(name: String, expected: Int?, rule: String)] = [
+            ("Song v3 2024.cpr", 3, "an explicit v3 is kept over the date suffix"),
+            ("Song 2024.cpr", nil, "a plain year gives no anchor"),
+            ("Song 3.cpr", 3, "a small bare number is the anchor"),
+        ]
+        for (name, expected, rule) in cases {
+            let detected = ProjectVersionDetector.parseVersionNumber(from: name)
+            XCTAssertEqual(detected, expected, "\(name): \(rule)")
+            let versions = [
+                ProjectVersion(
+                    filePath: URL(fileURLWithPath: "/tmp/\(name)"),
+                    fileName: name,
+                    modifiedAt: .distantPast,
+                    detectedVersionNumber: detected
+                ),
+            ]
+            XCTAssertEqual(PreviewRankingProjectContext.from(projectVersions: versions).anchorCPRVersion, expected, "\(name): \(rule)")
+        }
     }
 
     // MARK: - Unit ranking scenarios

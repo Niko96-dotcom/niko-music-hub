@@ -83,21 +83,12 @@ final class SessionBounceArchiveTests: XCTestCase {
             }
             try Data("<Ableton/>".utf8).write(to: project.appendingPathComponent(delivery.project + ".als"))
             try Data().write(to: project.appendingPathComponent("Icon\r"))
-            try Self.silentWAV().write(to: folder.appendingPathComponent(delivery.file))
+            try TestAudio.silentWAV(sampleRate: 8000, frames: 8000 * 30).write(to: folder.appendingPathComponent(delivery.file))
             let sidecar = index == 0
                 ? "sun stays up for ever session bounce henry x hailex x niko.wav.asd"
                 : delivery.file + ".asd"
             try Data("Ableton analysis".utf8).write(to: folder.appendingPathComponent(sidecar))
         }
         return root
-    }
-
-    private static func silentWAV() -> Data {
-        func le32(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
-        func le16(_ value: UInt16) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
-        let payload = Data(count: 8000 * 2 * 30)
-        var data = Data("RIFF".utf8) + le32(UInt32(36 + payload.count)) + Data("WAVEfmt ".utf8) + le32(16)
-        data += le16(1) + le16(1) + le32(8000) + le32(16000) + le16(2) + le16(16)
-        return data + Data("data".utf8) + le32(UInt32(payload.count)) + payload
     }
 }

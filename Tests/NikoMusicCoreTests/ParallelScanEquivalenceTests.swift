@@ -21,7 +21,7 @@ final class ParallelScanEquivalenceTests: XCTestCase {
             }
             for take in 1...(1 + index % 3) {
                 let mix = folder.appendingPathComponent("Mixdown/\(name) v\(take) mix.wav")
-                try Self.silentWAV(frames: 44_100 * (1 + take)).write(to: mix)
+                try TestAudio.silentWAV(sampleRate: 44_100, frames: 44_100 * (1 + take)).write(to: mix)
                 try fm.setAttributes([.modificationDate: date.addingTimeInterval(Double(index * 10 + take))], ofItemAtPath: mix.path)
             }
             if index % 5 == 0 {
@@ -36,16 +36,6 @@ final class ParallelScanEquivalenceTests: XCTestCase {
         try fm.createSymbolicLink(at: root.appendingPathComponent("Linked Song"), withDestinationURL: outside)
         addTeardownBlock { try? fm.removeItem(at: root); try? fm.removeItem(at: outside) }
         return root
-    }
-
-    private static func silentWAV(frames: Int) -> Data {
-        var data = Data("RIFF".utf8)
-        func le32(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
-        func le16(_ value: UInt16) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
-        let payload = Data(count: frames * 2)
-        data += le32(UInt32(36 + payload.count)) + Data("WAVEfmt ".utf8) + le32(16) + le16(1) + le16(1)
-        data += le32(44_100) + le32(88_200) + le16(2) + le16(16) + Data("data".utf8) + le32(UInt32(payload.count)) + payload
-        return data
     }
 
     func testParallelScanMatchesTheSerialWalk() throws {

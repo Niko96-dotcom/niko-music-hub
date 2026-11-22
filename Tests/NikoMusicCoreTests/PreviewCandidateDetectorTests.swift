@@ -97,7 +97,7 @@ final class PreviewCandidateDetectorTests: XCTestCase {
 
         let localWAV = localFolder.appendingPathComponent("Local mix.wav")
         let cloudWAV = cloudFolder.appendingPathComponent("Cloud mix.wav")
-        let wavHeader = Self.wavHeader(sampleRate: 44_100, channels: 1, bitsPerSample: 16, durationSeconds: 1)
+        let wavHeader = TestAudio.wavHeader(sampleRate: 44_100, frames: 44_100)
         FileManager.default.createFile(atPath: localWAV.path, contents: wavHeader)
         FileManager.default.createFile(atPath: cloudWAV.path, contents: wavHeader)
 
@@ -123,7 +123,7 @@ final class PreviewCandidateDetectorTests: XCTestCase {
         defer { try? fm.removeItem(at: base) }
 
         let outsideWAV = outside.appendingPathComponent("escape.wav")
-        let wavHeader = Self.wavHeader(sampleRate: 44_100, channels: 1, bitsPerSample: 16, durationSeconds: 1)
+        let wavHeader = TestAudio.wavHeader(sampleRate: 44_100, frames: 44_100)
         fm.createFile(atPath: outsideWAV.path, contents: wavHeader)
 
         let link = mixdown.appendingPathComponent("escape.wav")
@@ -198,6 +198,39 @@ final class PreviewCandidateDetectorTests: XCTestCase {
         XCTAssertEqual(duration, insideDuration, accuracy: 0.5, "duration must come from the verified file")
     }
 
+    // MARK: - Folder roles
+
+    private let roleSongFolder = URL(fileURLWithPath: "/Volumes/Music/Songs/Neon Hook", isDirectory: true)
+
+    private func role(_ relativePath: String) -> PreviewFolderRole {
+        PreviewCandidateDetector.folderRole(
+            for: roleSongFolder.appendingPathComponent(relativePath),
+            songFolder: roleSongFolder
+        )
+    }
+
+    func testClassifiesStandardSubfolders() {
+        XCTAssertEqual(role("Neon Hook mix.wav"), .root)
+        XCTAssertEqual(role("Mixdown/Neon Hook v2.wav"), .mixdown)
+        XCTAssertEqual(role("Exports/Neon Hook.mp3"), .mixdown)
+        XCTAssertEqual(role("Stems/Kick.wav"), .stems)
+        XCTAssertEqual(role("Audio/Samples/loop.wav"), .samples)
+        XCTAssertEqual(role("Audio/take 1.wav"), .other)
+    }
+
+    func testSongFolderPrefixIsOnlyStrippedAtTheStart() {
+        // The song-folder text appearing again deeper in the path is part of the
+        // relative path, never a second prefix to remove.
+        XCTAssertEqual(role("Mixdown/Neon Hook/bounce.wav"), .mixdown)
+        XCTAssertEqual(role("Songs/Neon Hook/Stems/bass.wav"), .stems)
+    }
+
+    func testUnstandardizedSongFolderStillMatches() {
+        let messy = URL(fileURLWithPath: "/Volumes/Music/Songs/./Neon Hook/", isDirectory: true)
+        let file = roleSongFolder.appendingPathComponent("Mixdown/Neon Hook.wav")
+        XCTAssertEqual(PreviewCandidateDetector.folderRole(for: file, songFolder: messy), .mixdown)
+    }
+
     private static func makeM4ATone(at url: URL, durationSeconds: Double) throws {
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
@@ -205,60 +238,8 @@ final class PreviewCandidateDetectorTests: XCTestCase {
             AVNumberOfChannelsKey: 1,
             AVEncoderBitRateKey: 128_000,
         ]
-        let file = try AVAudioFile(forWriting: url, settings: settings)
-        try writeTone(into: file, durationSeconds: durationSeconds)
-    }
-
-    private static func writeTone(into file: AVAudioFile, durationSeconds: Double) throws {
-        let sampleRate = 44_100.0
-        let frames = AVAudioFrameCount(sampleRate * durationSeconds)
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
-        buffer.frameLength = frames
-        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
-        for index in 0..<Int(frames) {
-            samples[index] = Float(sin(2.0 * .pi * 440.0 * Double(index) / sampleRate)) * 0.25
+        try TestAudio.writeMono(to: url, settings: settings, seconds: durationSeconds) { frame, sampleRate in
+            Float(sin(2.0 * .pi * 440.0 * Double(frame) / sampleRate)) * 0.25
         }
-        try file.write(from: buffer)
-    }
-
-    private static func wavHeader(
-        sampleRate: UInt32,
-        channels: UInt16,
-        bitsPerSample: UInt16,
-        durationSeconds: UInt32
-    ) -> Data {
-        let bytesPerSample = UInt32(bitsPerSample / 8)
-        let dataSize = sampleRate * UInt32(channels) * bytesPerSample * durationSeconds
-        var data = Data()
-        appendASCII("RIFF", to: &data)
-        appendUInt32(36 + dataSize, to: &data)
-        appendASCII("WAVE", to: &data)
-        appendASCII("fmt ", to: &data)
-        appendUInt32(16, to: &data)
-        appendUInt16(1, to: &data)
-        appendUInt16(channels, to: &data)
-        appendUInt32(sampleRate, to: &data)
-        appendUInt32(sampleRate * UInt32(channels) * bytesPerSample, to: &data)
-        appendUInt16(channels * UInt16(bytesPerSample), to: &data)
-        appendUInt16(bitsPerSample, to: &data)
-        appendASCII("data", to: &data)
-        appendUInt32(dataSize, to: &data)
-        return data
-    }
-
-    private static func appendASCII(_ string: String, to data: inout Data) {
-        data.append(contentsOf: string.utf8)
-    }
-
-    private static func appendUInt16(_ value: UInt16, to data: inout Data) {
-        data.append(UInt8(value & 0xff))
-        data.append(UInt8((value >> 8) & 0xff))
-    }
-
-    private static func appendUInt32(_ value: UInt32, to data: inout Data) {
-        data.append(UInt8(value & 0xff))
-        data.append(UInt8((value >> 8) & 0xff))
-        data.append(UInt8((value >> 16) & 0xff))
-        data.append(UInt8((value >> 24) & 0xff))
     }
 }

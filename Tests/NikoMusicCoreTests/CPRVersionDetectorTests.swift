@@ -23,80 +23,42 @@ final class CPRVersionDetectorTests: XCTestCase {
         XCTAssertEqual(latest.fileName, "Song.cpr")
     }
 
-    func testParsesVersionNumberFromFilename() {
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Neon Hook v3.cpr"), 3)
-    }
-
-    func testIgnoresBareYearAndTimestampTokens() {
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 2024.cpr"))
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 1998.cpr"))
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 175705.cpr"))
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song mix.cpr"))
-    }
-
-    func testRetainsSmallBareVersions() {
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song 3.cpr"), 3)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Radio-04.cpr"), 4)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song_12.cpr"), 12)
-    }
-
-    func testPrefersExplicitVersionOverDateSuffix() {
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song v3 2024.cpr"), 3)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song v3 2024-09-04.cpr"), 3)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song v3 [2026-09-04 175705].cpr"), 3)
-    }
-
-    func testRetainsLargeExplicitVersion() {
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song v175705.cpr"), 175705)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song v99.cpr"), 99)
-    }
-
-    func testDateOnlySuffixIsNotVersion() {
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 2026-09-04.cpr"))
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 2026-09-04 175705.cpr"))
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song [2026-09-04 175705].cpr"))
-    }
-
-    func testSmallBareVersionBeforeDateSuffix() {
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song 3 2026-09-04.cpr"), 3)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song 3 175705.cpr"), 3)
-    }
-
-    func testExplicitVersionWithDateInAnyCase() {
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song v3 2026-09-04.cpr"), 3)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song V3 2026-09-04.cpr"), 3)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song V3.cpr"), 3)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song v3 175705.cpr"), 3)
-    }
-
-    func testCompactDateAndTimestampSuffixesAreNotVersions() {
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 20260904.cpr"))
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 2026-09-04 175705.cpr"))
-    }
-
-    func testNonTrailingDateIsNotVersion() {
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 2026-09-04 mix.cpr"))
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song 3 2026-09-04 mix.cpr"), 3)
-    }
-
-    func testPrefixDateIsNotVersion() {
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "2026-09-04 Song.cpr"))
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "2026-09-04 Song 3.cpr"), 3)
-    }
-
-    func testBracketDateWithTrailingWordIsNotVersion() {
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song [2026-09-04] mix.cpr"))
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song 3 [2026-09-04] mix.cpr"), 3)
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song [2026-09-04 175705] mix.cpr"))
-    }
-
-    func testDayFirstDatesAndBPMAreNotVersions() {
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Beat 140 BPM.cpr"))
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Beat_92bpm.cpr"))
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 04-09-2026.cpr"))
-        XCTAssertNil(ProjectVersionDetector.parseVersionNumber(from: "Song 04_09_26.cpr"))
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Beat 140 BPM 3.cpr"), 3)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song 3 04-09-2026.cpr"), 3)
-        XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: "Song-02.cpr"), 2)
+    func testParsesVersionNumbersFromProjectFileNames() {
+        // Each group is one rule; the rule names the case in the failure message.
+        let groups: [(rule: String, cases: [(String, Int?)])] = [
+            ("an explicit version", [("Neon Hook v3.cpr", 3)]),
+            ("a bare year or timestamp is not a version", [
+                ("Song 2024.cpr", nil), ("Song 1998.cpr", nil), ("Song 175705.cpr", nil), ("Song mix.cpr", nil),
+            ]),
+            ("a small bare version is kept", [("Song 3.cpr", 3), ("Radio-04.cpr", 4), ("Song_12.cpr", 12)]),
+            ("an explicit version wins over a date suffix", [
+                ("Song v3 2024.cpr", 3), ("Song v3 2024-09-04.cpr", 3), ("Song v3 [2026-09-04 175705].cpr", 3),
+            ]),
+            ("a large explicit version is kept", [("Song v175705.cpr", 175705), ("Song v99.cpr", 99)]),
+            ("a date-only suffix is not a version", [
+                ("Song 2026-09-04.cpr", nil), ("Song 2026-09-04 175705.cpr", nil), ("Song [2026-09-04 175705].cpr", nil),
+            ]),
+            ("a small bare version before a date suffix", [("Song 3 2026-09-04.cpr", 3), ("Song 3 175705.cpr", 3)]),
+            ("an explicit version with a date, in any case", [
+                ("Song v3 2026-09-04.cpr", 3), ("Song V3 2026-09-04.cpr", 3), ("Song V3.cpr", 3), ("Song v3 175705.cpr", 3),
+            ]),
+            ("compact date and timestamp suffixes are not versions", [
+                ("Song 20260904.cpr", nil), ("Song 2026-09-04 175705.cpr", nil),
+            ]),
+            ("a non-trailing date is not a version", [("Song 2026-09-04 mix.cpr", nil), ("Song 3 2026-09-04 mix.cpr", 3)]),
+            ("a prefix date is not a version", [("2026-09-04 Song.cpr", nil), ("2026-09-04 Song 3.cpr", 3)]),
+            ("a bracket date with a trailing word is not a version", [
+                ("Song [2026-09-04] mix.cpr", nil), ("Song 3 [2026-09-04] mix.cpr", 3), ("Song [2026-09-04 175705] mix.cpr", nil),
+            ]),
+            ("day-first dates and BPM are not versions", [
+                ("Beat 140 BPM.cpr", nil), ("Beat_92bpm.cpr", nil), ("Song 04-09-2026.cpr", nil), ("Song 04_09_26.cpr", nil),
+                ("Beat 140 BPM 3.cpr", 3), ("Song 3 04-09-2026.cpr", 3), ("Song-02.cpr", 2),
+            ]),
+        ]
+        for (rule, cases) in groups {
+            for (name, expected) in cases {
+                XCTAssertEqual(ProjectVersionDetector.parseVersionNumber(from: name), expected, "\(name): \(rule)")
+            }
+        }
     }
 }

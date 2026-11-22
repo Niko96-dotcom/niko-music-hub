@@ -41,7 +41,7 @@ Environment variables:
 
 ## Scan summary line
 
-After a scan the app logs one scan summary line (`ArchiveScanDiagnostics.summaryLine`). It lists at most **five** song titles when several songs have warnings; more titles appear as `and N more` (the eight-song **Summary Warning** fixture, `ArchiveScanDiagnosticsSummaryTruncationFixtureTests`).
+After a scan the app logs one scan summary line (`ArchiveScanDiagnostics.summaryLine`). It lists at most **five** song titles when several songs have warnings; more titles appear as `and N more` (the eight-song **Summary Warning** fixture, `ArchiveScanDiagnosticsTests.testSummaryTruncationFixtureProducesTruncatedSummaryLine`).
 
 ## Local gates
 

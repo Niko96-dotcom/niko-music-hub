@@ -38,37 +38,6 @@ final class PreviewHookLocatorTests: XCTestCase {
         for index in burstStart..<burstEnd {
             samples[index] = index % 2 == 0 ? Int16.max : Int16.min
         }
-
-        var data = Data()
-        let channelCount: UInt16 = 1
-        let bitsPerSample: UInt16 = 16
-        let blockAlign = channelCount * bitsPerSample / 8
-        let byteRate = UInt32(sampleRate) * UInt32(blockAlign)
-        let audioByteCount = UInt32(samples.count * MemoryLayout<Int16>.size)
-        let riffByteCount = UInt32(36) + audioByteCount
-
-        func appendASCII(_ string: String) { data.append(contentsOf: string.utf8) }
-        func appendLE<T: FixedWidthInteger>(_ value: T) {
-            var little = value.littleEndian
-            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
-        }
-
-        appendASCII("RIFF")
-        appendLE(riffByteCount)
-        appendASCII("WAVE")
-        appendASCII("fmt ")
-        appendLE(UInt32(16))
-        appendLE(UInt16(1))
-        appendLE(channelCount)
-        appendLE(UInt32(sampleRate))
-        appendLE(byteRate)
-        appendLE(blockAlign)
-        appendLE(bitsPerSample)
-        appendASCII("data")
-        appendLE(audioByteCount)
-        for sample in samples {
-            appendLE(UInt16(bitPattern: sample))
-        }
-        try data.write(to: url, options: .atomic)
+        try TestAudio.wav(sampleRate: UInt32(sampleRate), samples: samples).write(to: url, options: .atomic)
     }
 }

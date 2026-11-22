@@ -231,6 +231,45 @@ final class NewSongFolderCreatorTests: XCTestCase {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
+
+    func testNewSongCreator() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("new-song-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let song = try NewSongFolderCreator.create(
+            request: NewSongRequest(name: "Fresh Track", root: root, appNote: "seed"),
+            protectedRoots: []
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: song.folderPath.path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: song.folderPath.appendingPathComponent("Mixdown", isDirectory: true).path
+        ))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: song.folderPath.appendingPathComponent("Stems", isDirectory: true).path
+        ))
+        XCTAssertEqual(song.workflowStatus, .songstarterBeat)
+    }
+
+    func testNewSongCreatorRejectsNamesThatEscapeDestinationRoot() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("new-song-contained-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertThrowsError(
+            try NewSongFolderCreator.create(
+                request: NewSongRequest(name: "../Outside", root: root),
+                protectedRoots: []
+            )
+        ) { error in
+            XCTAssertEqual(error as? NewSongFolderCreator.CreationError, .invalidName)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.deletingLastPathComponent().appendingPathComponent("Outside").path
+        ))
+    }
 }
 
 private enum InjectedCreationError: Error {

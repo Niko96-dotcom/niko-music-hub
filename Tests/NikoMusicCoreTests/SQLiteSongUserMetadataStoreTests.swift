@@ -253,6 +253,31 @@ final class SQLiteSongUserMetadataStoreTests: XCTestCase {
         case open
         case exec
     }
+
+    func testMetadataRoundtripExtendedFields() throws {
+        let databaseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meta-ext-\(UUID().uuidString).sqlite")
+        let store = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+
+        let metadata = SongUserMetadata(
+            songID: "/tmp/song",
+            collaboratorIDs: ["c1"],
+            workflowStatus: .sessionProd,
+            isIgnored: true,
+            cprSelectionMode: .manual,
+            manualMainCPRID: "cpr-1",
+            ignoredCPRVersionIDs: ["cpr-2"]
+        )
+        try store.upsert(metadata)
+        let loaded = try XCTUnwrap(try store.loadAll()["/tmp/song"])
+        XCTAssertEqual(loaded.collaboratorIDs, ["c1"])
+        XCTAssertEqual(loaded.workflowStatus, .sessionProd)
+        XCTAssertTrue(loaded.isIgnored)
+        XCTAssertEqual(loaded.cprSelectionMode, .manual)
+        XCTAssertEqual(loaded.manualMainCPRID, "cpr-1")
+        XCTAssertEqual(loaded.ignoredCPRVersionIDs, ["cpr-2"])
+    }
 }
 
 /// Per-row integrity: one bad row cannot hide good rows, corrupt rows are

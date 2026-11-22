@@ -1,6 +1,9 @@
 import XCTest
 @testable import NikoMusicCore
 
+/// Keeping the index current: `sync(from:)` and `rebuild(from:)` against a fresh index. Indexing, syncing and
+/// matching run on several cores for large catalogs; over a catalog far past the parallel threshold they must
+/// return exactly what a one-song-at-a-time pass returns.
 final class MusicSearchIndexSyncTests: XCTestCase {
     private func makeSong(
         title: String,
@@ -177,5 +180,122 @@ final class MusicSearchIndexSyncTests: XCTestCase {
         index.sync(from: [])
         XCTAssertTrue(index.songs.isEmpty)
         XCTAssertTrue(index.search("neon").isEmpty)
+    }
+
+    // MARK: - Rebuild
+
+    func testRepeatedQueriesUseMetadataFromTheLatestRebuild() {
+        var song = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Seed"),
+                        originalFolderName: "Seed", displayTitle: "Seed", virtualTitle: "Glühwurm")
+        var index = MusicSearchIndex(songs: [song])
+        XCTAssertEqual(index.search("gluhwurm").map(\.id), [song.id])
+        song.virtualTitle = "Ocean"
+        index.rebuild(from: [song])
+        XCTAssertTrue(index.search("gluhwurm").isEmpty)
+        XCTAssertEqual(index.search("ocean").map(\.id), [song.id])
+    }
+    func testUnrebuiltIndexIsStableAndRebuildInvalidatesNormalizedCache() {
+        // Guards a future normalized-field cache: without rebuild nothing changes;
+        // with rebuild the new metadata is visible and the old digest is gone.
+        // Covers title, alias, collaborator, note and folder paths in one probe.
+        var song = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Cache"),
+                        originalFolderName: "Cache Folder", displayTitle: "Cache Title",
+                        sidecarNotes: "cache notes", aliases: ["Cache Alias"],
+                        appNote: "cache approval", collaboratorNames: ["Cache Maria"])
+        let index = MusicSearchIndex(songs: [song])
+        func signature(_ results: [MusicSearchResult]) -> String {
+            results.map { "\($0.song.id)|\($0.score)|\($0.matchSummary)" }.joined(separator: "\n")
+        }
+        let before = signature(index.searchResults("cache"))
+        XCTAssertFalse(before.isEmpty)
+        XCTAssertEqual(signature(index.searchResults("cache")), before)
+        // Mutating the caller's copy alone must not leak into the index.
+        song.virtualTitle = "ZZ Top Unique Invalidation Title"
+        song.aliases = ["Unrelated"]
+        song.collaboratorNames = ["Unrelated"]
+        song.sidecarNotes = "unrelated"
+        song.appNote = "unrelated"
+        XCTAssertEqual(signature(index.searchResults("cache")), before)
+        XCTAssertTrue(index.searchResults("top").isEmpty)
+        var rebuilt = index
+        rebuilt.rebuild(from: [song])
+        // The folder is unchanged: originalFolderName "Cache Folder" still
+        // contains "cache", so the rebuilt index must still match via folder
+        // (not empty), but with a new score/explanation because the title,
+        // alias, collaborator and notes no longer contain "cache".
+        let rebuiltCache = rebuilt.searchResults("cache")
+        XCTAssertFalse(rebuiltCache.isEmpty)
+        XCTAssertEqual(rebuiltCache.map(\.song.id), [song.id])
+        XCTAssertTrue(rebuiltCache.first?.matchSummary.contains("folder") == true)
+        XCTAssertNotEqual(signature(rebuiltCache), before)
+        // Removed metadata/collaborator must no longer match on their own terms.
+        XCTAssertTrue(rebuilt.searchResults("maria").isEmpty)
+        XCTAssertTrue(rebuilt.searchResults("alias").isEmpty)
+        XCTAssertTrue(rebuilt.searchResults("approval").isEmpty)
+        XCTAssertEqual(rebuilt.search("top").map(\.id), [song.id])
+        XCTAssertNotEqual(signature(rebuilt.searchResults("top")), before)
+    }
+
+    // MARK: - Large catalogs (parallel paths)
+
+    private func makeCatalog(count: Int) -> [Song] {
+        let adjectives = ["Amber", "Neon", "Velvet", "Hollow", "Golden", "Silent", "Electric", "Paper"]
+        let nouns = ["Moth", "Hook", "Tide", "Signal", "Harbor", "Engine", "Garden", "Mirror"]
+        return (0..<count).map { index in
+            let title = "\(adjectives[index % 8]) \(nouns[(index / 8) % 8]) \(index)"
+            return Song(
+                folderPath: URL(fileURLWithPath: "/parallel-search/\(title)", isDirectory: true),
+                originalFolderName: title, displayTitle: title,
+                aliases: index % 11 == 0 ? ["Demo \(index)"] : [],
+                appNote: index % 13 == 0 ? "note about \(nouns[index % 8])" : nil,
+                collaboratorNames: index % 9 == 0 ? ["Maria Klein"] : [],
+                workflowStatus: index % 5 == 0 ? .song : nil
+            )
+        }
+    }
+
+    /// The straightforward one-song-at-a-time search, written against the matcher directly.
+    private func serialSearch(_ songs: [Song], _ query: String) -> [MusicSearchResult] {
+        let tokens = MusicSearchMatcher.tokens(from: query)
+        let scored = songs.compactMap { song -> (MusicSearchResult, MusicSearchMatchTier)? in
+            let details = MusicSearchMatcher.matchDetails(song: song, queryTokens: tokens)
+            let score = details.reduce(0) { $0 + $1.score }
+            guard score > 0 else { return nil }
+            return (MusicSearchResult(song: song, score: score, details: details), details.map(\.kind.tier).max() ?? .primary)
+        }
+        guard let best = scored.map(\.1).min() else { return [] }
+        return scored.filter { $0.1 == best }.map(\.0).sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.song.effectiveDisplayTitle.localizedCaseInsensitiveCompare(rhs.song.effectiveDisplayTitle) == .orderedAscending
+        }
+    }
+
+    func testLargeCatalogSearchMatchesTheSerialPass() {
+        let songs = makeCatalog(count: 1_500)
+        let index = MusicSearchIndex(songs: songs)
+        for query in ["neon", "amber hook", "maria", "demo 11", "nion hok", "song", "zzzz absent", "velvet signal 100"] {
+            let parallel = index.searchResults(query)
+            let reference = serialSearch(songs, query)
+            XCTAssertEqual(parallel.map(\.song.id), reference.map(\.song.id), query)
+            XCTAssertEqual(parallel.map(\.score), reference.map(\.score), query)
+            XCTAssertEqual(parallel.map(\.matchSummary), reference.map(\.matchSummary), query)
+        }
+    }
+
+    func testLargeCatalogSyncMatchesAFreshIndexAfterEdits() {
+        var songs = makeCatalog(count: 1_500)
+        var synced = MusicSearchIndex(songs: songs)
+        songs[10].aliases = ["renamed alias"]
+        songs[700].displayTitle = "Completely New Title"
+        songs[1_200].scanWarnings = ["cannot read stems"]
+        songs.remove(at: 5)
+        songs.append(makeCatalog(count: 1_501).last!)
+        synced.sync(from: songs)
+        let fresh = MusicSearchIndex(songs: songs)
+        for query in ["renamed", "completely", "stems", "neon", "1500"] {
+            XCTAssertEqual(synced.searchResults(query).map(\.song.id), fresh.searchResults(query).map(\.song.id), query)
+            XCTAssertEqual(synced.searchResults(query).map(\.score), fresh.searchResults(query).map(\.score), query)
+        }
+        XCTAssertEqual(synced.songs, songs)
     }
 }
