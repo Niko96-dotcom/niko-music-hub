@@ -254,6 +254,9 @@ extension LiveProjectVaultRuntime {
         let reviews = try catalogStore.loadReviews()
         let reconciliation: ProjectCatalogReconciliation
         do {
+            // On the whole catalog: the filter below sets entries aside by ID, so it would
+            // hide two entries that share one from the reconciler's own check.
+            try ProjectCatalogReconciler.requireUniqueProjectIDs(existing)
             reconciliation = try ProjectCatalogReconciler().reconcile(
                 existing: existing.filter { !separateIDs.contains($0.record.id) },
                 existingReviews: reviews,

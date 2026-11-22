@@ -27,6 +27,61 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertTrue(try fixture.transferStore().recoverableRestoreRecords().isEmpty)
     }
 
+    /// A malformed catalog holds one project's ID in two rows; another project, beside it, was
+    /// interrupted while its Active copy was removed. The launch preflight reads the catalog,
+    /// and the repeated ID must not stop it: recovery still moves the interrupted removal to
+    /// needs-review, where Recover acts, and touches no file and no catalog row.
+    func testLaunchRecoveryHoldsAnInterruptedRemovalBesideARepeatedProjectID() async throws {
+        let fixture = try FriendsWorkflowFixture()
+        defer { fixture.cleanup() }
+        let song = Song(folderPath: fixture.project,
+            originalFolderName: fixture.project.lastPathComponent, displayTitle: "Friends Workflow Song")
+        let archived = try await fixture.runtime().archive(song: song, trigger: .backupCopy)
+        var interrupted = try XCTUnwrap(archived.transfer)
+        XCTAssertEqual(interrupted.state, .archiveVerified)
+        interrupted.plantJournalState(.removingActiveCopy)
+        try fixture.transferStore().save(interrupted)
+
+        let repeated = ProjectID()
+        XCTAssertNotEqual(repeated, interrupted.projectID)
+        for (key, folder) in [(repeated.description, "Other Song"), ("cdcdcdcd-0000-4000-8000-0000000000ff", "Other Song copy")] {
+            try StrayProjectCatalogRow.insert(
+                ProjectCatalogEntry(
+                    record: ProjectRecord(
+                        id: repeated,
+                        canonicalTitle: "Other Song",
+                        locations: [ProjectLocation(rootID: fixture.activeID, relativePath: folder, kind: .active)]
+                    ),
+                    evidence: ProjectIdentityEvidence(folderName: folder, cubaseFiles: [])
+                ),
+                underKey: key,
+                into: fixture.database
+            )
+        }
+        let catalogBefore = try fixture.catalogStore().loadEntries()
+        XCTAssertEqual(catalogBefore.filter { $0.record.id == repeated }.count, 2)
+        func paths(under folder: URL) throws -> [String] {
+            try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted()
+        }
+        let activeBefore = try paths(under: fixture.active)
+        let archiveBefore = try paths(under: fixture.archive)
+
+        let relaunchedRuntime = try fixture.runtime()
+        let model = fixture.viewModel(runtime: relaunchedRuntime, archiveRootWatcher: nil)
+        await model.vault.recoverProjectVaultAndRefresh()
+
+        let held = try XCTUnwrap(try fixture.transferStore().record(id: interrupted.id))
+        XCTAssertEqual(held.state, .recoveryRequired)
+        XCTAssertEqual(held.error?.origin, .removingActiveCopy)
+        let snapshots = try await relaunchedRuntime.snapshots()
+        XCTAssertEqual(snapshots.first { $0.record.id == interrupted.projectID }?.transfer?.state, .recoveryRequired)
+        XCTAssertEqual(try fixture.catalogStore().loadEntries(), catalogBefore)
+        XCTAssertEqual(try paths(under: fixture.active), activeBefore)
+        XCTAssertEqual(try paths(under: fixture.archive), archiveBefore)
+        try VaultManifestBuilder().verify(fixture.sourceManifest, at: fixture.project)
+        try VaultManifestBuilder().verify(try XCTUnwrap(held.manifest), at: held.destinationURL)
+    }
+
     func testRestoreDialogSelectsVersionAndKeepsOccupiedDestination() async throws {
         let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }

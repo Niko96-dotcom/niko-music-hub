@@ -261,10 +261,7 @@ public struct ProjectCatalogReconciler: Sendable {
         observation: ProjectCatalogObservation,
         observedAt: Date = Date()
     ) throws -> ProjectCatalogReconciliation {
-        var seenIDs: Set<ProjectID> = []
-        if let repeated = existing.first(where: { !seenIDs.insert($0.record.id).inserted }) {
-            throw Ambiguity.duplicateProjectID(repeated.record.id)
-        }
+        try Self.requireUniqueProjectIDs(existing)
         var pass = Pass(
             existing: existing,
             entries: existing,
@@ -274,6 +271,15 @@ public struct ProjectCatalogReconciler: Sendable {
         )
         try pass.run()
         return ProjectCatalogReconciliation(entries: pass.entries, reviews: pass.reviews, metadataMigrations: pass.migrations)
+    }
+
+    /// Step 0 of `reconcile`. A caller that hands `reconcile` only a part of the catalog runs
+    /// this on the whole catalog first: the part can leave out the entries that share an ID.
+    public static func requireUniqueProjectIDs(_ entries: [ProjectCatalogEntry]) throws {
+        var seenIDs: Set<ProjectID> = []
+        if let repeated = entries.first(where: { !seenIDs.insert($0.record.id).inserted }) {
+            throw Ambiguity.duplicateProjectID(repeated.record.id)
+        }
     }
 
     /// One observation against the catalog. Every lookup scans `entries` in order, so an

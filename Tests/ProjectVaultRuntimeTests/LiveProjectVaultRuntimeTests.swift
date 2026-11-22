@@ -5280,6 +5280,57 @@ extension LiveProjectVaultRuntimeTests {
         XCTAssertEqual(try fixture.catalogStore().loadEntries().map(\.record.id), [shared])
     }
 
+    /// A malformed catalog holds one project ID in two rows. Before it reconciles, the runtime
+    /// sets aside, by ID, the entries of other Active folders that still exist, so the
+    /// reconciler alone would see neither row here. The check runs on the whole catalog.
+    func testOneProjectIDInTwoCatalogRowsRefusesTheArchiveBeforeAnythingIsWritten() async throws {
+        for strayPath in ["Sibling", "Synthetic Song"] {
+            let fixture = try Fixture()
+            defer { fixture.cleanup() }
+            try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
+            _ = try fixture.makeAdditionalSong(named: "Sibling")
+            let repeated = ProjectID()
+            try fixture.saveCatalogEntry(projectID: repeated, activePaths: ["Sibling"], byteCount: 99)
+            try StrayProjectCatalogRow.insert(
+                ProjectCatalogEntry(
+                    record: ProjectRecord(
+                        id: repeated,
+                        canonicalTitle: "Synthetic Song",
+                        locations: [ProjectLocation(rootID: fixture.activeID, relativePath: strayPath, kind: .active, availability: .local)]
+                    ),
+                    evidence: ProjectIdentityEvidence(
+                        folderName: strayPath,
+                        cubaseFiles: [ProjectFileIdentity(name: "Stray.cpr", byteCount: 7, modifiedAt: Date(timeIntervalSince1970: 3))]
+                    )
+                ),
+                underKey: "cdcdcdcd-0000-4000-8000-0000000000ff",
+                into: fixture.database
+            )
+            XCTAssertEqual(try fixture.catalogStore().loadEntries().map(\.record.id), [repeated, repeated], strayPath)
+            let rowsBefore = try fixture.catalogRows()
+            let activeBefore = try fixture.files(under: fixture.active)
+            let runtime = try fixture.runtime()
+
+            do {
+                _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
+                XCTFail("a catalog with one project ID in two rows must refuse the archive: \(strayPath)")
+            } catch {
+                XCTAssertEqual(
+                    error as? ProjectVaultRuntimeError,
+                    .identityAmbiguous(title: "Synthetic Song", reason: "The library lists one project more than once."),
+                    strayPath
+                )
+            }
+
+            XCTAssertEqual(try fixture.catalogRows(), rowsBefore, strayPath)
+            XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty, strayPath)
+            let pendingReview = await runtime.consumePendingIdentityReview()
+            XCTAssertNil(pendingReview, "there are no two projects to choose between: \(strayPath)")
+            XCTAssertEqual(try fixture.files(under: fixture.active), activeBefore, strayPath)
+            XCTAssertTrue(try fixture.files(under: fixture.archive).isEmpty, strayPath)
+        }
+    }
+
     func testDoneCopyDecoupledFromSchedulerOptInKeepsActive() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }

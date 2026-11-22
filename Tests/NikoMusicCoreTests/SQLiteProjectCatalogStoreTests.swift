@@ -172,10 +172,11 @@ final class SQLiteProjectCatalogStoreTests: XCTestCase {
     }
 
     /// The row key stands beside the JSON and is not compared with the ID inside it, so a
-    /// malformed database can hold one project ID in two rows. Handing both out lets a caller
-    /// pick one, or fold both, as the project: the load fails, like a row that does not
-    /// decode, and nothing is rewritten.
-    func testOneProjectIDInTwoRowsFailsTheLoadAndLeavesTheRowsUntouched() throws {
+    /// malformed database can hold one project ID in two rows. A load hands the rows out as
+    /// they are stored, so the projects beside them stay readable (launch recovery reads the
+    /// catalog first); the reconciler refuses such a catalog. The write that finds its entry
+    /// by ID stops before it picks one of the two, and nothing is rewritten.
+    func testOneProjectIDInTwoRowsLoadsAsStoredAndRefusesTheActiveLocationWrite() throws {
         let databaseURL = temporaryDatabaseURL()
         defer { removeDatabase(at: databaseURL) }
         let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
@@ -211,26 +212,36 @@ final class SQLiteProjectCatalogStoreTests: XCTestCase {
         let rawBefore = try rawRows(database)
         XCTAssertEqual(rawBefore.count, 4)
 
-        XCTAssertThrowsError(try catalogStore.loadEntries()) { error in
-            guard case SQLiteArchiveDatabase.StoreError.decode = error else {
-                return XCTFail("expected the load to fail as unreadable, got \(error)")
-            }
+        let loaded = try catalogStore.loadEntries()
+        XCTAssertEqual(loaded.count, 4)
+        XCTAssertEqual(loaded.filter { $0.record.id == projectID(1) }.count, 2)
+        XCTAssertEqual(Set(loaded.map(\.record.id)), [projectID(1), projectID(2), projectID(3)])
+        XCTAssertThrowsError(try ProjectCatalogReconciler.requireUniqueProjectIDs(loaded)) { error in
+            XCTAssertEqual(error as? ProjectCatalogReconciler.Ambiguity, .duplicateProjectID(projectID(1)))
         }
-        XCTAssertThrowsError(try catalogStore.persistActiveLocation(
-            projectID: projectID(2),
-            location: ProjectLocation(rootID: rootID, relativePath: "Mirror moved", kind: .active)
-        )) { error in
-            guard case SQLiteArchiveDatabase.StoreError.decode = error else {
-                return XCTFail("expected the write to stop at the unreadable catalog, got \(error)")
+        // The write rewrites every row under its ID, so it stops for the repeated ID and for
+        // a project beside it alike.
+        for target in [projectID(1), projectID(2)] {
+            XCTAssertThrowsError(try catalogStore.persistActiveLocation(
+                projectID: target,
+                location: ProjectLocation(rootID: rootID, relativePath: "Mirror moved", kind: .active)
+            )) { error in
+                guard case SQLiteArchiveDatabase.StoreError.decode = error else {
+                    return XCTFail("expected the write to stop at the repeated project ID, got \(error)")
+                }
             }
         }
         XCTAssertEqual(try rawRows(database), rawBefore)
 
-        // Only the repeated ID stops the load: without the stray row the catalog reads again.
+        // Only the repeated ID stops the write: without the stray row the location is stored.
         try database.withConnection { db in
             XCTAssertEqual(sqlite3_exec(db, "DELETE FROM project_catalog WHERE project_id = '\(strayKey)';", nil, nil, nil), SQLITE_OK)
         }
-        XCTAssertEqual(try catalogStore.loadEntries().map(\.record.id), [projectID(1), projectID(2), projectID(3)])
+        try ProjectCatalogReconciler.requireUniqueProjectIDs(try catalogStore.loadEntries())
+        let moved = ProjectLocation(rootID: rootID, relativePath: "Mirror moved", kind: .active)
+        try catalogStore.persistActiveLocation(projectID: projectID(2), location: moved)
+        let stored = try XCTUnwrap(try catalogStore.loadEntries().first { $0.record.id == projectID(2) })
+        XCTAssertEqual(stored.record.locations.map(\.relativePath), ["Mirror moved"])
     }
 
     func testMergedEntryIsDurableAcrossStoreReopen() throws {
