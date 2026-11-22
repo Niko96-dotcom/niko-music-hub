@@ -1,4 +1,6 @@
 import CoreTestSupport
+import CryptoKit
+import Darwin
 import Foundation
 import SQLite3
 import XCTest
@@ -254,38 +256,212 @@ final class SQLiteArchiveBackupTests: XCTestCase {
         XCTAssertEqual(try SQLiteArchiveIndexStore(database: reopened).loadLatest(), snapshot)
     }
 
-    func testBackupFallsBackWhenVolumeHasNoHardLinks() throws {
+    // MARK: - Stage, verify, promote
+
+    /// The one SHA-256 is of the staged file: the file in the owned staging
+    /// folder that the integrity check read and that the move then promotes.
+    /// It is not the live source (WAL mode, other bytes), and the destination
+    /// holds exactly the hashed bytes.
+    func testBackupReturnsTheHashOfTheStagedFileItPromotes() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let sourceURL = root.appendingPathComponent("source.sqlite", isDirectory: false)
-        let database = try SQLiteArchiveDatabase(databaseURL: sourceURL)
-        let indexStore = try SQLiteArchiveIndexStore(database: database)
-        let snapshot = ArchiveIndexSnapshot(
-            roots: ["/archive"],
-            songs: [],
-            scannedAt: Date(timeIntervalSince1970: 11)
-        )
-        try indexStore.save(snapshot)
-        // exFAT/FAT/SMB: link() is unsupported. First the no-replace rename
-        // takes over; then, with rename also unsupported, the exclusive copy.
-        let noLink: SQLiteArchiveDatabase.BackupPromotionCall = { _, _ in ENOTSUP }
-        let noRename: SQLiteArchiveDatabase.BackupPromotionCall = { _, _ in ENOTSUP }
-        let cases: [(String, SQLiteArchiveDatabase.BackupPromotionCall)] = [
-            ("renamed.sqlite", SQLiteArchiveDatabase.systemExclusiveRename),
-            ("copied.sqlite", noRename),
-        ]
-        for (name, renameFile) in cases {
-            let destinationURL = root.appendingPathComponent(name, isDirectory: false)
-            try database.backup(to: destinationURL, linkFile: noLink, renameFile: renameFile)
-            try SQLiteArchiveDatabase.verifyBackupFileIntegrity(at: destinationURL)
-            XCTAssertEqual(try headerBytes(at: destinationURL), [1, 1])
-            let reopened = try SQLiteArchiveDatabase(databaseURL: destinationURL)
-            XCTAssertEqual(try SQLiteArchiveIndexStore(database: reopened).loadLatest(), snapshot)
+        let (database, snapshot) = try seededDatabase(in: root)
+        let destinationURL = root.appendingPathComponent("export.sqlite", isDirectory: false)
+        let promoted = PromotionLog()
+        var calls = SQLiteArchiveDatabase.BackupSystemCalls()
+        calls.rename = { staged, destination in
+            promoted.record(staged: staged, digest: Self.sha256Hex(atPath: staged), destinationExisted:
+                FileManager.default.fileExists(atPath: destination))
+            return Darwin.renamex_np(staged, destination, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
         }
-        let leftovers = try FileManager.default.contentsOfDirectory(atPath: root.path)
-            .filter { $0.contains(".staging-") }
-        XCTAssertEqual(leftovers, [])
+
+        let digest = try database.backup(to: destinationURL, calls: calls)
+
+        XCTAssertEqual(promoted.staged.count, 1, "one promotion")
+        let staged = URL(fileURLWithPath: try XCTUnwrap(promoted.staged.first))
+        XCTAssertEqual(staged.lastPathComponent, "export.sqlite")
+        XCTAssertTrue(staged.deletingLastPathComponent().lastPathComponent.hasPrefix("export.sqlite.staging-"),
+            "the staged file sits in the owned staging folder: \(staged.path)")
+        XCTAssertEqual(staged.deletingLastPathComponent().deletingLastPathComponent().path, root.path)
+        XCTAssertEqual(promoted.destinationExisted, [false], "nothing is at the destination before the move")
+        XCTAssertEqual(digest, promoted.digests.first, "the returned hash is the staged file's at the move")
+        XCTAssertEqual(digest, Self.sha256Hex(atPath: destinationURL.path), "the destination is the hashed file")
+        XCTAssertNotEqual(digest, Self.sha256Hex(atPath: database.fileURL.path), "the hash is not the live source's")
+        XCTAssertEqual(try headerBytes(at: destinationURL), [1, 1])
+        try assertNoStagingLeftovers(in: root)
+        let reopened = try SQLiteArchiveDatabase(databaseURL: destinationURL)
+        XCTAssertEqual(try SQLiteArchiveIndexStore(database: reopened).loadLatest(), snapshot)
+    }
+
+    /// The promotion is a no-replace move (the production `RENAME_EXCL` call
+    /// runs here), and the copy that stands in for it creates exclusively. A
+    /// file or a symlink that appears at the destination after it was found
+    /// free, while the staged copy is written, is never overwritten.
+    func testPromotionNeverReplacesADestinationThatAppearsInTheLastInstant() throws {
+        for path in ["the exclusive rename", "the exclusive copy"] {
+            for occupant in ["a file", "a symlink"] {
+                let root = temporaryRoot()
+                defer { removeTemporaryRoot(root) }
+                let (database, _) = try seededDatabase(in: root)
+                let sourceURL = root.appendingPathComponent("bundle.sqlite", isDirectory: false)
+                let sourceDigest = try database.backup(to: sourceURL)
+                let destinationURL = root.appendingPathComponent("installed.sqlite", isDirectory: false)
+                let targetURL = root.appendingPathComponent("target.txt", isDirectory: false)
+                try Data("target".utf8).write(to: targetURL)
+                var calls = SQLiteArchiveDatabase.BackupSystemCalls()
+                let productionSync = calls.sync
+                // The staged copy is synced after the destination was found
+                // free and before the promotion: the occupant arrives there.
+                calls.sync = { descriptor in
+                    if occupant == "a file" {
+                        FileManager.default.createFile(atPath: destinationURL.path, contents: Data("occupant".utf8))
+                    } else {
+                        try? FileManager.default.createSymbolicLink(atPath: destinationURL.path, withDestinationPath: targetURL.path)
+                    }
+                    return productionSync(descriptor)
+                }
+                if path == "the exclusive copy" { calls.rename = { _, _ in ENOTSUP } }
+
+                XCTAssertThrowsError(try SQLiteArchiveDatabase.installVerifiedCopy(
+                    of: sourceURL, to: destinationURL, expectedSHA256: sourceDigest, calls: calls
+                ), "\(path), \(occupant)") { error in
+                    XCTAssertEqual(
+                        error as? SQLiteArchiveDatabase.BackupError,
+                        occupant == "a file" ? .destinationOccupied(destinationURL.path) : .destinationIsSymlink(destinationURL.path),
+                        "\(path), \(occupant)"
+                    )
+                }
+
+                if occupant == "a file" {
+                    XCTAssertEqual(try Data(contentsOf: destinationURL), Data("occupant".utf8), "\(path): the occupant is as it was")
+                } else {
+                    XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: destinationURL.path), targetURL.path, path)
+                }
+                XCTAssertEqual(try Data(contentsOf: targetURL), Data("target".utf8), "\(path), \(occupant)")
+                try assertNoStagingLeftovers(in: root)
+                XCTAssertEqual(Self.sha256Hex(atPath: sourceURL.path), sourceDigest, "the source is as it was")
+            }
+        }
+    }
+
+    /// exFAT, FAT and SMB have no `RENAME_EXCL`. The copy that stands in is
+    /// created exclusively, synced once, and holds exactly the bytes of the
+    /// verified staged file.
+    func testBackupCopiesWhereTheVolumeHasNoExclusiveRename() throws {
+        let root = temporaryRoot()
+        defer { removeTemporaryRoot(root) }
+        let (database, snapshot) = try seededDatabase(in: root)
+        let destinationURL = root.appendingPathComponent("copied.sqlite", isDirectory: false)
+        let promoted = PromotionLog()
+        let synced = PromotionLog()
+        var calls = SQLiteArchiveDatabase.BackupSystemCalls()
+        calls.rename = { staged, _ in
+            promoted.record(staged: staged, digest: Self.sha256Hex(atPath: staged), destinationExisted: false)
+            return ENOTSUP
+        }
+        calls.sync = { descriptor in
+            synced.record(staged: "", digest: "", destinationExisted: false)
+            return Darwin.fcntl(descriptor, F_FULLFSYNC) == 0 || Darwin.fsync(descriptor) == 0 ? 0 : errno
+        }
+
+        let digest = try database.backup(to: destinationURL, calls: calls)
+
+        XCTAssertEqual(synced.staged.count, 1, "the copy is synced once")
+        XCTAssertEqual(digest, promoted.digests.first)
+        XCTAssertEqual(digest, Self.sha256Hex(atPath: destinationURL.path), "the copy holds the staged file's bytes")
+        try SQLiteArchiveDatabase.verifyBackupFileIntegrity(at: destinationURL)
+        XCTAssertEqual(try headerBytes(at: destinationURL), [1, 1])
+        let reopened = try SQLiteArchiveDatabase(databaseURL: destinationURL)
+        XCTAssertEqual(try SQLiteArchiveIndexStore(database: reopened).loadLatest(), snapshot)
+        try assertNoStagingLeftovers(in: root)
+    }
+
+    /// The copy counts only once it is synced and hashes like the staged file.
+    /// A failed sync, or a copy that differs from the verified staged file,
+    /// ends in a refusal, and the copy this call created is removed.
+    func testTheFallbackCopyMustSyncAndHashLikeTheStagedFile() throws {
+        for failure in ["the sync fails", "the copy differs"] {
+            let root = temporaryRoot()
+            defer { removeTemporaryRoot(root) }
+            let (database, _) = try seededDatabase(in: root)
+            let destinationURL = root.appendingPathComponent("copied.sqlite", isDirectory: false)
+            var calls = SQLiteArchiveDatabase.BackupSystemCalls()
+            calls.rename = { _, _ in ENOTSUP }
+            calls.sync = { descriptor in
+                guard failure == "the copy differs" else { return EIO }
+                // One changed byte in the copy, written through its own descriptor.
+                XCTAssertEqual(Darwin.pwrite(descriptor, [UInt8(0x58)], 1, 200), 1)
+                return 0
+            }
+
+            XCTAssertThrowsError(try database.backup(to: destinationURL, calls: calls), failure) { error in
+                guard let backupError = error as? SQLiteArchiveDatabase.BackupError else {
+                    return XCTFail("expected BackupError, got \(error)")
+                }
+                switch (failure, backupError) {
+                case ("the sync fails", .ioFailed), ("the copy differs", .integrityFailed): break
+                default: XCTFail("\(failure): unexpected \(backupError)")
+                }
+            }
+
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destinationURL.path), "\(failure): the unfinished copy is removed")
+            try assertNoStagingLeftovers(in: root)
+        }
+    }
+
+    /// Installing a bundle's database: the hash and the integrity check read
+    /// the staged copy, not the source. A copy that is not the bytes the
+    /// manifest names, or that fails the check, never reaches the destination.
+    func testInstallHashesAndChecksTheStagedCopyBeforeItMoves() throws {
+        let root = temporaryRoot()
+        defer { removeTemporaryRoot(root) }
+        let (database, snapshot) = try seededDatabase(in: root)
+        let sourceURL = root.appendingPathComponent("bundle.sqlite", isDirectory: false)
+        let sourceDigest = try database.backup(to: sourceURL)
+        let sourceBytes = try Data(contentsOf: sourceURL)
+        var damagedBytes = sourceBytes
+        damagedBytes[0] ^= 0xFF // the SQLite signature
+        let damagedDigest = SHA256.hash(data: damagedBytes).map { String(format: "%02x", $0) }.joined()
+        let installURL = root.appendingPathComponent("installed/archive-index.sqlite", isDirectory: false)
+        // The staged copy is damaged after it was written: the source stays good.
+        var damaging = SQLiteArchiveDatabase.BackupSystemCalls()
+        damaging.sync = { descriptor in
+            XCTAssertEqual(Darwin.pwrite(descriptor, [damagedBytes[0]], 1, 0), 1)
+            return 0
+        }
+
+        XCTAssertThrowsError(try SQLiteArchiveDatabase.installVerifiedCopy(
+            of: sourceURL, to: installURL, expectedSHA256: sourceDigest, calls: damaging
+        )) { error in
+            XCTAssertEqual(error as? SQLiteArchiveDatabase.BackupError,
+                .checksumMismatch(expected: sourceDigest, actual: damagedDigest), "the hash is the staged copy's")
+        }
+        XCTAssertThrowsError(try SQLiteArchiveDatabase.installVerifiedCopy(
+            of: sourceURL, to: installURL, expectedSHA256: damagedDigest, calls: damaging
+        )) { error in
+            guard case .integrityFailed? = error as? SQLiteArchiveDatabase.BackupError else {
+                return XCTFail("the integrity check reads the staged copy; got \(error)")
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: installURL.path))
+        try assertNoStagingLeftovers(in: installURL.deletingLastPathComponent())
+        XCTAssertEqual(try Data(contentsOf: sourceURL), sourceBytes, "the source is only read")
+
+        // The good copy installs, upper-case manifest digits included, and is never replaced.
+        try SQLiteArchiveDatabase.installVerifiedCopy(of: sourceURL, to: installURL, expectedSHA256: sourceDigest.uppercased())
+        XCTAssertEqual(try Data(contentsOf: installURL), sourceBytes)
+        XCTAssertEqual(try Data(contentsOf: sourceURL), sourceBytes)
+        try assertNoStagingLeftovers(in: installURL.deletingLastPathComponent())
+        XCTAssertEqual(
+            try SQLiteArchiveIndexStore(database: SQLiteArchiveDatabase(databaseURL: installURL)).loadLatest(), snapshot
+        )
+        let installedBytes = try Data(contentsOf: installURL)
+        XCTAssertThrowsError(try SQLiteArchiveDatabase.installVerifiedCopy(
+            of: sourceURL, to: installURL, expectedSHA256: sourceDigest
+        )) { error in
+            XCTAssertEqual(error as? SQLiteArchiveDatabase.BackupError, .destinationOccupied(installURL.path))
+        }
+        XCTAssertEqual(try Data(contentsOf: installURL), installedBytes)
     }
 
     func testVerifyRejectsSidecarsSymlinksAndForeignDatabase() throws {
@@ -329,6 +505,46 @@ final class SQLiteArchiveBackupTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// What the injected system calls saw.
+    private final class PromotionLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [(staged: String, digest: String, destinationExisted: Bool)] = []
+
+        var staged: [String] { lock.withLock { entries.map(\.staged) } }
+        var digests: [String] { lock.withLock { entries.map(\.digest) } }
+        var destinationExisted: [Bool] { lock.withLock { entries.map(\.destinationExisted) } }
+
+        func record(staged: String, digest: String, destinationExisted: Bool) {
+            lock.withLock { entries.append((staged, digest, destinationExisted)) }
+        }
+    }
+
+    private func seededDatabase(in root: URL) throws -> (SQLiteArchiveDatabase, ArchiveIndexSnapshot) {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite", isDirectory: false))
+        let snapshot = ArchiveIndexSnapshot(
+            roots: ["/archive"],
+            songs: [Song(
+                folderPath: URL(fileURLWithPath: "/tmp/Staged", isDirectory: true),
+                originalFolderName: "Staged",
+                displayTitle: "Staged"
+            )],
+            scannedAt: Date(timeIntervalSince1970: 11)
+        )
+        try SQLiteArchiveIndexStore(database: database).save(snapshot)
+        return (database, snapshot)
+    }
+
+    private static func sha256Hex(atPath path: String) -> String {
+        guard let data = FileManager.default.contents(atPath: path) else { return "unreadable: \(path)" }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func assertNoStagingLeftovers(in directory: URL, file: StaticString = #filePath, line: UInt = #line) throws {
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.contains(".staging-") }
+        XCTAssertEqual(leftovers, [], file: file, line: line)
+    }
 
     private func temporaryRoot() -> URL {
         FileManager.default.temporaryDirectory

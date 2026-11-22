@@ -190,8 +190,21 @@ public actor LocalVaultRestoreEngine {
         self.volumeIdentifier = volumeIdentifier ?? LocalVaultTransferEngine.foundationVolumeIdentifier
     }
 
-    @discardableResult
-    public func restoreAndOpen(projectID: ProjectID, destinationRelativePath: String, selectedProjectRelativePath: String? = nil) async throws -> VaultRestoreRecord {
+    /// The refusals of `restoreAndOpen` that come before its claim, in its
+    /// order, with nothing written. The runtime asks them first, so the refusal
+    /// that wins there is the one that wins here.
+    public func validateNewRestore(
+        projectID: ProjectID, destinationRelativePath: String, selectedProjectRelativePath: String? = nil
+    ) throws {
+        _ = try validatedNewRestore(
+            projectID: projectID, destinationRelativePath: destinationRelativePath,
+            selectedProjectRelativePath: selectedProjectRelativePath
+        )
+    }
+
+    private func validatedNewRestore(
+        projectID: ProjectID, destinationRelativePath: String, selectedProjectRelativePath: String?
+    ) throws -> (destination: URL, archive: VaultTransferRecord, manifest: VaultManifest) {
         let destination = try destinationURL(relativePath: destinationRelativePath)
         guard let archive = try resolver.verifiedArchiveGeneration(projectID: projectID) else {
             throw LocalVaultRestoreError.archiveGenerationNotFound
@@ -203,6 +216,15 @@ public actor LocalVaultRestoreEngine {
         guard let manifest = archive.manifest else { throw LocalVaultRestoreError.missingManifest }
         try validateSelection(selectedProjectRelativePath, manifest: manifest)
         guard !fileManager.fileExists(atPath: destination.path) else { throw LocalVaultRestoreError.occupiedDestination }
+        return (destination, archive, manifest)
+    }
+
+    @discardableResult
+    public func restoreAndOpen(projectID: ProjectID, destinationRelativePath: String, selectedProjectRelativePath: String? = nil) async throws -> VaultRestoreRecord {
+        let (destination, archive, manifest) = try validatedNewRestore(
+            projectID: projectID, destinationRelativePath: destinationRelativePath,
+            selectedProjectRelativePath: selectedProjectRelativePath
+        )
         let id = UUID()
         let staging = VaultFolders.staging(in: activeRoot, projectID: projectID, operationID: id)
         var record = VaultRestoreRecord(
@@ -237,7 +259,10 @@ public actor LocalVaultRestoreEngine {
     /// when reconciliation failed (nothing is recovered then). Undecodable rows
     /// are never rewritten, and while one exists no restore of any project is
     /// resumed: the row's destination is unknown, so a resumed restore could
-    /// promote its staging copy into a folder that row owns.
+    /// promote its staging copy into a folder that row owns. A row can also
+    /// become unreadable while the pass runs: the pass stops at the restore that
+    /// meets the hold, resumes and opens none after it, and reports the rows
+    /// that are unreadable then.
     public func recoverAtLaunchReport() async -> VaultJournalReadReport<VaultRestoreRecord>? {
         // Reconciliation is a persistence barrier: every legacy duplicate loser
         // is terminally retired before any owner can reach a provider or byte
@@ -252,6 +277,13 @@ public actor LocalVaultRestoreEngine {
         for record in journal.records where record.failureReason == nil && record.stoppedAt == nil {
             do {
                 results.append(try await execute(record, requiresArchiveTransferBinding: true, resumedAtLaunch: true))
+            }
+            catch LocalVaultRestoreError.journalRecordsUnreadable {
+                // The journal read again, because the list above is from before
+                // the row became unreadable. With unreadable rows that read writes nothing.
+                results.append((try? store.restoreRecord(id: record.id)) ?? record)
+                guard let current = try? store.reconcileRestoreRecordsForRecoveryReport() else { return nil }
+                return VaultJournalReadReport(records: results, unreadableRows: current.unreadableRows)
             }
             catch is VaultTransferInterruption { results.append((try? store.restoreRecord(id: record.id)) ?? record) }
             catch { results.append((try? store.restoreRecord(id: record.id)) ?? record) }

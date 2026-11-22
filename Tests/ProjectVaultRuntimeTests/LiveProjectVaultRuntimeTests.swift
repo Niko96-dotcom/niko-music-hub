@@ -2165,6 +2165,53 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(opener.opened.count, 1)
     }
 
+    /// Review finding (T3-6-pre, round 2). Restore & Open asks the journal for
+    /// an owner before the engine runs, and that question stood in front of the
+    /// engine's own refusals. A folder that exists, and that another project's
+    /// restore waiting for review owns, answered "this project is already being
+    /// restored" instead of "choose a different folder name". The engine's
+    /// refusal wins again, as before the journal was asked up front: the folder
+    /// and the other restore's row are as they were, nothing is claimed or
+    /// opened, and the same Vault copy restores into another folder.
+    func testRestoreAndOpenIntoAFolderAnotherRestoreOwnsSaysTheFolderIsTaken() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
+        try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.freeSpace) }
+        let opener = RuntimeRecordingOpener()
+        let runtime = try fixture.runtime(projectOpener: opener)
+        let authorization = try await runtime.captureArchiveAuthorization(
+            for: fixture.song, trigger: .workflowDone, removingActiveCopy: true, catalogProjectID: nil
+        )
+        let archived = try await runtime.archive(song: fixture.song, trigger: .workflowDone, authorization: authorization)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
+        var owner = try saveOpenRestoreOfAnotherProject(in: fixture)
+        owner.failureReason = .activeDestinationIntegrityMismatch
+        try fixture.transferStore().saveRestore(owner)
+        try FileManager.default.createDirectory(at: fixture.project, withIntermediateDirectories: true)
+        let theirs = fixture.project.appendingPathComponent("theirs.txt")
+        try Data("theirs".utf8).write(to: theirs)
+
+        do {
+            _ = try await runtime.restoreAndOpen(snapshot: archived)
+            XCTFail("the folder exists")
+        } catch {
+            XCTAssertEqual(error as? LocalVaultRestoreError, .occupiedDestination, "choose a different folder name")
+        }
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.project.path), ["theirs.txt"])
+        XCTAssertEqual(try Data(contentsOf: theirs), Data("theirs".utf8))
+        XCTAssertEqual(try fixture.transferStore().recoverableRestoreRecords(), [owner], "no restore was claimed")
+        XCTAssertTrue(opener.opened.isEmpty)
+
+        let restored = try await runtime.restoreAndOpen(
+            snapshot: archived, selectedProjectRelativePath: nil, destinationRelativePath: "Synthetic Song restored"
+        )
+        XCTAssertNotNil(restored.completedAt)
+        XCTAssertEqual(opener.opened.count, 1)
+        XCTAssertEqual(try Data(contentsOf: theirs), Data("theirs".utf8))
+    }
+
     /// Restore & Open pins Keep Local before the engine claims. A restore the
     /// journal refuses (another open restore owns the destination, or a row is
     /// unreadable) now stops before that pin; a readable journal restores and

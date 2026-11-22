@@ -257,14 +257,7 @@ final class ProjectVaultRecoveryLifecycleTests: XCTestCase {
         }
 
         func service() -> ProjectVaultRecoveryService {
-            let base = supportBase
-            let provider = defaultsProvider()
-            return ProjectVaultRecoveryService(
-                database: sourceDatabase,
-                settingsStore: settingsStore,
-                supportBase: { base },
-                defaultsProvider: provider
-            )
+            ProjectVaultRecoveryService(database: sourceDatabase, settingsStore: settingsStore)
         }
 
         func defaultsProvider() -> ProjectVaultRecoveryService.DefaultsProvider {

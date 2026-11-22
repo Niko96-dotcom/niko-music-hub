@@ -1,0 +1,52 @@
+{
+  "appearance" : "followSystem",
+  "archiveOnboardingCompleted" : false,
+  "audioPreset" : {
+    "bitDepth" : 24,
+    "channelCount" : 2,
+    "channelMode" : "preserveMonoStereo",
+    "sampleRate" : 44100
+  },
+  "helperTools" : {
+
+  },
+  "maxRecordingDurationMinutes" : 30,
+  "musicRoots" : [
+    {
+      "displayName" : "Active",
+      "id" : "11111111-1111-4111-8111-111111111111",
+      "isEnabled" : true,
+      "pathFallback" : "\/Users\/fixture\/Music\/Active",
+      "role" : "active"
+    },
+    {
+      "displayName" : "Vault",
+      "id" : "22222222-2222-4222-8222-222222222222",
+      "isEnabled" : true,
+      "pathFallback" : "\/Users\/fixture\/Music\/Vault",
+      "role" : "archive"
+    }
+  ],
+  "outputFolder" : {
+    "url" : "file:\/\/\/Users\/fixture\/Music\/Inbox\/"
+  },
+  "scanExclusionTerms" : "",
+  "setupAssistantShown" : false,
+  "showMenuBarExtra" : true,
+  "vault" : {
+    "activeRootID" : "11111111-1111-4111-8111-111111111111",
+    "archiveRootID" : "22222222-2222-4222-8222-222222222222",
+    "automationEmergencyStop" : false,
+    "independentBackupConfirmed" : false,
+    "isEnabled" : true,
+    "keepLocalProjectIDs" : [
+      "keep-1"
+    ],
+    "keepLocalReviewRequired" : false,
+    "keepPreviousGenerationDays" : 14,
+    "lastSuccessfulVerificationAt" : 1700000000.125,
+    "rolloutStage" : "disabled",
+    "spaceIntent" : "keepCopy",
+    "transferFreeSpaceReserveGiB" : 5
+  }
+}

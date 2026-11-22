@@ -532,8 +532,18 @@ extension LiveProjectVaultRuntime {
         let relativePath = destinationRelativePath ?? snapshot.transfer?.sourceURL.lastPathComponent
             ?? snapshot.record.canonicalTitle
         // Before the pin, so a restore the journal refuses leaves no pin behind.
-        // An unsafe destination never reaches the claim: the engine refuses it.
-        if let destination = safeRestoreDestinationURL(relativePath: relativePath, activeRoot: configuration.active.url) {
+        // The engine's own refusals win, as before the journal was asked up
+        // front: a folder that exists says "choose a different folder name", also
+        // when another project's restore owns it. So the owner is asked only for
+        // a restore the engine would claim. One the engine refuses (an unsafe or
+        // occupied destination, …) never reaches the claim; it still waits for a
+        // readable journal, and then the engine refuses it below as it always did.
+        let engineWouldClaim = (try? await engine.validateNewRestore(
+            projectID: snapshot.record.id, destinationRelativePath: relativePath,
+            selectedProjectRelativePath: selectedProjectRelativePath
+        )) != nil
+        if engineWouldClaim,
+           let destination = safeRestoreDestinationURL(relativePath: relativePath, activeRoot: configuration.active.url) {
             try requireRestoreJournalAdmits(
                 projectID: snapshot.record.id,
                 archiveGenerationURL: archive.destinationURL,

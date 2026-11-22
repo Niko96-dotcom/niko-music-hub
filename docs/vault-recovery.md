@@ -18,9 +18,11 @@ the Active copy and how restores behave is described in
   (`isEnabled=false`, `automationEmergencyStop=true`). Root UUIDs, paths, and Keep Local marks are
   preserved.
 - A manifest recording the bundle version and file checksums. Import
-  validates the manifest, checksums, settings schema, and database integrity
-  before writing anything; a copy that does not verify is refused and its
-  originals are left untouched.
+  validates the manifest, the settings checksum, and the settings schema
+  before writing anything. It then hashes and integrity-checks the database
+  as the staged copy inside the new library folder and moves that exact file
+  into place without replacing anything. A copy that does not verify is
+  refused, its originals are left untouched, and nothing staged is kept.
 
 ## What it never does
 
@@ -62,6 +64,9 @@ confirmation only; Music Hub does not create or verify that backup for you.
    library** and choose the exported recovery folder (directory chooser).
 2. Music Hub validates the copy, then stages a NEW isolated library with its
    own settings and `archive-index.sqlite`. The current library is untouched.
+   The recovered settings are read back before the open counts as done: if
+   they were not saved, the open fails, the half-built library is removed,
+   and the recovery folder stays as it is for another try.
 3. The recovered library launches as a separate app instance with automation
    disabled and paused. This is an explicit separate library, not a silent
    replacement of your primary library. Nothing launches until you click and

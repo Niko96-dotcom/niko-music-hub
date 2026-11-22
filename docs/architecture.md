@@ -691,7 +691,10 @@ saved in `vault_restores`) each change only through one table.
   (`requireReadableRestoreJournal()`): Restore & Open, Retry Restore and Recover Verified Project throw
   `journalRecordsUnreadable` before a Keep Local pin is written, the Active folder is set aside or the transfer
   advances. Restore & Open also asks the claim's own question first (`requireRestoreJournalAdmits(…)`, the store's
-  `restoreClaimOwner`) and throws `restoreAlreadyInProgress` before the pin. Recover Verified Project does not: with a
+  `restoreClaimOwner`) and throws `restoreAlreadyInProgress` before the pin. It asks that only for a restore the
+  engine would claim (`validateNewRestore`): one the engine refuses itself (a folder that exists, an unsafe name) gets
+  the engine's refusal, so an occupied folder says "choose a different folder name" also when another project's
+  restore owns it. Recover Verified Project does not ask the claim's question: with a
   readable journal it verifies the transfer first and lets the claim or the engine refuse the restore afterwards, so
   the verified copy stays free for Restore & Open into another folder.
 - A row can become unreadable after that first read, during an `await`. So the hold is asked again, synchronously and
@@ -699,7 +702,8 @@ saved in `vault_restores`) each change only through one table.
   runtime's check before it saves the preservation path, before the move that sets the Active folder aside and
   before it saves the transfer verified, and `LocalVaultRestoreEngine.promote` reads the journal before the rename
   (new claim, retry and launch recovery) and throws `LocalVaultRestoreError.journalRecordsUnreadable`, which leaves the
-  restore's row as saved. The actor and the mutation lease keep the app's own writers out between the check and the
+  restore's row as saved. The launch pass stops at that restore: it resumes and opens no later one, and its report
+  names the rows that are unreadable then. The actor and the mutation lease keep the app's own writers out between the check and the
   change; a write by another program in that instant is not excluded. Transfer launch recovery keeps its own
   journal and rule; it writes only inside the Vault folder, so it cannot collide with a restore's destination.
 - Write-ahead order: each writer saves the new state before the side effect it describes. The phase fault points

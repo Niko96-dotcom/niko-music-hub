@@ -180,8 +180,10 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
 
     /// Runs a restore into "Restored" and stops it, as a quit would, at `point`.
     private func interruptedRestore(
-        at point: VaultRestoreFaultPoint, fixture: VaultRestoreFixture, store: SQLiteVaultTransferStore
+        at point: VaultRestoreFaultPoint, fixture: VaultRestoreFixture, store: SQLiteVaultTransferStore,
+        projectID: ProjectID? = nil, into destination: String = "Restored"
     ) async throws -> VaultRestoreRecord {
+        let projectID = projectID ?? fixture.projectID
         let events = VaultRestoreEventLog()
         let interrupted = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
             activeRootID: fixture.activeRootID, resolver: store,
@@ -192,10 +194,10 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
                 if reached == point { throw VaultTransferInterruption() }
             }, writeAdmission: allowRestoreWrites)
         do {
-            _ = try await interrupted.restoreAndOpen(projectID: fixture.projectID, destinationRelativePath: "Restored")
+            _ = try await interrupted.restoreAndOpen(projectID: projectID, destinationRelativePath: destination)
             XCTFail("Expected interruption")
         } catch is VaultTransferInterruption {}
-        return try XCTUnwrap(store.recoverableRestoreRecords().first)
+        return try XCTUnwrap(store.recoverableRestoreRecords().first { $0.projectID == projectID })
     }
 
     /// Review finding (T1-6, round 2). An unreadable row hides its destination.
@@ -378,6 +380,7 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
                 let reportResult = await engine.recoverAtLaunchReport()
                 let report = try XCTUnwrap(reportResult)
                 XCTAssertEqual(report.records, [try XCTUnwrap(pending)], "the restore comes back as saved")
+                XCTAssertEqual(report.unreadableRows.map(\.id), [unreadableID.uuidString], "the report names the row that holds")
             default:
                 do {
                     if let pending {
@@ -424,6 +427,90 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
             try VaultManifestBuilder().verify(fixture.manifest, at: held.destinationURL)
             XCTAssertEqual(workspace.opened.count, 1, flow)
         }
+    }
+
+    /// Review finding (T3-6-pre, round 2). A row becomes unreadable while the
+    /// launch pass runs, and the first restore meets the hold at its rename.
+    /// The pass used to go on with its list from before: a later restore that
+    /// only waited to open was opened, and the report named no unreadable row.
+    /// Now the pass stops there. The later restore is not opened and its row
+    /// is as saved, nothing is moved or deleted, and the report names the row.
+    func testLaunchRecoveryStopsAtTheFirstHoldAndReportsTheRowThatIsUnreadableThen() async throws {
+        let fixture = try VaultRestoreFixture()
+        defer { fixture.remove() }
+        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+        try store.save(fixture.archiveRecord)
+        let first = try await interruptedRestore(at: .promotingActiveCopy, fixture: fixture, store: store)
+        // A second project with its own verified Vault copy, restored up to the open.
+        let laterProject = ProjectID()
+        let laterGeneration = fixture.archive.appendingPathComponent("generations/later", isDirectory: true)
+        try FileManager.default.copyItem(at: fixture.generation, to: laterGeneration)
+        let laterManifest = try VaultManifestBuilder().build(at: laterGeneration)
+        var laterArchive = VaultTransferRecord(
+            projectID: laterProject,
+            sourceURL: fixture.active.appendingPathComponent("former-later"),
+            stagingURL: fixture.archive.appendingPathComponent(".niko-staging/later"),
+            destinationURL: laterGeneration,
+            state: .archiveVerified
+        )
+        laterArchive.manifestID = laterManifest.id
+        laterArchive.manifest = laterManifest
+        laterArchive.durability = .verifiedLocal
+        try store.save(laterArchive)
+        let later = try await interruptedRestore(
+            at: .openingInCubase, fixture: fixture, store: store, projectID: laterProject, into: "Later"
+        )
+        XCTAssertEqual(later.phase, .openingInCubase)
+        try VaultManifestBuilder().verify(laterManifest, at: later.destinationURL)
+        XCTAssertEqual(
+            try store.reconcileRestoreRecordsForRecoveryReport().records.map(\.id), [first.id, later.id],
+            "the launch pass takes the restore that promotes first"
+        )
+
+        let unreadableID = UUID()
+        let databaseURL = fixture.databaseURL
+        let events = VaultRestoreEventLog()
+        let catalog = VaultRestoreCatalogSpy(events: events)
+        let workspace = VaultRestoreWorkspaceSpy(events: events)
+        let engine = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
+            activeRootID: fixture.activeRootID, resolver: store,
+            store: store, transferStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
+            faultInjector: { reached, _ in
+                guard reached == .promotingActiveCopy else { return }
+                try UndecodableVaultJournalRow.insertRestore(
+                    id: unreadableID, projectID: ProjectID(),
+                    phase: VaultRestorePhase.copyingToActiveStaging.rawValue, databaseURL: databaseURL
+                )
+            }, writeAdmission: allowRestoreWrites)
+        let filesBefore = try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent())
+
+        let reportResult = await engine.recoverAtLaunchReport()
+        let report = try XCTUnwrap(reportResult)
+
+        XCTAssertEqual(report.records, [first], "the pass ends with the restore that met the hold, as saved")
+        XCTAssertEqual(report.unreadableRows.map(\.id), [unreadableID.uuidString])
+        XCTAssertEqual(report.unreadableRows.first?.journal, .restores)
+        XCTAssertTrue(workspace.opened.isEmpty, "no restore is opened while a row is unreadable")
+        XCTAssertTrue(catalog.locations.isEmpty)
+        XCTAssertEqual(try store.restoreRecord(id: first.id), first)
+        XCTAssertEqual(try store.restoreRecord(id: later.id), later, "the later restore's row is as saved")
+        XCTAssertEqual(
+            try Self.fileTree(at: fixture.root, skipping: fixture.databaseURL.deletingLastPathComponent()), filesBefore,
+            "nothing is moved or deleted"
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.destinationURL.path), "nothing was promoted")
+
+        try UndecodableVaultJournalRow.deleteRestore(id: unreadableID, databaseURL: fixture.databaseURL)
+        let readable = LocalVaultRestoreEngine(activeRoot: fixture.active, archiveRoot: fixture.archive,
+            activeRootID: fixture.activeRootID, resolver: store,
+            store: store, transferStore: store, provider: LocalFolderArchiveStorage(root: fixture.archive),
+            catalog: catalog, projectOpener: SafeVaultProjectOpener(workspace: workspace),
+            writeAdmission: allowRestoreWrites)
+        let completed = await readable.recoverAtLaunch()
+        XCTAssertEqual(completed.map(\.id), [first.id, later.id])
+        XCTAssertTrue(completed.allSatisfy { $0.completedAt != nil }, "both restores finish once the journal is readable")
+        XCTAssertEqual(workspace.opened.count, 2)
     }
 
     func testRestoreLaunchRecoveryHoldsProjectOfUndecodableRestoreRow() async throws {
