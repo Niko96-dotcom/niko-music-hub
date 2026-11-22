@@ -186,6 +186,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
             'echo "gate-ci snapshot_root=$snap_root" >>"${NMH_ORCH_GATE_LOG:?}"\n'
             'git -C "$snap_root" rev-parse HEAD >>"${NMH_ORCH_GATE_LOG:?}"\n'
             'cat "$snap_root/VERSION" >>"${NMH_ORCH_GATE_LOG:?}"\n'
+            'if [[ -n "${NMH_ORCH_FAIL_GATE:-}" ]]; then echo "gate-ci failing on request" >&2; exit 1; fi\n'
             'mode="${NMH_ORCH_MUTATE_MODE:-none}"\n'
             'if [[ "$mode" == "live-version-and-head" ]]; then\n'
             '  printf \'0.0.0-evil\\n\' >"${NMH_ORCH_LIVE_ROOT:?}/VERSION"\n'
@@ -251,6 +252,9 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 '\n# FIXTURE-ONLY BUILD STUB (never in production).\n'
                 '# Real lifecycle checks above have already run; reaching here proves\n'
                 '# NMH_DIST_DIR is beneath the pinned snapshot dist.\n'
+                'if [[ -n "${NMH_ORCH_ALT_RESOLVED_KEY:-}" ]]; then\n'
+                '  nmh_sparkle_public_ed_key() { printf \'%s\\n\' "$NMH_ORCH_ALT_RESOLVED_KEY"; }\n'
+                'fi\n'
                 'nmh_build_bundle() {\n'
                 '  /usr/bin/shasum -a 256 "${BASH_SOURCE[0]}" >>"${NMH_ORCH_GATE_LOG:?}.lifecycle-sha"\n'
                 '  echo "fixture-build snapshot_root=$NMH_ROOT_DIR dist=$NMH_DIST_DIR source=${BASH_SOURCE[0]}" >>"${NMH_ORCH_GATE_LOG:?}"\n'
@@ -393,6 +397,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
             '#!/usr/bin/env bash\nset -euo pipefail\n'
             'echo "gh $*" >>"${NMH_ORCH_TOOL_LOG:?}"\n'
             'if [[ -n "${NMH_ORCH_GH_MARKER:-}" ]]; then touch "$NMH_ORCH_GH_MARKER"; fi\n'
+            'if [[ "${1:-} ${2:-}" == "release create" ]]; then touch "${NMH_ORCH_GH_MARKER:?}.release-create"; fi\n'
             'exit 0\n',
             encoding="utf-8",
         )
@@ -546,6 +551,8 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 ({"NMH_SPARKLE_PUBLIC_ED_KEY": ALT_KEY}, "NMH_SPARKLE_PUBLIC_ED_KEY"),
                 ({"NMH_SPARKLE_PUBLIC_ED_KEY_FILE": "/tmp/alt-key"}, "NMH_SPARKLE_PUBLIC_ED_KEY_FILE"),
                 ({"NMH_RELEASE_TEST_MODE": "1"}, "NMH_RELEASE_TEST_MODE"),
+                ({"NMH_VERSION_FILE": "/tmp/evil-VERSION"}, "NMH_VERSION_FILE"),
+                ({"NMH_BUNDLE_ID_FILE": "/tmp/evil-BUNDLE_ID"}, "NMH_BUNDLE_ID_FILE"),
             ):
                 extra = {
                     "NMH_DEVELOPER_ID_APPLICATION": TEST_IDENTITY,
@@ -594,6 +601,153 @@ class PipelineOrchestrationTests(unittest.TestCase):
             leftovers = list(parent.glob("*.provenance-*")) + list(parent.glob("*pinned-source*"))
             self.assertNotIn("pinned-source", git(fixture, "worktree", "list"))
             self.assertEqual(leftovers, [])
+
+
+    def public_extra(self, more: dict | None = None) -> dict:
+        extra = {"NMH_DEVELOPER_ID_APPLICATION": TEST_IDENTITY, "NMH_NOTARY_PROFILE": "orch-test-profile"}
+        extra.update(more or {})
+        return extra
+
+    def run_release(self, fixture: pathlib.Path, env: dict, *args: str, timeout: int = 240):
+        return subprocess.run(
+            ["bash", str(fixture / "script" / "release-all.sh"), *args],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, timeout=timeout,
+        )
+
+    def assert_no_pinned_worktree(self, fixture: pathlib.Path) -> None:
+        self.assertNotIn("pinned-source", git(fixture, "worktree", "list"))
+        self.assertEqual(list((fixture / "dist").glob("*pinned-source*")), [])
+
+    def test_orchestration_localonly_keeps_source_and_key_overrides(self) -> None:
+        # Old test_source_override_rejection_preserves_local_use: the overrides public refuses stay usable locally.
+        with tempfile.TemporaryDirectory() as raw:
+            base = pathlib.Path(raw)
+            built = self.build_fixture(base)
+            fixture = built["fixture"]
+            stub_bin, gate_log, tool_log, gh_marker = self.make_stub_bin(base)
+            version_file = base / "override-VERSION"
+            bundle_file = base / "override-BUNDLE_ID"
+            version_file.write_text(f"{REAL_VERSION}\n", encoding="utf-8")
+            bundle_file.write_text(f"{REAL_BUNDLE_ID}\n", encoding="utf-8")
+            env = self.orch_env(stub_bin, gate_log, tool_log, gh_marker, fixture, extra={
+                "NMH_VERSION_FILE": str(version_file),
+                "NMH_BUNDLE_ID_FILE": str(bundle_file),
+                "NMH_SPARKLE_PUBLIC_ED_KEY": ALT_KEY,
+            })
+            result = self.run_release(fixture, env, "--local-only")
+            self.assertEqual(result.returncode, 0, msg=f"stdout={result.stdout[-4000:]}\nstderr={result.stderr[-4000:]}")
+            self.assertFalse(gh_marker.exists())
+            self.assert_no_pinned_worktree(fixture)
+
+    def test_orchestration_public_resolved_key_mismatch_refuses_before_publication(self) -> None:
+        # Old test_public_key_override_rejects_before_publication (continuity half): a resolver that yields
+        # another key than the pinned commit's SPARKLE_PUBLIC_ED_KEY is refused before any DMG exists.
+        with tempfile.TemporaryDirectory() as raw:
+            base = pathlib.Path(raw)
+            built = self.build_fixture(base)
+            fixture = built["fixture"]
+            stub_bin, gate_log, tool_log, gh_marker = self.make_stub_bin(base)
+            self.assertNotEqual(ALT_KEY, REAL_SNAPSHOT_KEY)
+            env = self.orch_env(stub_bin, gate_log, tool_log, gh_marker, fixture,
+                                extra=self.public_extra({"NMH_ORCH_ALT_RESOLVED_KEY": ALT_KEY}))
+            result = self.run_release(fixture, env, "--public", "--dry-run-publish")
+            self.assertNotEqual(result.returncode, 0, msg=result.stdout[-4000:])
+            self.assertIn(f"bundle SUPublicEDKey '{ALT_KEY}' is not SPARKLE_PUBLIC_ED_KEY", result.stderr)
+            self.assertFalse(gh_marker.exists())
+            release_dir = fixture / "dist" / "release"
+            self.assertEqual(list(release_dir.glob("*.dmg")), [])
+            self.assertNotIn("codesign --force --timestamp --identifier", tool_log.read_text(encoding="utf-8"))
+            self.assert_no_pinned_worktree(fixture)
+
+    def test_orchestration_failure_after_pin_removes_the_pinned_worktree(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = pathlib.Path(raw)
+            built = self.build_fixture(base)
+            fixture = built["fixture"]
+            stub_bin, gate_log, tool_log, gh_marker = self.make_stub_bin(base)
+            env = self.orch_env(stub_bin, gate_log, tool_log, gh_marker, fixture, extra={"NMH_ORCH_FAIL_GATE": "1"})
+            result = self.run_release(fixture, env, "--local-only")
+            self.assertNotEqual(result.returncode, 0, msg=result.stdout[-4000:])
+            self.assertIn("gate-ci failing on request", result.stdout + result.stderr)
+            # The gate ran inside the pinned worktree, so the failure came after the pin.
+            self.assertIn("pinned-source", gate_log.read_text(encoding="utf-8"))
+            self.assert_no_pinned_worktree(fixture)
+            self.assertEqual(list((fixture / "dist" / "release").glob("*.dmg")), [])
+
+    def test_orchestration_checkout_filter_refuses_before_metadata_is_read(self) -> None:
+        # A smudge filter changes the pinned checkout's bytes while `git status` stays clean.
+        for target, evil_smudge in (
+            ("SPARKLE_PUBLIC_ED_KEY", f"cat >/dev/null; printf '%s\\n' {ALT_KEY}"),
+            ("script/ci.sh", "cat; printf '# smudged\\n'"),
+        ):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as raw:
+                base = pathlib.Path(raw)
+                built = self.build_fixture(base)
+                fixture, pinned = built["fixture"], built["pinned"]
+                stub_bin, gate_log, tool_log, gh_marker = self.make_stub_bin(base)
+                blob = base / "target-blob"
+                blob.write_bytes(subprocess.check_output(["git", "-C", str(fixture), "cat-file", "blob", f"{pinned}:{target}"]))
+                attributes = base / "attributes"
+                attributes.write_text(f"{target} filter=evil\n", encoding="utf-8")
+                git(fixture, "config", "filter.evil.smudge", evil_smudge)
+                git(fixture, "config", "filter.evil.clean", f"cat >/dev/null; cat {shlex.quote(str(blob))}")
+                git(fixture, "config", "core.attributesFile", str(attributes))
+                # The premise: a fresh worktree gets other bytes and still reports clean.
+                probe = base / "probe-worktree"
+                git(fixture, "worktree", "add", "--detach", str(probe), pinned)
+                self.assertNotEqual((probe / target).read_bytes(), blob.read_bytes())
+                self.assertEqual(git(probe, "status", "--porcelain=v1", "--untracked-files=all"), "")
+                git(fixture, "worktree", "remove", "--force", str(probe))
+                self.assertEqual(git(fixture, "status", "--porcelain=v1", "--untracked-files=all"), "")
+                env = self.orch_env(stub_bin, gate_log, tool_log, gh_marker, fixture, extra=self.public_extra())
+                result = self.run_release(fixture, env, "--public", "--dry-run-publish")
+                self.assertNotEqual(result.returncode, 0, msg=result.stdout[-4000:])
+                self.assertIn(f"pinned {target} differs from the blob of {pinned}", result.stderr)
+                # Refused before any metadata was read: no identity printed, no gate, no release output.
+                self.assertNotIn("release identity", result.stdout)
+                self.assertNotIn("preflight", result.stdout + result.stderr)
+                self.assertEqual(gate_log.read_text(encoding="utf-8"), "")
+                self.assertFalse((fixture / "dist" / "release").exists())
+                self.assertFalse(gh_marker.exists())
+                self.assert_no_pinned_worktree(fixture)
+
+    def test_orchestration_publish_refuses_a_dmg_replaced_after_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = pathlib.Path(raw)
+            built = self.build_fixture(base)
+            fixture = built["fixture"]
+            stub_bin, gate_log, tool_log, gh_marker = self.make_stub_bin(base)
+            git(fixture, "tag", f"v{REAL_VERSION}")
+            git(fixture, "push", "-q", "origin", f"refs/tags/v{REAL_VERSION}")
+            dmg = fixture / "dist" / "release" / f"NikoMusicHub-{REAL_VERSION}.dmg"
+            # A git double that replaces the validated DMG during the remote tag check right before the upload
+            # (the earlier tag check runs before the DMG exists).
+            real_git = shutil.which("git")
+            self.assertIsNotNone(real_git)
+            swap_bin = base / "swap-bin"
+            swap_bin.mkdir()
+            (swap_bin / "git").write_text(
+                '#!/bin/bash\n'
+                'if [[ "$*" == "ls-remote --tags origin refs/tags/"*"^{}" && -f "$NMH_ORCH_SWAP_DMG" ]]; then\n'
+                '  printf \'replaced-after-validation\' >"$NMH_ORCH_SWAP_DMG"\n'
+                '  echo swapped >>"${NMH_ORCH_TOOL_LOG:?}"\n'
+                'fi\n'
+                f'exec {shlex.quote(real_git)} "$@"\n',
+                encoding="utf-8",
+            )
+            (swap_bin / "git").chmod(0o755)
+            env = self.orch_env(stub_bin, gate_log, tool_log, gh_marker, fixture,
+                                extra=self.public_extra({"NMH_ORCH_SWAP_DMG": str(dmg)}))
+            env["PATH"] = f"{swap_bin}{os.pathsep}{env['PATH']}"
+            result = self.run_release(fixture, env, "--public", "--publish")
+            self.assertNotEqual(result.returncode, 0, msg=f"stdout={result.stdout[-4000:]}\nstderr={result.stderr[-4000:]}")
+            self.assertIn("swapped", tool_log.read_text(encoding="utf-8"), msg=f"stdout={result.stdout[-3000:]}\nstderr={result.stderr[-3000:]}")
+            self.assertIn(f"{dmg} changed after validation", result.stderr)
+            # gh ran for its auth check, never for the upload.
+            self.assertTrue(gh_marker.exists())
+            self.assertFalse(pathlib.Path(f"{gh_marker}.release-create").exists())
+            self.assertNotIn("gh release create", tool_log.read_text(encoding="utf-8"))
+            self.assert_no_pinned_worktree(fixture)
 
 
 if __name__ == "__main__":

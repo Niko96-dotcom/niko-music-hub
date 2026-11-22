@@ -10,6 +10,7 @@ set -euo pipefail
 LIVE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$LIVE_ROOT"
 MODE="" PUBLISH=false DRY_RUN_PUBLISH=false STAGE_SRC="" MOUNT_DIR=""
+VALIDATED_ASSETS=() VALIDATED_DIGESTS=()
 RELEASE_DIR="${NMH_RELEASE_DIR:-$LIVE_ROOT/dist/release}"
 LOG_FILE="${NMH_RELEASE_LOG:-}"
 # What a public build may not take from the environment: everything that would change its identity, inputs,
@@ -49,11 +50,54 @@ require_clean_release_worktree() {
   [[ -z "$status" ]] || die "release artifacts require a completely clean working tree, including untracked files; use ./script/dev.sh run for dirty local development builds ($1)"
 }
 
+# A checkout filter (smudge/clean from .gitattributes or local config) can change checked-out bytes while
+# `git status` stays clean. Every tracked file of the pinned checkout must hold the commit's raw blob bytes,
+# compared without filters; the release metadata files are also compared one by one with `cmp`.
+require_pinned_bytes() {
+  local root="$1" rel mode object stage path digest i=0
+  local -a paths=() objects=()
+  for rel in VERSION BUNDLE_ID RELEASE_ARCHITECTURES Package.swift SPARKLE_PUBLIC_ED_KEY; do
+    if git -C "$root" cat-file -e "$COMMIT:$rel" 2>/dev/null; then
+      [[ -f "$root/$rel" && ! -L "$root/$rel" ]] || die "pinned checkout is missing $rel of $COMMIT: $root"
+      git -C "$root" cat-file blob "$COMMIT:$rel" | cmp -s - "$root/$rel" || die "pinned $rel differs from the blob of $COMMIT (a checkout filter?); refusing to read release metadata from it"
+    else
+      [[ ! -e "$root/$rel" && ! -L "$root/$rel" ]] || die "pinned checkout has $rel, which $COMMIT does not track: $root"
+    fi
+  done
+  while IFS= read -r -d '' rel; do
+    read -r mode object stage _ <<<"$rel" || true
+    path="${rel#*$'\t'}"
+    [[ "$mode" == 100644 || "$mode" == 100755 ]] || die "pinned checkout tracks $path as mode $mode; release checkouts hold regular files only"
+    [[ "$stage" == 0 ]] || die "pinned checkout has an unmerged entry for $path"
+    [[ "$path" != *$'\n'* ]] || die "pinned checkout tracks a path with a newline; refusing"
+    paths+=("$path") objects+=("$object")
+  done < <(git -C "$root" ls-files -s -z)
+  (( ${#paths[@]} > 0 )) || die "pinned checkout tracks no files: $root"
+  [[ "$(git -C "$root" ls-tree -r --full-tree "$COMMIT" | wc -l | tr -d ' ')" == "${#paths[@]}" ]] || die "pinned index does not list exactly the files of $COMMIT: $root"
+  while IFS= read -r digest; do
+    [[ "$digest" == "${objects[i]}" ]] || die "pinned ${paths[i]} differs from the blob of $COMMIT (a checkout filter?); refusing"
+    i=$((i + 1))
+  done < <(cd "$root" && printf '%s\n' "${paths[@]}" | git hash-object --no-filters --stdin-paths)
+  (( i == ${#paths[@]} )) || die "could not hash every pinned file of $COMMIT: $root"
+}
+
+# sha256_of <file>: the file's SHA-256, or a refusal. Call it as a standalone assignment with `|| exit 1`.
+sha256_of() {
+  local digest
+  digest="$(/usr/bin/shasum -a 256 "$1")" || die "could not hash $1"
+  digest="${digest%% *}"
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die "hash of $1 is not a SHA-256: '$digest'"
+  printf '%s\n' "$digest"
+}
+
 # Removes only what this run created: the mount of the DMG under check and the pinned worktree.
 cleanup() {
   local status=$?
   cd "$LIVE_ROOT"
-  [[ -z "$MOUNT_DIR" ]] || hdiutil detach "$MOUNT_DIR" -quiet -force >/dev/null 2>&1 || true
+  if [[ -n "$MOUNT_DIR" ]]; then
+    hdiutil detach "$MOUNT_DIR" -quiet -force >/dev/null 2>&1 || true
+    rmdir "$MOUNT_DIR" 2>/dev/null || true # the empty mount point only; never a recursive remove
+  fi
   if [[ -n "$STAGE_SRC" && -e "$STAGE_SRC" ]]; then
     git -C "$LIVE_ROOT" worktree remove --force "$STAGE_SRC" >/dev/null 2>&1 || echo "warning: could not remove the pinned worktree $STAGE_SRC" >&2
     git -C "$LIVE_ROOT" worktree prune >/dev/null 2>&1 || true
@@ -200,7 +244,7 @@ notarize() {
 # exact build, configuration, commit, executable bytes and architectures, a valid signature, and for a public
 # release the identity, the stapled tickets and Gatekeeper for the app and the DMG.
 verify_dmg() {
-  local dmg="$1" label="$2" name installed
+  local dmg="$1" label="$2" name installed binary_sha
   name="$(basename "$dmg")" installed="$RELEASE_DIR/install-smoke-$2/NikoMusicHub.app"
   [[ "$MODE" != public || "$name" == "NikoMusicHub-$VERSION.dmg" ]] || die "public artifact name mismatch: $name"
   [[ -f "$dmg.sha256" && "$(awk 'END {print NR}' "$dmg.sha256")" == 1 ]] || die "checksum file must exist and hold exactly one line: $dmg.sha256"
@@ -216,9 +260,10 @@ verify_dmg() {
   hdiutil detach "$MOUNT_DIR" -quiet >/dev/null 2>&1 || hdiutil detach "$MOUNT_DIR" -quiet -force >/dev/null
   rmdir "$MOUNT_DIR" 2>/dev/null || true
   MOUNT_DIR=""
+  # A standalone assignment: a failed hash stops here instead of reaching the check as an empty value.
+  binary_sha="$(sha256_of "$APP/Contents/MacOS/NikoMusicHub")" || exit 1
   NMH_EXPECTED_BUILD_ID="$BUILD_ID" NMH_EXPECTED_BUILD_CONFIGURATION=release NMH_EXPECTED_SOURCE_COMMIT="$COMMIT" \
-    NMH_EXPECTED_BINARY_SHA256="$(shasum -a 256 "$APP/Contents/MacOS/NikoMusicHub" | awk '{print $1}')" \
-    nmh_verify_app_bundle "$installed"
+    NMH_EXPECTED_BINARY_SHA256="$binary_sha" nmh_verify_app_bundle "$installed"
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$installed/Contents/Info.plist")" == "$BUILD_NUMBER" ]] || die "$label CFBundleVersion is not $BUILD_NUMBER"
   run install-smoke-codesign codesign --verify --deep --strict --verbose=2 "$installed"
   if [[ "$MODE" == public ]]; then
@@ -334,6 +379,38 @@ verify_hosted_release_asset_bytes() {
   done
 }
 
+# record_validated_assets: the SHA-256 of the DMG, its .sha256 and the appcast, taken right after the feed
+# validator passed. The DMG's digest must still be the one its checksum file names (verified by verify_dmg).
+record_validated_assets() {
+  local asset digest
+  VALIDATED_ASSETS=("$DMG" "$DMG.sha256" "$APPCAST") VALIDATED_DIGESTS=()
+  for asset in "${VALIDATED_ASSETS[@]}"; do
+    digest="$(sha256_of "$asset")" || exit 1
+    VALIDATED_DIGESTS+=("$digest")
+  done
+  [[ "${VALIDATED_DIGESTS[0]}" == "$(awk 'NR == 1 {print $1}' "$DMG.sha256")" ]] || die "$DMG changed after its checksum was verified; refusing to publish"
+}
+
+# require_validated_assets_unchanged: re-hash the three validated assets. main calls it as the step right
+# before the upload, so a file replaced after validation is refused, not published.
+require_validated_assets_unchanged() {
+  local i digest
+  (( ${#VALIDATED_ASSETS[@]} == 3 && ${#VALIDATED_DIGESTS[@]} == 3 )) || die "publication needs the three validated assets and their digests"
+  for i in 0 1 2; do
+    digest="$(sha256_of "${VALIDATED_ASSETS[i]}")" || exit 1
+    [[ "$digest" == "${VALIDATED_DIGESTS[i]}" ]] || die "${VALIDATED_ASSETS[i]} changed after validation (sha256 $digest, validated ${VALIDATED_DIGESTS[i]}); refusing to publish"
+  done
+}
+
+# The hosted downloads carry exactly the validated digests.
+verify_hosted_release_digests() {
+  local hosted_dir="$1" i digest
+  for i in 0 1 2; do
+    digest="$(sha256_of "$hosted_dir/$(basename "${VALIDATED_ASSETS[i]}")")" || exit 1
+    [[ "$digest" == "${VALIDATED_DIGESTS[i]}" ]] || die "hosted $(basename "${VALIDATED_ASSETS[i]}") is not the validated file (sha256 $digest, validated ${VALIDATED_DIGESTS[i]})"
+  done
+}
+
 # Bash reads a script one command at a time; inside main() all of it is parsed before any of it runs, so the
 # live-vs-pinned cmp below covers every command that runs after it.
 main() {
@@ -402,8 +479,12 @@ mkdir -p "$(dirname "$STAGE_SRC")"
 git -C "$LIVE_ROOT" worktree add --detach "$STAGE_SRC" "$COMMIT" >/dev/null 2>&1 || die "could not create the pinned worktree of $COMMIT at $STAGE_SRC"
 [[ -f "$STAGE_SRC/.git" && "$(git -C "$STAGE_SRC" rev-parse HEAD)" == "$COMMIT" ]] || die "pinned worktree $STAGE_SRC is not a checkout of $COMMIT"
 require_clean_release_worktree "$STAGE_SRC"
+require_pinned_bytes "$STAGE_SRC"
 ROOT="$STAGE_SRC"
 cmp -s "${BASH_SOURCE[0]}" "$ROOT/script/release-all.sh" || die "running release-all.sh differs from pinned commit $COMMIT; refusing to continue with mixed live/pinned logic"
+# git ls-remote and gh find their repository from the working directory: make it the pinned checkout, never
+# whatever directory the caller ran this from.
+cd "$ROOT"
 # shellcheck source=lib/app_lifecycle.sh
 source "$ROOT/script/lib/app_lifecycle.sh" --release-env
 
@@ -426,6 +507,10 @@ fi
 # Fail on environment problems now, not after the gates.
 if [[ "$MODE" == "public" ]]; then
   [[ -n "$SPARKLE_PUBLIC_KEY" ]] || die "public release requires SPARKLE_PUBLIC_ED_KEY so the published feed matches the shipped app"
+  # Key continuity: the resolved key is the pinned commit's blob, byte for byte (whitespace aside); the bundle's
+  # SUPublicEDKey is held to the same key by require_update_keys after the build.
+  PINNED_SPARKLE_KEY="$(git -C "$ROOT" cat-file blob "$COMMIT:SPARKLE_PUBLIC_ED_KEY" 2>/dev/null | tr -d '[:space:]')" || PINNED_SPARKLE_KEY=""
+  [[ "$SPARKLE_PUBLIC_KEY" == "$PINNED_SPARKLE_KEY" ]] || die "public release Sparkle public key mismatch: the resolved key differs from SPARKLE_PUBLIC_ED_KEY of $COMMIT; refusing to build or publish"
   if [[ "$PUBLISH" == true ]]; then
     release_preflight "$ROOT"
     command -v gh >/dev/null || die "public publish requires gh CLI"
@@ -530,18 +615,24 @@ elif [[ "$MODE" == "local-only" && -z "${NMH_SPARKLE_PRIVATE_KEY_FILE:-}" ]]; th
   echo "LOCAL-ONLY: update feed skipped; set NMH_SPARKLE_PRIVATE_KEY_FILE to a throwaway private key and configure its matching SPARKLE_PUBLIC_ED_KEY to generate a test feed" | tee -a "$LOG_FILE"
 else
   run update-feed generate_update_feed "$DMG" "$RELEASE_NOTES" "$APP"
+  if [[ "$MODE" == public ]]; then
+    record_validated_assets
+  fi
 fi
 
 log "publication"
 if [[ "$PUBLISH" == true ]]; then
   run remote-tag-before-create verify_remote_release_tag
-  run gh-release-create gh release create "$TAG" "$DMG" "$DMG.sha256" "$APPCAST" --verify-tag --title "Niko Music Hub $VERSION" --notes-file "$RELEASE_NOTES"
+  # The re-hash and the upload are adjacent: no step may run between them.
+  require_validated_assets_unchanged
+  run gh-release-create gh release create "$TAG" "${VALIDATED_ASSETS[@]}" --verify-tag --title "Niko Music Hub $VERSION" --notes-file "$RELEASE_NOTES"
   run remote-tag-after-create verify_remote_release_tag
   run hosted-release-contract verify_hosted_release_contract "$RELEASE_DIR/hosted-release.json" "$ARTIFACT_NAME" "$ARTIFACT_NAME.sha256" appcast.xml
   HOSTED_DIR="$RELEASE_DIR/hosted-download"
   mkdir -p "$HOSTED_DIR"
   gh release download "$TAG" --dir "$HOSTED_DIR" --pattern "$ARTIFACT_NAME" --pattern "$ARTIFACT_NAME.sha256" --pattern appcast.xml
   run hosted-asset-byte-equality verify_hosted_release_asset_bytes "$HOSTED_DIR" "$DMG" "$DMG.sha256" "$APPCAST"
+  verify_hosted_release_digests "$HOSTED_DIR"
   # The hosted feed is what installed apps poll, so verify it where it landed.
   run validate-hosted-update-feed "$ROOT/script/validate-update-feed.py" \
     --appcast "$HOSTED_DIR/appcast.xml" \
