@@ -9,14 +9,14 @@ import XCTest
 final class StemSeparationViewModelTests: XCTestCase {
 
     private func makeViewModel(
-        settingsStore: any SettingsStore = stemSettingsStore(),
+        settingsStore: (any SettingsStore)? = nil,
         outputInbox: OutputInboxModel? = nil,
         jobRunner: JobRunner = JobRunner(),
         youtubeWorkflow: YouTubeStemSeparationWorkflow? = nil
     ) -> StemSeparationViewModel {
         let outputInbox = outputInbox ?? OutputInboxModel(store: RecordingOutputInboxStore())
         let context = ToolContext.testing(
-            settingsStore: settingsStore,
+            settingsStore: settingsStore ?? stemSettingsStore(),
             preferences: InMemoryPreferenceStore(),
             outputInbox: outputInbox,
             jobRunner: jobRunner,
@@ -33,6 +33,14 @@ final class StemSeparationViewModelTests: XCTestCase {
             jobRunner: jobRunner
         )
         return StemSeparationViewModel(context: context, service: service, youtubeWorkflow: youtubeWorkflow)
+    }
+
+    /// Settings whose output folder is a fresh temporary folder, removed when the test ends.
+    private func stemSettingsStore() -> InMemorySettingsStore {
+        let outputFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stem-view-model-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: outputFolder) }
+        return InMemorySettingsStore(AppSettings(outputFolder: StoredFolderLocation(url: outputFolder)))
     }
 
     /// A model over a real store at a temp path, wired as `AppComposition` wires the app's.
@@ -871,12 +879,4 @@ private final class BlockingAfterFirstStemBackend: StemSeparationBackend, @unche
         lock.withLock { canceled = true }
         stopped.signal()
     }
-}
-
-/// Settings whose output folder is a fresh temporary folder.
-private func stemSettingsStore() -> InMemorySettingsStore {
-    InMemorySettingsStore(AppSettings(outputFolder: StoredFolderLocation(
-        url: FileManager.default.temporaryDirectory
-            .appendingPathComponent("stem-view-model-\(UUID().uuidString)", isDirectory: true)
-    )))
 }

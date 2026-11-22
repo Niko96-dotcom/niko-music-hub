@@ -16,6 +16,16 @@ final class DownloadStallMonitorTests: XCTestCase {
         )
     }
 
+    /// No poll before the deadline: the first poll, 150 seconds after the last activity, already stalls.
+    func testFirstPollAfterTheDeadlineStalls() {
+        let clock = FakeDownloadStallClock(start: Date(timeIntervalSince1970: 0))
+        let monitor = DownloadStallMonitor(clock: clock)
+        monitor.recordActivity()
+        clock.advance(by: 150)
+        XCTAssertTrue(monitor.checkStalled())
+        XCTAssertEqual(monitor.stallFailureMessage(), DownloadStallMonitor.stallErrorMessage)
+    }
+
     func testActivityResetsStallWindow() {
         let clock = FakeDownloadStallClock(start: Date(timeIntervalSince1970: 0))
         let monitor = DownloadStallMonitor(clock: clock)

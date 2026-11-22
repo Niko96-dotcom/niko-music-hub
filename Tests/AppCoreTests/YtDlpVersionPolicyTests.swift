@@ -11,6 +11,8 @@ final class YtDlpVersionPolicyTests: XCTestCase {
         let reference = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertTrue(YtDlpVersionPolicy.isStale(version: "2024.01.01", referenceDate: reference))
         XCTAssertFalse(YtDlpVersionPolicy.isStale(version: "2026.11.01", referenceDate: reference))
+        let minimum = YtDlpVersionPolicy.minimumExpectedVersion(referenceDate: reference)
+        XCTAssertNotNil(minimum.range(of: #"^\d{4}\.\d{2}\.\d{2}$"#, options: .regularExpression), minimum)
     }
 
     func testBoundaryVersionIsNotStaleAndMatchesMinimumAtAnyTimeOfDay() throws {

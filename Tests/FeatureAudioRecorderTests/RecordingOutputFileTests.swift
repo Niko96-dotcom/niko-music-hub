@@ -55,7 +55,7 @@ final class RecordingOutputFileTests: XCTestCase {
         for override in overrides {
             let filename = RecordingOutputFile.generateOutputFilename(override: override)
             XCTAssertTrue(filename.hasPrefix("Recording "), "\(String(describing: override)) must use the default, got: \(filename)")
-            XCTAssertTrue(filename.hasSuffix(".wav"), "default must end in .wav, got: \(filename)")
+            XCTAssertTrue(filename.hasSuffix(".wav"), "\(String(describing: override)): default must end in .wav, got: \(filename)")
         }
     }
 

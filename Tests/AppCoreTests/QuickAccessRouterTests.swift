@@ -11,7 +11,7 @@ final class QuickAccessRouterTests: XCTestCase {
         for tool in [HubTool.stemSeparation, .downloader] {
             let router = QuickAccessRouter()
             router.execute(.openTool(tool))
-            XCTAssertEqual(router.pendingTool, tool)
+            XCTAssertEqual(router.pendingTool, tool, "\(tool)")
             XCTAssertFalse(router.revealOutputInbox, "\(tool)")
         }
     }

@@ -36,6 +36,18 @@ final class SongCatalogDeduplicatorTests: XCTestCase {
         XCTAssertEqual(SongCatalogDeduplicator.uniqueByID([]).count, 0)
     }
 
+    /// Two records with the same ID but different display titles: the first record's title survives.
+    func testRepeatWithAConflictingTitleKeepsTheFirstTitle() {
+        func titled(_ path: String, _ title: String) -> Song {
+            Song(folderPath: URL(fileURLWithPath: path, isDirectory: true), originalFolderName: title, displayTitle: title)
+        }
+        let first = titled("/tmp/catalog/song-a", "First")
+        let repeated = titled("/tmp/catalog/song-a", "Duplicate")
+        XCTAssertEqual(first.id, repeated.id)
+        let result = SongCatalogDeduplicator.uniqueByID([first, repeated, titled("/tmp/catalog/song-b", "Second")])
+        XCTAssertEqual(result.map(\.effectiveDisplayTitle), ["First", "Second"])
+    }
+
     // MARK: - Sharing unchanged values
 
     func testIdenticalDecodedSnapshotSharesThePreviousArray() throws {
