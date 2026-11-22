@@ -3,6 +3,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# A relative `verify-installed` path names an app in the caller's folder: resolve it before the cd.
+VERIFY_APP=/Applications/NikoMusicHub.app
+if [[ "${1:-}" == verify-installed && -n "${2:-}" ]]; then
+  VERIFY_APP="$2"
+  [[ "$VERIFY_APP" == /* ]] || VERIFY_APP="$PWD/$VERIFY_APP"
+fi
 cd "$ROOT_DIR"
 
 usage() {
@@ -81,28 +87,57 @@ if libc.renamex_np(staged, target, ctypes.c_uint(flag)) != 0:
 PY
 }
 
+# The build ID of this checkout: VERSION+<commit>, and for a dirty tree a fingerprint of the build inputs'
+# content, so two different dirty trees at one commit never share an ID. Sets INSTALL_BUILD_ID.
+set_install_build_id() {
+  local inputs=(Package.swift Package.resolved Sources Resources VERSION) short dirty path digest manifest=""
+  short="$(git rev-parse --short=12 HEAD)"
+  dirty="$(git status --porcelain --untracked-files=all -- "${inputs[@]}")"
+  INSTALL_BUILD_ID="$NMH_MARKETING_VERSION+$short"
+  [[ -n "$dirty" ]] || return 0
+  while IFS= read -r -d '' path; do
+    if [[ -f "$path" ]]; then
+      digest="$(/usr/bin/shasum -a 256 -- "$path")"
+      manifest+="file"$'\t'"$path"$'\t'"${digest%% *}"$'\n'
+    else
+      manifest+="missing"$'\t'"$path"$'\n'
+    fi
+  done < <(git ls-files -z --cached --others --exclude-standard -- "${inputs[@]}")
+  digest="$(printf '%s' "$manifest" | /usr/bin/shasum -a 256)"
+  INSTALL_BUILD_ID+=".dirty.${digest:0:16}"
+}
+
 install_app() {
-  local app="/Applications/NikoMusicHub.app" dirty staged
+  local app="/Applications/NikoMusicHub.app" staged binary_sha256
   if [[ $# -gt 0 ]]; then
     [[ "$1" == --app-path && $# -eq 2 ]] || { usage >&2; exit 2; }
     app="$2"
   fi
   check_install_destination "$app" || exit 1
-  dirty="$(git status --porcelain --untracked-files=all -- Package.swift Package.resolved Sources Resources VERSION)"
-  NMH_BUILD_ID="$NMH_MARKETING_VERSION+$(git rev-parse --short=12 HEAD)${dirty:+.dirty}"
+  # The checkout's own commit, never a stale NMH_SOURCE_COMMIT from the environment.
+  NMH_SOURCE_COMMIT="$(git rev-parse HEAD)"
+  set_install_build_id
+  NMH_BUILD_ID="$INSTALL_BUILD_ID"
   nmh_build_bundle
+  # Its own checked assignment: a failed hash stops the install before anything is staged.
+  binary_sha256="$(/usr/bin/shasum -a 256 "$NMH_APP_BINARY")"
+  binary_sha256="${binary_sha256%% *}"
+  [[ "$binary_sha256" =~ ^[0-9a-f]{64}$ ]] || { echo "no SHA-256 for $NMH_APP_BINARY: '$binary_sha256'" >&2; exit 1; }
   INSTALL_STAGE="$(mktemp -d "$(dirname "$app")/.nmh-install.XXXXXX")"
-  trap 'rm -rf "$INSTALL_STAGE"' EXIT
+  # Bash 3.2 exits 0 after an EXIT trap that follows a fatal error (an unbound variable), so only a finished
+  # swap may end the install with success.
+  INSTALL_SWAPPED=false
+  trap 'rm -rf "$INSTALL_STAGE"; [[ "$INSTALL_SWAPPED" == true ]] || exit 1' EXIT
   staged="$INSTALL_STAGE/$(basename "$app")"
   /usr/bin/ditto "$NMH_APP_BUNDLE" "$staged"
   NMH_EXPECTED_BUILD_ID="$NMH_BUILD_ID" NMH_EXPECTED_SOURCE_COMMIT="$NMH_SOURCE_COMMIT" \
-    NMH_EXPECTED_BUILD_CONFIGURATION="$NMH_BUILD_CONFIGURATION" \
-    NMH_EXPECTED_BINARY_SHA256="$(shasum -a 256 "$NMH_APP_BINARY" | awk '{print $1}')" \
+    NMH_EXPECTED_BUILD_CONFIGURATION="$NMH_BUILD_CONFIGURATION" NMH_EXPECTED_BINARY_SHA256="$binary_sha256" \
     nmh_verify_app_bundle "$staged" || exit 1
-  codesign --verify --deep --strict --verbose=2 "$staged" || exit 1
+  /usr/bin/codesign --verify --deep --strict --verbose=2 "$staged" || exit 1
   nmh_stop_app_binary "$app/Contents/MacOS/$NMH_APP_NAME" true
   check_install_destination "$app" || exit 1
   swap_into_place "$staged" "$app" || exit 1
+  INSTALL_SWAPPED=true
   echo "local install ok: $app build_id=$NMH_BUILD_ID"
 }
 
@@ -130,8 +165,9 @@ case "${1:-}" in
     ;;
   verify-installed)
     load_lifecycle
-    nmh_verify_app_bundle "${2:-/Applications/NikoMusicHub.app}"
-    codesign --verify --deep --strict --verbose=2 "${2:-/Applications/NikoMusicHub.app}"
+    [[ $# -le 2 ]] || { usage >&2; exit 2; }
+    nmh_verify_app_bundle "$VERIFY_APP"
+    /usr/bin/codesign --verify --deep --strict --verbose=2 "$VERIFY_APP"
     ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

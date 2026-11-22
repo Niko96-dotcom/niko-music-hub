@@ -223,10 +223,15 @@ nmh_notary_upload_endpoint_reachable() {
 
 # Check an app bundle against this checkout's release contract: version, bundle ID, minimum macOS, a build ID
 # that starts with the version, and the architectures. NMH_EXPECTED_BUILD_ID, NMH_EXPECTED_BUILD_CONFIGURATION,
-# NMH_EXPECTED_SOURCE_COMMIT and NMH_EXPECTED_BINARY_SHA256 pin it to one exact build when set.
+# NMH_EXPECTED_SOURCE_COMMIT and NMH_EXPECTED_BINARY_SHA256 pin it to one exact build when set. A set but empty or
+# malformed NMH_EXPECTED_BINARY_SHA256 (a hash that failed upstream) is refused, never read as "no hash check".
 nmh_verify_app_bundle() {
   local app="${1:?missing app bundle path}" version bundle_id min_macos architectures check key want got
   local info="$app/Contents/Info.plist" binary="$app/Contents/MacOS/NikoMusicHub"
+  if [[ -n "${NMH_EXPECTED_BINARY_SHA256+set}" && ! "$NMH_EXPECTED_BINARY_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "expected binary hash is not a SHA-256: '$NMH_EXPECTED_BINARY_SHA256'" >&2
+    return 1
+  fi
   version="$(nmh_release_version)" && bundle_id="$(nmh_bundle_id)" && min_macos="$(nmh_release_min_macos_version)" &&
     architectures="$(nmh_release_architectures)" || return 1
   [[ -d "$app" && -f "$info" && -x "$binary" ]] || { echo "installed app or its executable missing: $app" >&2; return 1; }
@@ -241,8 +246,9 @@ nmh_verify_app_bundle() {
   [[ "$got" == "$version"+* ]] || { echo "installed NMHBuildID mismatch: '$got' does not start with $version+" >&2; return 1; }
   got="$(lipo -archs "$binary" | tr ' ' '\n' | sed '/^[[:space:]]*$/d' | sort | paste -sd' ' -)" || return 1
   [[ "$got" == "$architectures" ]] || { echo "installed architecture mismatch: $got != $architectures" >&2; return 1; }
-  if [[ -n "${NMH_EXPECTED_BINARY_SHA256:-}" ]]; then
-    got="$(shasum -a 256 "$binary" | awk '{print $1}')"
+  if [[ -n "${NMH_EXPECTED_BINARY_SHA256+set}" ]]; then
+    got="$(/usr/bin/shasum -a 256 "$binary")" || return 1
+    got="${got%% *}"
     [[ "$got" == "$NMH_EXPECTED_BINARY_SHA256" ]] || { echo "installed binary hash mismatch: '$got' != '$NMH_EXPECTED_BINARY_SHA256'" >&2; return 1; }
   fi
   echo "installed release ok: $app bundle_id=$bundle_id version=$version architectures=$architectures minimum_macos=$min_macos"

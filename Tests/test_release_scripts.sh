@@ -215,6 +215,16 @@ for tool in bash git dirname find sort; do
 done
 assert_fail hygiene-missing-rg env PATH="$HYGIENE_NO_RG_BIN" "$ROOT/script/public-tree-hygiene.sh"
 assert_contains "$TMP/hygiene-missing-rg.err" "requires ripgrep (rg)"
+# NMH_PUBLIC_TREE_STRICT_PLANNING is the environment form of --public-release: a tracked .planning/ file fails.
+STRICT_TREE="$TMP/strict-tree"
+mkdir -p "$STRICT_TREE/script" "$STRICT_TREE/.planning"
+cp "$ROOT/script/public-tree-hygiene.sh" "$STRICT_TREE/script/public-tree-hygiene.sh"
+printf 'plans\n' >"$STRICT_TREE/.planning/notes.md"
+git -C "$STRICT_TREE" init -q
+git -C "$STRICT_TREE" add .planning/notes.md script/public-tree-hygiene.sh
+assert_pass hygiene-ordinary-planning bash "$STRICT_TREE/script/public-tree-hygiene.sh"
+assert_fail hygiene-strict-planning env NMH_PUBLIC_TREE_STRICT_PLANNING=1 bash "$STRICT_TREE/script/public-tree-hygiene.sh"
+assert_contains "$TMP/hygiene-strict-planning.err" ".planning/notes.md: public source tree must not ship private planning or agent state"
 
 echo "== checksum basename validation =="
 CHECK_DIR="$TMP/checksum"
@@ -608,18 +618,26 @@ cat >"$DEV_REPO/script/lib/app_lifecycle.sh" <<'SH'
 NMH_APP_NAME=NikoMusicHub
 NMH_CANONICAL_BUNDLE_ID="$NMH_DEV_TEST_BUNDLE_ID"
 NMH_MARKETING_VERSION=1.0.0
-NMH_SOURCE_COMMIT=test-commit
 NMH_BUILD_CONFIGURATION=debug
 NMH_APP_BUNDLE="$ROOT_DIR/dist/NikoMusicHub.app"
 NMH_APP_BINARY="$NMH_APP_BUNDLE/Contents/MacOS/NikoMusicHub"
 event() { echo "$*" >>"$NMH_DEV_TEST_EVENTS"; }
 nmh_stop_app() { if [[ -n "${NMH_ISOLATED_APP_BINARY:-}" ]]; then event stop-isolated; else event stop; fi; }
+# A real, ad-hoc signed bundle, so the installer's absolute /usr/bin/codesign has something true to check.
 nmh_build_bundle() {
-  mkdir -p "$NMH_APP_BUNDLE/Contents/MacOS"
-  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' \
+  rm -rf "$NMH_APP_BUNDLE"
+  mkdir -p "$NMH_APP_BUNDLE/Contents/MacOS" "$NMH_APP_BUNDLE/Contents/Resources"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>NikoMusicHub</string><key>CFBundleIdentifier</key><string>%s</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n' \
     "$NMH_CANONICAL_BUNDLE_ID" >"$NMH_APP_BUNDLE/Contents/Info.plist"
-  printf 'new' >"$NMH_APP_BUNDLE/Contents/marker"
-  printf '#!/usr/bin/env bash\n' >"$NMH_APP_BINARY"
+  printf 'new' >"$NMH_APP_BUNDLE/Contents/Resources/marker"
+  cp /usr/bin/true "$NMH_APP_BINARY"
+  /usr/bin/codesign --force --sign - "$NMH_APP_BUNDLE" >/dev/null 2>&1
+  # A file added after signing breaks the bundle's seal.
+  [[ -z "${NMH_DEV_TEST_BREAK_SIGNATURE:-}" ]] || printf 'unsealed' >"$NMH_APP_BUNDLE/Contents/Resources/added"
+  # An unreadable executable makes the real /usr/bin/shasum fail.
+  [[ -z "${NMH_DEV_TEST_UNREADABLE_BINARY:-}" ]] || chmod 000 "$NMH_APP_BINARY"
+  # dev.sh then hits an unbound variable on its own verification line, after its cleanup trap is set.
+  [[ -z "${NMH_DEV_TEST_UNBOUND:-}" ]] || unset NMH_BUILD_CONFIGURATION
   event "build ${NMH_BUILD_ID:-}"
 }
 nmh_prepare_isolated_app() {
@@ -633,9 +651,19 @@ nmh_prepare_isolated_app() {
 }
 nmh_forget_settings_suite() { [[ "$1" == NikoMusicHubDev.* ]] && event forget; }
 /usr/bin/open() { event "open $*"; }
+# An install pins the build to this checkout's HEAD and to the real SHA-256 of the staged executable.
 nmh_verify_app_bundle() {
-  [[ "$NMH_EXPECTED_BUILD_ID" == 1.0.0+* && "$NMH_EXPECTED_SOURCE_COMMIT" == test-commit ]] || return 1
-  event "verify $(cat "$1/Contents/marker")"
+  if [[ -n "${NMH_EXPECTED_BUILD_ID:-}" ]]; then
+    local head digest
+    head="$(git -C "$ROOT_DIR" rev-parse HEAD)"
+    digest="$(/usr/bin/shasum -a 256 "$1/Contents/MacOS/NikoMusicHub")"
+    [[ "$NMH_EXPECTED_BUILD_ID" == "1.0.0+${head:0:12}"* && "$NMH_EXPECTED_SOURCE_COMMIT" == "$head" &&
+      "$NMH_SOURCE_COMMIT" == "$head" && "$NMH_EXPECTED_BINARY_SHA256" == "${digest%% *}" ]] || {
+      echo "stub verifier: expected build '$NMH_EXPECTED_BUILD_ID' commit '$NMH_EXPECTED_SOURCE_COMMIT' sha '$NMH_EXPECTED_BINARY_SHA256'" >&2
+      return 1
+    }
+  fi
+  event "verify $(cat "$1/Contents/Resources/marker")"
   return "${NMH_DEV_TEST_VERIFY_STATUS:-0}"
 }
 nmh_stop_app_binary() {
@@ -646,8 +674,11 @@ nmh_stop_app_binary() {
   fi
 }
 SH
-printf '#!/usr/bin/env bash\nexit "${NMH_DEV_TEST_CODESIGN_STATUS:-0}"\n' >"$DEV_BIN/codesign"
-chmod +x "$DEV_BIN/codesign"
+# PATH wrappers that lie: a codesign that accepts every bundle and a shasum that prints a wrong digest. The
+# installer must use the absolute system tools, so neither may change an outcome below.
+printf '#!/usr/bin/env bash\nexit 0\n' >"$DEV_BIN/codesign"
+printf '#!/usr/bin/env bash\nprintf "%%064d  %%s\\n" 0 "${@: -1}"\n' >"$DEV_BIN/shasum"
+chmod +x "$DEV_BIN/codesign" "$DEV_BIN/shasum"
 git -C "$DEV_REPO" init -q
 git -C "$DEV_REPO" config user.name "Release Test"
 git -C "$DEV_REPO" config user.email "release-test@example.invalid"
@@ -716,27 +747,40 @@ reset_installed_app() {
   mkdir -p "$INSTALLED_APP/Contents"
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' \
     "$EXPECTED_BUNDLE_ID" >"$INSTALLED_APP/Contents/Info.plist"
-  printf 'old' >"$INSTALLED_APP/Contents/marker"
+  mkdir -p "$INSTALLED_APP/Contents/Resources"
+  printf 'old' >"$INSTALLED_APP/Contents/Resources/marker"
 }
 installed_left_untouched() {
-  [[ "$(cat "$INSTALLED_APP/Contents/marker")" == old ]] || { echo "$1 must leave the installed app as it was" >&2; exit 1; }
+  [[ "$(cat "$INSTALLED_APP/Contents/Resources/marker")" == old ]] || { echo "$1 must leave the installed app as it was" >&2; exit 1; }
   [[ -z "$(find "$INSTALL_DIR" -maxdepth 1 -name '.nmh-install.*')" ]] || { echo "$1 must remove its staging folder" >&2; exit 1; }
 }
 reset_installed_app
 dev_sh install-verify-fails fail env NMH_DEV_TEST_VERIFY_STATUS=1 bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
 installed_left_untouched "a failed verification"
 [[ "$(dev_events)" == $'build\nverify new' ]] || { echo "a failed verification must stop the install before the installed app is touched:" >&2; cat "$DEV_EVENTS" >&2; exit 1; }
+# A broken signature is refused although the codesign on PATH says yes.
 reset_installed_app
-dev_sh install-codesign-fails fail env NMH_DEV_TEST_CODESIGN_STATUS=1 bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
-installed_left_untouched "a failed signature check"
-[[ "$(dev_events)" == $'build\nverify new' ]] || { echo "a failed signature check must stop the install before the installed app is touched:" >&2; cat "$DEV_EVENTS" >&2; exit 1; }
+dev_sh install-broken-signature fail env NMH_DEV_TEST_BREAK_SIGNATURE=1 bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+installed_left_untouched "a broken signature"
+[[ "$(dev_events)" == $'build\nverify new' ]] || { echo "a broken signature must stop the install before the installed app is touched:" >&2; cat "$DEV_EVENTS" >&2; exit 1; }
+# A fatal shell error after staging fails the install: the cleanup trap must not turn it into exit 0.
+reset_installed_app
+dev_sh install-fatal-error fail env NMH_DEV_TEST_UNBOUND=1 bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+installed_left_untouched "a fatal shell error"
+# A hash that cannot be computed stops the install before anything is staged.
+reset_installed_app
+dev_sh install-hash-fails fail env NMH_DEV_TEST_UNREADABLE_BINARY=1 bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+installed_left_untouched "a failed binary hash"
+[[ "$(dev_events)" == build ]] || { echo "a failed binary hash must stop the install before staging and verification:" >&2; cat "$DEV_EVENTS" >&2; exit 1; }
 reset_installed_app
 dev_sh install-foreign-before-swap fail env NMH_DEV_TEST_PLANT_FOREIGN=1 bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
 assert_contains "$TMP/install-foreign-before-swap.err" "does not match canonical"
 installed_left_untouched "a destination that turned foreign before the swap"
 reset_installed_app
-dev_sh install-replace pass bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
-[[ "$(cat "$INSTALLED_APP/Contents/marker")" == new ]] || { echo "dev.sh install must swap the new app in" >&2; exit 1; }
+# A stale NMH_SOURCE_COMMIT or NMH_BUILD_ID in the environment is ignored: the stub verifier requires HEAD.
+dev_sh install-replace pass env NMH_SOURCE_COMMIT=0000000000000000000000000000000000000000 NMH_BUILD_ID=1.0.0+stale \
+  bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+[[ "$(cat "$INSTALLED_APP/Contents/Resources/marker")" == new ]] || { echo "dev.sh install must swap the new app in" >&2; exit 1; }
 [[ "$(dev_events)" == $'build\nverify new\nstop-installed' ]] || {
   echo "dev.sh install must build, verify the staged copy, then stop the installed app:" >&2
   cat "$DEV_EVENTS" >&2
@@ -746,7 +790,37 @@ dev_sh install-replace pass bash "$DEV_REPO/script/dev.sh" install --app-path "$
 rm -rf "$INSTALL_DIR"
 mkdir -p "$INSTALL_DIR"
 dev_sh install-first pass bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
-[[ "$(cat "$INSTALLED_APP/Contents/marker")" == new ]] || { echo "dev.sh install must install into an empty destination" >&2; exit 1; }
+[[ "$(cat "$INSTALLED_APP/Contents/Resources/marker")" == new ]] || { echo "dev.sh install must install into an empty destination" >&2; exit 1; }
+# Two different dirty trees at one HEAD get two build IDs: the ID carries a fingerprint of the inputs' content.
+dirty_build_id() {
+  dev_sh "install-dirty-$1" pass bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+  sed -n 's/^build //p' "$DEV_EVENTS"
+}
+mkdir -p "$DEV_REPO/Sources"
+printf 'let a = 1\n' >"$DEV_REPO/Sources/a.swift"
+DIRTY_ID_A="$(dirty_build_id a)"
+printf 'let a = 2\n' >"$DEV_REPO/Sources/a.swift"
+DIRTY_ID_B="$(dirty_build_id b)"
+DEV_HEAD_SHORT="$(git -C "$DEV_REPO" rev-parse --short=12 HEAD)"
+for dirty_id in "$DIRTY_ID_A" "$DIRTY_ID_B"; do
+  [[ "$dirty_id" =~ ^1\.0\.0\+${DEV_HEAD_SHORT}\.dirty\.[0-9a-f]{16}$ ]] || { echo "a dirty build ID needs VERSION+HEAD.dirty.<fingerprint>: '$dirty_id'" >&2; exit 1; }
+done
+[[ "$DIRTY_ID_A" != "$DIRTY_ID_B" ]] || { echo "two different dirty trees at one HEAD share the build ID $DIRTY_ID_A" >&2; exit 1; }
+rm -f "$DEV_REPO/Sources/a.swift"
+# A relative verify-installed path names the app in the caller's folder, not in the repository.
+VERIFY_CWD="$TMP/verify-cwd"
+mkdir -p "$VERIFY_CWD"
+/usr/bin/ditto "$DEV_REPO/dist/NikoMusicHub.app" "$VERIFY_CWD/Candidate.app"
+(cd "$VERIFY_CWD" && dev_sh verify-relative pass bash "$DEV_REPO/script/dev.sh" verify-installed ./Candidate.app)
+[[ "$(dev_events)" == "verify new" ]] || { echo "dev.sh verify-installed must check ./Candidate.app in the caller's folder:" >&2; cat "$DEV_EVENTS" "$TMP/verify-relative.err" >&2; exit 1; }
+(cd "$VERIFY_CWD" && dev_sh verify-relative-missing fail bash "$DEV_REPO/script/dev.sh" verify-installed ./Missing.app)
+
+echo "== the bundle verifier refuses an empty or malformed expected binary hash =="
+for bad_hash in "" "not-a-sha256" "0123"; do
+  assert_fail verify-bad-hash env NMH_EXPECTED_BINARY_SHA256="$bad_hash" \
+    bash -c "source '$LIFECYCLE' --release-env; nmh_verify_app_bundle '$TMP/no-such.app'"
+  assert_contains "$TMP/verify-bad-hash.err" "expected binary hash is not a SHA-256"
+done
 
 echo "== release notes are current-section only =="
 NOTES="$TMP/release-notes.md"

@@ -6,9 +6,13 @@ cd "$(dirname "$0")/.."
 # No flag: the local deterministic gate. --release: the release-configuration build and
 # `swift test -c release`. --tsan: the focused Thread Sanitizer gate. Every mode builds once,
 # into a fresh scratch path, and fails on any warning in that build.
+# --release builds with -enable-testing: the test targets' `@testable import`s need it, and
+# `swift build --build-tests` never adds it (`swift test -c release` does). The shipped app
+# (release, no testability) is built by release-all.sh's nmh_build_bundle after these gates;
+# `--product` cannot be combined with `--build-tests`, which the warning gate requires.
 case "${1:-}" in
   "") MODE_FLAGS="" ;;
-  --release) MODE_FLAGS="-c release" ;;
+  --release) MODE_FLAGS="-c release -Xswiftc -enable-testing" ;;
   --tsan) MODE_FLAGS="--sanitize=thread" ;;
   *) echo "usage: script/ci.sh [--release|--tsan]" >&2; exit 2 ;;
 esac
@@ -36,7 +40,7 @@ echo "== swift build ${MODE_FLAGS:+$MODE_FLAGS }(clean, fails on any warning) ==
 CLEAN_BUILD="$(mktemp -d -t niko-ci-build.XXXXXX)"
 CLEAN_BUILD_LOG="$CLEAN_BUILD/ci-build.log"
 trap 'rm -rf "$CLEAN_BUILD"' EXIT
-# shellcheck disable=SC2086 # MODE_FLAGS is zero, one or two words
+# shellcheck disable=SC2086 # MODE_FLAGS is zero or more words
 swift build $MODE_FLAGS --build-tests --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD" 2>&1 | tee "$CLEAN_BUILD_LOG"
 # Every warning fails: the compiler's (<file>.swift:<line>:<col>: warning:), this
 # package's manifest, the driver and the linker. Only SwiftPM's notices about a pinned
@@ -55,7 +59,10 @@ fi
 case "${1:-}" in
   --release)
     echo "== release configuration tests =="
-    swift test -c release --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD"
+    # Testability comes from MODE_FLAGS, as in the build; SwiftPM's own -enable-testing would
+    # change every compile command and rebuild the whole package outside the warning gate.
+    # shellcheck disable=SC2086 # MODE_FLAGS is several words
+    swift test $MODE_FLAGS --disable-testable-imports --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD"
     exit 0
     ;;
   --tsan)

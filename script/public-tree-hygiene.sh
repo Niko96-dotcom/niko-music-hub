@@ -14,6 +14,8 @@ for arg in "$@"; do
     *) echo "usage: script/public-tree-hygiene.sh [--include-untracked] [--public-release]" >&2; exit 2 ;;
   esac
 done
+# The environment form of --public-release, kept for older callers.
+[[ -z "${NMH_PUBLIC_TREE_STRICT_PLANNING:-}" ]] || PUBLIC_RELEASE=true
 command -v rg >/dev/null 2>&1 || { echo "public-tree-hygiene requires ripgrep (rg)" >&2; exit 2; }
 cd "$ROOT"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "public-tree-hygiene must run inside a git checkout" >&2; exit 2; }
