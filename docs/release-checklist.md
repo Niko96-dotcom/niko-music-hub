@@ -14,11 +14,11 @@
 - [ ] `./script/ci.sh` passed.
 - [ ] `./script/e2e_user_smoke.sh` passed.
 - [ ] `Tests/test_release_scripts.sh` passed.
-- [ ] `./script/ci-release.sh` passed.
-- [ ] `./script/ci-tsan.sh` passed.
+- [ ] `./script/ci.sh --release` passed.
+- [ ] `./script/ci.sh --tsan` passed.
 - [ ] `./script/release-all.sh --public --dry-run-publish` rehearsed on the exact commit (before tagging; it accepts a missing tag).
 - [ ] Public tag `v<VERSION>` points at the intended commit.
-- [ ] UAT ran on a Developer ID, hardened-runtime, release-configuration install of the exact commit (`NMH_BUILD_CONFIGURATION=release NMH_SIGNING_IDENTITY="$NMH_DEVELOPER_ID_APPLICATION" ./script/install-local.sh`) per `docs/ai-acceptance-testing.md` (evidence-backed AI computer-use; no mandatory human approver), and the JSON's `tested_build` records it.
+- [ ] UAT ran on a Developer ID, hardened-runtime, release-configuration install of the exact commit (`NMH_BUILD_CONFIGURATION=release NMH_SIGNING_IDENTITY="$NMH_DEVELOPER_ID_APPLICATION" ./script/dev.sh install`) per `docs/ai-acceptance-testing.md` (evidence-backed AI computer-use; no mandatory human approver), and the JSON's `tested_build` records it.
 - [ ] Consolidated UAT JSON matches the exact version, commit, and bundle ID and is approved, with `approved_by` as the truthful AI agent/session identifier (never impersonating a human).
 - [ ] All six required smoke scenarios passed with durable observations.
 - [ ] Checksums were generated after notarization/stapling.

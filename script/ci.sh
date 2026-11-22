@@ -3,6 +3,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# No flag: the local deterministic gate. --release: the release-configuration build and
+# `swift test -c release`. --tsan: the focused Thread Sanitizer gate. Every mode builds once,
+# into a fresh scratch path, and fails on any warning in that build.
+case "${1:-}" in
+  "") MODE_FLAGS="" ;;
+  --release) MODE_FLAGS="-c release" ;;
+  --tsan) MODE_FLAGS="--sanitize=thread" ;;
+  *) echo "usage: script/ci.sh [--release|--tsan]" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || { echo "usage: script/ci.sh [--release|--tsan]" >&2; exit 2; }
+
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
@@ -11,11 +22,13 @@ fi
 echo "== generate deterministic fixtures =="
 ./script/fixtures/generate_cubase_archive_fixtures.sh
 
-echo "== documentation links =="
-# Every relative link and #anchor in the Markdown files resolves.
-/usr/bin/python3 -I script/check-doc-links.py
+if [[ -z "$MODE_FLAGS" ]]; then
+  echo "== documentation links =="
+  # Every relative link and #anchor in the Markdown files resolves.
+  /usr/bin/python3 -I script/check-doc-links.py
+fi
 
-echo "== swift build (clean, fails on any warning) =="
+echo "== swift build ${MODE_FLAGS:+$MODE_FLAGS }(clean, fails on any warning) =="
 # -warnings-as-errors (strictSwiftSettings) cannot promote every warning: Swift keeps
 # a call into main-actor isolation inferred from a @preconcurrency protocol (SwiftUI's
 # View) a warning. An incremental build prints nothing for a file it does not
@@ -23,7 +36,8 @@ echo "== swift build (clean, fails on any warning) =="
 CLEAN_BUILD="$(mktemp -d -t niko-ci-build.XXXXXX)"
 CLEAN_BUILD_LOG="$CLEAN_BUILD/ci-build.log"
 trap 'rm -rf "$CLEAN_BUILD"' EXIT
-swift build --build-tests --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD" 2>&1 | tee "$CLEAN_BUILD_LOG"
+# shellcheck disable=SC2086 # MODE_FLAGS is zero, one or two words
+swift build $MODE_FLAGS --build-tests --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD" 2>&1 | tee "$CLEAN_BUILD_LOG"
 # Every warning fails: the compiler's (<file>.swift:<line>:<col>: warning:), this
 # package's manifest, the driver and the linker. Only SwiftPM's notices about a pinned
 # dependency pass ("warning: 'sparkle': skipping cache due to an error" when two SwiftPM
@@ -36,6 +50,21 @@ if [[ -n "$BUILD_WARNINGS" ]]; then
   printf '%s\n' "$BUILD_WARNINGS" >&2
   exit 1
 fi
+
+# The release and TSan tests reuse the gated build above: same scratch path, same flags.
+case "${1:-}" in
+  --release)
+    echo "== release configuration tests =="
+    swift test -c release --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD"
+    exit 0
+    ;;
+  --tsan)
+    echo "== focused Thread Sanitizer gate =="
+    swift test --sanitize=thread --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD" \
+      --filter '(JobRunnerTests|CoreAudioTapAdapterStateTests|ExternalProcessRunningTests|FSEventsArchiveRootWatcherTests|DownloaderViewModelTests)'
+    exit 0
+    ;;
+esac
 
 echo "== swift test (local deterministic gate) =="
 swift test

@@ -1,11 +1,256 @@
-# Shared Niko Music Hub app lifecycle helpers for shell scripts.
+# Shared shell library for Niko Music Hub scripts.
 # shellcheck shell=bash
+#
+# `source script/lib/app_lifecycle.sh --release-env` loads only the first part: the release constants, pure
+# functions over VERSION, BUNDLE_ID, Package.swift, RELEASE_ARCHITECTURES, SPARKLE_PUBLIC_ED_KEY and git.
+# Without the flag the second part also derives the app bundle paths and loads the build, sign, isolate and
+# stop helpers. That part refuses unsafe overrides at source time, so release-all.sh loads it only after it
+# has set its snapshot paths.
 
 NMH_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NMH_SCRIPT_DIR="$(cd "$NMH_LIB_DIR/.." && pwd)"
 NMH_ROOT_DIR="$(cd "$NMH_SCRIPT_DIR/.." && pwd)"
-# shellcheck source=../release-env.sh
-source "$NMH_SCRIPT_DIR/release-env.sh"
+
+# MARK: Release constants
+
+nmh_json_value() {
+  /usr/bin/python3 - "$1" "$2" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    value = json.load(handle)
+for component in sys.argv[2].split("."):
+    value = value[int(component)] if isinstance(value, list) else value[component]
+if isinstance(value, bool):
+    print("true" if value else "false")
+elif value is None:
+    print("")
+elif isinstance(value, (dict, list)):
+    print(json.dumps(value, sort_keys=True))
+else:
+    print(value)
+PY
+}
+
+nmh_json_lint() {
+  /usr/bin/python3 -m json.tool "$1" >/dev/null
+}
+
+nmh_release_version() {
+  local version_file="${NMH_VERSION_FILE:-$NMH_ROOT_DIR/VERSION}" version
+  [[ -f "$version_file" ]] || { echo "missing canonical VERSION file: $version_file" >&2; return 1; }
+  version="$(tr -d '[:space:]' <"$version_file")"
+  if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){2}(-[0-9A-Za-z.-]+)?$ ]]; then
+    echo "invalid release version '$version' in $version_file; expected semver like 1.4.0" >&2
+    return 1
+  fi
+  printf '%s\n' "$version"
+}
+
+nmh_release_min_macos_version() {
+  local package_file="${NMH_PACKAGE_FILE:-$NMH_ROOT_DIR/Package.swift}" minimum_version
+  [[ -f "$package_file" ]] || { echo "missing Package.swift for minimum macOS contract: $package_file" >&2; return 1; }
+  minimum_version="$(sed -nE 's/.*\.macOS\("([0-9]+(\.[0-9]+)*)"\).*/\1/p' "$package_file" | head -n 1)"
+  if [[ ! "$minimum_version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+    echo "invalid minimum macOS version in $package_file: '$minimum_version'" >&2
+    return 1
+  fi
+  printf '%s\n' "$minimum_version"
+}
+
+# The supported architectures, one per non-comment line, printed sorted on one line.
+nmh_release_architectures() {
+  local file="${NMH_RELEASE_ARCHITECTURES_FILE:-$NMH_ROOT_DIR/RELEASE_ARCHITECTURES}" entries architecture
+  [[ -f "$file" ]] || { echo "missing canonical release architecture file: $file" >&2; return 1; }
+  if ! entries="$(awk '/^[[:space:]]*(#|$)/ { next } NF != 1 { exit 2 } { print $1 }' "$file")"; then
+    echo "invalid release architecture file (one architecture per non-comment line): $file" >&2
+    return 1
+  fi
+  [[ -n "$entries" ]] || { echo "release architecture contract is empty: $file" >&2; return 1; }
+  for architecture in $entries; do
+    case "$architecture" in
+      arm64|x86_64) ;;
+      *) echo "unsupported release architecture '$architecture' in $file" >&2; return 1 ;;
+    esac
+  done
+  # shellcheck disable=SC2086 # one architecture per word
+  if [[ -n "$(printf '%s\n' $entries | sort | uniq -d)" ]]; then
+    echo "duplicate release architecture in $file" >&2
+    return 1
+  fi
+  # shellcheck disable=SC2086
+  printf '%s\n' $entries | sort | paste -sd' ' -
+}
+
+nmh_validate_release_host_architecture() {
+  local host_architecture supported_architectures
+  host_architecture="$(uname -m)"
+  supported_architectures="$(nmh_release_architectures)" || return 1
+  if ! printf '%s\n' "$supported_architectures" | tr ' ' '\n' | grep -Fxq "$host_architecture"; then
+    echo "release architecture contract does not include host architecture '$host_architecture' (supported: $supported_architectures)" >&2
+    return 1
+  fi
+}
+
+# Canonical update-feed contract. This URL is compiled into every shipped bundle and old installs poll it
+# forever, so it is a one-way door: changing it strands every build already in the field.
+# NMH_UPDATE_FEED_URL only points a deliberately labeled test build at a test feed, never a public release.
+nmh_release_repository_url() {
+  printf 'https://github.com/Niko96-dotcom/niko-music-hub\n'
+}
+
+# Where a published release's assets are downloaded from. Sparkle enclosure URLs
+# are built from this, so it must agree with the channel docs/release.md declares.
+nmh_release_download_url_prefix() {
+  local tag="${1:?missing release tag}"
+  printf '%s/releases/download/%s/\n' "$(nmh_release_repository_url)" "$tag"
+}
+
+nmh_update_feed_url() {
+  local url="${NMH_UPDATE_FEED_URL:-$(nmh_release_repository_url)/releases/latest/download/appcast.xml}"
+  if [[ "$url" != https://* ]]; then
+    echo "update feed URL must be HTTPS: $url" >&2
+    return 1
+  fi
+  printf '%s\n' "$url"
+}
+
+# Highest sparkle:version currently published on the live feed: the number a
+# candidate's CFBundleVersion must beat before Sparkle offers it to anyone.
+# Fails on any transport or parse error; the feed has existed since 1.5.0 and
+# a release that cannot see it must not guess.
+nmh_live_feed_max_build_number() {
+  local url
+  url="$(nmh_update_feed_url)" || return 1
+  curl -4 -fsSL --max-time 30 "$url" | /usr/bin/python3 -c '
+import sys
+import xml.etree.ElementTree as ElementTree
+
+namespaces = {"sparkle": "http://www.andymatuschak.org/xml-namespaces/sparkle"}
+root = ElementTree.fromstring(sys.stdin.read())
+versions = [int(node.text.strip()) for node in root.iterfind(".//sparkle:version", namespaces)]
+if not versions:
+    raise SystemExit("live update feed has no sparkle:version entries")
+print(max(versions))
+'
+}
+
+# Public half of the EdDSA key pair that signs update enclosures (the private half lives only in the release
+# owner's Keychain). Prints nothing and succeeds without a key: such a build ships without update keys at
+# all rather than with an unverifiable update path.
+nmh_sparkle_public_ed_key() {
+  local key_file="${NMH_SPARKLE_PUBLIC_ED_KEY_FILE:-$NMH_ROOT_DIR/SPARKLE_PUBLIC_ED_KEY}"
+  local key="${NMH_SPARKLE_PUBLIC_ED_KEY:-}"
+  if [[ -z "$key" ]]; then
+    [[ -f "$key_file" ]] || return 0
+    key="$(tr -d '[:space:]' <"$key_file")"
+  fi
+  [[ -n "$key" ]] || return 0
+
+  # An ed25519 public key is 32 raw bytes; anything else would be embedded as a
+  # key that can never validate a real signature.
+  if ! /usr/bin/python3 - "$key" <<'PY_KEY'
+import base64
+import sys
+
+try:
+    decoded = base64.b64decode(sys.argv[1], validate=True)
+except Exception:
+    raise SystemExit("SUPublicEDKey is not valid base64")
+if len(decoded) != 32:
+    raise SystemExit(f"SUPublicEDKey must decode to 32 bytes, got {len(decoded)}")
+PY_KEY
+  then
+    return 1
+  fi
+  printf '%s\n' "$key"
+}
+
+nmh_bundle_id() {
+  local bundle_id_file="${NMH_BUNDLE_ID_FILE:-$NMH_ROOT_DIR/BUNDLE_ID}" bundle_id
+  [[ -f "$bundle_id_file" ]] || { echo "missing canonical BUNDLE_ID file: $bundle_id_file" >&2; return 1; }
+  bundle_id="$(tr -d '[:space:]' <"$bundle_id_file")"
+  if [[ ! "$bundle_id" =~ ^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z][A-Za-z0-9-]*){2,}$ ]]; then
+    echo "invalid bundle identifier '$bundle_id' in $bundle_id_file; expected reverse-DNS form" >&2
+    return 1
+  fi
+  case "$bundle_id" in
+    local.*|test.*|example.*|*.example.*)
+      echo "non-production bundle identifier '$bundle_id' in $bundle_id_file" >&2
+      return 1
+      ;;
+  esac
+  printf '%s\n' "$bundle_id"
+}
+
+nmh_git_commit() { git -C "$NMH_ROOT_DIR" rev-parse HEAD; }
+nmh_git_short_commit() { git -C "$NMH_ROOT_DIR" rev-parse --short=12 HEAD; }
+nmh_git_build_number() { git -C "$NMH_ROOT_DIR" rev-list --count HEAD; }
+
+# Resolve any commit-ish (full/short SHA, HEAD, ref, historical commit) to its
+# canonical full SHA, verifying it is an actual commit object (not blob/tree).
+# Rejects missing objects before any evidence is trusted. Uses --verify with
+# end-of-options safe input so option-like values cannot escape.
+nmh_resolve_commit() {
+  local input="${1:?missing commit}" full=""
+  full="$(git -C "$NMH_ROOT_DIR" rev-parse --verify --end-of-options "$input^{commit}" 2>/dev/null)" || {
+    echo "unknown commit object: $input" >&2
+    return 1
+  }
+  printf '%s\n' "$full"
+}
+
+# The strict E2E gate reads the app's window through accessibility, which macOS
+# withholds while the console is locked; the public pipeline burned eight minutes
+# of gates before finding that out. Check up front instead.
+nmh_console_locked() {
+  local registry
+  registry="$(/usr/sbin/ioreg -n Root -d1 -a 2>/dev/null || true)"
+  [[ "$(grep -A1 IOConsoleLocked <<<"$registry" || true)" == *"<true/>"* ]]
+}
+
+# notarytool uploads to this S3 bucket over IPv4 and gives up after ~100 s. The
+# API host answering is not enough: with the bucket unreachable every run dies
+# after the gates with HTTPClientError.deadlineExceeded.
+NMH_NOTARY_UPLOAD_HOST="https://notary-submissions-prod.s3.amazonaws.com/"
+
+nmh_notary_upload_endpoint_reachable() {
+  local code
+  code="$(curl -4 --silent --output /dev/null --max-time 15 --write-out '%{http_code}' "$NMH_NOTARY_UPLOAD_HOST" 2>/dev/null || true)"
+  [[ "$code" == "403" || "$code" == "200" ]]
+}
+
+# Check an app bundle against this checkout's release contract: version, bundle ID, minimum macOS, a build ID
+# that starts with the version, and the architectures. NMH_EXPECTED_BUILD_ID, NMH_EXPECTED_BUILD_CONFIGURATION,
+# NMH_EXPECTED_SOURCE_COMMIT and NMH_EXPECTED_BINARY_SHA256 pin it to one exact build when set.
+nmh_verify_app_bundle() {
+  local app="${1:?missing app bundle path}" version bundle_id min_macos architectures check key want got
+  local info="$app/Contents/Info.plist" binary="$app/Contents/MacOS/NikoMusicHub"
+  version="$(nmh_release_version)" && bundle_id="$(nmh_bundle_id)" && min_macos="$(nmh_release_min_macos_version)" &&
+    architectures="$(nmh_release_architectures)" || return 1
+  [[ -d "$app" && -f "$info" && -x "$binary" ]] || { echo "installed app or its executable missing: $app" >&2; return 1; }
+  for check in "CFBundleShortVersionString|$version" "CFBundleIdentifier|$bundle_id" "LSMinimumSystemVersion|$min_macos" \
+    "NMHBuildID|${NMH_EXPECTED_BUILD_ID:-}" "NMHBuildConfiguration|${NMH_EXPECTED_BUILD_CONFIGURATION:-}" \
+    "NMHSourceCommit|${NMH_EXPECTED_SOURCE_COMMIT:-}"; do
+    key="${check%%|*}" want="${check#*|}"
+    got="$(/usr/libexec/PlistBuddy -c "Print :$key" "$info" 2>/dev/null || true)"
+    [[ -z "$want" || "$got" == "$want" ]] || { echo "installed $key mismatch: '$got' != '$want'" >&2; return 1; }
+  done
+  got="$(/usr/libexec/PlistBuddy -c 'Print :NMHBuildID' "$info" 2>/dev/null || true)"
+  [[ "$got" == "$version"+* ]] || { echo "installed NMHBuildID mismatch: '$got' does not start with $version+" >&2; return 1; }
+  got="$(lipo -archs "$binary" | tr ' ' '\n' | sed '/^[[:space:]]*$/d' | sort | paste -sd' ' -)" || return 1
+  [[ "$got" == "$architectures" ]] || { echo "installed architecture mismatch: $got != $architectures" >&2; return 1; }
+  if [[ -n "${NMH_EXPECTED_BINARY_SHA256:-}" ]]; then
+    got="$(shasum -a 256 "$binary" | awk '{print $1}')"
+    [[ "$got" == "$NMH_EXPECTED_BINARY_SHA256" ]] || { echo "installed binary hash mismatch: '$got' != '$NMH_EXPECTED_BINARY_SHA256'" >&2; return 1; }
+  fi
+  echo "installed release ok: $app bundle_id=$bundle_id version=$version architectures=$architectures minimum_macos=$min_macos"
+}
+
+[[ "${1:-}" == "--release-env" ]] && return 0
+
+# MARK: App bundle
 
 NMH_APP_NAME="${NMH_APP_NAME:-NikoMusicHub}"
 NMH_CANONICAL_BUNDLE_ID="$(nmh_bundle_id)"
@@ -32,11 +277,6 @@ if [[ -z "${NMH_BUILD_ID:-}" ]]; then
   NMH_BUILD_ID="$NMH_MARKETING_VERSION+$(git -C "$NMH_ROOT_DIR" rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')"
 fi
 NMH_MIN_SYSTEM_VERSION="${NMH_MIN_SYSTEM_VERSION:-$(nmh_release_min_macos_version)}"
-NMH_LAUNCH_WAIT_SEC="${NMH_LAUNCH_WAIT_SEC:-8}"
-# Empty = any titled main window: NSWindow.title follows the selected tool.
-NMH_WINDOW_TITLE="${NMH_WINDOW_TITLE:-}"
-NMH_WINDOW_MIN_WIDTH="${NMH_WINDOW_MIN_WIDTH:-400}"
-NMH_WINDOW_MIN_HEIGHT="${NMH_WINDOW_MIN_HEIGHT:-300}"
 NMH_BUILD_CONFIGURATION="${NMH_BUILD_CONFIGURATION:-debug}"
 case "$NMH_BUILD_CONFIGURATION" in
   debug|release) ;;
@@ -59,7 +299,6 @@ print(candidate)
 PY
 )" || exit 1
 
-_nmh_expected_app_bundle="$NMH_DIST_DIR/$NMH_APP_NAME.app"
 for _nmh_output_override in NMH_APP_BUNDLE NMH_APP_CONTENTS NMH_APP_MACOS NMH_APP_BINARY NMH_INFO_PLIST NMH_ENTITLEMENTS_PLIST NMH_APP_FRAMEWORKS NMH_SPARKLE_FRAMEWORK; do
   if [[ -n "${!_nmh_output_override:-}" ]]; then
     echo "$_nmh_output_override is derived from NMH_DIST_DIR and cannot be overridden" >&2
@@ -67,7 +306,7 @@ for _nmh_output_override in NMH_APP_BUNDLE NMH_APP_CONTENTS NMH_APP_MACOS NMH_AP
   fi
 done
 unset _nmh_output_override
-NMH_APP_BUNDLE="$_nmh_expected_app_bundle"
+NMH_APP_BUNDLE="$NMH_DIST_DIR/$NMH_APP_NAME.app"
 NMH_APP_CONTENTS="$NMH_APP_BUNDLE/Contents"
 NMH_APP_MACOS="$NMH_APP_CONTENTS/MacOS"
 NMH_APP_BINARY="$NMH_APP_MACOS/$NMH_APP_NAME"
@@ -77,7 +316,6 @@ NMH_INFO_PLIST="$NMH_APP_CONTENTS/Info.plist"
 NMH_ENTITLEMENTS_PLIST="$NMH_DIST_DIR/NikoMusicHub.entitlements"
 NMH_APP_FRAMEWORKS="$NMH_APP_CONTENTS/Frameworks"
 NMH_SPARKLE_FRAMEWORK="$NMH_APP_FRAMEWORKS/Sparkle.framework"
-NMH_UI_PROBE="${NMH_UI_PROBE:-$NMH_SCRIPT_DIR/ui_probe.swift}"
 
 nmh_running_app_binary_pids() {
   local app_binary="${1:?missing app binary path}"
@@ -99,44 +337,27 @@ nmh_running_dist_app_pids() {
   nmh_running_app_binary_pids "${NMH_ISOLATED_APP_BINARY:-$NMH_APP_BINARY}"
 }
 
+# Stop only the processes that run exactly this binary: TERM, then (with force=true) KILL.
 nmh_stop_app_binary() {
-  local app_binary="${1:?missing app binary path}"
-  local force="${2:-false}"
-  local -a pids=()
-  local pid attempt
-
-  if [[ "$app_binary" != /* ]]; then
-    echo "app binary path must be absolute: $app_binary" >&2
-    return 2
-  fi
-
-  while IFS= read -r pid; do
-    [[ "$pid" =~ ^[0-9]+$ ]] && pids+=("$pid")
-  done < <(nmh_running_app_binary_pids "$app_binary")
-  ((${#pids[@]} > 0)) || return 0
-
-  /bin/kill -TERM "${pids[@]}" >/dev/null 2>&1 || true
-  for attempt in {1..10}; do
-    sleep 0.3
-    if ! nmh_running_app_binary_pids "$app_binary" | /usr/bin/grep -q '[0-9]'; then
-      return 0
+  local app_binary="${1:?missing app binary path}" force="${2:-false}" signal pause=0.3 pid attempt
+  local -a pids
+  [[ "$app_binary" == /* ]] || { echo "app binary path must be absolute: $app_binary" >&2; return 2; }
+  for signal in TERM KILL; do
+    if [[ "$signal" == KILL ]]; then
+      [[ "$force" == true ]] || break
+      pause=0.1
     fi
-  done
-
-  if [[ "$force" == "true" ]]; then
     pids=()
     while IFS= read -r pid; do
       [[ "$pid" =~ ^[0-9]+$ ]] && pids+=("$pid")
     done < <(nmh_running_app_binary_pids "$app_binary")
-    ((${#pids[@]} == 0)) || /bin/kill -KILL "${pids[@]}" >/dev/null 2>&1 || true
+    ((${#pids[@]} > 0)) || return 0
+    /bin/kill "-$signal" "${pids[@]}" >/dev/null 2>&1 || true
     for attempt in {1..10}; do
-      sleep 0.1
-      if ! nmh_running_app_binary_pids "$app_binary" | /usr/bin/grep -q '[0-9]'; then
-        return 0
-      fi
+      sleep "$pause"
+      nmh_running_app_binary_pids "$app_binary" | /usr/bin/grep -q '[0-9]' || return 0
     done
-  fi
-
+  done
   echo "timed out stopping app at $app_binary; refusing to signal unrelated installed copies" >&2
   return 1
 }
@@ -145,10 +366,9 @@ nmh_stop_app() {
   nmh_stop_app_binary "${NMH_ISOLATED_APP_BINARY:-$NMH_APP_BINARY}" "${1:-false}"
 }
 
-# AppKit and Sparkle ignore the app's settings suite for their own preferences.
-# Copy into a disposable, ad-hoc-signed identity; never modify the source bundle.
-# Its embedded suite also survives Finder/LaunchServices relaunches without env.
-# This is fixture tooling, not proof of release signing, TCC or login-item behavior.
+# AppKit and Sparkle ignore the app's settings suite for their own preferences, so copy the bundle into a
+# disposable, ad-hoc-signed identity with the suite embedded (it survives relaunches without env); never
+# modify the source bundle. Fixture tooling, not proof of release signing, TCC or login-item behavior.
 nmh_prepare_isolated_app() {
   local suite="${1:?missing settings suite}" source_bundle="${2:-$NMH_APP_BUNDLE}"
   local digest target_dir
@@ -179,11 +399,9 @@ PY
   NMH_ISOLATED_SETTINGS_SUITE="$suite"
 }
 
-# Forget a throwaway settings suite completely. `defaults delete` only empties the
-# domain; cfprefsd leaves a 42-byte plist behind, and one pair per E2E run had
-# piled up to ~270 files in ~/Library/Preferences. Only call this for suites the
-# caller created itself (UUID-named smoke/review suites), never for the app's
-# real domain. Stop the process that owns the suite first.
+# Forget a throwaway settings suite completely: `defaults delete` only empties the domain, and the
+# 42-byte plists cfprefsd leaves had piled up to ~270 files. Only for suites the caller created itself,
+# never the app's real domain; stop the process that owns the suite first.
 nmh_forget_settings_suite() {
   local suite="${1:?missing settings suite name}"
   case "$suite" in
@@ -206,11 +424,8 @@ nmh_swift() {
   fi
 }
 
-# Embed Sparkle.framework and teach the executable where to find it.
-#
-# The app links @rpath/Sparkle.framework/..., and SPM only leaves @loader_path
-# on the binary, which resolves to Contents/MacOS. Without the added rpath the
-# bundle launches straight into a dyld failure.
+# Embed Sparkle.framework and add the rpath to it: SPM leaves only @loader_path (Contents/MacOS) on the
+# binary, and without @executable_path/../Frameworks the bundle launches straight into a dyld failure.
 nmh_embed_sparkle_framework() {
   local build_dir="${1:?missing build directory}"
   local source_framework="$build_dir/Sparkle.framework"
@@ -227,8 +442,7 @@ nmh_embed_sparkle_framework() {
 
   mkdir -p "$NMH_APP_FRAMEWORKS"
   rm -rf "$NMH_SPARKLE_FRAMEWORK"
-  # ditto keeps the versioned-bundle symlinks and executable bits that codesign
-  # and the installer both depend on.
+  # ditto keeps the versioned-bundle symlinks and executable bits that codesign and the installer need.
   /usr/bin/ditto "$source_framework" "$NMH_SPARKLE_FRAMEWORK"
   mkdir -p "$NMH_APP_CONTENTS/Resources"
   cp "$license_file" "$NMH_APP_CONTENTS/Resources/Sparkle-LICENSE.txt"
@@ -239,11 +453,9 @@ nmh_embed_sparkle_framework() {
   fi
 }
 
-# Decide whether this bundle ships a live update configuration.
-#
-# Fail-closed on both axes: debug bundles stay inert unless a test feed is named
-# explicitly, and no bundle gets a feed URL without a matching public key. Sets
-# NMH_SPARKLE_PLIST_FRAGMENT (possibly empty) and NMH_UPDATE_STATE for logging.
+# Decide whether this bundle ships a live update configuration. Fail-closed on both axes: debug bundles
+# stay inert unless a test feed is named explicitly, and no bundle gets a feed URL without a public key.
+# Sets NMH_SPARKLE_PLIST_FRAGMENT (possibly empty) and NMH_UPDATE_STATE for logging.
 nmh_resolve_update_configuration() {
   local key url
   NMH_SPARKLE_PLIST_FRAGMENT=""
@@ -288,42 +500,24 @@ SPARKLE_KEYS
   fi
 }
 
-# Sign the bundle inside-out.
-#
-# Deliberately not `codesign --deep`: it is deprecated for signing, and it would
-# stamp the app's own entitlements onto Sparkle's updater and installer helpers.
-# Nested code is signed first, then the app wrapper.
+# Sign the bundle inside-out, nested code first. Deliberately not `codesign --deep`: it is deprecated for
+# signing, and it would stamp the app's own entitlements onto Sparkle's updater and installer helpers.
 nmh_sign_bundle() {
   local identity="${1:?missing signing identity}"
   local NMH_APP_BUNDLE="${2:-$NMH_APP_BUNDLE}"
   local NMH_SPARKLE_FRAMEWORK="${3:-$NMH_SPARKLE_FRAMEWORK}"
   local NMH_ENTITLEMENTS_PLIST="${4:-$NMH_ENTITLEMENTS_PLIST}"
-  local -a sign_options=()
   local nested
+  # Bash 3.2 treats an empty array as unbound under `set -u`, so the options always hold --force.
+  # Notarization rejects a nested Sparkle binary without a secure timestamp (the first public release
+  # was refused for that), so real identities get one and the hardened runtime; ad-hoc can carry neither.
+  local -a sign_options=(--force --timestamp=none)
+  [[ "$identity" == "-" ]] || sign_options=(--force --options runtime --timestamp)
 
-  # Ad-hoc signatures cannot carry a hardened runtime. Bash 3.2 treats an empty
-  # array expansion as unbound under `set -u`, so always keep at least one
-  # element rather than relying on "${array[@]}" of an empty array.
-  sign_options=(--force)
-  if [[ "$identity" != "-" ]]; then
-    # Notarization rejects every nested Sparkle binary whose signature lacks a
-    # secure timestamp (the first public release was refused for exactly that),
-    # so request one explicitly for real identities. Ad-hoc signatures cannot
-    # carry one.
-    sign_options+=(--options runtime --timestamp)
-  else
-    sign_options+=(--timestamp=none)
-  fi
-
-  # No --preserve-metadata=entitlements on the helpers: upstream Sparkle ships
-  # Autoupdate with an ad-hoc com.apple.application-identifier that notarization
-  # rejects under our team, and the helpers need no entitlements of their own.
-  #
-  # Explicit `|| return 1` on every nested sign: the dev path calls this
-  # function as an `if !` condition, which turns errexit off inside it. Without
-  # the returns, a failed helper signature would be ignored and only the final
-  # app-wrapper sign would decide the status, leaving a bundle with mixed
-  # signatures and no ad-hoc fallback.
+  # No --preserve-metadata=entitlements on the helpers: upstream Sparkle ships Autoupdate with an ad-hoc
+  # com.apple.application-identifier that notarization rejects under our team, and the helpers need none.
+  # Every nested sign ends in `|| return 1`: the dev path calls this function as an `if !` condition, where
+  # errexit is off, and a failed helper signature must not leave a bundle with mixed signatures.
   if [[ -d "$NMH_SPARKLE_FRAMEWORK" ]]; then
     for nested in "$NMH_SPARKLE_FRAMEWORK/Versions/B/XPCServices/"*.xpc; do
       [[ -e "$nested" ]] || continue
@@ -358,7 +552,7 @@ PLIST
 
 nmh_build_bundle() {
   cd "$NMH_ROOT_DIR"
-  # A later open must clone the new build rather than reuse an older fixture copy.
+  # A later isolated copy must clone the new build rather than reuse an older fixture copy.
   unset NMH_ISOLATED_SETTINGS_SUITE
 
   local build_dir build_binary
@@ -458,14 +652,10 @@ PLIST
   local sign_identity
   sign_identity="${NMH_SIGNING_IDENTITY:-}"
   if [[ -z "$sign_identity" ]]; then
-    # Dev builds share the release bundle identifier, and macOS privacy grants
-    # (Screen & System Audio Recording, Microphone, Documents) are keyed by that
-    # identifier plus the signature's designated requirement. An ad-hoc dev build
-    # has a cdhash requirement that changes on every build, so any dev run that
-    # touches a privacy prompt rebinds the grant away from the installed app and
-    # the user gets asked again although the switch shows "on". Prefer a stable
-    # certificate: Apple Development, else this team's Developer ID (the same
-    # requirement as the shipped app). Ad-hoc stays the last resort.
+    # macOS privacy grants are keyed by the bundle identifier plus the signature's designated requirement.
+    # An ad-hoc build's requirement changes on every build, so a dev run that touches a privacy prompt
+    # rebinds the grant away from the installed app. Prefer a stable certificate: Apple Development, else
+    # this team's Developer ID (the shipped app's requirement). Ad-hoc stays the last resort.
     sign_identity="$(
       /usr/bin/security find-identity -v -p codesigning 2>/dev/null \
         | awk '/Apple Development:/ && $0 !~ /REVOKED|EXPIRED/ { print $2; exit }'
@@ -476,9 +666,8 @@ PLIST
           | awk '/Developer ID Application:/ && $0 !~ /REVOKED|EXPIRED/ { print $2; exit }'
       )"
     fi
-    # A real identity needs Apple's timestamp service. Offline, fall back to
-    # ad-hoc so local builds never break (privacy prompts may then reappear).
-    # codesign's stderr stays visible so the warning below has its cause.
+    # A real identity needs Apple's timestamp service; offline, fall back to ad-hoc (privacy prompts may
+    # then reappear). codesign's stderr stays visible, so the warning below has its cause.
     if [[ -n "$sign_identity" ]]; then
       if ! nmh_sign_bundle "$sign_identity"; then
         echo "warning: stable dev signing failed (offline?); falling back to ad-hoc" >&2
@@ -488,50 +677,4 @@ PLIST
     fi
   fi
   nmh_sign_bundle "${sign_identity:--}"
-}
-
-nmh_open_app() {
-  local open_args=(-n "$@")
-  local var target_bundle="$NMH_APP_BUNDLE"
-  if [[ -n "${NIKO_MUSIC_HUB_SETTINGS_SUITE:-}" ]]; then
-    if [[ "${NMH_ISOLATED_SETTINGS_SUITE:-}" != "$NIKO_MUSIC_HUB_SETTINGS_SUITE" || ! -x "${NMH_ISOLATED_APP_BINARY:-}" ]]; then
-      nmh_prepare_isolated_app "$NIKO_MUSIC_HUB_SETTINGS_SUITE" || return 1
-    fi
-    target_bundle="$NMH_ISOLATED_APP_BUNDLE"
-  else
-    unset NMH_ISOLATED_SETTINGS_SUITE NMH_ISOLATED_APP_BUNDLE NMH_ISOLATED_APP_BINARY NMH_ISOLATED_BUNDLE_ID
-  fi
-  for var in NIKO_MUSIC_HUB_DRY_RUN_OPEN NIKO_MUSIC_HUB_FIXTURE_ROOT NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT NIKO_MUSIC_HUB_SETTINGS_SUITE NIKO_MUSIC_HUB_SHOW_DEV_TOOL NIKO_MUSIC_HUB_UI_TOOL NIKO_MUSIC_HUB_DISABLE_ARCHIVE_WATCHER; do
-    if [[ -n "${!var+x}" ]]; then
-      open_args+=(--env "$var=${!var}")
-    fi
-  done
-  open_args+=("$target_bundle")
-  if [[ -n "${NIKO_MUSIC_HUB_UI_TOOL:-}" ]]; then
-    open_args+=(--args -ui-tool "$NIKO_MUSIC_HUB_UI_TOOL")
-  fi
-  /usr/bin/open "${open_args[@]}"
-}
-
-nmh_focus_app() {
-  /usr/bin/osascript -e "tell application \"System Events\" to tell process \"$NMH_APP_NAME\" to set frontmost to true" >/dev/null 2>&1 || true
-}
-
-nmh_ui_probe() {
-  local title_args=()
-  local binary_args=(--binary-path "${NMH_ISOLATED_APP_BINARY:-$NMH_APP_BINARY}")
-  local arg
-  for arg in "$@"; do
-    if [[ "$arg" == "--binary-path" ]]; then binary_args=(); break; fi
-  done
-  if [[ -n "$NMH_WINDOW_TITLE" ]]; then
-    title_args=(--window-title "$NMH_WINDOW_TITLE")
-  fi
-  swift "$NMH_UI_PROBE" \
-    --app-name "$NMH_APP_NAME" \
-    ${title_args[@]+"${title_args[@]}"} \
-    --min-width "$NMH_WINDOW_MIN_WIDTH" \
-    --min-height "$NMH_WINDOW_MIN_HEIGHT" \
-    ${binary_args[@]+"${binary_args[@]}"} \
-    "$@"
 }

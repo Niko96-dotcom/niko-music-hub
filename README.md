@@ -92,10 +92,10 @@ Helper tools: [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ff
 ```bash
 git clone https://github.com/Niko96-dotcom/niko-music-hub.git
 cd niko-music-hub
-./script/dev.sh run        # builds dist/NikoMusicHub.app and opens it
+./script/dev.sh run        # builds dist/NikoMusicHub.app and runs an isolated copy of it
 ```
 
-`./script/dev.sh doctor` checks that this Mac has what it needs; `./script/dev.sh check` runs every gate that matters. The two gates are:
+`./script/dev.sh run --real-defaults` opens the real app with your own settings instead; `./script/dev.sh check` runs every gate that matters. The two gates are:
 
 ```bash
 ./script/ci.sh              # build, unit tests, release-engineering regression tests

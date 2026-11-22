@@ -14,8 +14,8 @@ git ls-remote --tags origin "refs/tags/v$(cat VERSION)" "refs/tags/v$(cat VERSIO
 ./script/public-tree-hygiene.sh --public-release
 ./script/ci.sh
 ./script/e2e_user_smoke.sh
-./script/ci-release.sh
-./script/ci-tsan.sh
+./script/ci.sh --release
+./script/ci.sh --tsan
 ```
 
 For a version bump, also run:
@@ -118,7 +118,7 @@ git ls-remote --tags origin "refs/tags/v$(cat VERSION)" "refs/tags/v$(cat VERSIO
 For a separate manual install, after installing from the DMG:
 
 ```bash
-./script/verify-installed-release.sh /Applications/NikoMusicHub.app
+./script/dev.sh verify-installed /Applications/NikoMusicHub.app
 ```
 
 The installed bundle must report `CFBundleShortVersionString` from `VERSION`, `CFBundleIdentifier` from `BUNDLE_ID`, and an `NMHBuildID` beginning with that version plus the source commit. `release-all.sh --install-smoke` performs the equivalent check from an isolated copy of the mounted candidate rather than trusting `/Applications`.

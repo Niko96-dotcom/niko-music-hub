@@ -63,7 +63,7 @@ real tree, test targets included.
 - `ci.sh`'s strict build includes the test targets (`--build-tests`), so a
   test target's undeclared import fails the gate too. `swift test` then reuses
   that build.
-- `script/ci-release.sh` builds with the same flag, and
+- `script/ci.sh --release` and `--tsan` build with the same flag, and
   `ModuleBoundarySourceTests` pins it there too.
 - The benchmark scripts build single targets for timing and stay as they are.
 

@@ -1,331 +1,138 @@
 #!/usr/bin/env bash
+# The local developer flow: run, check and install Niko Music Hub. docs/local-dev-flow.md explains it.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MIN_MACOS="14.2"
-DEV_FLOW_LOG_DIR="$ROOT_DIR/.build/dev-flow"
-
-FAILURES=0
-WARNINGS=0
-
 cd "$ROOT_DIR"
 
-print_bold() {
-  if [[ -t 1 ]]; then
-    printf '\033[1m%s\033[0m\n' "$*"
-  else
-    printf '%s\n' "$*"
-  fi
-}
-
-section() {
-  printf '\n'
-  print_bold "$*"
-}
-
-ok() {
-  printf '[OK] %s\n' "$*"
-}
-
-warn() {
-  WARNINGS=$((WARNINGS + 1))
-  printf '[WARN] %s\n' "$*"
-}
-
-fail() {
-  FAILURES=$((FAILURES + 1))
-  printf '[FAIL] %s\n' "$*"
-}
-
-command_path() {
-  command -v "$1" 2>/dev/null || true
-}
-
-version_ge() {
-  /usr/bin/awk -v current="$1" -v required="$2" '
-    BEGIN {
-      split(current, c, ".")
-      split(required, r, ".")
-      for (i = 1; i <= 3; i++) {
-        cv = (c[i] == "" ? 0 : c[i]) + 0
-        rv = (r[i] == "" ? 0 : r[i]) + 0
-        if (cv > rv) exit 0
-        if (cv < rv) exit 1
-      }
-      exit 0
-    }
-  '
-}
-
-require_command() {
-  local label="$1"
-  local executable="$2"
-  local path
-  path="$(command_path "$executable")"
-  if [[ -n "$path" ]]; then
-    ok "$label: $path"
-  else
-    fail "$label is missing. Install Xcode or Command Line Tools, then rerun doctor."
-  fi
-}
-
-optional_command() {
-  local label="$1"
-  local executable="$2"
-  local hint="$3"
-  local path
-  path="$(command_path "$executable")"
-  if [[ -n "$path" ]]; then
-    ok "$label: $path"
-  else
-    warn "$label is missing. $hint"
-  fi
-}
-
-check_script() {
-  local script_path="$1"
-  if [[ -x "$script_path" ]]; then
-    ok "$script_path is executable"
-  elif [[ -f "$script_path" ]]; then
-    fail "$script_path exists but is not executable"
-  else
-    fail "$script_path is missing"
-  fi
-}
-
-check_ignored() {
-  local generated_path="$1"
-  if git check-ignore -q "$generated_path" 2>/dev/null; then
-    ok "$generated_path is ignored by git"
-  else
-    warn "$generated_path is not ignored by git"
-  fi
-}
-
-run_step() {
-  local title="$1"
-  shift
-  section "$title"
-  "$@"
-}
-
-run_logged_step() {
-  local title="$1"
-  local log_file="$2"
-  shift 2
-
-  section "$title"
-  printf 'Running: %s\n' "$*"
-  printf 'Log: %s\n' "$log_file"
-
-  local status=0
-  "$@" >"$log_file" 2>&1 || status=$?
-
-  if [[ "$status" -eq 0 ]]; then
-    ok "$title passed"
-    return 0
-  fi
-
-  fail "$title failed with exit code $status"
-  printf '\nLast log lines:\n'
-  tail -n 80 "$log_file" || true
-  return "$status"
-}
-
-show_help() {
+usage() {
   cat <<'HELP'
-Niko Music Hub local dev flow
+usage: script/dev.sh run [--real-defaults] | check | install [--app-path PATH] | verify-installed [APP]
 
-Most useful:
-  ./script/dev.sh run       Build a fresh app bundle and open it.
-  ./script/dev.sh check     Run the full local truth: CI, E2E smoke, visible launch.
-  ./script/dev.sh doctor    Check whether this Mac/repo is ready.
-
-Helpful when something is weird:
-  ./script/dev.sh logs      Build, open, then stream app logs.
-  ./script/dev.sh startup   Verify disposable startup and save runtime logs.
-  ./script/dev.sh stop      Stop any running Niko Music Hub instance.
-  ./script/dev.sh clean     Delete generated build output.
-  ./script/dev.sh helpers   Install/update ffmpeg and yt-dlp with Homebrew.
+run                    Build dist/NikoMusicHub.app and run a disposable isolated copy: its own bundle ID, settings
+                       suite and Application Support folder. Set NIKO_MUSIC_HUB_SETTINGS_SUITE to keep one suite
+                       across runs. Logs stream here; Ctrl-C quits the app and removes the copy.
+run --real-defaults    Build and open the canonical bundle with your real settings and music folders.
+check                  The full local truth: script/ci.sh, then the strict user E2E smoke.
+install                Build, verify and swap the app into /Applications/NikoMusicHub.app, or into PATH (an
+                       absolute .app path). A failed build, verification or swap leaves the installed app as it was.
+verify-installed       Check an installed app (default /Applications/NikoMusicHub.app) against this checkout.
 HELP
 }
 
-doctor() {
-  FAILURES=0
-  WARNINGS=0
-
-  section "System"
-  local macos
-  macos="$(sw_vers -productVersion 2>/dev/null || true)"
-  if [[ -n "$macos" ]] && version_ge "$macos" "$MIN_MACOS"; then
-    ok "macOS $macos (minimum $MIN_MACOS)"
-  elif [[ -n "$macos" ]]; then
-    fail "macOS $macos is older than the required $MIN_MACOS"
-  else
-    fail "Could not read macOS version"
-  fi
-
-  require_command "Swift" swift
-  local rg_path
-  rg_path="$(command_path rg)"
-  if [[ -n "$rg_path" ]]; then
-    ok "ripgrep: $rg_path"
-  else
-    fail "ripgrep (rg) is missing. Install it with brew install ripgrep; the public-tree hygiene scan requires it."
-  fi
-  local swift_version
-  swift_version="$(swift --version 2>/dev/null | head -n 1 || true)"
-  if [[ "$swift_version" == *"Swift version 6"* ]]; then
-    ok "$swift_version"
-  elif [[ -n "$swift_version" ]]; then
-    warn "$swift_version (project expects Swift 6.x)"
-  fi
-
-  local developer_dir
-  developer_dir="$(xcode-select -p 2>/dev/null || true)"
-  if [[ -n "$developer_dir" ]]; then
-    ok "Developer tools: $developer_dir"
-  else
-    fail "Xcode developer tools are not selected. Run xcode-select --install or install Xcode."
-  fi
-
-  if [[ -d /Applications/Xcode.app ]]; then
-    ok "Full Xcode.app is installed"
-  else
-    warn "Full /Applications/Xcode.app was not found. Command Line Tools may still build, but Xcode UI workflows will not."
-  fi
-
-  section "Repository"
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    ok "Git repository detected"
-  else
-    fail "This folder is not inside a git repository"
-  fi
-
-  if [[ -f Package.swift ]]; then
-    ok "Package.swift found"
-  else
-    fail "Package.swift is missing"
-  fi
-
-  if swift package describe --type json >/dev/null 2>&1; then
-    ok "Swift package manifest parses"
-  else
-    fail "Swift package manifest does not parse"
-  fi
-
-  check_script ./script/build_and_run.sh
-  check_script ./script/ci.sh
-  check_script ./script/e2e_user_smoke.sh
-
-  if [[ -f .codex/environments/environment.toml ]] &&
-    grep -Fq 'command = "./script/build_and_run.sh"' .codex/environments/environment.toml; then
-    ok "Codex Run button points at ./script/build_and_run.sh"
-  else
-    warn "Codex Run button config is missing or points somewhere unexpected"
-  fi
-
-  check_ignored .build/
-  check_ignored dist/
-  check_ignored DerivedData/
-  check_ignored .DS_Store
-  check_ignored .ai/runs/
-
-  section "Helper Tools"
-  optional_command "ffmpeg" ffmpeg "Needed for full audio conversion workflows. Run ./script/dev.sh helpers to install it."
-  optional_command "yt-dlp" yt-dlp "Needed for downloader workflows. Run ./script/dev.sh helpers to install it."
-  optional_command "Homebrew" brew "Needed only if you want ./script/dev.sh helpers to install helper tools for you."
-
-  section "Outcome"
-  if [[ "$FAILURES" -gt 0 ]]; then
-    fail "$FAILURES required check(s) failed; fix those before trusting local builds"
-    return 1
-  fi
-
-  if [[ "$WARNINGS" -gt 0 ]]; then
-    warn "Doctor passed with $WARNINGS warning(s)"
-  else
-    ok "Doctor passed with no warnings"
-  fi
-}
-
-install_helpers() {
-  local brew_path
-  brew_path="$(command_path brew)"
-  if [[ -z "$brew_path" ]]; then
-    printf 'Homebrew is not installed. Install it from https://brew.sh, then rerun ./script/dev.sh helpers\n' >&2
-    return 1
-  fi
-
-  section "Homebrew Helpers"
-  "$brew_path" update
-  for package in ffmpeg yt-dlp; do
-    if "$brew_path" list --versions "$package" >/dev/null 2>&1; then
-      "$brew_path" upgrade "$package" || true
-    else
-      "$brew_path" install "$package"
-    fi
-  done
-  doctor
-}
-
-full_check() {
-  doctor
-  mkdir -p "$DEV_FLOW_LOG_DIR"
-  run_logged_step "1/3 Compile and unit tests" "$DEV_FLOW_LOG_DIR/ci.log" ./script/ci.sh
-  run_logged_step "2/3 User E2E smoke" "$DEV_FLOW_LOG_DIR/e2e_user_smoke.log" env NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh
-  run_logged_step "3/3 Isolated visible launch verification" "$DEV_FLOW_LOG_DIR/build_and_run_verify.log" ./script/build_and_run.sh --verify-isolated
-  section "Done"
-  ok "Local dev flow is green"
-  printf 'Logs: %s\n' "$DEV_FLOW_LOG_DIR"
-}
-
-stop_app() {
+load_lifecycle() {
   # shellcheck source=lib/app_lifecycle.sh
   source "$ROOT_DIR/script/lib/app_lifecycle.sh"
-  nmh_stop_app true
-  ok "Stopped Niko Music Hub if it was running"
 }
 
-case "${1:-help}" in
-  help|-h|--help)
-    show_help
+# Runs until the app quits. The copy, its suite and its Application Support folder go away afterwards,
+# unless the caller named the suite.
+run_isolated() {
+  DEV_SUITE="${NIKO_MUSIC_HUB_SETTINGS_SUITE:-NikoMusicHubDev.$(uuidgen)}"
+  DEV_KEEP_SUITE="${NIKO_MUSIC_HUB_SETTINGS_SUITE:+true}"
+  nmh_stop_app true
+  nmh_build_bundle
+  nmh_prepare_isolated_app "$DEV_SUITE"
+  trap cleanup_isolated_run EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  NIKO_MUSIC_HUB_SETTINGS_SUITE="$DEV_SUITE" "$NMH_ISOLATED_APP_BINARY" &
+  DEV_PID=$!
+  echo "Running $NMH_ISOLATED_APP_BUNDLE (pid $DEV_PID, settings suite $DEV_SUITE). Ctrl-C quits it."
+  wait "$DEV_PID"
+}
+
+cleanup_isolated_run() {
+  # Do not remove state while its process could still be writing it.
+  nmh_stop_app true || return 1
+  rm -rf "$(dirname "$NMH_ISOLATED_APP_BUNDLE")"
+  [[ "$DEV_KEEP_SUITE" != true ]] || return 0
+  rm -rf "$HOME/Library/Application Support/Niko Music Hub/Isolated/$DEV_SUITE"
+  nmh_forget_settings_suite "$DEV_SUITE"
+}
+
+# Fail-closed destination guard, run before the build and again right before the swap: an absolute .app path
+# that is no symlink, in an existing folder, and anything already there is a bundle with the canonical ID.
+check_install_destination() {
+  local app="$1" existing_id
+  [[ "$app" == /* ]] || { echo "--app-path must be absolute: $app" >&2; return 1; }
+  [[ "$app" == *.app ]] || { echo "--app-path must be a .app bundle: $app" >&2; return 1; }
+  [[ ! -L "$app" ]] || { echo "--app-path must not be a symlink: $app" >&2; return 1; }
+  [[ -d "$(dirname "$app")" ]] || { echo "--app-path folder does not exist: $app" >&2; return 1; }
+  [[ -e "$app" ]] || return 0
+  [[ -d "$app" ]] || { echo "refusing to replace $app: it is not a .app directory" >&2; return 1; }
+  existing_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ "$existing_id" != "$NMH_CANONICAL_BUNDLE_ID" ]]; then
+    echo "refusing to replace $app (bundle identifier '${existing_id:-missing}' does not match canonical '$NMH_CANONICAL_BUNDLE_ID')" >&2
+    return 1
+  fi
+}
+
+# One atomic rename on one volume: RENAME_SWAP exchanges the staged and the installed bundle (RENAME_EXCL for a
+# first install), so the destination is never missing or half-written. The prior app ends in the staging folder.
+swap_into_place() {
+  /usr/bin/python3 -I - "$1" "$2" <<'PY'
+import ctypes, os, sys
+staged, target = os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2])
+flag = 0x2 if os.path.lexists(target) else 0x4  # RENAME_SWAP, else RENAME_EXCL
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.renamex_np(staged, target, ctypes.c_uint(flag)) != 0:
+    raise SystemExit(f"swap into {sys.argv[2]} failed: {os.strerror(ctypes.get_errno())}")
+PY
+}
+
+install_app() {
+  local app="/Applications/NikoMusicHub.app" dirty staged
+  if [[ $# -gt 0 ]]; then
+    [[ "$1" == --app-path && $# -eq 2 ]] || { usage >&2; exit 2; }
+    app="$2"
+  fi
+  check_install_destination "$app" || exit 1
+  dirty="$(git status --porcelain --untracked-files=all -- Package.swift Package.resolved Sources Resources VERSION)"
+  NMH_BUILD_ID="$NMH_MARKETING_VERSION+$(git rev-parse --short=12 HEAD)${dirty:+.dirty}"
+  nmh_build_bundle
+  INSTALL_STAGE="$(mktemp -d "$(dirname "$app")/.nmh-install.XXXXXX")"
+  trap 'rm -rf "$INSTALL_STAGE"' EXIT
+  staged="$INSTALL_STAGE/$(basename "$app")"
+  /usr/bin/ditto "$NMH_APP_BUNDLE" "$staged"
+  NMH_EXPECTED_BUILD_ID="$NMH_BUILD_ID" NMH_EXPECTED_SOURCE_COMMIT="$NMH_SOURCE_COMMIT" \
+    NMH_EXPECTED_BUILD_CONFIGURATION="$NMH_BUILD_CONFIGURATION" \
+    NMH_EXPECTED_BINARY_SHA256="$(shasum -a 256 "$NMH_APP_BINARY" | awk '{print $1}')" \
+    nmh_verify_app_bundle "$staged" || exit 1
+  codesign --verify --deep --strict --verbose=2 "$staged" || exit 1
+  nmh_stop_app_binary "$app/Contents/MacOS/$NMH_APP_NAME" true
+  check_install_destination "$app" || exit 1
+  swap_into_place "$staged" "$app" || exit 1
+  echo "local install ok: $app build_id=$NMH_BUILD_ID"
+}
+
+case "${1:-}" in
+  run)
+    load_lifecycle
+    case "${2:-}" in
+      "") run_isolated ;;
+      --real-defaults)
+        nmh_stop_app true
+        nmh_build_bundle
+        /usr/bin/open -n "$NMH_APP_BUNDLE"
+        echo "Opened $NMH_APP_BUNDLE with your real settings."
+        ;;
+      *) usage >&2; exit 2 ;;
+    esac
     ;;
-  run|start|open)
-    ./script/build_and_run.sh
+  check)
+    ./script/ci.sh && NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh
     ;;
-  check|verify|all)
-    full_check
+  install)
+    load_lifecycle
+    shift
+    install_app "$@"
     ;;
-  doctor)
-    doctor
+  verify-installed)
+    load_lifecycle
+    nmh_verify_app_bundle "${2:-/Applications/NikoMusicHub.app}"
+    codesign --verify --deep --strict --verbose=2 "${2:-/Applications/NikoMusicHub.app}"
     ;;
-  smoke)
-    ./script/e2e_user_smoke.sh
-    ;;
-  startup)
-    ./script/build_and_run.sh --verify-isolated
-    ;;
-  logs)
-    ./script/build_and_run.sh --logs
-    ;;
-  telemetry)
-    ./script/build_and_run.sh --telemetry
-    ;;
-  stop)
-    stop_app
-    ;;
-  clean)
-    section "Cleaning Generated Output"
-    rm -rf "$ROOT_DIR/.build" "$ROOT_DIR/dist" "$ROOT_DIR/DerivedData"
-    ok "Removed .build, dist, and DerivedData"
-    ;;
-  helpers)
-    install_helpers
-    ;;
-  *)
-    show_help
-    printf '\nUnknown command: %s\n' "$1" >&2
-    exit 2
-    ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
 esac

@@ -102,11 +102,8 @@ final class InvariantGuardTests: XCTestCase {
 
     /// Scripts that may launch the app through LaunchServices, by basename, each with its reason. Every
     /// other script under script/ that launches the app runs the isolated binary directly, with a suite.
-    /// install-local.sh and verify-installed-release.sh launch nothing today, so they need no entry.
     static let launchServicesScripts: [String: String] = [ // dev.sh check (updated with T2-2)
-        "dev.sh": "the person's own dev run (`dev.sh run` runs build_and_run.sh); `dev.sh check` runs the strict smoke",
-        "build_and_run.sh": "the person's own dev run of the real app; --verify-isolated opens the isolated copy",
-        "app_lifecycle.sh": "defines nmh_open_app, which opens the isolated copy whenever a suite is set",
+        "dev.sh": "only `dev.sh run --real-defaults` opens the canonical bundle; testDeveloperCheckRunsTheStrictSmoke checks the rest of dev.sh like any other script",
     ]
 
     func testScriptsLaunchTheAppOnlyInAnIsolatedSuite() {
@@ -133,8 +130,27 @@ final class InvariantGuardTests: XCTestCase {
     }
 
     func testDeveloperCheckRunsTheStrictSmoke() { // dev.sh check (updated with T2-2)
-        XCTAssertFalse(Repo.hits(#"NMH_STRICT_UI_E2E=1\s+\./script/e2e_user_smoke\.sh"#, in: Repo.shellCode(Repo.read("script/dev.sh"))).isEmpty,
+        let devScript = Repo.shellCode(Repo.read("script/dev.sh"))
+        XCTAssertFalse(Repo.hits(#"NMH_STRICT_UI_E2E=1\s+\./script/e2e_user_smoke\.sh"#, in: devScript).isEmpty,
                        "script/dev.sh check no longer runs `NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh`; a green check must not skip the isolated UI smoke")
+        // `dev.sh run` defaults to a disposable isolated copy. Only its `--real-defaults)` case branch may reach the
+        // canonical bundle and the person's real defaults; without that branch, dev.sh passes the check of a script
+        // that is not exempt, and it still launches the isolated copy. A command on its case label's line
+        // (`"") cmd ;;`) is at no command position for the detectors, so every label gets its own line first.
+        let labelled = devScript.replacingOccurrences(of: #"(?m)^([ \t]*(?:"[^"\n]*"|[\w*.-]+)(?:\|(?:"[^"\n]*"|[\w*.-]+))*\))[ \t]+"#,
+                                                      with: "$1\n", options: .regularExpression)
+        let realDefaults = Repo.hits(#"^[ \t]*--real-defaults\)[\s\S]*?;;"#, in: labelled)
+        XCTAssertEqual(realDefaults.count, 1, "Invariant #3: script/dev.sh needs exactly one `--real-defaults) … ;;` case branch, the only way a dev run reaches the real bundle and defaults")
+        let isolated = NSMutableString(string: labelled)
+        for branch in realDefaults.reversed() {
+            isolated.replaceCharacters(in: NSRange(location: branch.offset, length: branch.length),
+                                       with: String(repeating: "\n", count: branch.text.components(separatedBy: "\n").count - 1))
+        }
+        XCTAssertFalse(Self.directLaunches(in: isolated as String).isEmpty,
+                       "Invariant #3: script/dev.sh launches no isolated copy outside its `--real-defaults` branch, so `dev.sh run` does not default to one")
+        for problem in Self.scriptLaunchProblems(isolated as String) {
+            XCTFail("Invariant #3: script/dev.sh outside its `--real-defaults` branch \(problem). Fix: `dev.sh run` runs nmh_prepare_isolated_app \"$SUITE\" and launches \"$NMH_ISOLATED_APP_BINARY\" with NIKO_MUSIC_HUB_SETTINGS_SUITE=\"$SUITE\"; the real bundle and defaults only behind `run --real-defaults`")
+        }
     }
 
     // MARK: #4 Pinned helpers and verified updates

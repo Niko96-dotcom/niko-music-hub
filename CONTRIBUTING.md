@@ -5,8 +5,8 @@ access read-only by default. This page is the way in; it links to the detail ins
 
 ## Reading order
 
-1. **Build and run.** `./script/dev.sh doctor` checks this Mac; `./script/dev.sh run` builds
-   `dist/NikoMusicHub.app` and opens it. More commands and startup logs: [docs/local-dev-flow.md](docs/local-dev-flow.md).
+1. **Build and run.** `./script/dev.sh run` builds `dist/NikoMusicHub.app` and runs a disposable isolated copy
+   of it, with its logs in the terminal. More commands: [docs/local-dev-flow.md](docs/local-dev-flow.md).
 2. **The map.** [docs/architecture-map.md](docs/architecture-map.md): entry points, modules, main flows, state
    owners, seams and gates, on one page.
 3. **The rules.** The table in [AGENTS.md](AGENTS.md#rules-and-what-enforces-them): each rule, what enforces it
@@ -19,7 +19,7 @@ access read-only by default. This page is the way in; it links to the detail ins
 ```bash
 ./script/ci.sh              # link check, clean strict build, all tests, self-tests, release-script tests
 ./script/e2e_user_smoke.sh  # drives the real app through the fixture archive
-./script/dev.sh check       # both, plus a disposable startup check
+./script/dev.sh check       # both, the smoke in strict UI mode
 ```
 
 - `ci.sh` builds into an empty scratch path and fails on any warning the build prints, except SwiftPM's
@@ -40,7 +40,7 @@ Where the output lands:
 | --- | --- |
 | `./script/ci.sh` | stdout only; redirect it (`./script/ci.sh > ci.log 2>&1`) to keep it |
 | `./script/e2e_user_smoke.sh` | `.build/e2e-smoke.log`, `.build/e2e-public-ui.{log,txt,png}` |
-| `./script/dev.sh check`, `startup` | `.build/dev-flow/` (one log per stage; `startup.XXXXXX/` holds stdout, stderr, window and accessibility dumps) |
+| `./script/dev.sh run` | the terminal: the isolated copy's stdout and stderr |
 | `script/release-all.sh` | `dist/release/` (artifacts, manifests, notary logs) |
 
 Accessibility dumps use `script/ui_probe.swift` (CoreGraphics window matching plus
@@ -71,7 +71,7 @@ When one fails:
 
 | Flow | Start here |
 | --- | --- |
-| Launch | `NikoMusicHubMain` and `AppComposition.make()` ([map § Launch](docs/architecture-map.md#launch)); startup logs from `./script/dev.sh startup` |
+| Launch | `NikoMusicHubMain` and `AppComposition.make()` ([map § Launch](docs/architecture-map.md#launch)); startup logs in the terminal of `./script/dev.sh run` |
 | Archive scan | `ArchiveScanOrchestrator`, `MusicArchiveScanner` ([map § Find a song](docs/architecture-map.md#find-a-song-and-open-its-project)); the scan summary line in the log |
 | Tool run | the tool's view model and `ToolOutputDestination` ([map § Run a tool](docs/architecture-map.md#run-a-tool-and-deliver-its-output), [architecture § tool work](docs/architecture.md#how-a-tool-runs-its-work)) |
 | Project Vault | `ProjectVaultOperationCoordinator`, `LiveProjectVaultRuntime`, the transfer journal ([map § Project Vault](docs/architecture-map.md#project-vault-archive-restore-recover), [vault-durability.md](docs/vault-durability.md)) |

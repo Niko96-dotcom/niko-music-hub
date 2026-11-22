@@ -2,7 +2,7 @@
 """Behavioral R1/R2/R4 pipeline provenance tests.
 
 Exercises the actual orchestration/helper functions from
-script/lib/release_snapshot.sh and script/release-env.sh against disposable
+script/lib/release_snapshot.sh and script/lib/app_lifecycle.sh against disposable
 temp git fixture repositories with stubbed side effects. Proves:
 
 - R1: pinned exact commit executes from an isolated snapshot; concurrent
@@ -44,7 +44,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SNAPSHOT_LIB = ROOT / "script" / "lib" / "release_snapshot.sh"
-RELEASE_ENV = ROOT / "script" / "release-env.sh"
+RELEASE_ENV = ROOT / "script" / "lib" / "app_lifecycle.sh"
 UAT_VALIDATOR = ROOT / "script" / "validate-release-uat.sh"
 APPROVAL_VALIDATOR = ROOT / "script" / "validate-release-approval.sh"
 GENERATOR = ROOT / "script" / "generate-release-record.py"
@@ -101,7 +101,7 @@ def run_bash_fn(fn: str, args: list[str], env_extra: dict[str, str] | None = Non
         env.update(env_extra)
     quoted = " ".join(shlex.quote(a) for a in args)
     script = (
-        f'set -euo pipefail; source "{RELEASE_ENV}"; source "{SNAPSHOT_LIB}"; '
+        f'set -euo pipefail; source "{RELEASE_ENV}" --release-env; source "{SNAPSHOT_LIB}"; '
         f"{fn} {quoted}".strip()
     )
     return subprocess.run(
@@ -149,7 +149,7 @@ def init_fixture_repo(base: pathlib.Path) -> pathlib.Path:
     (repo / "SPARKLE_PUBLIC_ED_KEY").write_text(REAL_SNAPSHOT_KEY + "\n", encoding="utf-8")
     (repo / "README.md").write_text("fixture\n", encoding="utf-8")
     # Strict validators resolve --commit against their own repository root
-    # (NMH_RELEASE_ROOT derived from BASH_SOURCE). The fixture-only commit does
+    # (NMH_ROOT_DIR derived from BASH_SOURCE). The fixture-only commit does
     # not exist in the real ROOT tree, so copy the actual validator files
     # byte-identical into the fixture before its commit and invoke validators
     # from the fixture. No gate is weakened; the pinned SHA still proves
@@ -157,7 +157,7 @@ def init_fixture_repo(base: pathlib.Path) -> pathlib.Path:
     for rel in (
         "script/validate-release-uat.sh",
         "script/validate-release-approval.sh",
-        "script/release-env.sh",
+        "script/lib/app_lifecycle.sh",
         "script/lib/release_gates.sh",
         "script/lib/release_uat.py",
     ):
@@ -169,7 +169,6 @@ def init_fixture_repo(base: pathlib.Path) -> pathlib.Path:
     for rel in (
         "script/validate-release-uat.sh",
         "script/validate-release-approval.sh",
-        "script/release-env.sh",
     ):
         (repo / rel).chmod(0o755)
     run_cmd(["git", "-C", str(repo), "add", "."])
@@ -252,8 +251,8 @@ def generate_approval(output: pathlib.Path, artifact_name: str, artifact_sha: st
         "consolidated-mac-uat|./script/validate-release-uat.sh|passed|" + TIMESTAMP,
         "debug-ci|./script/ci.sh|passed|" + TIMESTAMP,
         "user-e2e|NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh|passed|" + TIMESTAMP,
-        "release-configuration|./script/ci-release.sh|passed|" + TIMESTAMP,
-        "thread-sanitizer|./script/ci-tsan.sh|passed|" + TIMESTAMP,
+        "release-configuration|./script/ci.sh --release|passed|" + TIMESTAMP,
+        "thread-sanitizer|./script/ci.sh --tsan|passed|" + TIMESTAMP,
         "release-identity|./script/release-version-verify.sh|passed|" + TIMESTAMP,
         "release-platform-contract|RELEASE_ARCHITECTURES,Package.swift minimum macOS|passed|" + TIMESTAMP,
         "public-tree-hygiene|./script/public-tree-hygiene.sh --public-release|passed|" + TIMESTAMP,
@@ -664,8 +663,8 @@ class PipelineOrchestrationTests(unittest.TestCase):
     """Behavioral orchestration: run the actual release-all.sh in a fixture.
 
     Each fixture is a disposable tiny Git repo containing the actual current
-    release scripts (byte-identical copies of the real tree for release-all,
-    release-env, and release_snapshot) plus fixture-only stubs for heavy
+    release scripts (byte-identical copies of the real tree for release-all
+    and release_snapshot; app_lifecycle starts with the real bytes) plus fixture-only stubs for heavy
     stages (ci/e2e/release/tsan), feed tooling, PATH doubles for
     network/signing/bundle tools, and a committed fixture-only
     app_lifecycle build stub. No new production bypass env is introduced:
@@ -694,14 +693,17 @@ class PipelineOrchestrationTests(unittest.TestCase):
 
     def assert_no_production_stubs(self) -> None:
         for rel in ("script/ci.sh", "script/e2e_user_smoke.sh", "script/release-all.sh",
-                    "script/release-env.sh", "script/lib/release_snapshot.sh",
-                    "script/lib/app_lifecycle.sh"):
+                    "script/lib/release_snapshot.sh", "script/lib/app_lifecycle.sh"):
             text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
             self.assertNotIn("NMH_ORCH_", text, msg=f"production {rel} must not contain test-only stubs")
             self.assertNotIn("FIXTURE-ONLY BUILD STUB", text, msg=f"production {rel} must not contain fixture build stub")
 
     def assert_actual_scripts_copied(self, fixture: pathlib.Path) -> None:
-        for rel in ("script/release-all.sh", "script/release-env.sh", "script/lib/release_snapshot.sh"):
+        # app_lifecycle.sh carries the release constants; the fixture only appends its build stub.
+        real_lifecycle = (ROOT / "script/lib/app_lifecycle.sh").read_bytes()
+        self.assertTrue((fixture / "script/lib/app_lifecycle.sh").read_bytes().startswith(real_lifecycle),
+                        msg="fixture script/lib/app_lifecycle.sh must start with the actual current library")
+        for rel in ("script/release-all.sh", "script/lib/release_snapshot.sh"):
             real = ROOT / rel
             copied = fixture / rel
             self.assertTrue(copied.is_file(), msg=f"fixture missing {rel}")
@@ -734,7 +736,6 @@ class PipelineOrchestrationTests(unittest.TestCase):
             "THIRD_PARTY_NOTICES.md",
             "LICENSE",
             "script/release-all.sh",
-            "script/release-env.sh",
             "script/release-preflight.sh",
             "script/release-version-verify.sh",
             "script/validate-release-uat.sh",
@@ -757,7 +758,6 @@ class PipelineOrchestrationTests(unittest.TestCase):
         # Make scripts executable (copied mode may lose +x on some filesystems).
         for rel in [
             "script/release-all.sh",
-            "script/release-env.sh",
             "script/release-preflight.sh",
             "script/release-version-verify.sh",
             "script/validate-release-uat.sh",
@@ -791,7 +791,6 @@ class PipelineOrchestrationTests(unittest.TestCase):
             '  printf \'0.0.0-evil\\n\' >"${NMH_ORCH_LIVE_ROOT:?}/VERSION"\n'
             '  printf \'evil\\n\' >"${NMH_ORCH_LIVE_ROOT}/untracked-evil.txt"\n'
             '  git -C "$NMH_ORCH_LIVE_ROOT" commit --allow-empty -qm "evil head move"\n'
-            '  printf \'# evil concurrent source mutation\\n\' >>"${NMH_ORCH_LIVE_ROOT}/script/release-env.sh"\n'
             '  printf \'# evil concurrent orchestrator mutation\\n\' >>"${NMH_ORCH_LIVE_ROOT}/script/release-all.sh"\n'
             '  printf \'# evil concurrent lifecycle mutation\\n\' >>"${NMH_ORCH_LIVE_ROOT}/script/lib/app_lifecycle.sh"\n'
             'elif [[ "$mode" == "original-uat" ]]; then\n'
@@ -820,7 +819,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
             'exit 0\n',
             encoding="utf-8",
         )
-        for name in ("e2e_user_smoke.sh", "ci-release.sh", "ci-tsan.sh"):
+        for name in ("e2e_user_smoke.sh",):
             (fixture / "script" / name).write_text(
                 '#!/usr/bin/env bash\nset -euo pipefail\n'
                 'snap_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"\n'
@@ -828,7 +827,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 'exit 0\n',
                 encoding="utf-8",
             )
-        for name in ("ci.sh", "e2e_user_smoke.sh", "ci-release.sh", "ci-tsan.sh"):
+        for name in ("ci.sh", "e2e_user_smoke.sh"):
             (fixture / "script" / name).chmod(0o755)
         # Fixture-only feed validator stub (test-mode bundle lacks SU keys;
         # real validator is proven by Tests/test_release_scripts.sh feed cases).

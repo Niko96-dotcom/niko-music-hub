@@ -4,91 +4,59 @@ This is the plain-English workflow for keeping Niko Music Hub easy to run on thi
 
 ## Best Everyday Flow
 
-Use one of these:
+In Terminal, run `./script/dev.sh run`.
 
-- Press the Codex Run button. It runs `./script/build_and_run.sh`.
-- In Terminal, run `./script/dev.sh run`.
+It stops the old `dist/NikoMusicHub.app`, rebuilds it, and runs a disposable isolated copy of it:
+the copy has its own bundle identifier, its own settings suite and its own Application Support
+folder, so your real settings and music folders stay untouched. The copy lives under
+`dist/isolated-apps/`; AppKit preferences (including folder-picker locations) stay in its test
+identity, and Sparkle and startup login-item reconciliation are disabled in isolated runs. Direct
+suite launches of the canonical app are refused before SwiftUI creates the application.
 
-Each path rebuilds `dist/NikoMusicHub.app`, stops the old running app, and opens the fresh one.
+The app's stdout and stderr (including `ConsoleDiagnostics`) stream into the terminal. Quit the app
+or press Ctrl-C: the script stops the copy, then removes it, its settings suite and its Application
+Support data. To keep one settings suite across runs, export `NIKO_MUSIC_HUB_SETTINGS_SUITE` with an
+alphanumeric, dot, underscore or hyphen name; the script then leaves that suite and its data in place.
+
+`./script/dev.sh run --real-defaults` is the explicit opt-in to the real app: it rebuilds and opens the
+canonical `dist/NikoMusicHub.app` with your real settings.
 
 ## When You Want To Know Everything Is Good
 
-Use one of these:
-
-- In Terminal, run `./script/dev.sh check`.
+In Terminal, run `./script/dev.sh check`.
 
 That runs the full local truth:
 
 1. `./script/ci.sh`
 2. `NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh`
-3. `./script/build_and_run.sh --verify-isolated`
 
-Green means the app compiled, deterministic tests passed, the user-style archive smoke passed, and the rebuilt app launched with a visible window.
+Green means the app compiled without warnings, deterministic tests passed, and the user-style smoke
+passed in two isolated copies (a populated archive and a first run), with the real preferences domain
+unchanged. The E2E smoke rebuilds and stops the ordinary `dist/NikoMusicHub.app`; finish work in that
+development instance before you run the check.
 
-Passing command output is saved under `.build/dev-flow/` so the screen stays readable. If a step fails, `./script/dev.sh check` prints the last useful log lines and points to the full log file.
+For fixture UI work from your own script, source `script/lib/app_lifecycle.sh`, call
+`nmh_prepare_isolated_app "$SUITE"` with a fresh suite name, and launch `"$NMH_ISOLATED_APP_BINARY"`
+directly with `NIKO_MUSIC_HUB_SETTINGS_SUITE="$SUITE"`; resolve that exact binary's PID for AX checks
+(`nmh_running_dist_app_pids`). The helper ad-hoc signs the copy and leaves the canonical source bundle
+unchanged. These fixture copies do not prove release signing, permissions, updates or login behavior.
 
-The final startup check builds `dist/verification/NikoMusicHub.app`, then makes a disposable
-copy under `dist/verification/isolated-apps/` with a fresh settings suite and a distinct
-bundle identifier. AppKit preferences (including folder-picker locations) stay in that
-test identity. The embedded suite survives Finder relaunches; Sparkle and startup
-login-item reconciliation are disabled in isolated runs. Direct suite launches of the
-canonical app are refused before SwiftUI creates the application.
-It clears inherited `NIKO_MUSIC_HUB_*` launch overrides, enables dry-run CPR opening,
-and checks the PID belonging to that exact binary. A missing window or unavailable
-window API fails the check. It stops its own app and removes its isolated settings
-and Application Support data on exit. The earlier E2E step still rebuilds and stops
-the repository's ordinary `dist/NikoMusicHub.app`; finish work in that development
-instance before running the full check.
-
-For fixture UI work, export `NIKO_MUSIC_HUB_SETTINGS_SUITE` with a fresh alphanumeric,
-dot, underscore or hyphen name, then use `./script/build_and_run.sh` or source
-`script/lib/app_lifecycle.sh` and call `nmh_open_app`. For a direct process launch, call
-`nmh_prepare_isolated_app "$NIKO_MUSIC_HUB_SETTINGS_SUITE"` and launch
-`"$NMH_ISOLATED_APP_BINARY"`; resolve that exact binary's PID for AX checks.
-The helper ad-hoc signs the copy and leaves the canonical source bundle unchanged.
-These fixture copies do not prove release signing, permissions, updates or login behavior.
-
-## If Something Breaks
-
-Start with:
-
-```bash
-./script/dev.sh doctor
-```
-
-Doctor checks macOS, Swift/Xcode tools, repo wiring, executable scripts, ignored generated output, the Codex Run action, and helper tools.
-
-Then use the focused commands:
+## Commands
 
 | Command | Use it for |
 |---------|------------|
-| `./script/dev.sh run` | Build and open the app. |
+| `./script/dev.sh run` | Build and run a disposable isolated copy; logs in the terminal. |
+| `./script/dev.sh run --real-defaults` | Build and open the real app with your real settings. |
 | `./script/dev.sh check` | Full local verification before calling work done. |
-| `./script/dev.sh doctor` | Find missing setup or wiring problems. |
-| `./script/dev.sh startup` | Build, verify, and close a disposable app; retain startup evidence. |
-| `./script/dev.sh logs` | Open the app and stream logs. |
-| `./script/dev.sh stop` | Stop any running app instance. |
-| `./script/dev.sh clean` | Delete generated build output only. |
-| `./script/dev.sh helpers` | Install or update `ffmpeg` and `yt-dlp` through Homebrew. |
+| `./script/dev.sh install [--app-path PATH]` | Build, verify and swap the app into `/Applications/NikoMusicHub.app` (or `PATH`). |
+| `./script/dev.sh verify-installed [APP]` | Check an installed app against this checkout's version, bundle ID and signature. |
 
-## Inspecting startup and runtime errors
-
-```bash
-./script/dev.sh startup
-```
-
-This is the same as `./script/build_and_run.sh --verify-isolated`. The command prints
-its unique `.build/dev-flow/startup.XXXXXX/` evidence directory. Inspect `stdout.log`
-for the app's `ConsoleDiagnostics` messages and `stderr.log` for native runtime
-messages. `window.txt` records the visible-window result; `accessibility.txt` and
-`accessibility-error.log` retain a best-effort, window-only accessibility snapshot.
-Missing accessibility content does not pass the strict E2E gate, even when a window
-is visible. Empty runtime logs are normal for an uneventful first launch.
-
-`./script/dev.sh logs` streams macOS unified logging, which does not include the
-app's stdout-based `ConsoleDiagnostics`. It also launches with normal user settings.
-Use the disposable startup command for unattended startup verification. Window
-visibility alone does not certify every workflow or guarantee error-free logs.
+`install` refuses a destination that is not an absolute `.app` path, is a symlink, or holds a bundle
+with another identifier; it checks that before the build and again right before the swap. It stages the
+new bundle next to the destination, verifies the staged copy (version, bundle ID, build ID, source
+commit, executable hash, architectures and `codesign --verify`), then swaps it in with one atomic
+rename. A failed build, verification or swap leaves the installed app as it was. For a release-shaped
+install, run `NMH_BUILD_CONFIGURATION=release NMH_SIGNING_IDENTITY="$NMH_DEVELOPER_ID_APPLICATION" ./script/dev.sh install`.
 
 ## Fresh worktree
 
@@ -96,9 +64,8 @@ No package download, helper installation, fixture regeneration, or copied `.buil
 directory is needed for a fresh worktree: the synthetic archive fixtures are tracked. Run:
 
 ```bash
-./script/dev.sh doctor
 ./script/ci.sh
-./script/dev.sh startup
+./script/dev.sh run
 ```
 
 The latest `./script/ci.sh` result is the check baseline in the
@@ -118,7 +85,6 @@ Verification limits and what resolves them:
 ## What Not To Worry About
 
 - `dist/`, `.build/`, `DerivedData/`, screenshots, and smoke logs are generated output.
-- `./script/dev.sh clean` removes generated build output only; it does not touch music archives or app settings.
 - The local checks may open Niko Music Hub. That is expected.
 - Recorder hardware tests are intentionally skipped by `./script/ci.sh` because system-audio capture depends on local macOS permissions and devices.
 
@@ -126,7 +92,6 @@ Verification limits and what resolves them:
 
 Good prompts:
 
-- `run ./script/dev.sh doctor and fix anything required`
 - `run ./script/dev.sh check and fix failures`
 - `build and restart the app`
-- `show me the app logs while I try the broken thing`
+- `run the app with ./script/dev.sh run and show me the logs while I try the broken thing`

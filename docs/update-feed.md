@@ -13,7 +13,7 @@ Niko Music Hub updates itself with [Sparkle](https://sparkle-project.org) 2.9.6,
 | Feed signature | EdDSA over the feed body (`SURequireSignedFeed`) |
 | Check schedule | Automatic, every 24h, enabled by default with no first-run prompt |
 
-The feed URL is a one-way door. Every build already installed polls whatever URL it shipped with, forever. `nmh_update_feed_url` in `script/release-env.sh` is the only definition; changing it strands every build in the field.
+The feed URL is a one-way door. Every build already installed polls whatever URL it shipped with, forever. `nmh_update_feed_url` in `script/lib/app_lifecycle.sh` is the only definition; changing it strands every build in the field.
 
 ## Keys
 

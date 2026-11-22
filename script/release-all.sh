@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=release-env.sh
-source "$ROOT/script/release-env.sh"
+# shellcheck source=lib/app_lifecycle.sh
+source "$ROOT/script/lib/app_lifecycle.sh" --release-env
 # shellcheck source=lib/release_snapshot.sh
 source "$ROOT/script/lib/release_snapshot.sh"
 # shellcheck source=lib/release_gates.sh
@@ -444,7 +444,7 @@ run_candidate_install_smoke() {
   NMH_EXPECTED_BUILD_CONFIGURATION="$RELEASE_BUILD_CONFIGURATION" \
   NMH_EXPECTED_SOURCE_COMMIT="$COMMIT" \
   NMH_EXPECTED_BINARY_SHA256="$expected_binary_sha" \
-    "$ROOT/script/verify-installed-release.sh" "$installed_app"
+    nmh_verify_app_bundle "$installed_app" || return 1
   run install-smoke-codesign codesign --verify --deep --strict --verbose=2 "$installed_app"
   log "install smoke ($label): exact candidate installation verified"
 }
@@ -614,7 +614,7 @@ fi
 
 # R1: pin the whole execution source/gates/metadata to the exact revision.
 # From here on `$ROOT` is the detached worktree, so every gate, preflight,
-# validator, release-env, and app_lifecycle source is the pinned commit, git
+# validator and app_lifecycle source is the pinned commit, git
 # metadata (`rev-parse HEAD`, `rev-list --count HEAD`, configs) is genuine and
 # cannot discover the enclosing live repo, the Swift build uses
 # <snapshot>/.build (no shared .build, no live fallback), and outputs stay
@@ -624,8 +624,8 @@ fi
 # there; cleanup stays bounded to RUN_DIR.
 INVOKING_ROOT="$ROOT"
 ROOT="$SNAPSHOT_SRC"
-# shellcheck source=release-env.sh
-source "$ROOT/script/release-env.sh"
+# shellcheck source=lib/app_lifecycle.sh
+source "$ROOT/script/lib/app_lifecycle.sh" --release-env
 # shellcheck source=lib/release_snapshot.sh
 source "$ROOT/script/lib/release_snapshot.sh"
 # shellcheck source=lib/release_gates.sh
@@ -795,8 +795,8 @@ if [[ "$SKIP_TESTS" != true && "$EMERGENCY_SKIP_TESTS" != true ]]; then
   run ci "$ROOT/script/ci.sh"
   if [[ "$MODE" == "public" ]]; then
     run e2e env NMH_STRICT_UI_E2E=1 "$ROOT/script/e2e_user_smoke.sh"
-    run release-config "$ROOT/script/ci-release.sh"
-    run thread-sanitizer "$ROOT/script/ci-tsan.sh"
+    run release-config "$ROOT/script/ci.sh" --release
+    run thread-sanitizer "$ROOT/script/ci.sh" --tsan
   else
     run e2e "$ROOT/script/e2e_user_smoke.sh"
   fi
@@ -1041,8 +1041,8 @@ if [[ "$MODE" == "public" ]]; then
       consolidated-mac-uat) _nmh_cmd="./script/validate-release-uat.sh"; _nmh_res="passed" ;;
       debug-ci) _nmh_cmd="./script/ci.sh"; _nmh_res="$TEST_RESULT" ;;
       user-e2e) _nmh_cmd="NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh"; _nmh_res="$TEST_RESULT" ;;
-      release-configuration) _nmh_cmd="./script/ci-release.sh"; _nmh_res="$TEST_RESULT" ;;
-      thread-sanitizer) _nmh_cmd="./script/ci-tsan.sh"; _nmh_res="$TEST_RESULT" ;;
+      release-configuration) _nmh_cmd="./script/ci.sh --release"; _nmh_res="$TEST_RESULT" ;;
+      thread-sanitizer) _nmh_cmd="./script/ci.sh --tsan"; _nmh_res="$TEST_RESULT" ;;
       release-identity) _nmh_cmd="./script/release-version-verify.sh"; _nmh_res="passed" ;;
       release-platform-contract) _nmh_cmd="RELEASE_ARCHITECTURES,Package.swift minimum macOS"; _nmh_res="passed" ;;
       public-tree-hygiene) _nmh_cmd="./script/public-tree-hygiene.sh --public-release"; _nmh_res="passed" ;;

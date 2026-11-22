@@ -129,7 +129,7 @@ For scoped implementation changes, run the checks relevant to the affected behav
 ```
 
 `./script/ci.sh` skips host-only CoreAudio recording tests that need a usable system-audio capture device;
-they stay in the source suite. Friendly wrappers: `./script/dev.sh run`, `doctor`, `check`.
+they stay in the source suite. Friendly wrappers: `./script/dev.sh run` (an isolated copy; `--real-defaults` for the real app), `check`, `install`.
 
 ## Release engineering
 

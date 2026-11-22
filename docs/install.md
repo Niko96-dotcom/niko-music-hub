@@ -15,7 +15,7 @@ Open the DMG and drag `NikoMusicHub.app` into `/Applications`.
 To verify an installed release directly:
 
 ```bash
-./script/verify-installed-release.sh /Applications/NikoMusicHub.app
+./script/dev.sh verify-installed /Applications/NikoMusicHub.app
 ```
 
 ## First launch

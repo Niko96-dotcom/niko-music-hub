@@ -3,7 +3,7 @@
 import PackageDescription
 
 // Every target builds with warnings as errors, in every build: `swift build`,
-// `swift test`, ./script/ci.sh, ci-release.sh and the app bundle. Clean-build
+// `swift test`, ./script/ci.sh (all its modes) and the app bundle. Clean-build
 // warnings were cleared by hand twice (77d2d6d, 2e79a4f) and came back, and an
 // unused non-discardable result (a refused save) is only a warning otherwise.
 // InvariantGuardTests fails when a target leaves this out.

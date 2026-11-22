@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=release-env.sh
-source "$ROOT/script/release-env.sh"
+# shellcheck source=lib/app_lifecycle.sh
+source "$ROOT/script/lib/app_lifecycle.sh" --release-env
 
 OUTPUT="${1:-}"
 [[ -n "$OUTPUT" ]] || { echo "usage: script/extract-release-notes.sh output.md" >&2; exit 2; }

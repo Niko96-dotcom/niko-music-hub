@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=../script/release-env.sh
-source "$ROOT/script/release-env.sh"
+# shellcheck source=../script/lib/app_lifecycle.sh
+source "$ROOT/script/lib/app_lifecycle.sh" --release-env
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/nmh-release-tests.XXXXXX")"
 DIRTY_PROBE="$ROOT/release-script-dirty-probe-$$.txt"
 trap 'rm -rf "$TMP"; rm -f "$DIRTY_PROBE"' EXIT
@@ -154,62 +154,6 @@ if grep -Fq -- ".app" "$SIGN_FIXTURE/codesign-calls.log"; then
   exit 1
 fi
 
-echo "== isolated startup control flow =="
-# Exercise the real entrypoint with lifecycle doubles; no GUI or real settings.
-STARTUP_REPO="$TMP/startup-repo"
-mkdir -p "$STARTUP_REPO/script/lib"
-cp "$ROOT/script/build_and_run.sh" "$STARTUP_REPO/script/build_and_run.sh"
-cat >"$STARTUP_REPO/script/lib/app_lifecycle.sh" <<'SH'
-NMH_ROOT_DIR="$ROOT_DIR"
-NMH_APP_BINARY="$NMH_DIST_DIR/NikoMusicHub.app/Contents/MacOS/NikoMusicHub"
-nmh_stop_app() { echo stop >>"$NMH_STARTUP_TEST_EVENTS"; }
-nmh_build_bundle() { echo build >>"$NMH_STARTUP_TEST_EVENTS"; }
-# Cleanup must forget the throwaway suite only after the app is stopped.
-nmh_forget_settings_suite() {
-  [[ "$1" == NikoMusicHubStartup.* ]]
-  echo forget >>"$NMH_STARTUP_TEST_EVENTS"
-}
-nmh_open_app() {
-  [[ "$NIKO_MUSIC_HUB_SETTINGS_SUITE" == NikoMusicHubStartup.* ]]
-  [[ "$NIKO_MUSIC_HUB_DRY_RUN_OPEN" == 1 ]]
-  [[ -z "${NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT+x}" ]]
-  [[ -z "${NIKO_MUSIC_HUB_BOOKMARK_PROOF_MODE+x}" ]]
-  [[ "$NMH_DIST_DIR" == "$ROOT_DIR/dist/verification" ]]
-  [[ "$*" == *--stdout* && "$*" == *--stderr* ]]
-  echo open >>"$NMH_STARTUP_TEST_EVENTS"
-  return "${NMH_STARTUP_TEST_OPEN_STATUS:-0}"
-}
-nmh_running_dist_app_pids() { echo 12345; }
-nmh_ui_probe() {
-  [[ "$*" == *'--pid 12345 --binary-path '* ]]
-  return "${NMH_STARTUP_TEST_PROBE_STATUS:-0}"
-}
-SH
-STARTUP_EVENTS="$TMP/startup-events"
-assert_pass isolated-startup env NMH_STARTUP_TEST_EVENTS="$STARTUP_EVENTS" \
-  NIKO_MUSIC_HUB_SETTINGS_SUITE=must-not-reuse \
-  NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT=/must-not-scan \
-  NIKO_MUSIC_HUB_BOOKMARK_PROOF_MODE=must-not-run \
-  bash "$STARTUP_REPO/script/build_and_run.sh" --verify-isolated
-[[ "$(cat "$STARTUP_EVENTS")" == $'stop\nbuild\nopen\nstop\nforget' ]]
-assert_contains "$TMP/isolated-startup.out" 'verify ok: isolated visible main window'
-
-: >"$STARTUP_EVENTS"
-assert_fail isolated-no-window-api env NMH_STARTUP_TEST_EVENTS="$STARTUP_EVENTS" \
-  NMH_STARTUP_TEST_PROBE_STATUS=2 bash "$STARTUP_REPO/script/build_and_run.sh" --verify-isolated
-assert_contains "$TMP/isolated-no-window-api.err" 'no verified visible window'
-[[ "$(tail -n 2 "$STARTUP_EVENTS" | tr '\n' ' ')" == "stop forget " ]]
-
-: >"$STARTUP_EVENTS"
-assert_fail isolated-open-fails env NMH_STARTUP_TEST_EVENTS="$STARTUP_EVENTS" \
-  NMH_STARTUP_TEST_OPEN_STATUS=8 bash "$STARTUP_REPO/script/build_and_run.sh" --verify-isolated
-[[ "$(tail -n 2 "$STARTUP_EVENTS" | tr '\n' ' ')" == "stop forget " ]]
-
-: >"$STARTUP_EVENTS"
-assert_fail startup-invalid-mode env NMH_STARTUP_TEST_EVENTS="$STARTUP_EVENTS" \
-  bash "$STARTUP_REPO/script/build_and_run.sh" --not-a-mode
-[[ ! -s "$STARTUP_EVENTS" ]] # Invalid commands must not stop or rebuild an app.
-
 BUNDLE="$TMP/Test.app"
 mkdir -p "$BUNDLE/Contents"
 cat >"$BUNDLE/Contents/Info.plist" <<PLIST
@@ -322,13 +266,13 @@ assert_contains "$ROOT/script/release-all.sh" 'run_candidate_install_smoke "$DMG
 assert_contains "$ROOT/script/release-all.sh" 'run_candidate_install_smoke "$HOSTED_DIR/$(basename "$DMG")" "hosted" "$APP"'
 assert_contains "$ROOT/script/release-all.sh" 'NMH_EXPECTED_SOURCE_COMMIT="$COMMIT"'
 assert_contains "$ROOT/script/release-all.sh" 'NMH_EXPECTED_BUILD_CONFIGURATION="$RELEASE_BUILD_CONFIGURATION"'
-assert_contains "$ROOT/script/verify-installed-release.sh" 'installed source commit mismatch'
-assert_contains "$ROOT/script/verify-installed-release.sh" 'installed build configuration mismatch'
-assert_contains "$ROOT/script/install-local.sh" 'NMH_EXPECTED_SOURCE_COMMIT="$NMH_SOURCE_COMMIT"'
-assert_contains "$ROOT/script/install-local.sh" 'TARGET_APP_BINARY="$APP_PATH/Contents/MacOS/$NMH_APP_NAME"'
-assert_contains "$ROOT/script/install-local.sh" 'nmh_stop_app_binary "$TARGET_APP_BINARY" true'
-assert_not_contains "$ROOT/script/install-local.sh" 'nmh_stop_app true'
-assert_order 'nmh_stop_app_binary "$TARGET_APP_BINARY" true' 'mv "$APP_PATH" "$BACKUP_PATH"' "$ROOT/script/install-local.sh"
+assert_contains "$ROOT/script/release-all.sh" 'nmh_verify_app_bundle "$installed_app" || return 1'
+assert_contains "$ROOT/script/lib/app_lifecycle.sh" '"NMHSourceCommit|${NMH_EXPECTED_SOURCE_COMMIT:-}"'
+assert_contains "$ROOT/script/lib/app_lifecycle.sh" '"NMHBuildConfiguration|${NMH_EXPECTED_BUILD_CONFIGURATION:-}"'
+assert_contains "$ROOT/script/dev.sh" 'NMH_EXPECTED_SOURCE_COMMIT="$NMH_SOURCE_COMMIT"'
+# dev.sh install stops only the app at its destination, never the dist app, and only after verification.
+assert_order 'nmh_verify_app_bundle "$staged"' 'nmh_stop_app_binary "$app/Contents/MacOS/$NMH_APP_NAME" true' "$ROOT/script/dev.sh"
+assert_order 'nmh_stop_app_binary "$app/Contents/MacOS/$NMH_APP_NAME" true' 'swap_into_place "$staged" "$app"' "$ROOT/script/dev.sh"
 
 echo "== remote publication integrity stays fail-closed =="
 assert_contains "$ROOT/script/release-all.sh" 'git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}"'
@@ -572,12 +516,12 @@ cat <<'FEED'
 FEED
 STUB
 chmod +x "$CURL_STUB/curl"
-LIVE_MAX="$(PATH="$CURL_STUB:$PATH" bash -c "source '$ROOT/script/release-env.sh'; nmh_live_feed_max_build_number")"
+LIVE_MAX="$(PATH="$CURL_STUB:$PATH" bash -c "source '$ROOT/script/lib/app_lifecycle.sh' --release-env; nmh_live_feed_max_build_number")"
 [[ "$LIVE_MAX" == "1201" ]] || {
   echo "nmh_live_feed_max_build_number must return the highest sparkle:version, got '$LIVE_MAX'" >&2
   exit 1
 }
-if CURL_STUB_FAIL=1 PATH="$CURL_STUB:$PATH" bash -c "set -o pipefail; source '$ROOT/script/release-env.sh'; nmh_live_feed_max_build_number" >/dev/null 2>&1; then
+if CURL_STUB_FAIL=1 PATH="$CURL_STUB:$PATH" bash -c "set -o pipefail; source '$ROOT/script/lib/app_lifecycle.sh' --release-env; nmh_live_feed_max_build_number" >/dev/null 2>&1; then
   echo "nmh_live_feed_max_build_number must fail when the feed cannot be fetched" >&2
   exit 1
 fi
@@ -978,8 +922,8 @@ build_valid_approval() {
       consolidated-mac-uat) _bva_args+=(--gate "$_bva_gate|./script/validate-release-uat.sh|passed|2026-07-13T12:00:00Z") ;;
       debug-ci) _bva_args+=(--gate "$_bva_gate|./script/ci.sh|passed|2026-07-13T12:00:00Z") ;;
       user-e2e) _bva_args+=(--gate "$_bva_gate|NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh|passed|2026-07-13T12:00:00Z") ;;
-      release-configuration) _bva_args+=(--gate "$_bva_gate|./script/ci-release.sh|passed|2026-07-13T12:00:00Z") ;;
-      thread-sanitizer) _bva_args+=(--gate "$_bva_gate|./script/ci-tsan.sh|passed|2026-07-13T12:00:00Z") ;;
+      release-configuration) _bva_args+=(--gate "$_bva_gate|./script/ci.sh --release|passed|2026-07-13T12:00:00Z") ;;
+      thread-sanitizer) _bva_args+=(--gate "$_bva_gate|./script/ci.sh --tsan|passed|2026-07-13T12:00:00Z") ;;
       release-identity) _bva_args+=(--gate "$_bva_gate|./script/release-version-verify.sh|passed|2026-07-13T12:00:00Z") ;;
       release-platform-contract) _bva_args+=(--gate "$_bva_gate|RELEASE_ARCHITECTURES,Package.swift minimum macOS|passed|2026-07-13T12:00:00Z") ;;
       public-tree-hygiene) _bva_args+=(--gate "$_bva_gate|./script/public-tree-hygiene.sh --public-release|passed|2026-07-13T12:00:00Z") ;;
@@ -1395,8 +1339,8 @@ OVERRIDE_ARGS=(
   --gate "consolidated-mac-uat|./script/validate-release-uat.sh|passed|2026-07-13T12:00:00Z"
   --gate "debug-ci|./script/ci.sh|emergency-override|2026-07-13T12:00:00Z"
   --gate "user-e2e|NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh|emergency-override|2026-07-13T12:00:00Z"
-  --gate "release-configuration|./script/ci-release.sh|emergency-override|2026-07-13T12:00:00Z"
-  --gate "thread-sanitizer|./script/ci-tsan.sh|emergency-override|2026-07-13T12:00:00Z"
+  --gate "release-configuration|./script/ci.sh --release|emergency-override|2026-07-13T12:00:00Z"
+  --gate "thread-sanitizer|./script/ci.sh --tsan|emergency-override|2026-07-13T12:00:00Z"
   --gate "release-identity|./script/release-version-verify.sh|passed|2026-07-13T12:00:00Z"
   --gate "release-platform-contract|RELEASE_ARCHITECTURES,Package.swift minimum macOS|passed|2026-07-13T12:00:00Z"
   --gate "public-tree-hygiene|./script/public-tree-hygiene.sh --public-release|passed|2026-07-13T12:00:00Z"
@@ -1547,16 +1491,105 @@ assert_fail artifact-blob-not-commit "$ROOT/script/validate-release-artifact.sh"
   --commit "$BLOB_SHA" --expected-build-id "$BLOB_BUILD_ID"
 assert_contains "$TMP/artifact-blob-not-commit.err" "unknown commit object"
 
-echo "== install-local destination guard stays fail-closed =="
-assert_fail install-nonapp "$ROOT/script/install-local.sh" --app-path "$TMP/not-an-app-dir"
-assert_contains "$TMP/install-nonapp.err" ".app"
-assert_fail install-relative-app "$ROOT/script/install-local.sh" --app-path "relative/Name.app"
+echo "== dev.sh control flow (lifecycle doubles; no GUI, no real settings) =="
+# Exercise the real entrypoint against a stub library in a disposable repository and HOME.
+DEV_REPO="$TMP/dev-repo"
+DEV_HOME="$TMP/dev-home"
+DEV_EVENTS="$TMP/dev-events"
+DEV_BIN="$TMP/dev-bin"
+mkdir -p "$DEV_REPO/script/lib" "$DEV_HOME" "$DEV_BIN"
+cp "$ROOT/script/dev.sh" "$DEV_REPO/script/dev.sh"
+cat >"$DEV_REPO/script/lib/app_lifecycle.sh" <<'SH'
+NMH_APP_NAME=NikoMusicHub
+NMH_CANONICAL_BUNDLE_ID="$NMH_DEV_TEST_BUNDLE_ID"
+NMH_MARKETING_VERSION=1.0.0
+NMH_SOURCE_COMMIT=test-commit
+NMH_BUILD_CONFIGURATION=debug
+NMH_APP_BUNDLE="$ROOT_DIR/dist/NikoMusicHub.app"
+NMH_APP_BINARY="$NMH_APP_BUNDLE/Contents/MacOS/NikoMusicHub"
+event() { echo "$*" >>"$NMH_DEV_TEST_EVENTS"; }
+nmh_stop_app() { if [[ -n "${NMH_ISOLATED_APP_BINARY:-}" ]]; then event stop-isolated; else event stop; fi; }
+nmh_build_bundle() {
+  mkdir -p "$NMH_APP_BUNDLE/Contents/MacOS"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' \
+    "$NMH_CANONICAL_BUNDLE_ID" >"$NMH_APP_BUNDLE/Contents/Info.plist"
+  printf 'new' >"$NMH_APP_BUNDLE/Contents/marker"
+  printf '#!/usr/bin/env bash\n' >"$NMH_APP_BINARY"
+  event "build ${NMH_BUILD_ID:-}"
+}
+nmh_prepare_isolated_app() {
+  [[ "$1" == NikoMusicHubDev.* ]]
+  NMH_ISOLATED_APP_BUNDLE="$ROOT_DIR/dist/isolated-apps/copy/NikoMusicHub.app"
+  NMH_ISOLATED_APP_BINARY="$NMH_ISOLATED_APP_BUNDLE/Contents/MacOS/NikoMusicHub"
+  mkdir -p "$(dirname "$NMH_ISOLATED_APP_BINARY")"
+  printf '#!/usr/bin/env bash\necho "launch suite=$NIKO_MUSIC_HUB_SETTINGS_SUITE" >>"$NMH_DEV_TEST_EVENTS"\n' >"$NMH_ISOLATED_APP_BINARY"
+  chmod +x "$NMH_ISOLATED_APP_BINARY"
+  event prepare
+}
+nmh_forget_settings_suite() { [[ "$1" == NikoMusicHubDev.* ]] && event forget; }
+/usr/bin/open() { event "open $*"; }
+nmh_verify_app_bundle() {
+  [[ "$NMH_EXPECTED_BUILD_ID" == 1.0.0+* && "$NMH_EXPECTED_SOURCE_COMMIT" == test-commit ]] || return 1
+  event "verify $(cat "$1/Contents/marker")"
+  return "${NMH_DEV_TEST_VERIFY_STATUS:-0}"
+}
+nmh_stop_app_binary() {
+  event stop-installed
+  # A foreign bundle that appears at the destination during the build must still be refused.
+  if [[ -n "${NMH_DEV_TEST_PLANT_FOREIGN:-}" ]]; then
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.example.Evil' "${1%/Contents/MacOS/*}/Contents/Info.plist"
+  fi
+}
+SH
+printf '#!/usr/bin/env bash\nexit "${NMH_DEV_TEST_CODESIGN_STATUS:-0}"\n' >"$DEV_BIN/codesign"
+chmod +x "$DEV_BIN/codesign"
+git -C "$DEV_REPO" init -q
+git -C "$DEV_REPO" config user.name "Release Test"
+git -C "$DEV_REPO" config user.email "release-test@example.invalid"
+git -C "$DEV_REPO" add script
+git -C "$DEV_REPO" commit -qm fixture
+dev_sh() {
+  local name="$1" expect="$2"
+  shift 2
+  : >"$DEV_EVENTS"
+  "assert_$expect" "$name" env -u NIKO_MUSIC_HUB_SETTINGS_SUITE HOME="$DEV_HOME" PATH="$DEV_BIN:$PATH" \
+    NMH_DEV_TEST_EVENTS="$DEV_EVENTS" NMH_DEV_TEST_BUNDLE_ID="$EXPECTED_BUNDLE_ID" "$@"
+}
+dev_events() { sed -E 's/NikoMusicHubDev\.[0-9A-Fa-f-]+/NikoMusicHubDev.ID/; s/^build 1\.0\.0\+[0-9a-f]+$/build/' "$DEV_EVENTS"; }
+
+# `run` defaults to the isolated copy with a fresh suite, and removes both when the app quits.
+dev_sh dev-run-isolated pass bash "$DEV_REPO/script/dev.sh" run
+[[ "$(dev_events)" == $'stop\nbuild \nprepare\nlaunch suite=NikoMusicHubDev.ID\nstop-isolated\nforget' ]] || {
+  echo "dev.sh run must build, launch the isolated copy with its own suite, then stop it and forget the suite:" >&2
+  cat "$DEV_EVENTS" >&2
+  exit 1
+}
+[[ ! -e "$DEV_REPO/dist/isolated-apps/copy" ]] || { echo "dev.sh run must remove its isolated copy" >&2; exit 1; }
+# Only `--real-defaults` opens the canonical bundle, and it launches no isolated copy.
+dev_sh dev-run-real-defaults pass bash "$DEV_REPO/script/dev.sh" run --real-defaults
+[[ "$(dev_events)" == $'stop\nbuild \nopen -n '*/dev-repo/dist/NikoMusicHub.app ]] || {
+  echo "dev.sh run --real-defaults must open only the canonical bundle:" >&2
+  cat "$DEV_EVENTS" >&2
+  exit 1
+}
+# Invalid commands must not stop or rebuild an app.
+dev_sh dev-run-invalid fail bash "$DEV_REPO/script/dev.sh" run --not-a-mode
+[[ ! -s "$DEV_EVENTS" ]]
+dev_sh dev-invalid fail bash "$DEV_REPO/script/dev.sh" not-a-command
+[[ ! -s "$DEV_EVENTS" ]]
+
+echo "== dev.sh install destination guard stays fail-closed =="
+# Each refusal happens before the build.
+dev_sh install-nonapp fail bash "$DEV_REPO/script/dev.sh" install --app-path "$TMP/not-an-app-dir"
+assert_contains "$TMP/install-nonapp.err" "must be a .app bundle"
+dev_sh install-relative-app fail bash "$DEV_REPO/script/dev.sh" install --app-path "relative/Name.app"
 assert_contains "$TMP/install-relative-app.err" "must be absolute"
 LINK_TARGET="$TMP/link-target"
 mkdir -p "$LINK_TARGET"
 ln -sfn "$LINK_TARGET" "$TMP/Link.app"
-assert_fail install-symlink-dest "$ROOT/script/install-local.sh" --app-path "$TMP/Link.app"
-assert_contains "$TMP/install-symlink-dest.err" "symlink"
+dev_sh install-symlink-dest fail bash "$DEV_REPO/script/dev.sh" install --app-path "$TMP/Link.app"
+assert_contains "$TMP/install-symlink-dest.err" "must not be a symlink"
+[[ -L "$TMP/Link.app" ]]
 WRONG_BUNDLE_DIR="$TMP/Wrong.app"
 mkdir -p "$WRONG_BUNDLE_DIR/Contents"
 cat >"$WRONG_BUNDLE_DIR/Contents/Info.plist" <<PLIST
@@ -1565,358 +1598,50 @@ cat >"$WRONG_BUNDLE_DIR/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.example.Wrong</string>
 </dict></plist>
 PLIST
-assert_fail install-wrong-bundle "$ROOT/script/install-local.sh" --app-path "$WRONG_BUNDLE_DIR"
+dev_sh install-wrong-bundle fail bash "$DEV_REPO/script/dev.sh" install --app-path "$WRONG_BUNDLE_DIR"
 assert_contains "$TMP/install-wrong-bundle.err" "does not match canonical"
-assert_contains "$ROOT/script/install-local.sh" 'mktemp -d'
-assert_not_contains "$ROOT/script/install-local.sh" '.installing.$$'
-assert_not_contains "$ROOT/script/install-local.sh" '.previous.$$'
-assert_contains "$ROOT/script/install-local.sh" 'must be a .app bundle'
-assert_contains "$ROOT/script/install-local.sh" 'must not be a symlink'
-assert_contains "$ROOT/script/install-local.sh" 'does not match canonical'
-assert_contains "$ROOT/script/install-local.sh" 'INSTALL_SUCCESS'
-assert_contains "$ROOT/script/install-local.sh" 'MOVED_ORIGINAL'
-assert_contains "$ROOT/script/install-local.sh" 'INSTALLED_CANDIDATE'
-assert_contains "$ROOT/script/install-local.sh" 'rollback restore failed'
-assert_contains "$ROOT/script/install-local.sh" 'temp dir retained'
-assert_contains "$ROOT/script/install-local.sh" 'rollback blocked; candidate cleanup failed'
-assert_contains "$ROOT/script/install-local.sh" 'candidate cleanup failed; candidate preserved'
-assert_contains "$ROOT/script/install-local.sh" 'nmh_check_existing_destination() {'
-assert_contains "$ROOT/script/install-local.sh" 'nmh_check_existing_destination || exit 1'
-assert_order 'nmh_check_existing_destination || exit 1' 'nmh_build_bundle' "$ROOT/script/install-local.sh"
-assert_order 'nmh_check_existing_destination || exit 1' 'mv "$APP_PATH" "$BACKUP_PATH"' "$ROOT/script/install-local.sh"
-# The pre-replace (second) destination check must run after the stop and before
-# the first mv. line_number/assert_order above select the FIRST (prebuild) call,
-# so assert the second call structurally here; production invokes the helper
-# twice (prebuild and pre-replace).
-/usr/bin/python3 - "$ROOT/script/install-local.sh" <<'PY'
-import pathlib
-import sys
-lines = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
-def find_all(needle):
-    return [i + 1 for i, line in enumerate(lines) if needle in line]
-stop = find_all('nmh_stop_app_binary "$TARGET_APP_BINARY" true')
-checks = find_all('nmh_check_existing_destination || exit 1')
-mvs = find_all('mv "$APP_PATH" "$BACKUP_PATH"')
-assert len(checks) == 2, f"expected exactly 2 destination checks, got {checks}"
-assert len(stop) == 1, f"expected exactly 1 stop call, got {stop}"
-assert mvs, "expected at least 1 mv of APP_PATH to BACKUP_PATH"
-assert checks[0] < stop[0] < checks[1] < mvs[0], (
-    f"expected prebuild check {checks[0]} < stop {stop[0]} < "
-    f"pre-replace check {checks[1]} < mv {mvs[0]}"
-)
-PY
+[[ ! -s "$DEV_EVENTS" ]] || { echo "a refused destination must stop the install before the build" >&2; cat "$DEV_EVENTS" >&2; exit 1; }
+[[ -f "$WRONG_BUNDLE_DIR/Contents/Info.plist" ]]
 
-echo "== install-local rollback preserves originals (fixture) =="
-CLEANUP_FN="$(awk '/^cleanup\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$ROOT/script/install-local.sh")"
-[[ -n "$CLEANUP_FN" ]] || {
-  echo "could not extract cleanup() from install-local.sh" >&2
+echo "== dev.sh install verifies before it swaps and keeps the prior app on failure =="
+INSTALL_DIR="$TMP/install-dest"
+INSTALLED_APP="$INSTALL_DIR/NikoMusicHub.app"
+reset_installed_app() {
+  rm -rf "$INSTALL_DIR"
+  mkdir -p "$INSTALLED_APP/Contents"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' \
+    "$EXPECTED_BUNDLE_ID" >"$INSTALLED_APP/Contents/Info.plist"
+  printf 'old' >"$INSTALLED_APP/Contents/marker"
+}
+installed_left_untouched() {
+  [[ "$(cat "$INSTALLED_APP/Contents/marker")" == old ]] || { echo "$1 must leave the installed app as it was" >&2; exit 1; }
+  [[ -z "$(find "$INSTALL_DIR" -maxdepth 1 -name '.nmh-install.*')" ]] || { echo "$1 must remove its staging folder" >&2; exit 1; }
+}
+reset_installed_app
+dev_sh install-verify-fails fail env NMH_DEV_TEST_VERIFY_STATUS=1 bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+installed_left_untouched "a failed verification"
+[[ "$(dev_events)" == $'build\nverify new' ]] || { echo "a failed verification must stop the install before the installed app is touched:" >&2; cat "$DEV_EVENTS" >&2; exit 1; }
+reset_installed_app
+dev_sh install-codesign-fails fail env NMH_DEV_TEST_CODESIGN_STATUS=1 bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+installed_left_untouched "a failed signature check"
+[[ "$(dev_events)" == $'build\nverify new' ]] || { echo "a failed signature check must stop the install before the installed app is touched:" >&2; cat "$DEV_EVENTS" >&2; exit 1; }
+reset_installed_app
+dev_sh install-foreign-before-swap fail env NMH_DEV_TEST_PLANT_FOREIGN=1 bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+assert_contains "$TMP/install-foreign-before-swap.err" "does not match canonical"
+installed_left_untouched "a destination that turned foreign before the swap"
+reset_installed_app
+dev_sh install-replace pass bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+[[ "$(cat "$INSTALLED_APP/Contents/marker")" == new ]] || { echo "dev.sh install must swap the new app in" >&2; exit 1; }
+[[ "$(dev_events)" == $'build\nverify new\nstop-installed' ]] || {
+  echo "dev.sh install must build, verify the staged copy, then stop the installed app:" >&2
+  cat "$DEV_EVENTS" >&2
   exit 1
 }
-ROLLBACK_FIX="$TMP/install-rollback-fail"
-ROLLBACK_APP="$ROLLBACK_FIX/Candidate.app"
-ROLLBACK_TMP="$ROLLBACK_FIX/.nmh-install.test"
-ROLLBACK_BACKUP="$ROLLBACK_TMP/backup.app"
-ROLLBACK_STAGING="$ROLLBACK_TMP/staging.app"
-mkdir -p "$ROLLBACK_BACKUP/Contents" "$ROLLBACK_APP/Contents" "$ROLLBACK_STAGING"
-printf 'original' >"$ROLLBACK_BACKUP/Contents/marker"
-printf 'bad-candidate' >"$ROLLBACK_APP/Contents/marker"
-(
-  set +e
-  eval "$CLEANUP_FN"
-  mv() {
-    echo "stub mv failure" >&2
-    return 1
-  }
-  APP_PATH="$ROLLBACK_APP"
-  INSTALL_TMP="$ROLLBACK_TMP"
-  BACKUP_PATH="$ROLLBACK_BACKUP"
-  STAGING_PATH="$ROLLBACK_STAGING"
-  INSTALL_SUCCESS=false
-  MOVED_ORIGINAL=true
-  INSTALLED_CANDIDATE=true
-  (exit 3)
-  cleanup >"$TMP/rollback-restore-fail.out" 2>"$TMP/rollback-restore-fail.err"
-  echo "$?" >"$TMP/rollback-restore-fail.status"
-)
-[[ "$(cat "$TMP/rollback-restore-fail.status")" == "3" ]] || {
-  echo "rollback restore failure must preserve exit 3" >&2
-  exit 1
-}
-[[ -d "$ROLLBACK_BACKUP" ]] || {
-  echo "failed rollback must retain the surviving original bundle" >&2
-  exit 1
-}
-[[ "$(cat "$ROLLBACK_BACKUP/Contents/marker")" == "original" ]] || {
-  echo "failed rollback must not mutate the surviving original" >&2
-  exit 1
-}
-[[ -d "$ROLLBACK_TMP" ]] || {
-  echo "failed rollback must retain the temp dir for recovery" >&2
-  exit 1
-}
-[[ ! -e "$ROLLBACK_STAGING" ]] || {
-  echo "failed rollback must still clear staging" >&2
-  exit 1
-}
-assert_contains "$TMP/rollback-restore-fail.err" "rollback restore failed"
-assert_contains "$TMP/rollback-restore-fail.err" "$ROLLBACK_BACKUP"
-
-echo "== install-local rm failure never nests backup inside leftover candidate =="
-NEST_FIX="$TMP/install-rollback-nest"
-NEST_APP="$NEST_FIX/Candidate.app"
-NEST_TMP="$NEST_FIX/.nmh-install.test"
-NEST_BACKUP="$NEST_TMP/backup.app"
-NEST_STAGING="$NEST_FIX/.nmh-install.test/staging.app"
-mkdir -p "$NEST_BACKUP/Contents" "$NEST_APP/Contents" "$NEST_TMP"
-printf 'original' >"$NEST_BACKUP/Contents/marker"
-printf 'leftover-candidate' >"$NEST_APP/Contents/marker"
-MV_CALLED="$TMP/nest-mv-called"
-rm -f "$MV_CALLED"
-(
-  set +e
-  eval "$CLEANUP_FN"
-  # Local stub rm failure: refuse to remove the candidate directory so the
-  # leftover remains. A real BSD mv would then nest backup.app inside it and
-  # return 0; cleanup must NOT call mv at all in this state.
-  rm() {
-    case "$*" in
-      *"$NEST_APP"*) echo "stub rm failure (leaving $NEST_APP)" >&2; return 1 ;;
-    esac
-    command rm "$@"
-  }
-  mv() {
-    touch "$MV_CALLED"
-    echo "MUST NOT CALL mv when APP_PATH still exists (would nest backup)" >&2
-    # Emulate the dangerous BSD success so the test would catch a nest.
-    mkdir -p "$NEST_APP/backup.app"
-    return 0
-  }
-  APP_PATH="$NEST_APP"
-  INSTALL_TMP="$NEST_TMP"
-  BACKUP_PATH="$NEST_BACKUP"
-  STAGING_PATH="$NEST_STAGING"
-  mkdir -p "$STAGING_PATH"
-  INSTALL_SUCCESS=false
-  MOVED_ORIGINAL=true
-  INSTALLED_CANDIDATE=true
-  (exit 3)
-  cleanup >"$TMP/rollback-nest.out" 2>"$TMP/rollback-nest.err"
-  echo "$?" >"$TMP/rollback-nest.status"
-  unset -f rm mv
-)
-[[ "$(cat "$TMP/rollback-nest.status")" == "3" ]] || {
-  echo "rm-failure rollback must preserve exit 3" >&2
-  exit 1
-}
-[[ ! -e "$MV_CALLED" ]] || {
-  echo "cleanup called mv while APP_PATH still existed (would nest backup.app)" >&2
-  exit 1
-}
-[[ -d "$NEST_BACKUP" ]] || {
-  echo "rm-failure rollback must leave the backup untouched at $NEST_BACKUP" >&2
-  exit 1
-}
-[[ "$(cat "$NEST_BACKUP/Contents/marker")" == "original" ]] || {
-  echo "rm-failure rollback must not mutate the backup" >&2
-  exit 1
-}
-[[ -d "$NEST_APP" ]] || {
-  echo "rm-failure rollback must not auto-delete the orphan candidate" >&2
-  exit 1
-}
-[[ -d "$NEST_TMP" ]] || {
-  echo "rm-failure rollback must retain the temp dir for recovery" >&2
-  exit 1
-}
-[[ ! -e "$NEST_APP/backup.app" ]] || {
-  echo "backup was nested inside the leftover candidate" >&2
-  exit 1
-}
-assert_contains "$TMP/rollback-nest.err" "rollback blocked"
-assert_contains "$TMP/rollback-nest.err" "$NEST_APP"
-assert_contains "$TMP/rollback-nest.err" "$NEST_BACKUP"
-
-echo "== install-local first-install failure removes only the candidate =="
-FIRST_FIX="$TMP/install-first-fail"
-FIRST_APP="$FIRST_FIX/New.app"
-FIRST_TMP="$FIRST_FIX/.nmh-install.test"
-FIRST_BACKUP="$FIRST_TMP/backup.app"
-FIRST_STAGING="$FIRST_TMP/staging.app"
-mkdir -p "$FIRST_APP/Contents" "$FIRST_TMP" "$FIRST_STAGING"
-printf 'candidate' >"$FIRST_APP/Contents/marker"
-(
-  set +e
-  eval "$CLEANUP_FN"
-  APP_PATH="$FIRST_APP"
-  INSTALL_TMP="$FIRST_TMP"
-  BACKUP_PATH="$FIRST_BACKUP"
-  STAGING_PATH="$FIRST_STAGING"
-  INSTALL_SUCCESS=false
-  MOVED_ORIGINAL=false
-  INSTALLED_CANDIDATE=true
-  (exit 5)
-  cleanup >"$TMP/first-install-fail.out" 2>"$TMP/first-install-fail.err"
-  echo "$?" >"$TMP/first-install-fail.status"
-)
-[[ "$(cat "$TMP/first-install-fail.status")" == "5" ]] || {
-  echo "first-install failure must preserve exit 5" >&2
-  exit 1
-}
-[[ ! -e "$FIRST_APP" ]] || {
-  echo "first-install failure must remove the candidate it installed" >&2
-  exit 1
-}
-[[ ! -e "$FIRST_TMP" ]] || {
-  echo "first-install failure must clean its temp dir" >&2
-  exit 1
-}
-
-echo "== install-local first-install rm failure preserves candidate (fixture) =="
-FIRST_STUCK_FIX="$TMP/install-first-stuck"
-FIRST_STUCK_APP="$FIRST_STUCK_FIX/New.app"
-FIRST_STUCK_TMP="$FIRST_STUCK_FIX/.nmh-install.test"
-FIRST_STUCK_BACKUP="$FIRST_STUCK_TMP/backup.app"
-FIRST_STUCK_STAGING="$FIRST_STUCK_TMP/staging.app"
-mkdir -p "$FIRST_STUCK_APP/Contents" "$FIRST_STUCK_TMP" "$FIRST_STUCK_STAGING"
-printf 'stuck-candidate' >"$FIRST_STUCK_APP/Contents/marker"
-(
-  set +e
-  eval "$CLEANUP_FN"
-  rm() {
-    case "$*" in
-      *"$FIRST_STUCK_APP"*) echo "stub rm failure (leaving $FIRST_STUCK_APP)" >&2; return 1 ;;
-    esac
-    command rm "$@"
-  }
-  APP_PATH="$FIRST_STUCK_APP"
-  INSTALL_TMP="$FIRST_STUCK_TMP"
-  BACKUP_PATH="$FIRST_STUCK_BACKUP"
-  STAGING_PATH="$FIRST_STUCK_STAGING"
-  INSTALL_SUCCESS=false
-  MOVED_ORIGINAL=false
-  INSTALLED_CANDIDATE=true
-  (exit 5)
-  cleanup >"$TMP/first-stuck.out" 2>"$TMP/first-stuck.err"
-  echo "$?" >"$TMP/first-stuck.status"
-  unset -f rm
-)
-[[ "$(cat "$TMP/first-stuck.status")" == "5" ]] || {
-  echo "stuck first-install failure must preserve exit 5 (not claim cleanup success)" >&2
-  exit 1
-}
-[[ -d "$FIRST_STUCK_APP" ]] || {
-  echo "stuck first-install must preserve the leftover candidate path" >&2
-  exit 1
-}
-assert_contains "$TMP/first-stuck.err" "candidate cleanup failed"
-assert_contains "$TMP/first-stuck.err" "$FIRST_STUCK_APP"
-[[ -d "$FIRST_STUCK_TMP" ]] || {
-  echo "stuck first-install must retain the temp dir for recovery" >&2
-  exit 1
-}
-
-echo "== install-local staging failure never deletes an uninstalled destination =="
-NOINSTALL_FIX="$TMP/install-no-install"
-NOINSTALL_APP="$NOINSTALL_FIX/Existing.app"
-NOINSTALL_TMP="$NOINSTALL_FIX/.nmh-install.test"
-NOINSTALL_BACKUP="$NOINSTALL_TMP/backup.app"
-NOINSTALL_STAGING="$NOINSTALL_TMP/staging.app"
-mkdir -p "$NOINSTALL_APP/Contents" "$NOINSTALL_TMP" "$NOINSTALL_STAGING"
-printf 'original' >"$NOINSTALL_APP/Contents/marker"
-(
-  set +e
-  eval "$CLEANUP_FN"
-  APP_PATH="$NOINSTALL_APP"
-  INSTALL_TMP="$NOINSTALL_TMP"
-  BACKUP_PATH="$NOINSTALL_BACKUP"
-  STAGING_PATH="$NOINSTALL_STAGING"
-  INSTALL_SUCCESS=false
-  MOVED_ORIGINAL=false
-  INSTALLED_CANDIDATE=false
-  (exit 7)
-  cleanup >"$TMP/no-install.out" 2>"$TMP/no-install.err"
-  echo "$?" >"$TMP/no-install.status"
-)
-[[ "$(cat "$TMP/no-install.status")" == "7" ]] || {
-  echo "staging failure must preserve exit 7" >&2
-  exit 1
-}
-[[ -d "$NOINSTALL_APP" ]] || {
-  echo "cleanup must not delete a destination it never installed" >&2
-  exit 1
-}
-[[ "$(cat "$NOINSTALL_APP/Contents/marker")" == "original" ]] || {
-  echo "cleanup must not mutate an uninstalled destination" >&2
-  exit 1
-}
-
-echo "== install-local pre-replace identity re-check (fixture) =="
-DEST_FN="$(awk '/^nmh_check_existing_destination\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$ROOT/script/install-local.sh")"
-[[ -n "$DEST_FN" ]] || {
-  echo "could not extract nmh_check_existing_destination() from install-local.sh" >&2
-  exit 1
-}
-# Helper is the small shared check called both prebuild and pre-replace; the
-# script must call it twice (before the long build and immediately before the
-# first mv), with no bypass flag.
-[[ "$(grep -c 'nmh_check_existing_destination || exit 1' "$ROOT/script/install-local.sh")" == "2" ]] || {
-  echo "install-local.sh must call nmh_check_existing_destination both prebuild and pre-replace" >&2
-  exit 1
-}
-assert_not_contains "$ROOT/script/install-local.sh" "NMH_SKIP_DESTINATION_CHECK"
-assert_not_contains "$ROOT/script/install-local.sh" "--skip-destination-check"
-# Simulate a destination swapped to a foreign bundle between phases: the
-# re-check must fail and leave the tree unchanged.
-SWAP_FIX="$TMP/install-swap"
-SWAP_APP="$SWAP_FIX/Swapped.app"
-mkdir -p "$SWAP_APP/Contents"
-cat >"$SWAP_APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>com.example.Evil</string>
-</dict></plist>
-PLIST
-printf 'evil' >"$SWAP_APP/Contents/marker"
-(
-  set +e
-  eval "$DEST_FN"
-  APP_PATH="$SWAP_APP"
-  NMH_CANONICAL_BUNDLE_ID="$EXPECTED_BUNDLE_ID"
-  nmh_check_existing_destination >"$TMP/swap-foreign.out" 2>"$TMP/swap-foreign.err"
-  echo "$?" >"$TMP/swap-foreign.status"
-)
-[[ "$(cat "$TMP/swap-foreign.status")" != "0" ]] || {
-  echo "swapped foreign bundle must be rejected by the pre-replace check" >&2
-  exit 1
-}
-assert_contains "$TMP/swap-foreign.err" "does not match canonical"
-[[ "$(cat "$SWAP_APP/Contents/marker")" == "evil" ]] || {
-  echo "failed identity check must leave the swapped tree unchanged" >&2
-  exit 1
-}
-# Simulate a destination swapped to a symlink between phases.
-SYMLINK_FIX="$TMP/install-swap-symlink"
-SYMLINK_TARGET="$SYMLINK_FIX/target"
-SYMLINK_APP="$SYMLINK_FIX/Swapped.app"
-mkdir -p "$SYMLINK_TARGET"
-ln -sfn "$SYMLINK_TARGET" "$SYMLINK_APP"
-(
-  set +e
-  eval "$DEST_FN"
-  APP_PATH="$SYMLINK_APP"
-  NMH_CANONICAL_BUNDLE_ID="$EXPECTED_BUNDLE_ID"
-  nmh_check_existing_destination >"$TMP/swap-symlink.out" 2>"$TMP/swap-symlink.err"
-  echo "$?" >"$TMP/swap-symlink.status"
-)
-[[ "$(cat "$TMP/swap-symlink.status")" != "0" ]] || {
-  echo "swapped symlink destination must be rejected by the pre-replace check" >&2
-  exit 1
-}
-assert_contains "$TMP/swap-symlink.err" "must be a .app directory"
-[[ -L "$SYMLINK_APP" ]] || {
-  echo "failed symlink check must leave the symlink unchanged" >&2
-  exit 1
-}
+[[ -z "$(find "$INSTALL_DIR" -maxdepth 1 -name '.nmh-install.*')" ]] || { echo "dev.sh install must remove the prior app's staging folder" >&2; exit 1; }
+rm -rf "$INSTALL_DIR"
+mkdir -p "$INSTALL_DIR"
+dev_sh install-first pass bash "$DEV_REPO/script/dev.sh" install --app-path "$INSTALLED_APP"
+[[ "$(cat "$INSTALLED_APP/Contents/marker")" == new ]] || { echo "dev.sh install must install into an empty destination" >&2; exit 1; }
 
 echo "== release notes are current-section only =="
 NOTES="$TMP/release-notes.md"
