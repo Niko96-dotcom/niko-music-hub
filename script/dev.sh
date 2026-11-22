@@ -42,10 +42,30 @@ run_isolated() {
   trap cleanup_isolated_run EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
+  seed_isolated_output_folder
   NIKO_MUSIC_HUB_SETTINGS_SUITE="$DEV_SUITE" "$NMH_ISOLATED_APP_BINARY" &
   DEV_PID=$!
   echo "Running $NMH_ISOLATED_APP_BUNDLE (pid $DEV_PID, settings suite $DEV_SUITE). Ctrl-C quits it."
   wait "$DEV_PID"
+}
+
+# An empty suite means the default output folder, the person's real ~/Music/Niko Music Hub/Inbox. Point the
+# output folder into the suite's own data folder instead, which goes away with the suite. Seed nothing else,
+# so the first-run Set Up still appears. A named suite that already holds settings keeps them.
+seed_isolated_output_folder() {
+  local seed_hex
+  [[ "$DEV_SUITE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "unsafe isolated settings suite: $DEV_SUITE" >&2; return 1; }
+  if [[ "$DEV_KEEP_SUITE" == true ]] && defaults read "$DEV_SUITE" nikoMusicHub.settings >/dev/null 2>&1; then
+    return 0
+  fi
+  DEV_OUTPUT_DIR="$HOME/Library/Application Support/Niko Music Hub/Isolated/$DEV_SUITE/Output"
+  mkdir -p "$DEV_OUTPUT_DIR"
+  seed_hex="$(/usr/bin/python3 -I - "$DEV_OUTPUT_DIR" <<'PY'
+import json, pathlib, sys
+print(json.dumps({"outputFolder": {"url": pathlib.Path(sys.argv[1]).as_uri() + "/"}}).encode().hex())
+PY
+)"
+  defaults write "$DEV_SUITE" nikoMusicHub.settings -data "$seed_hex"
 }
 
 cleanup_isolated_run() {

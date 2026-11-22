@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import json
 import plistlib
 import re
 import shlex
@@ -29,6 +30,7 @@ import tempfile
 import time
 import types
 import unittest
+import urllib.parse
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
@@ -1171,7 +1173,7 @@ nmh_prepare_isolated_app() {
   NMH_ISOLATED_APP_BUNDLE="$ROOT_DIR/dist/isolated-apps/copy/NikoMusicHub.app"
   NMH_ISOLATED_APP_BINARY="$NMH_ISOLATED_APP_BUNDLE/Contents/MacOS/NikoMusicHub"
   mkdir -p "$(dirname "$NMH_ISOLATED_APP_BINARY")"
-  printf '#!/usr/bin/env bash\necho "launch suite=$NIKO_MUSIC_HUB_SETTINGS_SUITE" >>"$NMHT_EVENTS"\n' >"$NMH_ISOLATED_APP_BINARY"
+  printf '#!/usr/bin/env bash\necho "launch suite=$NIKO_MUSIC_HUB_SETTINGS_SUITE" >>"$NMHT_EVENTS"\nfind "$HOME" -type d >"$NMHT_SANDBOX/dirs-at-launch"\n' >"$NMH_ISOLATED_APP_BINARY"
   chmod +x "$NMH_ISOLATED_APP_BINARY"
   event prepare
 }
@@ -1207,7 +1209,10 @@ class DevShTests(SandboxTestCase):
 
     # PATH tools that lie: a codesign that accepts every bundle and a shasum with a wrong digest. The installer
     # uses the absolute system tools, so neither may change an outcome.
-    TOOLS = {"codesign": "#!/bin/bash\nexit 0\n", "shasum": '#!/bin/bash\nprintf "%064d  %s\\n" 0 "${@: -1}"\n'}
+    # A defaults that logs instead of writing; `read` finds settings only when NMHT_SUITE_HAS_SETTINGS is set.
+    TOOLS = {"codesign": "#!/bin/bash\nexit 0\n", "shasum": '#!/bin/bash\nprintf "%064d  %s\\n" 0 "${@: -1}"\n',
+             "defaults": '#!/bin/bash\necho "defaults $1 $2 $3" >>"$NMHT_EVENTS"\nprintf "%s\\n" "$*" >>"$NMHT_CALLS"\n'
+                         '[[ "$1" != read || -n "${NMHT_SUITE_HAS_SETTINGS:-}" ]]\n'}
 
     def setUp(self) -> None:
         super().setUp()
@@ -1243,7 +1248,8 @@ class DevShTests(SandboxTestCase):
     def test_run_defaults_to_an_isolated_copy_and_only_real_defaults_opens_the_canonical_bundle(self) -> None:
         self.assert_ok(self.dev("run"))
         self.assertEqual(self.event_lines(),
-                         ["stop", "build ", "prepare", "launch suite=NikoMusicHubDev.ID", "stop-isolated", "forget"])
+                         ["stop", "build ", "prepare", "defaults write NikoMusicHubDev.ID nikoMusicHub.settings",
+                          "launch suite=NikoMusicHubDev.ID", "stop-isolated", "forget"])
         self.assertFalse((self.repo / "dist/isolated-apps/copy").exists(), "dev.sh run must remove its isolated copy")
         self.assert_ok(self.dev("run", "--real-defaults"))
         self.assertEqual(self.event_lines(), ["stop", "build ", f"open -n {self.repo}/dist/NikoMusicHub.app"])
@@ -1251,6 +1257,40 @@ class DevShTests(SandboxTestCase):
             with self.subTest(args=args):
                 self.assertNotEqual(self.dev(*args).returncode, 0)
                 self.assertEqual(self.event_lines(), [], "an invalid command must not stop or build an app")
+
+    def seeded_output_folders(self) -> list:
+        folders = []
+        for line in self.call_lines("write "):
+            _, suite, key, flag, data = line.split(" ")
+            self.assertEqual((key, flag), ("nikoMusicHub.settings", "-data"))
+            settings = json.loads(bytes.fromhex(data))
+            # Only the output folder: the first-run Set Up depends on the flags, roots and Vault, which stay default.
+            self.assertEqual(set(settings), {"outputFolder"})
+            url = urllib.parse.urlparse(settings["outputFolder"]["url"])
+            self.assertEqual((url.scheme, url.path[-1]), ("file", "/"))
+            folders.append((suite, Path(urllib.parse.unquote(url.path))))
+        return folders
+
+    def test_an_isolated_run_writes_tool_output_into_its_own_data_folder(self) -> None:
+        isolated = self.home / "Library/Application Support/Niko Music Hub/Isolated"
+        self.assert_ok(self.dev("run"))
+        [(suite, folder)] = self.seeded_output_folders()
+        self.assertEqual(folder, isolated / suite / "Output")
+        self.assertIn(str(folder), (self.base / "dirs-at-launch").read_text(encoding="utf-8").splitlines(),
+                      "the output folder must exist before the launch")
+        self.assertFalse((isolated / suite).exists(), "the run's data folder must go with its suite")
+        # A named suite is seeded only while it has no settings, and its folder stays with it.
+        kept = "NikoMusicHubDev.kept"
+        for has_settings, seeded in (("", True), ("1", False)):
+            with self.subTest(has_settings=bool(has_settings)):
+                self.calls.write_text("", encoding="utf-8")
+                self.assert_ok(self.dev("run", NIKO_MUSIC_HUB_SETTINGS_SUITE=kept, NMHT_SUITE_HAS_SETTINGS=has_settings))
+                self.assertEqual(self.seeded_output_folders(), [(kept, isolated / kept / "Output")] if seeded else [])
+                self.assertIn(f"defaults read {kept} nikoMusicHub.settings", self.event_lines())
+                self.assertTrue((isolated / kept / "Output").is_dir())
+        self.calls.write_text("", encoding="utf-8")
+        self.assert_ok(self.dev("run", "--real-defaults"))
+        self.assertEqual(self.call_lines("write ") + self.call_lines("read "), [], "--real-defaults must seed nothing")
 
     def test_install_refuses_a_bad_destination_before_the_build(self) -> None:
         (self.base / "link-target").mkdir()
