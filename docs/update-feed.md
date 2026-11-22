@@ -48,9 +48,9 @@ Never point a test at the production feed: a test build that finds the real rele
 2. Build an older version pointed at your test feed, serve the feed and the DMG over HTTPS, then build a newer one into that feed:
 
 ```bash
-NMH_SPARKLE_PRIVATE_KEY_FILE=/path/to/throwaway.key \
-NMH_UPDATE_FEED_URL=https://<test-host>/appcast.xml \
-NMH_SPARKLE_PUBLIC_ED_KEY=<public key> \
+NMH_SPARKLE_PRIVATE_KEY_FILE="/path/to/throwaway.key" \
+NMH_UPDATE_FEED_URL="https://<test-host>/appcast.xml" \
+NMH_SPARKLE_PUBLIC_ED_KEY="<public key of throwaway.key>" \
 ./script/release-all.sh --local-only
 ```
 

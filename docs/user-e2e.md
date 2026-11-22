@@ -25,15 +25,15 @@ It needs Accessibility and Screen Recording for the terminal that runs it, and a
 1. Regenerates the fixtures (`Fixtures/CubaseArchive/`, `Fixtures/CubaseArchiveSummaryTruncation/`).
 2. Builds `dist/NikoMusicHub.app`.
 3. Checks that the canonical app refuses a direct isolated-suite launch (exit 78).
-4. Makes two disposable, ad-hoc-signed copies, each with its own bundle ID and embedded settings suite, and launches each by its exact binary's PID: one with a populated fixture archive, one as a first run. It dumps the accessibility tree and a screenshot and asserts the UI. The first-run pass requires the Set Up sheet (helper tools and music archive rows) over the empty board, and rejects prototype strings such as `Outside Cubase`, `Dev Tool`, fixture roots, `/var/folders` and exposed scan diagnostics.
+4. Clears both archive-root overrides (`NIKO_MUSIC_HUB_FIXTURE_ROOT`, `NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT`), so no launch sees a root from the caller's environment. The populated pass seeds a disposable copy of the fixture into the isolated suite's scan list. Then it makes two disposable, ad-hoc-signed copies, each with its own bundle ID and embedded settings suite, and launches each by its exact binary's PID: one with a populated fixture archive, one as a first run. It dumps the accessibility tree and a screenshot and asserts the UI. The first-run pass requires the Set Up sheet (helper tools and music archive rows) over the empty board, and rejects prototype strings such as `Outside Cubase`, `Dev Tool`, fixture roots, `/var/folders` and exposed scan diagnostics.
 5. Compares the whole production preferences domain, AppKit keys included, before and after. Any change fails the run.
 
 Output: `.build/e2e-archive-ui.{log,txt,png}` (populated archive), `.build/e2e-public-ui.{log,txt,png}` (first run), `.build/e2e-unsafe-launch.log`. The script prints its result to the terminal; redirect it to keep it. The smoke rebuilds and stops the ordinary `dist/NikoMusicHub.app`; finish work in that instance first.
 
 | Variable | Purpose |
 |---|---|
-| `NIKO_MUSIC_HUB_FIXTURE_ROOT` | Fixture archive root (tests and the verify skill; the GUI smoke unsets it) |
-| `NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT` | An archive root for one launch when settings have none; not persisted, does not finish onboarding |
+| `NIKO_MUSIC_HUB_FIXTURE_ROOT` | Fixture archive root (tests and the verify skill; the GUI smoke unsets it). Set it only for an explicitly disposable fixture. |
+| `NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT` | An archive root for one launch when settings have none; not persisted, does not finish onboarding; the GUI smoke unsets it. Set it only for an explicitly disposable fixture. |
 | `NIKO_MUSIC_HUB_DRY_RUN_OPEN=1` | Log the CPR path instead of launching Cubase |
 | `NIKO_MUSIC_HUB_SETTINGS_SUITE` | Isolates settings and Application Support in `Isolated/<suite>/` |
 | `NMH_STRICT_UI_E2E=1` | Turns a missing accessibility-visible UI into a failure |

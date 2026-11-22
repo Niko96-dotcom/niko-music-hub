@@ -1,6 +1,6 @@
 # Local dev flow
 
-Everyday commands for building, running and checking the app. Automated checks use fixtures, and archive scanning stays read-only, so a development run never touches your real music folders.
+Everyday commands for building, running and checking the app. Automated checks use fixtures, and archive scanning stays read-only, so a development run never touches your real music folders. Fixture and first-run checks run with both archive-root overrides (`NIKO_MUSIC_HUB_FIXTURE_ROOT`, `NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT`) cleared. `dev.sh run` passes them through. Set an override only for an explicitly disposable fixture.
 
 ## Run
 
@@ -33,14 +33,14 @@ Source `script/lib/app_lifecycle.sh`, call `nmh_prepare_isolated_app "$SUITE"` w
 
 ## A fresh worktree
 
-No package download, helper install or copied `.build` is needed. `ci.sh` generates the synthetic archive fixtures (they are not tracked; only `Fixtures/CubaseArchive/README.md` is). Run `./script/ci.sh`, then `./script/dev.sh run`. Error lines that deliberate failure-injection tests print are not failures; read the exit status and the assertions.
+No helper install or copied `.build` is needed. `ci.sh` generates the synthetic archive fixtures (they are not tracked; only `Fixtures/CubaseArchive/README.md` is). Run `./script/ci.sh`, then `./script/dev.sh run`. SwiftPM downloads the pinned Sparkle when its cache is cold. Default CI runs the full suite, but the live installer and downloader tests skip themselves unless opted in. Error lines that deliberate failure-injection tests print are not failures; read the exit status and the assertions.
 
 ## What the gates do not prove
 
 | Limit | What resolves it |
 |---|---|
 | Real system-audio capture | A usable CoreAudio capture device, the Screen & System Audio Recording permission and a known playing signal. |
-| Live Dropbox or File Provider and external-drive recovery | A disposable provider folder or volume; run the opt-in live Vault tests and hash-check a restore. |
+| Live Dropbox or File Provider and external-drive recovery | No automated test covers it. Verify it by hand on a disposable provider folder or volume and hash-check a restore. |
 | A restored project opening in Cubase | A valid disposable Cubase project and an installed Cubase. |
 | Downloader network success and real stem-model runs | A permitted test URL, the installed helpers and models; use the opt-in downloader smoke and a disposable stem input. |
 | UI probes | A logged-in desktop with Accessibility and Screen Recording for the invoking terminal. |
