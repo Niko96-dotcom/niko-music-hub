@@ -91,8 +91,13 @@ final class ArchiveBoardHorizontalScrollView: NSScrollView {
                 reduceMotion: key.reduceMotion, boardScroll: controller,
                 locationChanged: input.locationChanged, ended: input.ended
             )
-            if let lane = lanes[column.id] { lane.apply(value) }
-            else {
+            if let lane = lanes[column.id] {
+                let previousWidth = lane.width
+                lane.apply(value)
+                // Moving the last song into an empty lane swaps widths without
+                // changing the document extent. Both hosts still need new frames.
+                if lane.width != previousWidth { needsLayout = true }
+            } else {
                 let lane = ArchiveBoardNativeColumn(input: value)
                 lanes[column.id] = lane
                 boardDocument.addSubview(lane.view)
