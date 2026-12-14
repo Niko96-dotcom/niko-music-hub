@@ -131,7 +131,7 @@ final class ArchiveBoardDropHostTests: XCTestCase {
 }
 
 @MainActor
-private final class FixtureDraggingInfo: NSObject, NSDraggingInfo {
+final class FixtureDraggingInfo: NSObject, NSDraggingInfo {
     let draggingPasteboard = NSPasteboard.withUniqueName()
     let item: NSDraggingItem
     var enumerationView: NSView?

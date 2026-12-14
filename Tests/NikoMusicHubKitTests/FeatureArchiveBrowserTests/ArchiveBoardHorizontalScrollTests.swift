@@ -52,6 +52,52 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
         XCTAssertEqual(document.frame.height, fixture.scroll.contentView.bounds.height, accuracy: 1)
     }
 
+    func testDroppingLastSongIntoEmptyLaneSwapsNativeWidthsWithoutResizingDocument() throws {
+        let fixture = makeFixture(metadata: TestMetadataStore(keepsWrites: true))
+        defer { fixture.window.close() }
+        let document = try XCTUnwrap(fixture.scroll.documentView)
+        let lanes = document.subviews.compactMap { $0 as? ArchiveBoardDropHostingView<ArchiveBoardColumnContent> }
+        func lane(_ status: ProjectWorkflowStatus) throws -> ArchiveBoardDropHostingView<ArchiveBoardColumnContent> {
+            try XCTUnwrap(lanes.first { $0.rootView.column.status == status })
+        }
+        func refreshBoard() {
+            let songs = fixture.model.songs
+            fixture.scroll.apply(input(fixture, columns: ArchiveBoardProjection.columns(from: songs),
+                                       compactIDs: ArchiveBoardProjection.emptyColumnIDs(in: songs, includeHidden: false)))
+            fixture.scroll.layoutSubtreeIfNeeded()
+        }
+
+        let song = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Stamina"), originalFolderName: "Stamina",
+                        displayTitle: "Stamina", workflowStatus: .songstarterBeat)
+        var other = fixture.columns[0].songs[0]
+        other.workflowStatus = .songstarterBeat
+        fixture.model.applyCatalogEdit(.load([song, other]))
+        refreshBoard()
+        let info = FixtureDraggingInfo(id: song.id)
+        defer { info.draggingPasteboard.releaseGlobally() }
+        for status in [ProjectWorkflowStatus.sessionProd, .prod, .sessionProd] {
+            let source = try lane(XCTUnwrap(fixture.model.songs.first { $0.id == song.id }?.workflowStatus))
+            let target = try lane(status)
+            let emptiesSource = source.rootView.column.songs.count == 1
+            let growth = emptiesSource ? 0 : ArchiveBoardLaneLayout.expandedWidth - ArchiveBoardLaneLayout.compactWidth
+            let expectedWidth = document.frame.width + growth
+            XCTAssertEqual(target.draggingEntered(info), .move)
+            XCTAssertEqual(target.frame.width, ArchiveBoardLaneLayout.compactWidth)
+            XCTAssertTrue(target.performDragOperation(info))
+            refreshBoard()
+
+            XCTAssertEqual(document.frame.width, expectedWidth)
+            XCTAssertEqual(source.rootView.isCompact, emptiesSource)
+            XCTAssertEqual(source.rootView.column.songs.isEmpty, emptiesSource)
+            XCTAssertEqual(source.frame.width, emptiesSource ? ArchiveBoardLaneLayout.compactWidth : ArchiveBoardLaneLayout.expandedWidth)
+            XCTAssertFalse(target.rootView.isCompact)
+            XCTAssertEqual(target.rootView.column.songs.map(\.id), [song.id])
+            XCTAssertEqual(target.frame.width, ArchiveBoardLaneLayout.expandedWidth)
+            let list = try XCTUnwrap(descendants(target).compactMap { $0 as? ArchiveBoardNativeSongListView }.first)
+            XCTAssertEqual(list.frame.width, ArchiveBoardLaneLayout.rowWidth, accuracy: 1)
+        }
+    }
+
     func testSelectionMetadataVisibilityAndLatestInteractionReachRetainedNativeColumns() throws {
         let fixture = makeFixture()
         defer { fixture.window.close() }
@@ -111,9 +157,9 @@ final class ArchiveBoardHorizontalScrollTests: XCTestCase {
 
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
-    private func makeFixture() -> Fixture {
+    private func makeFixture(metadata: TestMetadataStore? = nil) -> Fixture {
         let controller = ArchiveBoardScrollController()
-        let model = ArchiveLibraryStore(context: TestToolContext.make())
+        let model = ArchiveLibraryStore(context: TestToolContext.make(), songMetadataStore: metadata)
         let songs = (0..<200).map {
             Song(folderPath: URL(fileURLWithPath: "/fixture-only/Song-\($0)"), originalFolderName: "Song", displayTitle: "Song")
         }
