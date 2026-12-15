@@ -24,6 +24,68 @@ final class DownloaderViewModelTests: XCTestCase {
         XCTAssertEqual(try title("https://www.youtube.com/playlist?list=PL1"), "www.youtube.com")
     }
 
+    func testReadyYtDlpAcceptsYouTubeURLWithoutAnotherProbeAndInvalidatesOnEdit() async throws {
+        let runner = SequencedHealthRunner()
+        let probe = HelperToolProbe(
+            runner: runner,
+            locator: HelperToolLocator(
+                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
+                systemDirectories: [],
+                isExecutable: { $0 == "/fixture/yt-dlp" }
+            )
+        )
+        let job = Job(sourceToolID: .downloader, title: "Download")
+        let viewModel = makeViewModel(
+            useCase: FakeDownloaderUseCase(job: job),
+            jobRunner: StaticJobRunner(job: job),
+            outputInboxStore: RecordingOutputInboxStore(),
+            helperProbe: probe,
+            debounceDuration: .seconds(60) // A warm check must bypass the process debounce.
+        )
+        await viewModel.context.helperHealth.recheck(.ytDlp)
+        viewModel.urlText = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        viewModel.urlTextDidChange()
+        try await waitUntil("YouTube link ready", on: viewModel) { viewModel.downloadState == .readyToDownload }
+        XCTAssertEqual(runner.callCount, 1)
+        XCTAssertEqual(viewModel.detectedFileName, "www.youtube.com")
+
+        viewModel.urlText = "https://"
+        viewModel.urlTextDidChange()
+        XCTAssertEqual(viewModel.downloadState, .idle)
+        XCTAssertNil(viewModel.detectedFileName)
+    }
+
+    func testReadyStatusForFallbackDoesNotAdmitNewlyAvailableConfiguredPath() async throws {
+        let runner = SequencedHealthRunner()
+        let installed = InstalledHelpers()
+        installed.add("/fallback/yt-dlp")
+        let probe = HelperToolProbe(
+            runner: runner,
+            locator: HelperToolLocator(
+                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
+                systemDirectories: [URL(fileURLWithPath: "/fallback")],
+                isExecutable: { installed.contains($0) }
+            )
+        )
+        let job = Job(sourceToolID: .downloader, title: "Download")
+        let viewModel = makeViewModel(
+            useCase: FakeDownloaderUseCase(job: job),
+            jobRunner: StaticJobRunner(job: job),
+            outputInboxStore: RecordingOutputInboxStore(),
+            helperProbe: probe,
+            debounceDuration: .zero
+        )
+        let health = viewModel.context.helperHealth
+        await health.recheck(.ytDlp)
+        installed.add("/fixture/yt-dlp")
+        viewModel.urlText = "https://youtu.be/jNQXAC9IVRw"
+        viewModel.urlTextDidChange()
+        try await waitUntil("new helper checked", on: viewModel) { viewModel.downloadState == .readyToDownload }
+        XCTAssertEqual(runner.callCount, 2)
+        XCTAssertEqual(health.status(for: .ytDlp, matching: URL(fileURLWithPath: "/fixture/yt-dlp")),
+                       .ready(version: "2099.01.01"))
+    }
+
     func testCanceledDebounceNeverProbesYtDlp() async throws {
         let runner = SequencedHealthRunner()
         let checker = HelperToolProbe(

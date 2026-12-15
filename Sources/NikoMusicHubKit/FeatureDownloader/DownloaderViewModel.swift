@@ -119,46 +119,55 @@ public final class DownloaderViewModel: ObservableObject {
         validationGeneration &+= 1
         let generation = validationGeneration
         let input = urlText
+        debounceTask?.cancel()
+        detectedFileName = nil
+        guard Self.validatedHTTPURL(input) != nil else {
+            downloadState = .idle
+            statusMessage = nil
+            return
+        }
+
+        downloadState = .checkingURL
+        statusMessage = DownloaderCopy.checkingURL
         let duration = debounceDuration
         let helperHealth = context.helperHealth
         let settingsStore = context.settingsStore
-        debounceTask?.cancel()
         debounceTask = Task { @MainActor [weak self] in
+            do {
+                let settings = try settingsStore.loadSettings()
+                // Reuse only a completed check of this executable. Download start
+                // still probes afresh before asking yt-dlp to simulate the URL.
+                if case .ready = helperHealth.statuses[.ytDlp] {
+                    let path = await Self.resolveYtDlp(helperHealth.locator, settings: settings.helperTools)
+                    guard !Task.isCancelled else { return }
+                    if !helperHealth.probing.contains(.ytDlp),
+                       let path, let status = helperHealth.status(for: .ytDlp, matching: path),
+                       case .ready = status {
+                        self?.applyURLCheckResult(status, input: input, generation: generation)
+                        return
+                    }
+                }
+            } catch {
+                self?.context.diagnostics.scoped(to: .downloader).log(.error, "URL check could not read settings: \(error)")
+                self?.applyURLCheckError(DownloadUseCaseError.settingsUnreadable, input: input, generation: generation)
+                return
+            }
+
+            // Debounce only work that would launch a process.
             do {
                 try await Task.sleep(for: duration)
             } catch {
                 return
             }
-            guard self?.beginURLCheck(input: input, generation: generation) == true else { return }
-
-            let status: HelperToolStatus
-            do {
-                // Unreadable settings refuse the check instead of probing with defaults.
-                _ = try settingsStore.loadSettings()
-                status = await helperHealth.recheck(.ytDlp)
-            } catch {
-                guard !Task.isCancelled else { return }
-                self?.context.diagnostics.scoped(to: .downloader).log(.error, "URL check could not read settings: \(error)")
-                self?.applyURLCheckError(DownloadUseCaseError.settingsUnreadable, input: input, generation: generation)
-                return
-            }
+            guard self?.isCurrentValidation(input: input, generation: generation) == true else { return }
+            let status = await helperHealth.recheck(.ytDlp)
             guard !Task.isCancelled else { return }
             self?.applyURLCheckResult(status, input: input, generation: generation)
         }
     }
 
-    private func beginURLCheck(input: String, generation: UInt64) -> Bool {
-        guard isCurrentValidation(input: input, generation: generation),
-              Self.validatedHTTPURL(input) != nil else {
-            downloadState = .idle
-            statusMessage = nil
-            detectedFileName = nil
-            return false
-        }
-
-        downloadState = .checkingURL
-        statusMessage = DownloaderCopy.checkingURL
-        return true
+    private nonisolated static func resolveYtDlp(_ locator: HelperToolLocator, settings: HelperToolSettings) async -> URL? {
+        locator.resolve(.ytDlp, settings: settings)
     }
 
     private func applyURLCheckResult(
