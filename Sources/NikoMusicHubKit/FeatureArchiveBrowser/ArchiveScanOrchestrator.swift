@@ -56,6 +56,9 @@ final class ArchiveScanOrchestrator {
     /// a newer batch (larger id) started afterwards is unaffected.
     private var canceledIncrementalThrough: UInt64 = 0
 
+    /// The watcher's start for the current roots while it runs. A full scan waits for it.
+    private var pendingWatcherStart: Task<Bool, Never>?
+
     init(host: ArchiveLibraryStore) {
         self.host = host
     }
@@ -115,7 +118,7 @@ final class ArchiveScanOrchestrator {
         guard let host else { return }
         guard let archiveRootWatcher = host.archiveRootWatcher else { return }
         let rootsSnapshot = host.roots
-        let started = archiveRootWatcher.setRoots(rootsSnapshot) { [weak self] event in
+        let start = archiveRootWatcher.startWatching(rootsSnapshot) { [weak self] event in
             guard let self else { return }
             guard let host = self.host, !host.roots.isEmpty else { return }
             switch event {
@@ -125,15 +128,32 @@ final class ArchiveScanOrchestrator {
                 self.enqueueFullRescan()
             }
         }
-        if !started {
-            host.diagnostics.log(
-                .error,
-                "Archive filesystem watcher could not start; incremental rescans are disabled until the next root change."
-            )
-            host.setBackgroundStatusMessage(
-                "Archive filesystem watcher unavailable — use Rescan to refresh after external edits."
-            )
+        switch start {
+        case .settled(let started):
+            pendingWatcherStart = nil
+            if !started { reportWatcherUnavailable() }
+        case .pending(let pending):
+            pendingWatcherStart = pending
+            Task { [weak self] in
+                let started = await pending.value
+                guard let self, self.pendingWatcherStart == pending else { return }
+                self.pendingWatcherStart = nil
+                if !started { self.reportWatcherUnavailable() }
+            }
         }
+    }
+
+    private func reportWatcherUnavailable() {
+        guard let host else { return }
+        host.diagnostics.log(
+            .error,
+            "Archive filesystem watcher could not start; incremental rescans are disabled until the next root change."
+        )
+        // A running scan's status line stays in charge.
+        guard !host.isScanning else { return }
+        host.setBackgroundStatusMessage(
+            "Archive filesystem watcher unavailable — use Rescan to refresh after external edits."
+        )
     }
 
     func scan() async {
@@ -262,6 +282,12 @@ final class ArchiveScanOrchestrator {
     private func performScanDetached(roots: [URL], isBackground: Bool) async throws -> ScanResult {
         guard let host else {
             throw CancellationError()
+        }
+        // The folders are read only once their watcher is live: a change made after the scan has read
+        // a folder is then always an event.
+        if let pendingWatcherStart {
+            _ = await pendingWatcherStart.value
+            try Task.checkCancellation()
         }
         if let scanOverride = host.scanOverride {
             let result = try await scanOverride(roots)
