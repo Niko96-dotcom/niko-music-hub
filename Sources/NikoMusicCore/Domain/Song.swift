@@ -242,7 +242,12 @@ extension Array where Element == Song {
     /// share storage with the held one are equal without a field-by-field comparison, and the rest compare on several
     /// cores (`ParallelMap`).
     public func songsDiffering(from held: [String: Song]) -> [Song] {
-        let differs: [Bool] = ParallelMap.map(self) { song in held[song.id] != song }
+        songsDiffering { held[$0] }
+    }
+
+    /// The same with a lookup by id.
+    public func songsDiffering(from held: @Sendable (String) -> Song?) -> [Song] {
+        let differs: [Bool] = ParallelMap.map(self) { song in held(song.id) != song }
         return zip(self, differs).compactMap { $1 ? $0 : nil }
     }
 }

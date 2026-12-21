@@ -15,16 +15,19 @@ struct SongCatalog: Sendable {
     private(set) var scanned: [Song] = []
     /// The baseline plus archive-only Vault projections when they are shown.
     private(set) var visible: [Song] = []
-    /// O(1) lookup into `visible`, rebuilt only when `visible` changes.
-    private var visibleByID: [String: Song] = [:]
+    /// O(1) lookup into `visible`: the last index of each id. An edit of a song keeps it,
+    /// so it does not copy a 10,000-song table.
+    private var visibleIndexByID: [String: Int] = [:]
 
     func song(id: String) -> Song? {
-        visibleByID[id]
+        visibleIndexByID[id].map { visible[$0] }
     }
+
+    var visibleIDsAreUnique: Bool { visible.count == visibleIndexByID.count }
 
     /// The incoming songs that are new or differ from the visible song with the same id.
     func changedSongs(in incoming: [Song]) -> [Song] {
-        incoming.songsDiffering(from: visibleByID)
+        incoming.songsDiffering { song(id: $0) }
     }
 
     /// Unique by id, with every unchanged song sharing the held baseline value,
@@ -59,15 +62,17 @@ struct SongCatalog: Sendable {
             change.visibleChanged = true
             // Only songs held before can have changed; new songs are not listed, so
             // a first load of 10,000 songs builds no list at all.
-            if !visibleByID.isEmpty {
-                change.changed = newVisible.songsDiffering(from: visibleByID).compactMap { song in
-                    visibleByID[song.id].map { SongCatalogChange.ChangedSong(before: $0, after: song) }
+            if !visible.isEmpty {
+                change.changed = changedSongs(in: newVisible).compactMap { next in
+                    song(id: next.id).map { SongCatalogChange.ChangedSong(before: $0, after: next) }
                 }
             }
-            let nextByID = Dictionary(newVisible.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-            change.removed = visible.filter { nextByID[$0.id] == nil }
+            let nextIndexByID = Dictionary(
+                newVisible.indices.map { (newVisible[$0].id, $0) }, uniquingKeysWith: { _, latest in latest }
+            )
+            change.removed = visible.filter { nextIndexByID[$0.id] == nil }
             visible = newVisible
-            visibleByID = nextByID
+            visibleIndexByID = nextIndexByID
         }
         return change
     }
@@ -77,15 +82,30 @@ struct SongCatalog: Sendable {
     /// `isArchiveOnly` says it is a Vault projection, which never joins the baseline.
     mutating func replace(_ songs: [Song], isArchiveOnly: (Song) -> Bool) -> SongCatalogChange {
         var change = SongCatalogChange()
+        // With no archived project shown both lists are one array: one edit serves both and
+        // keeps them one, instead of leaving two copies of 10,000 songs.
+        if scanned.sharesStorage(with: visible), visibleIDsAreUnique,
+           songs.allSatisfy({ visibleIndexByID[$0.id] != nil }) {
+            scanned = []
+            for song in songs {
+                guard let index = visibleIndexByID[song.id], visible[index] != song else { continue }
+                change.changed.append(SongCatalogChange.ChangedSong(before: visible[index], after: song))
+                visible[index] = song
+            }
+            scanned = visible
+            change.scannedChanged = !change.changed.isEmpty
+            change.visibleChanged = change.scannedChanged
+            return change
+        }
         for song in songs {
-            if let held = visibleByID[song.id], held != song,
-               let index = visible.firstIndex(where: { $0.id == song.id }) {
+            if let held = self.song(id: song.id), held != song,
+               let index = visible.index(ofSongWithID: song.id) {
                 change.visibleChanged = true
                 change.changed.append(SongCatalogChange.ChangedSong(before: held, after: song))
                 visible[index] = song
-                visibleByID[song.id] = song
+                visibleIndexByID[song.id] = index
             }
-            if let index = scanned.firstIndex(where: { $0.id == song.id }) {
+            if let index = scanned.index(ofSongWithID: song.id) {
                 if scanned[index] != song {
                     change.scannedChanged = true
                     scanned[index] = song
@@ -105,7 +125,7 @@ struct SongCatalog: Sendable {
         change.removed = visible
         scanned = []
         visible = []
-        visibleByID = [:]
+        visibleIndexByID = [:]
         return change
     }
 }

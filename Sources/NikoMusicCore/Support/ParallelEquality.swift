@@ -1,5 +1,14 @@
 import Foundation
 
+extension Array {
+    /// Both arrays are the same buffer: equal without looking at an element.
+    public func sharesStorage(with other: [Element]) -> Bool {
+        count == other.count && withUnsafeBufferPointer { lhs in
+            other.withUnsafeBufferPointer { rhs in lhs.baseAddress == rhs.baseAddress }
+        }
+    }
+}
+
 extension Array where Element: Equatable & Sendable {
     /// The answer `self == other` gives, computed on several threads for large arrays.
     ///
@@ -11,10 +20,7 @@ extension Array where Element: Equatable & Sendable {
     public func equalsConcurrently(_ other: [Element], minimumParallelCount: Int = 512) -> Bool {
         guard count == other.count else { return false }
         if isEmpty { return true }
-        let sharesStorage = withUnsafeBufferPointer { lhs in
-            other.withUnsafeBufferPointer { rhs in lhs.baseAddress == rhs.baseAddress }
-        }
-        if sharesStorage { return true }
+        if sharesStorage(with: other) { return true }
         let threads = Swift.min(ProcessInfo.processInfo.activeProcessorCount, 8)
         guard threads > 1, count >= minimumParallelCount else { return self == other }
         let mismatch = MismatchFlag()

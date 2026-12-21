@@ -217,8 +217,8 @@ public final class ArchiveLibraryStore: ObservableObject {
     ///
     /// - a new visible list rebuilds the Vault card cache, then publishes
     ///   (`.replace` rebuilds only the replaced songs' cards);
-    /// - any change recomputes the browse results (they reconcile the
-    ///   selection), and lets the
+    /// - any change recomputes the browse results (an edit of one song goes into
+    ///   them in place where it can; they reconcile the selection), and lets the
     ///   song analysis follow it (`ArchiveSongAnalysisModel.follow`);
     /// - `.load`, `.rescan` and `.add` sync the repair state;
     /// - `.rescan` and `.add` persist the index (a rescan even when the songs are
@@ -270,8 +270,13 @@ public final class ArchiveLibraryStore: ObservableObject {
                 }
                 objectWillChange.send()
             }
+            let previousSongs = songCatalog.visible
             songCatalog = next
-            refreshAfterCatalogChange()
+            if case .replace = edit, change.visibleChanged, change.changed.count == 1, songCatalog.visibleIDsAreUnique {
+                browse.recompute(replacing: change.changed[0], in: previousSongs)
+            } else {
+                refreshAfterCatalogChange()
+            }
             songAnalysis.follow(
                 change,
                 remainingSongIDs: { Set(songs.map(\.id)) },
@@ -1187,11 +1192,11 @@ extension ArchiveLibraryStore {
     /// - Clears selection when the song is filtered out of the current browse list.
     func reconcileSelectedSong(requireVisibleInFilteredList: Bool = true) {
         guard let current = page.selectedSong else { return }
-        guard let fresh = songs.first(where: { $0.id == current.id }) else {
+        guard let fresh = songs.song(withID: current.id) else {
             clearSelection(stopPlayback: previewSession.songID == current.id)
             return
         }
-        if requireVisibleInFilteredList, !browse.filteredSongs.contains(where: { $0.id == fresh.id }) {
+        if requireVisibleInFilteredList, browse.filteredSongs.index(ofSongWithID: fresh.id) == nil {
             clearSelection(stopPlayback: false)
             return
         }

@@ -236,7 +236,7 @@ final class ArchiveMetadataController: ObservableObject {
         registerUndo: Bool = true,
         mutate: (inout SongUserMetadata, inout Song) -> Void
     ) -> MetadataCommitOutcome {
-        let before = library?.songs.first(where: { $0.id == song.id }) ?? song
+        let before = library?.songs.song(withID: song.id) ?? song
         let result = mergeAndCommit(for: song, mutate: mutate)
         if registerUndo, result.outcome != .refused, let after = result.merged,
            after.virtualTitle != before.virtualTitle || after.aliases != before.aliases || after.appNote != before.appNote {
@@ -344,7 +344,7 @@ final class ArchiveMetadataController: ObservableObject {
     ) {
         guard vault?.canMutateWorkflowStatus(for: song) ?? false else { return }
         guard let songs = library?.songs else { return }
-        let current = songs.first(where: { $0.id == song.id }) ?? song
+        let current = songs.song(withID: song.id) ?? song
         let previous = current.workflowStatus
         let previousPosition = current.boardPosition
         guard previous != status || (boardPosition != nil && boardPosition != previousPosition) else { return }
@@ -623,7 +623,7 @@ enum ArchiveSongMetadataEditor {
         rankingRefresh: RankingRefresh = .none,
         mutate: (inout SongUserMetadata, inout Song) -> Void
     ) -> Song? {
-        guard var scanned = songs.first(where: { $0.id == song.id }) else { return nil }
+        guard var scanned = songs.song(withID: song.id) else { return nil }
         var metadata = SongUserMetadata.from(song: scanned)
         mutate(&metadata, &scanned)
 
