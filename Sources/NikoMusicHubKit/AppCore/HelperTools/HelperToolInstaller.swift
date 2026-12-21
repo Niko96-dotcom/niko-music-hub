@@ -216,7 +216,7 @@ public actor HelperToolInstaller {
         try Task.checkCancellation()
         progress(HelperInstallProgress(phase: "Downloading yt-dlp", fractionCompleted: 0.0))
 
-        // One release tag for all three files, so the list, its signature and the binary belong together.
+        // One release tag for all three files, so the list, its signature and the build belong together.
         let ytTag = try await latestYtDlpTag()
         try Task.checkCancellation()
         let sumsStaged = staging.appendingPathComponent("SHA2-256SUMS", isDirectory: false)
@@ -230,10 +230,10 @@ public actor HelperToolInstaller {
         try Task.checkCancellation()
         let sums = try Data(contentsOf: sumsStaged)
         try pins.ytDlpSigningKey.verify(signature: try Data(contentsOf: signatureStaged), of: sums)
-        let ytExpected = try expectedYtDlpHash(from: String(decoding: sums, as: UTF8.self))
-        let ytStaged = staging.appendingPathComponent("yt-dlp_macos", isDirectory: false)
+        let ytBuild = try ytDlpBuild(listedIn: String(decoding: sums, as: UTF8.self))
+        let ytStaged = staging.appendingPathComponent(ytBuild.file, isDirectory: false)
         _ = try await downloader.download(
-            HelperToolDownloadSources.ytDlpReleaseFile("yt-dlp_macos", tag: ytTag),
+            HelperToolDownloadSources.ytDlpReleaseFile(ytBuild.file, tag: ytTag),
             to: ytStaged
         ) { value in
             let sub = value ?? 0
@@ -243,12 +243,19 @@ public actor HelperToolInstaller {
             ))
         }
         try Task.checkCancellation()
-        try verifyFile(at: ytStaged, expectedHex: ytExpected, displayName: HelperTool.ytDlp.displayName)
+        try verifyFile(at: ytStaged, expectedHex: ytBuild.sha256, displayName: HelperTool.ytDlp.displayName)
         try Task.checkCancellation()
-        try installExecutable(
-            from: ytStaged,
-            to: stagingBin.appendingPathComponent(HelperTool.ytDlp.executableName, isDirectory: false)
-        )
+        let ytStagedBin = stagingBin.appendingPathComponent(HelperTool.ytDlp.executableName, isDirectory: false)
+        let ytFolder = staging.appendingPathComponent("yt-dlp", isDirectory: true)
+        if ytBuild.isFolder {
+            try unpackYtDlp(ytStaged, into: ytFolder)
+            // The check below starts it through a link, as later runs do.
+            try fileManager.createSymbolicLink(
+                at: ytStagedBin, withDestinationURL: ytFolder.appendingPathComponent(Self.ytDlpExecutable)
+            )
+        } else {
+            try installExecutable(from: ytStaged, to: ytStagedBin)
+        }
 
         try Task.checkCancellation()
         progress(HelperInstallProgress(phase: "Downloading FFmpeg", fractionCompleted: ytEnd))
@@ -324,9 +331,8 @@ public actor HelperToolInstaller {
 
         try Task.checkCancellation()
         progress(HelperInstallProgress(phase: "Checking tools", fractionCompleted: ffprobeEnd))
-        let ytBin = stagingBin.appendingPathComponent(HelperTool.ytDlp.executableName, isDirectory: false)
         let ytResult = try await processRunner.run(ExternalProcessRequest(
-            executableURL: ytBin,
+            executableURL: ytStagedBin,
             arguments: ["--version"],
             timeoutSeconds: 120
         ))
@@ -366,10 +372,12 @@ public actor HelperToolInstaller {
         try Task.checkCancellation()
         // Publish only after every check passed; nothing in managedBinDirectory
         // was touched before this point.
-        try installExecutable(
-            from: stagingBin.appendingPathComponent(HelperTool.ytDlp.executableName, isDirectory: false),
-            to: locator.managedExecutableURL(for: .ytDlp)
-        )
+        if ytBuild.isFolder {
+            try publishYtDlpFolder(ytFolder, staging: staging)
+        } else {
+            try installExecutable(from: ytStagedBin, to: locator.managedExecutableURL(for: .ytDlp))
+        }
+        removeSupersededYtDlpFolders()
         try installExecutable(
             from: stagingBin.appendingPathComponent(HelperTool.ffmpeg.executableName, isDirectory: false),
             to: locator.managedExecutableURL(for: .ffmpeg)
@@ -567,11 +575,12 @@ public actor HelperToolInstaller {
             .appendingPathComponent(name, isDirectory: true)
     }
 
-    /// Removes every attempt folder in `directory` that no live attempt owns.
-    private func removeAbandonedAttempts(in directory: URL) {
+    /// Removes every attempt folder in `directory` that no live attempt owns and `isInUse` does not spare.
+    private func removeAbandonedAttempts(in directory: URL, unless isInUse: (URL) -> Bool = { _ in false }) {
         guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return }
         for name in names where !activeAttempts.contains(name) {
-            try? fileManager.removeItem(at: directory.appendingPathComponent(name))
+            let folder = directory.appendingPathComponent(name)
+            if !isInUse(folder) { try? fileManager.removeItem(at: folder) }
         }
     }
 
@@ -599,19 +608,97 @@ public actor HelperToolInstaller {
         return tag
     }
 
-    private func expectedYtDlpHash(from text: String) throws -> String {
-        for rawLine in text.split(separator: "\n") {
+    private static let ytDlpExecutable = "yt-dlp_macos"
+
+    /// Every yt-dlp folder build of this app, each named after the attempt that installed it.
+    private var ytDlpFolders: URL {
+        locator.managedRoot.appendingPathComponent("yt-dlp", isDirectory: true)
+    }
+
+    /// The build to install and the SHA-256 the signed list gives it: the folder build, because the one-file build
+    /// unpacks itself on every start and takes seconds for it. The one-file build is the fallback for a release
+    /// that does not list the folder build.
+    private func ytDlpBuild(listedIn sums: String) throws -> (file: String, sha256: String, isFolder: Bool) {
+        let folderArchive = Self.ytDlpExecutable + ".zip"
+        if let hash = checksum(of: folderArchive, in: sums) { return (folderArchive, hash, true) }
+        if let hash = checksum(of: Self.ytDlpExecutable, in: sums) { return (Self.ytDlpExecutable, hash, false) }
+        throw HelperInstallError.downloadFailed("yt-dlp checksums: entry for yt-dlp_macos not found")
+    }
+
+    private func checksum(of name: String, in sums: String) -> String? {
+        for rawLine in sums.split(separator: "\n") {
             let parts = rawLine.split(whereSeparator: \.isWhitespace)
             guard parts.count >= 2 else { continue }
             var filename = String(parts.last!)
             if filename.hasPrefix("*") {
                 filename.removeFirst()
             }
-            if filename == "yt-dlp_macos" {
+            if filename == name {
                 return String(parts.first!)
             }
         }
-        throw HelperInstallError.downloadFailed("yt-dlp checksums: entry for yt-dlp_macos not found")
+        return nil
+    }
+
+    /// Unpacks the folder build: `yt-dlp_macos` and the `_internal` folder it loads its parts from.
+    private func unpackYtDlp(_ archive: URL, into folder: URL) throws {
+        try HelperZipArchive.unpack(archive, into: folder, displayName: HelperTool.ytDlp.displayName)
+        for path in try fileManager.subpathsOfDirectory(atPath: folder.path) {
+            removeQuarantine(at: folder.appendingPathComponent(path))
+        }
+        let executable = folder.appendingPathComponent(Self.ytDlpExecutable, isDirectory: false)
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: executable.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            throw HelperInstallError.extractFailed(HelperTool.ytDlp.displayName)
+        }
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+    }
+
+    /// Moves the checked folder to its permanent path, then puts a link to it in the place of `bin/yt-dlp` with one
+    /// rename. The earlier yt-dlp, a file or a link, runs until that rename; without the rename it stays.
+    private func publishYtDlpFolder(_ folder: URL, staging: URL) throws {
+        let installed = ytDlpFolders.appendingPathComponent(staging.lastPathComponent, isDirectory: true)
+        try fileManager.createDirectory(at: ytDlpFolders, withIntermediateDirectories: true)
+        do {
+            try fileManager.moveItem(at: folder, to: installed)
+            let link = staging.appendingPathComponent("yt-dlp-link", isDirectory: false)
+            try fileManager.createSymbolicLink(
+                at: link, withDestinationURL: installed.appendingPathComponent(Self.ytDlpExecutable)
+            )
+            try installExecutable(from: link, to: locator.managedExecutableURL(for: .ytDlp))
+        } catch {
+            try? fileManager.removeItem(at: installed)
+            throw error
+        }
+    }
+
+    /// Removes the yt-dlp folders that `bin/yt-dlp` no longer reaches. yt-dlp loads parts of its folder while it
+    /// works, so a folder with a running yt-dlp (a download, also one of another copy of the app) stays until the
+    /// next install.
+    private func removeSupersededYtDlpFolders() {
+        // The process list names real paths, so the comparison needs them on both sides.
+        func realPath(_ url: URL) -> String? {
+            try? url.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath
+        }
+        guard var inUse = Self.runningExecutablePaths() else { return }
+        if let current = realPath(locator.managedExecutableURL(for: .ytDlp).resolvingSymlinksInPath()) { inUse.append(current) }
+        removeAbandonedAttempts(in: ytDlpFolders) { folder in
+            guard let path = realPath(folder) else { return true }
+            return inUse.contains { $0.hasPrefix(path + "/") }
+        }
+    }
+
+    /// The executable of every process this user may see, or `nil` when the system does not list them.
+    private static func runningExecutablePaths() -> [String]? {
+        // Room for processes that start between the two calls.
+        var processes = [pid_t](repeating: 0, count: Int(max(0, proc_listallpids(nil, 0))) + 256)
+        let count = proc_listallpids(&processes, Int32(processes.count * MemoryLayout<pid_t>.stride))
+        guard count > 0 else { return nil }
+        var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        return processes.prefix(Int(count)).compactMap { process in
+            let length = proc_pidpath(process, &path, UInt32(path.count))
+            return length > 0 ? String(decoding: path.prefix(Int(length)), as: UTF8.self) : nil
+        }
     }
 
     private func sha256HexOfFile(at url: URL) throws -> String {

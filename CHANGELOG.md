@@ -34,6 +34,7 @@
 - Install Stem Separation without PyTorch: demucs-mlx and every package it needs come at fixed versions with checked hashes, into a fresh environment, about 1 GB instead of about 1.2 GB. An existing install keeps working; Install again replaces it and removes the old environment.
 - Install a yt-dlp release only when the yt-dlp signing key signed its checksum list and the release is not older than the oldest yt-dlp that still works with YouTube. A refused release says to update the app if it happens again.
 - Start a helper download again, up to two more times, when its connection drops or does not come up.
+- Install the yt-dlp build that starts in about half a second instead of about six (measured on a Mac Studio), so checks and downloads begin sooner. The next install or update in Set Up Niko Music Hub brings it; until then the installed yt-dlp keeps working.
 - Read the BPM Tapper's tempo from a beat grid fitted to all recent taps instead of the median tap interval: ordinary timing wobble lands three to four times closer to the song's tempo, and a missed beat counts the beats it skipped instead of being thrown out.
 - Make the first click in the compact archive list select a song after the archive folder changes, instead of opening a song detail.
 - Make Esc, Return, Space and the arrow keys in the archive, the BPM Tapper and the Audio Recorder change the page right after SwiftUI draws it, not while it draws it; the app no longer logs "Publishing changes from within view updates".
