@@ -23,7 +23,8 @@ final class ArchivePreviewSession: ObservableObject {
     private var observations: Set<AnyCancellable> = []
     /// NMH-137: pauses preview on headphone unplug; never clears the session.
     /// Hide (Cmd-H) keeps playing; capture pause below (NMH-116) is unchanged.
-    /// It starts with the first loaded preview; the player holds playback until it observes.
+    /// It starts with `openOutputConnection()` or the first loaded preview; the player holds playback
+    /// until it observes.
     let routeObserver: ArchivePreviewRouteObserver?
     private var openSongAction: (() -> Void)?
     private var selectedSong: Song?
@@ -49,6 +50,12 @@ final class ArchivePreviewSession: ObservableObject {
             if active { self?.player.pause() }
             else { self?.followSelectionIfIdle() }
         }.store(in: &observations)
+    }
+
+    /// Starts the route observer ahead of the first preview, which then finds the audio connection open.
+    /// Returns at once: the connection opens off the main thread and allocates no player.
+    func openOutputConnection() {
+        Task { [routeObserver] in await routeObserver?.start() }
     }
 
     @Published private(set) var isPlaying = false

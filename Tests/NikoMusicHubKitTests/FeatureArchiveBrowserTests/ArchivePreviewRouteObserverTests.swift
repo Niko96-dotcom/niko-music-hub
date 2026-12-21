@@ -38,8 +38,19 @@ final class ArchivePreviewRouteObserverTests: XCTestCase {
         XCTAssertNotNil(session.preview)
     }
 
-    /// The CoreAudio registration stalls the main thread, so it must not run while the store is built or a
-    /// song is selected; the first loaded preview starts it.
+    /// The store opens the audio connection at launch, so the first preview does not pay for it.
+    func testTheStoreStartsTheObserverWithoutAPlayer() async throws {
+        let store = ArchiveLibraryStore(context: TestToolContext.make(), archiveRootWatcher: NoopArchiveRootWatcher())
+        let session = store.previewSession
+        XCTAssertEqual(session.routeObserver?.isObserving, false, "the store does not wait for CoreAudio")
+        await drainMainQueue()
+        let installation = try XCTUnwrap(session.routeObserver?.installation, "the store starts the observer")
+        await installation.value
+        XCTAssertEqual(session.routeObserver?.isObserving, true)
+        XCTAssertFalse(session.player.hasPlayer, "only a transport action allocates a player")
+    }
+
+    /// A session by itself starts nothing; its first loaded preview does.
     func testTheObserverStartsWithTheFirstLoadedPreviewNotWithTheSession() async throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }

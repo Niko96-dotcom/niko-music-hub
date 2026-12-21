@@ -36,7 +36,7 @@ final class ArchivePreviewRouteObserver {
     private weak var player: ArchivePreviewPlayer?
     private let notificationCenter: NotificationCenter
     private var configurationObservation: AnyCancellable?
-    private var installation: Task<Void, Never>?
+    private(set) var installation: Task<Void, Never>?
     /// True once a change of the output device pauses the player.
     private(set) var isObserving = false
     private let listenerQueue = DispatchQueue(label: "com.nikomusichub.archive-preview.route-observer", qos: .userInitiated)
@@ -50,8 +50,8 @@ final class ArchivePreviewRouteObserver {
     /// are active. Idempotent; they stay for the observer's lifetime.
     ///
     /// The first CoreAudio call of a process connects to the audio server (0.15 to 0.3 s), so the
-    /// listeners are added on `listenerQueue`. `AVPlayer` opens the same connection to get ready, so
-    /// the first preview starts no later than it would without the wait.
+    /// listeners are added on `listenerQueue`. The archive store calls this at launch, so the
+    /// first preview does not wait for the connection.
     func start() async {
         if installation == nil {
             configurationObservation = notificationCenter.publisher(for: Notification.Name.AVAudioEngineConfigurationChange)

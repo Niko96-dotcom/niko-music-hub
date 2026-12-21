@@ -364,6 +364,8 @@ final class ArchivePreviewPlayer: ObservableObject {
         }
     }
 
+    var hasPlayer: Bool { player != nil }
+
     /// True once AVPlayer was told to play, also while it still buffers.
     var hasStartedOutput: Bool { (player?.rate ?? 0) != 0 }
 
