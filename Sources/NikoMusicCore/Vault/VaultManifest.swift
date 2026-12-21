@@ -111,7 +111,7 @@ public struct VaultManifest: Codable, Equatable, Sendable, Identifiable {
             ).map(String.init)
             guard !entry.relativePath.isEmpty,
                   !entry.relativePath.hasPrefix("/"),
-                  !entry.relativePath.contains("\0"),
+                  !entry.relativePath.utf8.contains(0),
                   !components.isEmpty,
                   components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
                   components.joined(separator: "/") == entry.relativePath,
@@ -139,12 +139,15 @@ public struct VaultManifest: Codable, Equatable, Sendable, Identifiable {
             try archiveStorageManifest.validatePersistedContentEnvelope()
         }
 
+        // Every folder above an entry must be a directory entry. Walk up only
+        // to the first folder met before: the folders above it were checked then.
+        var checkedFolders: Set<Substring> = []
         for entry in entries {
-            let components = entry.relativePath.split(separator: "/").map(String.init)
-            guard components.count > 1 else { continue }
-            for end in 1..<components.count {
-                let parent = components.prefix(end).joined(separator: "/")
-                guard typesByPath[parent] == .directory else {
+            var folder = entry.relativePath[...]
+            while let slash = folder.lastIndex(of: "/") {
+                folder = folder[..<slash]
+                guard checkedFolders.insert(folder).inserted else { break }
+                guard typesByPath[String(folder)] == .directory else {
                     throw VaultManifestError.invalidRelativePath(entry.relativePath)
                 }
             }
