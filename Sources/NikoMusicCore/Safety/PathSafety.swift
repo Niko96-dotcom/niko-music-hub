@@ -118,8 +118,18 @@ public struct PathSafety: Sendable {
     public func isResolvedContainedWithoutNestedSymlinks(_ path: URL, in root: URL) -> Bool {
         let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
         let candidate = path.standardizedFileURL
-        guard isContained(candidate, in: [canonicalRoot]),
-              isResolvedContained(candidate, in: [canonicalRoot]) else { return false }
+        guard isContained(candidate, in: [canonicalRoot]) else { return false }
+
+        // `isResolvedContained(candidate, in: [canonicalRoot])`, without
+        // resolving an existing root a second time: it is its own resolved path.
+        // A missing root can still have a symlink above it. The candidate is
+        // resolved in full: a firmlink leads out of a root and is not a symlink.
+        let resolvedRootPath = fileManager.fileExists(atPath: canonicalRoot.path)
+            ? canonicalRoot.path
+            : resolvedPath(of: canonicalRoot)
+        let resolvedCandidatePath = resolvedPath(of: candidate)
+        guard resolvedCandidatePath == resolvedRootPath
+                || resolvedCandidatePath.hasPrefix(Self.childPrefix(of: resolvedRootPath)) else { return false }
 
         let rootComponents = canonicalRoot.pathComponents
         let candidateComponents = candidate.pathComponents
