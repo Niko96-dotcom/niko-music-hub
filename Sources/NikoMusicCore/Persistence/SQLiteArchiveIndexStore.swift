@@ -83,11 +83,11 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
 
     private static func decodeSong(_ row: Data) throws -> Song {
         do {
-            return try makeDecoder().decode(Song.self, from: row)
+            return try makeDecoder().decode(StoredSongRow.self, from: row).song
         } catch {
             // Damaged UTF-8 in a row is read as replacement characters rather than failing the whole load.
             let repaired = String(decoding: row.prefix { $0 != 0 }, as: UTF8.self)
-            return try makeDecoder().decode(Song.self, from: Data(repaired.utf8))
+            return try makeDecoder().decode(StoredSongRow.self, from: Data(repaired.utf8)).song
         }
     }
 
@@ -330,7 +330,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         while start < songs.count {
             let end = min(start + Self.rowBatchSize, songs.count)
             let rows: [(id: String, json: String)] = try ParallelMap.map(Array(songs[start..<end])) { song in
-                let songData = try Self.makeEncoder().encode(song)
+                let songData = try Self.makeEncoder().encode(StoredSongRow(song: song))
                 guard let songJSON = String(data: songData, encoding: .utf8) else {
                     throw StoreError.encode("utf8")
                 }

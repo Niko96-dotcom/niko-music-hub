@@ -166,6 +166,108 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
         XCTAssertEqual(try store.loadLatest()?.songs.map(\.appNote), ["before \u{FFFD} after"])
     }
 
+    // MARK: - Exact file times (`StoredSongRow`)
+
+    private func songWithFileTimes(_ name: String = "Exact", offset: Double) -> Song {
+        let folder = URL(fileURLWithPath: "/tmp/\(name)", isDirectory: true)
+        let time = { (step: Double) in Date(timeIntervalSinceReferenceDate: 722_000_000 + step * 3_600 + offset * step) }
+        let versions = [2.0, 1.0].map { step in
+            ProjectVersion(filePath: folder.appendingPathComponent("v\(Int(step)).cpr"), fileName: "v\(Int(step)).cpr", modifiedAt: time(step))
+        }
+        var previews = [3.0, 4.0, 5.0].map { step in
+            PreviewCandidate(filePath: folder.appendingPathComponent("\(step).wav"), fileName: "\(step).wav", folderRole: .mixdown,
+                             modifiedAt: time(step), detectedRole: .mainMix, durationSeconds: 1.0 / 3)
+        }
+        previews[1].namedDeliveryModifiedAt = time(6)
+        return Song(folderPath: folder, originalFolderName: name, displayTitle: name, projectVersions: versions,
+                    previewCandidates: previews, latestCPR: versions[0])
+    }
+
+    /// What every build before the exact times wrote and reads.
+    private func olderBuildJSON(_ song: Song) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: try encoder.encode(song), as: UTF8.self)
+    }
+
+    private func olderBuildSong(_ json: String) throws -> Song {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(Song.self, from: Data(json.utf8))
+    }
+
+    func testFractionalFileTimesRoundTripWithoutLoss() throws {
+        let databaseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let store = try SQLiteArchiveIndexStore(databaseURL: databaseURL)
+        // Offsets of one part in ten million of a second and less: the resolution of a `Date` this far from 2001.
+        let songs = [0.1, 1.0 / 3, 0.000_000_1, 0.999_999_9, -0.7, 0].enumerated().map { songWithFileTimes("Exact \($0.offset)", offset: $0.element) }
+            + [Song(folderPath: URL(fileURLWithPath: "/tmp/No files", isDirectory: true), originalFolderName: "No files", displayTitle: "No files")]
+        let snapshot = ArchiveIndexSnapshot(roots: ["/archive"], songs: songs, scannedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        try store.save(snapshot)
+        XCTAssertEqual(try store.loadLatest(), snapshot)
+
+        let rows = try strings("SELECT song_json FROM archive_snapshot_song ORDER BY position ASC;", databaseURL: databaseURL)
+        XCTAssertEqual(rows.map { $0.contains("exactFileTimes") }, [true, true, true, true, true, false, false],
+                       "whole-second times need no second copy")
+    }
+
+    /// An older build on the same database reads exactly what it would have read from its own row.
+    func testAnOlderBuildReadsARowWithExactTimesAsItsOwn() throws {
+        let databaseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let song = songWithFileTimes(offset: 0.37)
+        try SQLiteArchiveIndexStore(databaseURL: databaseURL)
+            .save(ArchiveIndexSnapshot(roots: ["/archive"], songs: [song], scannedAt: Date(timeIntervalSince1970: 1)))
+        let row = try XCTUnwrap(try strings("SELECT song_json FROM archive_snapshot_song;", databaseURL: databaseURL).first)
+        XCTAssertTrue(row.contains("exactFileTimes"))
+        XCTAssertEqual(try olderBuildSong(row), try olderBuildSong(olderBuildJSON(song)))
+    }
+
+    /// A row an older build wrote has whole-second times only, whatever this build stored for the song before.
+    func testARowAnOlderBuildRewroteHasNoStaleExactTimes() throws {
+        let databaseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let snapshot = { (song: Song) in
+            ArchiveIndexSnapshot(roots: ["/archive"], songs: [song], scannedAt: Date(timeIntervalSince1970: 1))
+        }
+        try SQLiteArchiveIndexStore(databaseURL: databaseURL).save(snapshot(songWithFileTimes(offset: 0.37)))
+
+        // The upsert of the older build: only a different JSON or position writes the row. The first song keeps the
+        // whole seconds of the stored one, so nothing but the missing key tells the rows apart.
+        for changed in [songWithFileTimes(offset: 0.38), songWithFileTimes(offset: 0.61)] {
+            let json = try olderBuildJSON(changed)
+            try executeSQL("""
+            INSERT INTO archive_snapshot_song (song_id, song_json, position) VALUES ('\(changed.id)', '\(json)', 0)
+            ON CONFLICT(song_id) DO UPDATE SET song_json = excluded.song_json, position = excluded.position
+            WHERE archive_snapshot_song.song_json IS NOT excluded.song_json OR archive_snapshot_song.position IS NOT excluded.position;
+            """, databaseURL: databaseURL)
+            let store = try SQLiteArchiveIndexStore(databaseURL: databaseURL)
+            XCTAssertEqual(try store.loadLatest()?.songs, [try olderBuildSong(json)])
+            // This build's next scan makes the row exact again.
+            try store.save(snapshot(changed))
+            XCTAssertEqual(try SQLiteArchiveIndexStore(databaseURL: databaseURL).loadLatest()?.songs, [changed])
+        }
+    }
+
+    func testExactTimesThatDoNotFitTheSongAreIgnored() throws {
+        let databaseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let song = songWithFileTimes(offset: 0.37)
+        let store = try SQLiteArchiveIndexStore(databaseURL: databaseURL)
+        for value in ["[]", "[1.5]", "[1.5,2,3,4,5,6,7,8,9]", "null", "\"later format\"", "[\"a\"]"] {
+            try store.save(ArchiveIndexSnapshot(roots: ["/archive"], songs: [song], scannedAt: Date(timeIntervalSince1970: 1)))
+            let json = try olderBuildJSON(song).dropLast() + ",\"exactFileTimes\":\(value)}"
+            try executeSQL("UPDATE archive_snapshot_song SET song_json = '\(json)';", databaseURL: databaseURL)
+            XCTAssertEqual(try store.loadLatest()?.songs, [try olderBuildSong(olderBuildJSON(song))], value)
+        }
+    }
+
     func testLegacySingleBlobSnapshotLoadsAndMigratesOnSave() throws {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")

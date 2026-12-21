@@ -23,7 +23,7 @@ public struct PreviewCandidate: Identifiable, Hashable, Sendable, Codable {
     @ArchiveFileURL public var filePath: URL
     public let fileName: String
     public let folderRole: PreviewFolderRole
-    public let modifiedAt: Date
+    public internal(set) var modifiedAt: Date
     public let detectedRole: PreviewDetectedRole
     public let fileExtension: String
     public let detectedVersionNumber: Int?

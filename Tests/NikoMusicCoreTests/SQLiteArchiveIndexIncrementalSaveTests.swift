@@ -169,6 +169,49 @@ final class SQLiteArchiveIndexIncrementalSaveTests: XCTestCase {
         XCTAssertEqual(try store.loadLatest()?.songs.map(\.id).sorted(), songs.map(\.id).sorted())
     }
 
+    // MARK: - Exact file times (`StoredSongRow`)
+
+    /// Real files carry sub-second times. After a relaunch, a rescan of an unchanged archive has to equal the loaded
+    /// songs, or every "nothing changed" shortcut fails and each song is encoded again.
+    func testRescanOfUnchangedFilesWithSubSecondTimesChangesNothingAfterARelaunch() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("NMH-ExactTimes-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        for index in 0..<6 {
+            let folder = root.appendingPathComponent("Exact Song \(index)", isDirectory: true)
+            try fm.createDirectory(at: folder.appendingPathComponent("Mixdown"), withIntermediateDirectories: true)
+            let names = ["Exact Song \(index).cpr", "Exact Song \(index) v2.cpr", "Mixdown/Exact Song \(index) mix.wav", "Mixdown/Vera Lane - Bright Lights mix.wav"]
+            for (offset, name) in names.enumerated() {
+                let file = folder.appendingPathComponent(name)
+                try (name.hasSuffix("wav") ? TestAudio.silentWAV(sampleRate: 1_000, frames: 31_000) : Data()).write(to: file)
+                let time = Date(timeIntervalSince1970: 1_700_000_000.123_457 + Double(index * 100 + offset) * 1.37)
+                try fm.setAttributes([.modificationDate: time], ofItemAtPath: file.path)
+            }
+        }
+        let scan = { try MusicArchiveScanner().scan(roots: [root]).songs }
+        let scanned = try scan()
+        XCTAssertEqual(scanned.count, 6)
+        XCTAssertTrue(scanned.allSatisfy { song in
+            (song.projectVersions.map(\.modifiedAt) + song.previewCandidates.map(\.modifiedAt))
+                .allSatisfy { $0.timeIntervalSinceReferenceDate != $0.timeIntervalSinceReferenceDate.rounded() }
+        }, "the volume must keep sub-second times")
+        XCTAssertTrue(scanned.contains { $0.previewCandidates.contains { $0.namedDeliveryModifiedAt != nil } })
+
+        let (database, url) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try SQLiteArchiveIndexStore(database: database).save(snapshot(scanned))
+
+        let relaunched = try SQLiteArchiveDatabase(databaseURL: url)
+        let store = try SQLiteArchiveIndexStore(database: relaunched)
+        let loaded = try XCTUnwrap(try store.loadLatest()).songs
+        let rescanned = try scan()
+        XCTAssertEqual(rescanned, loaded)
+        XCTAssertTrue(rescanned.songsDiffering(from: Dictionary(uniqueKeysWithValues: loaded.map { ($0.id, $0) })).isEmpty)
+        let diff = try XCTUnwrap(SongRowDiff(known: loaded, next: rescanned))
+        XCTAssertEqual([diff.changedIndices.count, diff.movedIndices.count, diff.removedIDs.count], [0, 0, 0], "no song is encoded again")
+        XCTAssertEqual(try rowsWritten(relaunched) { try store.save(snapshot(rescanned)) }, 1, "only the meta row (scan date) is written")
+    }
+
     func testRowDiffClassifiesChangedMovedAndRemovedSongs() {
         let songs = makeSongs(6)
         var changed = songs[4]
