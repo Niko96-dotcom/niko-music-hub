@@ -4,7 +4,7 @@ public struct ProjectVersion: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     @ArchiveFileURL public var filePath: URL
     public let fileName: String
-    public internal(set) var modifiedAt: Date
+    public let modifiedAt: Date
     public let detectedVersionNumber: Int?
 
     public var format: ProjectFileFormat? { ProjectFileFormat(url: filePath) }
