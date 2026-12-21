@@ -10,8 +10,8 @@ public struct NativeAudioConverter: AudioConverting, Sendable {
     private let outputFileNamer: OutputFileNamer
     private let verifier: WAVOutputVerifier
     @SendableFileManager private var fileManager: FileManager
-    /// Frames read and written per step. The output does not depend on it (a test compares
-    /// sizes); a small size spends most of the run on calls instead of samples.
+    /// Frames read per step, and written per step when the sample rate stays. The output does not depend on it
+    /// (a test compares sizes); a small size spends most of the run on calls instead of samples.
     private let framesPerBuffer: AVAudioFrameCount
 
     public init(
@@ -153,9 +153,12 @@ public struct NativeAudioConverter: AudioConverting, Sendable {
         ) else {
             throw AudioConversionError.conversionFailed("Could not allocate input buffer.")
         }
+        // The resampler rounds by the room in the output buffer: 11,025 Hz to 96 kHz differs in the last bit between
+        // two sizes. So a run that changes the sample rate always writes in steps of 4,096 frames.
+        let resamples = sourceFile.processingFormat.sampleRate != outputFormat.sampleRate
         guard let outputBuffer = AVAudioPCMBuffer(
             pcmFormat: outputFormat,
-            frameCapacity: framesPerBuffer
+            frameCapacity: resamples ? 4_096 : framesPerBuffer
         ) else {
             throw AudioConversionError.conversionFailed("Could not allocate output buffer.")
         }

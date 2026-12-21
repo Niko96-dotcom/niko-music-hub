@@ -144,7 +144,7 @@ final class ArchiveSongAnalysisModel: ObservableObject {
         }
     }
 
-    /// A look-up that did not finish (cancelled, timed out) answers yes and is not kept: the tool's
+    /// A look-up that did not finish (cancelled, timed out, killed) answers yes and is not kept: the tool's
     /// own start then decides.
     private func shouldRunPluginTool() async -> Bool {
         if let pluginToolIsInstalled { return pluginToolIsInstalled }
@@ -153,7 +153,7 @@ final class ArchiveSongAnalysisModel: ObservableObject {
             arguments: ["cubase-project-plugins"],
             timeoutSeconds: 5
         )
-        guard let result = try? await processRunner.run(lookUp) else { return true }
+        guard let result = try? await processRunner.run(lookUp), case .exited = result.termination else { return true }
         let isInstalled = result.exitCode == 0
         pluginToolIsInstalled = isInstalled
         return isInstalled

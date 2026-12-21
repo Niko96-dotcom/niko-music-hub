@@ -406,10 +406,8 @@ public final class AudioRecorderViewModel: ObservableObject {
                     "Recording write failed (\(CountCopy.count(diagnostics.writeErrorCount, "error"))). CoreAudio diagnostics: \(diagnostics.summary)."
                 )
             }
-            // Off the main actor: opening the take blocks on a slow or external output folder.
-            let frameCount = try await Task.detached(priority: .userInitiated) {
-                try WAVOutputVerifier().verifiedFrameCount(url: result.outputURL, expectedSpec: expectedSpec)
-            }.value
+            // On the main actor on purpose: quit and its deadline cannot run between the stop and the inbox entry.
+            let frameCount = try WAVOutputVerifier().verifiedFrameCount(url: result.outputURL, expectedSpec: expectedSpec)
             guard frameCount > 0 else {
                 // Callbacks without PCM do not establish a permission denial.
                 // Keep the no-audio failure distinct from a corrupt output file.

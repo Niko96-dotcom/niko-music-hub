@@ -130,6 +130,8 @@ final class NativeAudioConverterTests: XCTestCase {
             ("mono24.wav", pcm(48_000, 24, 1)),
             ("float.wav", pcm(48_000, 32, 2, isFloat: true)),
             ("high.wav", pcm(96_000, 24, 2)),
+            // To 96 kHz the resampler's last bit depends on the size of the output buffer.
+            ("low.wav", pcm(11_025, 24, 2)),
             ("aac.m4a", [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100.0, AVNumberOfChannelsKey: 2])
         ]
         let presets = [

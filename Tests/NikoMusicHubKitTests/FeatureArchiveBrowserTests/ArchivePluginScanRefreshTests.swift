@@ -86,16 +86,20 @@ final class ArchivePluginScanRefreshTests: XCTestCase {
     }
 
     func testAnUnfinishedLookUpIsNotKeptAndTheToolStillRuns() async throws {
-        let failedOnce = TestEvent()
+        let lookUps = TestEvent()
         let runner = ScriptedProcessRunner { request in
-            if request.executableURL.lastPathComponent == "which", !failedOnce.hasHappened {
-                failedOnce.signal()
-                throw CocoaError(.executableLoad)
+            if request.executableURL.lastPathComponent == "which" {
+                lookUps.signal()
+                // The first look-up cannot start, the second is killed.
+                if lookUps.count == 1 { throw CocoaError(.executableLoad) }
+                return ExternalProcessResult(
+                    exitCode: 128 + SIGKILL, standardOutput: "", standardError: "", termination: .signaled(signal: SIGKILL)
+                )
             }
             return ExternalProcessResult(exitCode: 0, standardOutput: "From Tool\n", standardError: "")
         }
         let (requests, summaries) = try await loadThreeProjects(runner: runner)
-        XCTAssertEqual(requests, [Self.lookUp, Self.toolRun, Self.lookUp, Self.toolRun, Self.toolRun])
+        XCTAssertEqual(requests, [Self.lookUp, Self.toolRun, Self.lookUp, Self.toolRun, Self.lookUp, Self.toolRun])
         XCTAssertEqual(summaries.map(\.pluginNames), [["From Tool"], ["From Tool"], ["From Tool"]])
     }
 
