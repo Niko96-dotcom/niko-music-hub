@@ -184,6 +184,32 @@ final class KeepLocalPinsTests: XCTestCase {
         XCTAssertFalse(pins.contains(Project(folders: [folders.real])))
     }
 
+    // MARK: - Folders resolved at the first check
+
+    /// A read resolves no folder; the first check does, for every copy with the
+    /// same keys, and changed keys are resolved again.
+    func testStoredFoldersResolveAtTheFirstCheckAndAgainAfterAChange() throws {
+        let folders = try makeFolders()
+        let lateLink = folders.base.appendingPathComponent("Late link", isDirectory: true)
+        let pins = KeepLocalPins(storedForm: [lateLink.path])
+        try FileManager.default.createSymbolicLink(at: lateLink, withDestinationURL: folders.real)
+
+        XCTAssertTrue(pins.contains(Project(folders: [folders.real])), "the stored folder resolves at the check")
+        XCTAssertTrue(pins.contains(Project(folders: [folders.throughLink])))
+        XCTAssertFalse(pins.contains(Project(folders: [folders.other])))
+
+        var more = pins
+        more.pin(Project(folders: [folders.other]))
+        XCTAssertTrue(more.contains(Project(folders: [folders.other])))
+        XCTAssertTrue(more.contains(Project(folders: [folders.real])))
+        XCTAssertFalse(pins.contains(Project(folders: [folders.other])), "a copy's change stays with the copy")
+
+        more.unpin(Project(folders: [folders.real]))
+        XCTAssertFalse(more.contains(Project(folders: [folders.throughLink])))
+        XCTAssertTrue(more.contains(Project(folders: [folders.other])))
+        XCTAssertTrue(pins.contains(Project(folders: [folders.throughLink])))
+    }
+
     // MARK: - Settings and the browser's rule
 
     /// The stored format stays: a vault an earlier build wrote (`keepLocalProjectIDs`, an array of

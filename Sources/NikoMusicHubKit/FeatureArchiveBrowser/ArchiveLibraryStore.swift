@@ -215,7 +215,8 @@ public final class ArchiveLibraryStore: ObservableObject {
     /// The catalog's writer. Projects the edit through the Vault observation,
     /// writes `songCatalog` and runs the follow-up work in one place:
     ///
-    /// - a new visible list rebuilds the Vault card cache, then publishes;
+    /// - a new visible list rebuilds the Vault card cache, then publishes
+    ///   (`.replace` rebuilds only the replaced songs' cards);
     /// - any change recomputes the browse results (they reconcile the
     ///   selection), and lets the
     ///   song analysis follow it (`ArchiveSongAnalysisModel.follow`);
@@ -231,6 +232,13 @@ public final class ArchiveLibraryStore: ObservableObject {
         func project(_ baseline: [Song]) -> SongCatalogChange {
             let projected = vault.projectVaultCatalog(from: baseline)
             return next.replaceAll(scanned: projected.scannedSongs, visible: projected.visibleSongs)
+        }
+        switch edit {
+        case .load, .rescan, .add, .clear:
+            // The disk may have changed since the cards last resolved the song folders.
+            vault.observation.forgetCardFolders()
+        case .reproject, .replace:
+            break
         }
         let change: SongCatalogChange
         switch edit {
@@ -253,7 +261,13 @@ public final class ArchiveLibraryStore: ObservableObject {
             if change.visibleChanged {
                 // Cards ask for their Project Vault state while SwiftUI reconciles a
                 // selection change: the lookup is built before the publish.
-                vault.rebuildProjectVaultPresentationCache(for: next.visible, notifyWhenChanged: false)
+                if case .replace = edit {
+                    vault.observation.rebuildCards(
+                        replacing: change.changed.map(\.after), in: songCatalog.visible, with: next.visible
+                    )
+                } else {
+                    vault.rebuildProjectVaultPresentationCache(for: next.visible, notifyWhenChanged: false)
+                }
                 objectWillChange.send()
             }
             songCatalog = next

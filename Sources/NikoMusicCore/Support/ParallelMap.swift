@@ -12,11 +12,11 @@ import Foundation
 /// More threads is not always faster: Foundation's JSON and string work contends on runtime metadata
 /// locks, and many threads opening files at once make the kernel spend more time contending than
 /// reading. `maximumThreads` is therefore a per-call budget, not "all cores".
-enum ParallelMap {
-    static let defaultMinimumParallelCount = 64
-    static let defaultMaximumThreads = 8
+public enum ParallelMap {
+    public static let defaultMinimumParallelCount = 64
+    public static let defaultMaximumThreads = 8
 
-    static func map<Input: Sendable, Output: Sendable>(
+    public static func map<Input: Sendable, Output: Sendable>(
         _ input: [Input],
         minimumParallelCount: Int = defaultMinimumParallelCount,
         maximumThreads: Int = defaultMaximumThreads,
@@ -50,7 +50,7 @@ enum ParallelMap {
     }
 
     /// Non-throwing convenience.
-    static func map<Input: Sendable, Output: Sendable>(
+    public static func map<Input: Sendable, Output: Sendable>(
         _ input: [Input],
         minimumParallelCount: Int = defaultMinimumParallelCount,
         maximumThreads: Int = defaultMaximumThreads,

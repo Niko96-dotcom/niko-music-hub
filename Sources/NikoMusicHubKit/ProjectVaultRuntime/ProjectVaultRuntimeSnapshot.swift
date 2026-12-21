@@ -25,16 +25,26 @@ public extension ProjectVaultRuntimeSnapshot {
     /// valid manifest envelope with a matching manifestID and project binding;
     /// generation/source safety stays runtime validated elsewhere.
     var verifiedTerminalTransfer: VaultTransferRecord? {
+        verifiedTerminalTransfer(envelopeCheck: Self.hasValidEnvelope)
+    }
+
+    /// The same for a caller that keeps the envelope answer of a stored manifest:
+    /// the check walks every entry.
+    func verifiedTerminalTransfer(envelopeCheck: (VaultManifest) -> Bool) -> VaultTransferRecord? {
         guard let transfer,
               VaultTransferOwnershipPolicy.isVerifiedTerminal(transfer.state),
               transfer.projectID == record.id,
               let manifestID = transfer.manifestID,
               let manifest = transfer.manifest,
               manifestID == manifest.id,
-              (try? manifest.validatePersistedContentEnvelope()) != nil else {
+              envelopeCheck(manifest) else {
             return nil
         }
         return transfer
+    }
+
+    static func hasValidEnvelope(_ manifest: VaultManifest) -> Bool {
+        (try? manifest.validatePersistedContentEnvelope()) != nil
     }
 
     /// Snapshot-backed readiness for a "Ready to free space" offer. All inputs
@@ -45,11 +55,12 @@ public extension ProjectVaultRuntimeSnapshot {
     func isReadyToFreeSpace(
         localActiveRetained: Bool,
         isBoundGeneration: Bool,
-        isKeepLocal: Bool
+        isKeepLocal: Bool,
+        envelopeCheck: (VaultManifest) -> Bool = Self.hasValidEnvelope
     ) -> Bool {
         guard !isKeepLocal, localActiveRetained, isBoundGeneration else {
             return false
         }
-        return verifiedTerminalTransfer != nil
+        return verifiedTerminalTransfer(envelopeCheck: envelopeCheck) != nil
     }
 }

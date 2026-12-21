@@ -233,7 +233,7 @@ struct SongDetailView: View {
                 song: liveSong,
                 isPreviewPlaying: isMainPlaying,
                 captureActive: previewSession.captureActive,
-                canRevealInFinder: viewModel.fileAccess.preferredRevealURL(for: liveSong) != nil,
+                canRevealInFinder: !viewModel.vault.cardBlocksFileActions(for: liveSong),
                 allowsWorkflowMutation: false,
                 showsWorkflowStatus: false,
                 onOpenProject: { try? viewModel.fileAccess.openLatestCPR(for: liveSong) },

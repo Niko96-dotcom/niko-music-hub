@@ -1,5 +1,6 @@
 import Foundation
 import NikoMusicCore
+import os
 
 /// Keep Local pins: projects the person keeps on this Mac. The Project Vault
 /// never removes a pinned project's Active folder.
@@ -24,10 +25,13 @@ public struct KeepLocalPins: Equatable, Sendable {
     }
 
     /// What settings store. Only this type reads or builds it (docs/architecture.md, Keep Local pins).
-    private var storedKeys: Set<String>
-    /// Canonical folder paths of the stored path keys, computed once per value
-    /// so a check canonicalizes only the caller's folders.
-    private var storedFolderPaths: Set<String>
+    private var storedKeys: Set<String> {
+        didSet { storedFolderPaths = StoredFolderPaths() }
+    }
+    /// Canonical folder paths of the stored path keys, resolved by the first
+    /// check that asks for a folder: settings are read far more often than a
+    /// folder is checked. Changed keys start a new one.
+    private var storedFolderPaths = StoredFolderPaths()
 
     /// No pins.
     public init() {
@@ -36,7 +40,6 @@ public struct KeepLocalPins: Equatable, Sendable {
 
     private init(storedKeys: Set<String>) {
         self.storedKeys = storedKeys
-        storedFolderPaths = Self.canonicalFolderPaths(ofKeys: storedKeys)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -53,25 +56,26 @@ public struct KeepLocalPins: Equatable, Sendable {
     /// An ID-only project, or a set without path keys, needs no filesystem call.
     public func contains(_ project: Project) -> Bool {
         if !storedKeys.isDisjoint(with: project.ids) { return true }
-        guard !storedFolderPaths.isEmpty else { return false }
-        return project.folders.contains { storedFolderPaths.contains(Self.canonicalFolderPath($0)) }
+        guard !project.folders.isEmpty else { return false }
+        let pinnedFolders = storedFolderPaths.resolved(from: storedKeys)
+        guard !pinnedFolders.isEmpty else { return false }
+        return project.folders.contains { pinnedFolders.contains(Self.canonicalFolderPath($0)) }
     }
 
     /// Writes the IDs and, per folder, the raw, standardized, resolved and
     /// canonical spellings: every spelling an older build compares.
     public mutating func pin(_ project: Project) {
-        storedKeys.formUnion(project.ids)
+        var keys = storedKeys.union(project.ids)
         for folder in project.folders {
             let standardized = folder.standardizedFileURL
-            let canonical = Self.canonicalFolderPath(folder)
-            storedKeys.formUnion([
+            keys.formUnion([
                 folder.path,
                 standardized.path,
                 standardized.resolvingSymlinksInPath().path,
-                canonical,
+                Self.canonicalFolderPath(folder),
             ])
-            storedFolderPaths.insert(canonical)
         }
+        storedKeys = keys
     }
 
     /// Removes the IDs and every stored path with the same canonical folder
@@ -82,14 +86,19 @@ public struct KeepLocalPins: Equatable, Sendable {
             !project.ids.contains(key)
                 && !(Self.isPathKey(key) && folders.contains(Self.canonicalFolderPath(ofKey: key)))
         }
-        storedFolderPaths = Self.canonicalFolderPaths(ofKeys: storedKeys)
     }
 
     /// The folder identity Keep Local and the archive browser compare:
     /// standardized, symlinks resolved, and the `/private/var` and
     /// `/private/tmp` aliases shortened even for a path that does not exist.
     public static func canonicalFolderPath(_ url: URL) -> String {
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        canonicalPath(ofResolvedFolder: url.standardizedFileURL.resolvingSymlinksInPath())
+    }
+
+    /// The same path for a caller that already standardized the URL and
+    /// resolved its symlinks.
+    static func canonicalPath(ofResolvedFolder resolved: URL) -> String {
+        let path = resolved.standardizedFileURL.path
         for alias in ["/private/var", "/private/tmp"] {
             if path == alias { return String(alias.dropFirst("/private".count)) }
             if path.hasPrefix(alias + "/") { return String(path.dropFirst("/private".count)) }
@@ -105,8 +114,18 @@ public struct KeepLocalPins: Equatable, Sendable {
         canonicalFolderPath(URL(fileURLWithPath: key, isDirectory: true))
     }
 
-    private static func canonicalFolderPaths(ofKeys keys: Set<String>) -> Set<String> {
-        Set(keys.filter(isPathKey).map(canonicalFolderPath(ofKey:)))
+    /// The canonical folder paths of one set of stored keys, resolved once.
+    /// Copies of a value share it, because they hold the same keys.
+    private final class StoredFolderPaths: Sendable {
+        private let paths = OSAllocatedUnfairLock<Set<String>?>(initialState: nil)
+
+        /// Resolves outside the lock, so no thread waits for another one's disk.
+        func resolved(from keys: Set<String>) -> Set<String> {
+            if let known = paths.withLock({ $0 }) { return known }
+            let resolved = Set(keys.filter(isPathKey).map(canonicalFolderPath(ofKey:)))
+            paths.withLock { $0 = resolved }
+            return resolved
+        }
     }
 }
 
