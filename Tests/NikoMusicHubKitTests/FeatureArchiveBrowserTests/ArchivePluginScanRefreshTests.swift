@@ -1,5 +1,6 @@
 @testable import NikoMusicHubKit
 import CoreTestSupport
+import HubTestSupport
 import Foundation
 import NikoMusicCore
 import XCTest
@@ -37,6 +38,65 @@ final class ArchivePluginScanRefreshTests: XCTestCase {
             selectedSummary() != nil
         }
         return selectedSummary()
+    }
+
+    /// Loads the plug-ins of three projects, one after the other, and returns what the model started.
+    private func loadThreeProjects(
+        runner: ScriptedProcessRunner
+    ) async throws -> (requests: [[String]], summaries: [CPRPluginSummary]) {
+        CPRPluginSummaryService.clearCache()
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var selected: Song?
+        let model = ArchiveSongAnalysisModel(processRunner: runner, selectedSong: { selected })
+        var summaries: [CPRPluginSummary] = []
+        for name in ["One", "Two", "Three"] {
+            let folder = root.appendingPathComponent(name, isDirectory: true)
+            let cpr = try makeCPR(named: "\(name).cpr", folder: folder, plugins: "Marker \(name)")
+            let version = ProjectVersion(filePath: cpr, fileName: cpr.lastPathComponent, modifiedAt: Date(timeIntervalSince1970: 1_000))
+            let song = Song(
+                folderPath: folder, originalFolderName: name, displayTitle: name,
+                projectVersions: [version], latestCPR: version
+            )
+            selected = song
+            model.refreshPluginSummary(for: song)
+            try await waitUntil("the plug-in list of \(name)", on: model) { model.pluginSummary(for: song) != nil }
+            summaries.append(try XCTUnwrap(model.pluginSummary(for: song)))
+        }
+        return (runner.requests.map { [$0.executableURL.lastPathComponent] + $0.arguments.prefix(1) }, summaries)
+    }
+
+    private static let lookUp = ["which", "cubase-project-plugins"]
+    private static let toolRun = ["env", "cubase-project-plugins"]
+
+    func testAMissingPluginToolIsLookedUpOnceAndNeverStarted() async throws {
+        let runner = ScriptedProcessRunner(output: "", exitCode: 1)
+        let (requests, summaries) = try await loadThreeProjects(runner: runner)
+        XCTAssertEqual(requests, [Self.lookUp])
+        XCTAssertEqual(summaries.map(\.pluginNames), [["Marker One"], ["Marker Two"], ["Marker Three"]])
+        XCTAssertEqual(summaries.map(\.source), ["marker", "marker", "marker"])
+    }
+
+    func testAnInstalledPluginToolIsLookedUpOnceAndRunsForEveryProject() async throws {
+        let runner = ScriptedProcessRunner(output: "From Tool\n")
+        let (requests, summaries) = try await loadThreeProjects(runner: runner)
+        XCTAssertEqual(requests, [Self.lookUp, Self.toolRun, Self.toolRun, Self.toolRun])
+        XCTAssertEqual(summaries.map(\.pluginNames), [["From Tool"], ["From Tool"], ["From Tool"]])
+        XCTAssertEqual(summaries.map(\.source), ["subprocess", "subprocess", "subprocess"])
+    }
+
+    func testAnUnfinishedLookUpIsNotKeptAndTheToolStillRuns() async throws {
+        let failedOnce = TestEvent()
+        let runner = ScriptedProcessRunner { request in
+            if request.executableURL.lastPathComponent == "which", !failedOnce.hasHappened {
+                failedOnce.signal()
+                throw CocoaError(.executableLoad)
+            }
+            return ExternalProcessResult(exitCode: 0, standardOutput: "From Tool\n", standardError: "")
+        }
+        let (requests, summaries) = try await loadThreeProjects(runner: runner)
+        XCTAssertEqual(requests, [Self.lookUp, Self.toolRun, Self.lookUp, Self.toolRun, Self.toolRun])
+        XCTAssertEqual(summaries.map(\.pluginNames), [["From Tool"], ["From Tool"], ["From Tool"]])
     }
 
     func testOpenPluginsPopulatesAfterUnrelatedCPRChange() async throws {
