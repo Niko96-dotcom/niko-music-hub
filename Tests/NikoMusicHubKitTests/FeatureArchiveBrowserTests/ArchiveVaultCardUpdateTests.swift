@@ -145,6 +145,34 @@ final class ArchiveVaultCardUpdateTests: XCTestCase {
             XCTAssertEqual(store.vault.projectVaultActivityMessage(for: song.id), expected[song.id])
         }
     }
+
+    // MARK: - Envelope answers
+
+    /// The kept envelope answer belongs to one stored manifest of one transfer.
+    func testAnotherManifestGetsItsOwnEnvelopeCheck() throws {
+        let world = try World(seed: 1)
+        defer { world.remove() }
+        let song = world.songs[0]
+        let observation = ArchiveVaultObservation()
+        observation.refreshContext(settings: world.settings, songs: world.songs)
+        let (valid, _) = try world.verifiedCopy(of: song)
+        let transfer = try XCTUnwrap(valid.transfer)
+        let damaged = VaultManifest(entries: [World.entry("take.wav"), World.entry("take.wav")])
+
+        for (manifest, isValid) in [(try XCTUnwrap(transfer.manifest), true), (damaged, false), (transfer.manifest!, true)] {
+            var next = transfer
+            next.manifest = manifest
+            next.manifestID = manifest.id
+            let snapshot = ProjectVaultRuntimeSnapshot(record: valid.record, transfer: next)
+            observation.stageSnapshots([snapshot])
+            for _ in 0..<2 {
+                observation.rebuildCards(for: world.songs)
+                XCTAssertEqual(observation.presentation(for: song)?.isVerifiedCopy, isValid)
+                XCTAssertEqual(observation.presentation(for: song)?.isReadyToFreeSpace, isValid)
+                XCTAssertEqual(snapshot.verifiedTerminalTransfer != nil, isValid)
+            }
+        }
+    }
 }
 
 /// A small archive on disk with an Active root behind a symbolic link, and the

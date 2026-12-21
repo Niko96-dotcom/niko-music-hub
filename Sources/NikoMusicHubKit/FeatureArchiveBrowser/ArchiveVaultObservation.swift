@@ -56,6 +56,9 @@ final class ArchiveVaultObservation: ObservableObject {
     private var cardsMatchContext = false
     /// The path index is still the one the last card pass read.
     private var cardsMatchPathIndex = false
+    /// Whether a transfer's manifest passed its envelope check. A stored
+    /// manifest never changes under its ID, and the check walks every entry.
+    private var manifestEnvelopeChecks: [ManifestKey: Bool] = [:]
     /// Archive-only generations for the sidebar/board toggle.
     private(set) var archivedCount = 0
     /// "Show archived songs": verified archive-only projects join the visible
@@ -287,6 +290,7 @@ final class ArchiveVaultObservation: ObservableObject {
         snapshots = []
         snapshotsByPath.removeAll()
         foldersNamedBySnapshots.removeAll()
+        manifestEnvelopeChecks.removeAll()
         forgetCardFolders()
         archivedCount = 0
         showsArchivedProjects = false
@@ -782,7 +786,7 @@ final class ArchiveVaultObservation: ObservableObject {
         isArchiveDestinationProjection: Bool
     ) -> Bool {
         guard context.allowsFreeSpaceOffer,
-              let transfer = snapshot.verifiedTerminalTransfer,
+              let transfer = snapshot.verifiedTerminalTransfer(envelopeCheck: checksEnvelope(of: snapshot)),
               context.generationReviewResolver?.resolveGeneration(
                   transfer.destinationURL,
                   projectID: transfer.projectID,
@@ -797,7 +801,8 @@ final class ArchiveVaultObservation: ObservableObject {
         return snapshot.isReadyToFreeSpace(
             localActiveRetained: true,
             isBoundGeneration: true,
-            isKeepLocal: runtimePinned || record.pinned
+            isKeepLocal: runtimePinned || record.pinned,
+            envelopeCheck: checksEnvelope(of: snapshot)
         )
     }
 
@@ -812,7 +817,7 @@ final class ArchiveVaultObservation: ObservableObject {
         context: ProjectVaultPresentationContext,
         isArchiveDestinationProjection: Bool
     ) -> Bool {
-        guard let transfer = snapshot.verifiedTerminalTransfer,
+        guard let transfer = snapshot.verifiedTerminalTransfer(envelopeCheck: checksEnvelope(of: snapshot)),
               context.generationReviewResolver?.resolveGeneration(
                   transfer.destinationURL,
                   projectID: transfer.projectID,
@@ -824,6 +829,25 @@ final class ArchiveVaultObservation: ObservableObject {
             return false
         }
         return true
+    }
+
+    /// The manifest envelope check of a card, run once per stored manifest: it
+    /// walks every entry, 63 ms for 20,000 files. Anything that acts on a Vault
+    /// copy checks the manifest again in the engine.
+    private func checksEnvelope(of snapshot: ProjectVaultRuntimeSnapshot) -> (VaultManifest) -> Bool {
+        { [self] manifest in
+            guard let transferID = snapshot.transfer?.id else { return false }
+            let key = ManifestKey(transferID: transferID, manifestID: manifest.id)
+            if let known = manifestEnvelopeChecks[key] { return known }
+            let isValid = ProjectVaultRuntimeSnapshot.hasValidEnvelope(manifest)
+            manifestEnvelopeChecks[key] = isValid
+            return isValid
+        }
+    }
+
+    private struct ManifestKey: Hashable {
+        let transferID: UUID
+        let manifestID: UUID
     }
 
     // MARK: - Canonical path utilities (pure)
