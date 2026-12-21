@@ -23,4 +23,13 @@ public struct ProjectVersion: Identifiable, Hashable, Sendable, Codable {
         self.detectedVersionNumber = detectedVersionNumber
         self.id = filePath.path
     }
+
+    /// A stored version keeps the id it was stored with, as decoding does.
+    init(storedID: String, filePath: URL, fileName: String, modifiedAt: Date, detectedVersionNumber: Int?) {
+        self.id = storedID
+        self._filePath = ArchiveFileURL(wrappedValue: filePath)
+        self.fileName = fileName
+        self.modifiedAt = modifiedAt
+        self.detectedVersionNumber = detectedVersionNumber
+    }
 }

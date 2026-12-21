@@ -82,6 +82,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
     }
 
     private static func decodeSong(_ row: Data) throws -> Song {
+        if let song = StoredSongRowReader.song(from: row) { return song }
         do {
             return try makeDecoder().decode(Song.self, from: row)
         } catch {
