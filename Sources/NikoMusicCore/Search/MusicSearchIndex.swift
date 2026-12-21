@@ -7,6 +7,15 @@ public struct MusicSearchIndex: Sendable {
     private struct IndexedEntry: Sendable {
         let song: Song
         let fields: MusicSearchMatcher.IndexedFields
+
+        init(song: Song, fields: MusicSearchMatcher.IndexedFields) {
+            self.song = song
+            self.fields = fields
+        }
+
+        init(song: Song) {
+            self.init(song: song, fields: MusicSearchMatcher.precompute(song: song))
+        }
     }
 
     public init(songs: [Song] = []) {
@@ -19,12 +28,13 @@ public struct MusicSearchIndex: Sendable {
         self.entries = Self.indexedEntries(for: songs)
     }
 
-    /// Normalization stays on one thread on purpose: it folds every field with the current locale, and
-    /// across threads that contends on Foundation's locale cache (measured: 10,000 songs took 318 ms
-    /// serial and 374 ms with 9x the CPU on 8 threads).
     private static func indexedEntries(for songs: [Song]) -> [IndexedEntry] {
-        songs.map { IndexedEntry(song: $0, fields: MusicSearchMatcher.precompute(song: $0)) }
+        ParallelMap.map(songs, maximumThreads: indexingThreads) { IndexedEntry(song: $0) }
     }
+
+    /// Songs are independent and folding ASCII text takes no lock, so a large catalog is indexed on several cores.
+    /// Other text still folds under Foundation's locale lock: past four threads it only burns more CPU.
+    private static let indexingThreads = 4
 
     /// Incremental sync to the current shelf/catalog. Reuses normalized rows
     /// per song id when searchable fields are unchanged, so filter/sort/clear
@@ -41,31 +51,19 @@ public struct MusicSearchIndex: Sendable {
         if songs.equalsConcurrently(self.songs) {
             return
         }
-        var reusableByID: [String: IndexedEntry] = [:]
-        reusableByID.reserveCapacity(entries.count)
-        for entry in entries where reusableByID[entry.song.id] == nil {
-            reusableByID[entry.song.id] = entry
+        var heldPositions: [String: Int] = [:]
+        heldPositions.reserveCapacity(entries.count)
+        for (position, entry) in entries.enumerated() where heldPositions[entry.song.id] == nil {
+            heldPositions[entry.song.id] = position
         }
-        // Deciding whether a cached row can be reused compares whole songs and is independent per song,
-        // so it runs on several cores for a large catalog. Re-normalizing the songs that cannot reuse
-        // a row stays serial (see `indexedEntries`).
-        let reusable = reusableByID
-        let reused = ParallelMap.map(songs) { song -> IndexedEntry? in
-            guard let cached = reusable[song.id] else { return nil }
-            if cached.song == song {
-                return cached
-            } else if Self.searchableFieldsEqual(cached.song, song) {
-                return IndexedEntry(song: song, fields: cached.fields)
-            }
-            return nil
-        }
-        var nextEntries: [IndexedEntry] = []
-        nextEntries.reserveCapacity(songs.count)
-        for (song, entry) in zip(songs, reused) {
-            nextEntries.append(entry ?? IndexedEntry(song: song, fields: MusicSearchMatcher.precompute(song: song)))
+        let (held, positions) = (entries, heldPositions)
+        entries = ParallelMap.map(songs, maximumThreads: Self.indexingThreads) { song in
+            guard let position = positions[song.id] else { return IndexedEntry(song: song) }
+            if held[position].song == song { return held[position] }
+            guard Self.searchableFieldsEqual(held[position].song, song) else { return IndexedEntry(song: song) }
+            return IndexedEntry(song: song, fields: held[position].fields)
         }
         self.songs = songs
-        self.entries = nextEntries
     }
 
     /// True when every field read by `MusicSearchMatcher.precompute` matches.

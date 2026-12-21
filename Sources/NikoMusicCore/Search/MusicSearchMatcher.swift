@@ -111,7 +111,9 @@ enum MusicSearchMatcher {
     }
 
     static func tokens(from query: String) -> [String] {
-        query
+        // In ASCII text the separators below are exactly the bytes `normalize` drops.
+        if let words = withASCII(query, { $0.split { normalizedASCII($0) == nil }.map { normalizedASCII($0) } }) { return words }
+        return query
             .split(whereSeparator: { $0.isWhitespace || (!$0.isLetter && !$0.isNumber) })
             .map { normalize(String($0)) }
             .filter { !$0.isEmpty }
@@ -253,15 +255,48 @@ enum MusicSearchMatcher {
         return nil
     }
 
+    /// Runs `body` over the UTF-8 bytes of an ASCII string; nil when the string holds anything else.
+    private static func withASCII<Result>(_ value: String, _ body: (UnsafeBufferPointer<UInt8>) -> Result) -> Result? {
+        var value = value
+        return value.withUTF8 { bytes in
+            bytes.allSatisfy { $0 < 0x80 } ? body(bytes) : nil
+        }
+    }
+
+    /// What normalization keeps of an ASCII byte: letters in lower case and digits.
+    private static func normalizedASCII(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x61...0x7A, 0x30...0x39: byte
+        case 0x41...0x5A: byte | 0x20
+        default: nil
+        }
+    }
+
+    private static func normalizedASCII(_ bytes: some Collection<UInt8>) -> String {
+        String(unsafeUninitializedCapacity: bytes.count) { buffer in
+            var count = 0
+            for byte in bytes {
+                guard let kept = normalizedASCII(byte) else { continue }
+                buffer[count] = kept
+                count += 1
+            }
+            return count
+        }
+    }
+
+    private static let foldingLocale = Locale(identifier: "en_US_POSIX")
+
     static func normalize(_ value: String) -> String {
+        // Folding ASCII text only lowers A to Z, and almost every file name is ASCII. Foundation takes a locale lock
+        // for each string, which made this most of the index build and kept the build on one thread.
+        if let ascii = withASCII(value, { normalizedASCII($0) }) { return ascii }
         // Stable search folding: Locale.current is Turkish-sensitive on some
         // hosts (ASCII "I" folds to dotless "ı"), which would split indexed
         // metadata from queries. Folding with en_US_POSIX keeps ASCII case
         // pairs stable while preserving diacritic stripping. Lowercasing uses
         // plain .lowercased(): .lowercased(with:) truncates after embedded
         // controls/NUL on this host's Foundation, dropping the remainder.
-        let searchLocale = Locale(identifier: "en_US_POSIX")
-        let folded = value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: searchLocale)
+        let folded = value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: foldingLocale)
             .lowercased()
         // Keep stable POSIX folding. Once its output is ASCII,
         // byte classification is equivalent to Character's Unicode properties.

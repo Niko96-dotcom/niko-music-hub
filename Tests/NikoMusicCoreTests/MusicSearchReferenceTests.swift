@@ -12,7 +12,9 @@ final class MusicSearchReferenceTests: XCTestCase {
         var emptyAnswers = 0
         for style in SearchCaseGenerator.Style.allCases {
             let songs = generator.songs(count: 150, style: style)
-            let index = MusicSearchIndex(songs: songs)
+            // An index that grew from an older catalog holds reused and new rows.
+            var index = MusicSearchIndex(songs: generator.edited(songs, style: style))
+            index.sync(from: songs)
             let reference = ReferenceMusicSearch(songs: songs)
             for _ in 0..<50 {
                 let query = generator.query(for: songs)
@@ -43,6 +45,18 @@ final class MusicSearchReferenceTests: XCTestCase {
         let reference = ReferenceMusicSearch(songs: songs)
         for query in Set(words + words.map { String($0.prefix(1)) }) {
             XCTAssertEqual(Self.lines(index.searchResults(query)), Self.lines(reference.searchResults(query)), query.debugDescription)
+        }
+    }
+
+    /// The ASCII paths of `normalize` and `tokens`: every pair of ASCII characters between letters (CR LF is one
+    /// separator for the reference), and every word of the generator.
+    func testFoldingAndTokensMatchTheReference() {
+        let ascii = (0..<128).map { Character(UnicodeScalar(UInt8($0))) }
+        let pairs = ascii.flatMap { first in ascii.map { String(["M", first, $0, "x"]) } }
+        let words = SearchCaseGenerator.ascii + SearchCaseGenerator.european + SearchCaseGenerator.worldwide
+        for text in pairs + words + words.map({ "A-\($0)_z 9" }) {
+            XCTAssertEqual(MusicSearchMatcher.normalize(text), ReferenceMusicSearch.normalize(text), text.debugDescription)
+            XCTAssertEqual(MusicSearchMatcher.tokens(from: text), ReferenceMusicSearch.tokens(from: text), text.debugDescription)
         }
     }
 
@@ -116,6 +130,16 @@ struct SearchCaseGenerator {
                 workflowStatus: chance(40) ? pick(ProjectWorkflowStatus.allCases) : nil
             )
         }
+    }
+
+    /// The catalog as it was before some edits: songs missing, others with another title, note or order.
+    mutating func edited(_ songs: [Song], style: Style) -> [Song] {
+        var edited = songs.filter { _ in chance(80) }
+        for index in edited.indices where chance(20) {
+            if chance(50) { edited[index].virtualTitle = phrase(style, words: 1...2) } else { edited[index].appNote = phrase(style, words: 1...3) }
+        }
+        if chance(50) { edited.reverse() }
+        return edited
     }
 
     private mutating func phrase(_ style: Style, words: ClosedRange<Int>) -> String {
