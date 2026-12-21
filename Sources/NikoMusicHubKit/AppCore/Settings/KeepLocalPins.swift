@@ -92,7 +92,13 @@ public struct KeepLocalPins: Equatable, Sendable {
     /// standardized, symlinks resolved, and the `/private/var` and
     /// `/private/tmp` aliases shortened even for a path that does not exist.
     public static func canonicalFolderPath(_ url: URL) -> String {
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        canonicalPath(ofResolvedFolder: url.standardizedFileURL.resolvingSymlinksInPath())
+    }
+
+    /// The same path for a caller that already standardized the URL and
+    /// resolved its symlinks.
+    static func canonicalPath(ofResolvedFolder resolved: URL) -> String {
+        let path = resolved.standardizedFileURL.path
         for alias in ["/private/var", "/private/tmp"] {
             if path == alias { return String(alias.dropFirst("/private".count)) }
             if path.hasPrefix(alias + "/") { return String(path.dropFirst("/private".count)) }

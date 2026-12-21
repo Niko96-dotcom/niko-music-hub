@@ -39,9 +39,23 @@ final class ArchiveVaultObservation: ObservableObject {
     /// Canonical path index for O(1) card lookups. Rebuilt with the snapshot
     /// list; single-live updates go through `cache(_:)`.
     private(set) var snapshotsByPath: [String: ProjectVaultRuntimeSnapshot] = [:]
+    /// Every folder a snapshot of the path index names, as it is spelled there.
+    private var foldersNamedBySnapshots: Set<String> = []
     /// Immutable per-song card state. `presentation(for:)` is a dictionary
     /// lookup so list and board re-renders stay main-thread cheap.
     private(set) var presentationsBySongID: [String: ProjectVaultCardPresentation] = [:]
+    /// The songs of the last card pass; none while the Vault is off.
+    private var cardSongs: [Song] = []
+    /// Resolved folders for the cards of songs without a snapshot.
+    private var cardFolders = ArchiveVaultCardFolders()
+    /// The songs a snapshot covered or named, or whose folder was missing, since
+    /// `cardFolders` was cleared. A Vault operation moves these folders and their
+    /// cards read the disk, so every pass builds them again.
+    private var liveSongIDs: Set<String> = []
+    /// The context and `cardFolders` are still the ones the last card pass read.
+    private var cardsMatchContext = false
+    /// The path index is still the one the last card pass read.
+    private var cardsMatchPathIndex = false
     /// Archive-only generations for the sidebar/board toggle.
     private(set) var archivedCount = 0
     /// "Show archived songs": verified archive-only projects join the visible
@@ -92,6 +106,7 @@ final class ArchiveVaultObservation: ObservableObject {
         let nextContext = settings.flatMap(ProjectVaultPresentationContext.init(settings:))
         let contextChanged = nextContext != context
         context = nextContext
+        if contextChanged { forgetCardFolders() }
         var healthChanged = false
         if let settings {
             let nextHealth = ProjectVaultHealthEvaluator().evaluate(settings: settings)
@@ -111,23 +126,100 @@ final class ArchiveVaultObservation: ObservableObject {
     /// Rebuilds immutable card data at a catalog or snapshot boundary.
     /// Uses the already-prepared context; never reads settings. Returns true
     /// when the map changed.
+    ///
+    /// The result is the map a build of every card gives. While the songs and the
+    /// context are those of the last pass, only a snapshot or a Vault move can
+    /// change a card, so such a pass (the transfer tick) builds the live songs only.
     @discardableResult
     func rebuildCards(for songs: [Song], notifyWhenChanged: Bool = true) -> Bool {
-        let currentContext = context
+        followActiveRoot()
+        let changed: Bool
+        if cardsMatchContext, songs.equalsConcurrently(cardSongs) {
+            changed = rebuildCards(ofEach: songs.filter { song in
+                if cardsMatchPathIndex { return liveSongIDs.contains(song.id) }
+                let path = song.folderPath.path
+                guard let folder = cardFolders.knownFolder(at: path) else { return true }
+                return isLiveSong(song, in: folder, path: path)
+            })
+            cardsMatchPathIndex = true
+        } else {
+            changed = rebuildEveryCard(for: songs)
+        }
+        if changed, notifyWhenChanged {
+            objectWillChange.send()
+        }
+        return changed
+    }
+
+    /// The same map for a list that differs from `previousSongs` only in the
+    /// `replaced` songs (`SongCatalogEdit.replace`): builds only their cards when
+    /// the last pass covered `previousSongs`. Never publishes.
+    func rebuildCards(replacing replaced: [Song], in previousSongs: [Song], with songs: [Song]) {
+        followActiveRoot()
+        guard cardsMatchContext, cardsMatchPathIndex, previousSongs.equalsConcurrently(cardSongs) else {
+            _ = rebuildEveryCard(for: songs)
+            return
+        }
+        cardSongs = songs
+        _ = rebuildCards(ofEach: replaced)
+    }
+
+    /// Drops the resolved song folders, so the next pass resolves each one
+    /// again: after a scan, a root change or a changed settings context.
+    func forgetCardFolders() {
+        cardFolders = ArchiveVaultCardFolders(activeRoot: context?.activeRoot?.fallbackURL)
+        liveSongIDs.removeAll()
+        cardsMatchContext = false
+    }
+
+    /// Resolves the Active root once per pass. A root that resolves elsewhere
+    /// than before takes every kept folder with it.
+    private func followActiveRoot() {
+        let activeRoot = context?.activeRoot.map { ArchiveVaultCardFolders.resolvedComponents(ofRoot: $0.fallbackURL) }
+        if activeRoot != cardFolders.activeRoot { forgetCardFolders() }
+    }
+
+    private func rebuildEveryCard(for songs: [Song]) -> Bool {
+        cardSongs = context == nil ? [] : songs
+        cardsMatchContext = true
+        cardsMatchPathIndex = true
         var nextPresentations: [String: ProjectVaultCardPresentation] = [:]
-        nextPresentations.reserveCapacity(songs.count)
-        if let currentContext {
-            for song in songs {
-                if let presentation = makePresentation(for: song, context: currentContext) {
+        if let context {
+            nextPresentations.reserveCapacity(songs.count)
+            let folders = cardFolders.folders(for: songs) { isLiveSong($0, in: $2, path: $1) }
+            for (song, folder) in zip(songs, folders) {
+                if let presentation = makePresentation(for: song, in: folder, context: context) {
                     nextPresentations[song.id] = presentation
                 }
             }
         }
         guard nextPresentations != presentationsBySongID else { return false }
         presentationsBySongID = nextPresentations
-        if notifyWhenChanged {
-            objectWillChange.send()
+        return true
+    }
+
+    /// Builds the cards of single songs, each with a fresh look at its folder.
+    private func rebuildCards(ofEach songs: [Song]) -> Bool {
+        guard let context else { return false }
+        var changed = false
+        for song in songs {
+            let presentation = makePresentation(for: song, in: cardFolders.resolve(song), context: context)
+            if presentationsBySongID[song.id] != presentation {
+                presentationsBySongID[song.id] = presentation
+                changed = true
+            }
         }
+        return changed
+    }
+
+    /// Whether the song is, or from now on is, one of `liveSongIDs`. A spelled path
+    /// counts by itself, because a missing folder can resolve to another path
+    /// than the one in the index.
+    private func isLiveSong(_ song: Song, in folder: ArchiveVaultCardFolders.Folder, path: String) -> Bool {
+        if liveSongIDs.contains(song.id) { return true }
+        guard !folder.exists || snapshotsByPath[folder.canonicalPath] != nil
+            || foldersNamedBySnapshots.contains(path) else { return false }
+        liveSongIDs.insert(song.id)
         return true
     }
 
@@ -194,6 +286,8 @@ final class ArchiveVaultObservation: ObservableObject {
         let wasShowingArchived = showsArchivedProjects
         snapshots = []
         snapshotsByPath.removeAll()
+        foldersNamedBySnapshots.removeAll()
+        forgetCardFolders()
         archivedCount = 0
         showsArchivedProjects = false
         if notifyWhenChanged, hadSnapshots || hadIndex || hadCount || wasShowingArchived {
@@ -205,6 +299,9 @@ final class ArchiveVaultObservation: ObservableObject {
     /// source, and bound destination keys). Index-only; callers rebuild cards
     /// explicitly so single-live updates stay coalesced.
     func cache(_ snapshot: ProjectVaultRuntimeSnapshot) {
+        cardsMatchPathIndex = false
+        let namedFolders = [snapshot.transfer?.sourceURL, snapshot.transfer?.destinationURL, snapshot.restore?.destinationURL]
+        foldersNamedBySnapshots.formUnion(namedFolders.compactMap { $0?.path })
         if let restore = snapshot.restore,
            restore.projectID == snapshot.record.id,
            restore.completedAt == nil,
@@ -240,7 +337,9 @@ final class ArchiveVaultObservation: ObservableObject {
     /// Rebuilds the full path index from `snapshots`. Uses the current
     /// context for restore/bound gating.
     private func rebuildPathIndex() {
+        cardsMatchPathIndex = false
         snapshotsByPath.removeAll()
+        foldersNamedBySnapshots.removeAll()
         for snapshot in snapshots {
             cache(snapshot)
         }
@@ -252,9 +351,11 @@ final class ArchiveVaultObservation: ObservableObject {
         presentationsBySongID[song.id]
     }
 
+    /// The snapshot of the folder as it resolves on disk now, never from
+    /// `cardFolders`: Vault actions and permission checks ask here.
     func snapshot(for song: Song) -> ProjectVaultRuntimeSnapshot? {
-        // Canonicalizing the song's path resolves symlinks on disk. Every card asks, on every render, and an
-        // archive with no Project Vault project has no snapshot to find.
+        // Canonicalizing the song's path resolves symlinks on disk, and an archive with no Project Vault
+        // project has no snapshot to find.
         guard !snapshotsByPath.isEmpty else { return nil }
         return snapshotsByPath[Self.vaultCanonicalPath(song.folderPath)]
     }
@@ -450,16 +551,19 @@ final class ArchiveVaultObservation: ObservableObject {
         guard let snapshot = snapshot(for: song) else {
             return false
         }
-        let songPath = Self.vaultCanonicalPath(song.folderPath)
+        return Self.blocksGenericFileActions(at: Self.vaultCanonicalPath(song.folderPath), snapshot: snapshot)
+    }
+
+    private static func blocksGenericFileActions(at songPath: String, snapshot: ProjectVaultRuntimeSnapshot) -> Bool {
         if let restore = snapshot.restore,
            restore.projectID == snapshot.record.id,
            restore.completedAt == nil,
-           songPath == Self.vaultCanonicalPath(restore.destinationURL) {
+           songPath == vaultCanonicalPath(restore.destinationURL) {
             return true
         }
         guard let transfer = snapshot.transfer else { return false }
-        let isSourcePath = songPath == Self.vaultCanonicalPath(transfer.sourceURL)
-        let isDestinationPath = songPath == Self.vaultCanonicalPath(transfer.destinationURL)
+        let isSourcePath = songPath == vaultCanonicalPath(transfer.sourceURL)
+        let isDestinationPath = songPath == vaultCanonicalPath(transfer.destinationURL)
         guard isSourcePath || isDestinationPath else { return false }
 
         let terminalDestinationBlocks = isDestinationPath && [
@@ -542,11 +646,15 @@ final class ArchiveVaultObservation: ObservableObject {
 
     // MARK: - Card derivation (bound generation/restore, pin OR)
 
+    /// The card of a song whose folder resolves to `folder`. A live song needs a
+    /// `folder` that was just resolved.
     private func makePresentation(
         for song: Song,
+        in folder: ArchiveVaultCardFolders.Folder,
         context: ProjectVaultPresentationContext
     ) -> ProjectVaultCardPresentation? {
-        if let snapshot = snapshot(for: song) {
+        if isLiveSong(song, in: folder, path: song.folderPath.path),
+           let snapshot = snapshotsByPath[folder.canonicalPath] {
             let runtimePinned = snapshot.record.pinned
             var record = snapshot.record
             // Preserve pins under every identity key the runtime enforces
@@ -600,15 +708,15 @@ final class ArchiveVaultObservation: ObservableObject {
                 ))
             }
             let isArchiveDestinationProjection = snapshot.transfer.map {
-                Self.vaultCanonicalPath(song.folderPath)
-                    == Self.vaultCanonicalPath($0.destinationURL)
+                folder.canonicalPath == Self.vaultCanonicalPath($0.destinationURL)
             } ?? false
+            let blocksFileActions = Self.blocksGenericFileActions(at: folder.canonicalPath, snapshot: snapshot)
             if (snapshot.restore != nil && safeRestore == nil)
                 || (hasUnsafeTransferGeneration && isArchiveDestinationProjection) {
                 return ProjectVaultCardPresentation(
                     record: record,
                     transferState: .recoveryRequired,
-                    blocksFileActions: blocksGenericFileActions(for: song)
+                    blocksFileActions: blocksFileActions
                 )
             }
             return ProjectVaultCardPresentation(
@@ -630,12 +738,10 @@ final class ArchiveVaultObservation: ObservableObject {
                     context: context,
                     isArchiveDestinationProjection: isArchiveDestinationProjection
                 ),
-                blocksFileActions: blocksGenericFileActions(for: song)
+                blocksFileActions: blocksFileActions
             )
         }
-        guard let active = context.activeRoot else { return nil }
-        let path = song.folderPath.standardizedFileURL.resolvingSymlinksInPath()
-        guard Self.vaultContains(active.fallbackURL, path) else { return nil }
+        guard let active = context.activeRoot, folder.isInActiveRoot else { return nil }
         let record = ProjectRecord(
             canonicalTitle: song.effectiveDisplayTitle,
             locations: [ProjectLocation(rootID: active.id, relativePath: song.folderPath.lastPathComponent, kind: .active)],
