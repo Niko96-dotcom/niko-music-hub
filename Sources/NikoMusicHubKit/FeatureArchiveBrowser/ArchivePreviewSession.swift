@@ -23,7 +23,8 @@ final class ArchivePreviewSession: ObservableObject {
     private var observations: Set<AnyCancellable> = []
     /// NMH-137: pauses preview on headphone unplug; never clears the session.
     /// Hide (Cmd-H) keeps playing; capture pause below (NMH-116) is unchanged.
-    private(set) var routeObserver: ArchivePreviewRouteObserver?
+    /// It starts with the first loaded preview; the player holds playback until it observes.
+    let routeObserver: ArchivePreviewRouteObserver?
     private var openSongAction: (() -> Void)?
     private var selectedSong: Song?
     private var selectedSongAction: (() -> Void)?
@@ -31,6 +32,9 @@ final class ArchivePreviewSession: ObservableObject {
     /// `capture` is the app's recording signal; the session only observes it.
     init(player: ArchivePreviewPlayer = ArchivePreviewPlayer(), capture: AudioCaptureActivity) {
         self.player = player
+        let routeObserver = ArchivePreviewRouteObserver(player: player)
+        self.routeObserver = routeObserver
+        player.prepareOutput = { await routeObserver.start() }
         player.setVolume(volume)
         player.$playbackIntentActive.removeDuplicates().sink { [weak self] playing in
             self?.isPlaying = playing
@@ -45,8 +49,6 @@ final class ArchivePreviewSession: ObservableObject {
             if active { self?.player.pause() }
             else { self?.followSelectionIfIdle() }
         }.store(in: &observations)
-        // NMH-137: observe output-route changes once. Pause on unplug only.
-        self.routeObserver = ArchivePreviewRouteObserver.start(pausing: player)
     }
 
     @Published private(set) var isPlaying = false

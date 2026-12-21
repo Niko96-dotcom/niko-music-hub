@@ -16,6 +16,12 @@ final class ArchivePreviewPlayer: ObservableObject {
     @Published private(set) var hookTime: Double?
     @Published private(set) var activeURL: URL?
 
+    /// Awaited once, from the first `AVPlayer` on: no audio starts before it returns. The session
+    /// starts its output-route observer here.
+    var prepareOutput: (@MainActor () async -> Void)?
+    private var outputPreparation: Task<Void, Never>?
+    private var isOutputPrepared = false
+
     private var player: AVPlayer?
     private var playerItem: AVPlayerItem?
     private var timeObserver: Any?
@@ -231,7 +237,7 @@ final class ArchivePreviewPlayer: ObservableObject {
         // unvalidated cache entry. The warmup validates its revision off-main and
         // applies the hook only while this fresh play is still at its start.
         scheduleMetadataWarmup(for: url, seekToHookIfIdle: true, includesHook: true)
-        if !isLoading { player.play() }
+        startPlaybackIfReady()
     }
 
     func seek(to seconds: Double, url: URL?) {
@@ -333,10 +339,33 @@ final class ArchivePreviewPlayer: ObservableObject {
                 // A retargeted start seek supersedes this one; only the latest ends loading.
                 guard let self, self.requestGeneration == generation, self.startSeekToken == token else { return }
                 self.isLoading = false
-                if finished, self.playbackIntentActive { self.player?.play() }
+                if finished { self.startPlaybackIfReady() }
             }
         }
     }
+
+    /// The only call of `AVPlayer.play()`. A play request that comes before the start seek or
+    /// `prepareOutput` has finished keeps its intent; the end of each calls here again.
+    private func startPlaybackIfReady() {
+        guard playbackIntentActive, !isLoading, isOutputPrepared else { return }
+        player?.play()
+    }
+
+    private func prepareOutputOnce() {
+        guard outputPreparation == nil else { return }
+        guard let prepareOutput else {
+            isOutputPrepared = true
+            return
+        }
+        outputPreparation = Task { [weak self] in
+            await prepareOutput()
+            self?.isOutputPrepared = true
+            self?.startPlaybackIfReady()
+        }
+    }
+
+    /// True once AVPlayer was told to play, also while it still buffers.
+    var hasStartedOutput: Bool { (player?.rate ?? 0) != 0 }
 
     func seekRelative(_ delta: Double, url: URL?) {
         seek(to: currentTime + delta, url: url)
@@ -374,6 +403,7 @@ final class ArchivePreviewPlayer: ObservableObject {
 
     private func ensurePlayer(for url: URL) {
         if player != nil, activeURL == url { return }
+        prepareOutputOnce()
         let item = AVPlayerItem(url: url)
         playerItem = item
         player = AVPlayer(playerItem: item)

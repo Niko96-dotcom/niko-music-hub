@@ -38,6 +38,96 @@ final class ArchivePreviewRouteObserverTests: XCTestCase {
         XCTAssertNotNil(session.preview)
     }
 
+    /// The CoreAudio registration stalls the main thread, so it must not run while the store is built or a
+    /// song is selected; the first loaded preview starts it.
+    func testTheObserverStartsWithTheFirstLoadedPreviewNotWithTheSession() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let session = ArchivePreviewSession(capture: AudioCaptureActivity())
+        defer { session.clear() }
+        session.followSelection(fixture.song, openSong: {})
+        await drainMainQueue()
+        XCTAssertEqual(session.routeObserver?.isObserving, false)
+
+        session.toggle()
+        try await waitUntil("the output to start", on: session.player.position, session.player) { session.player.hasStartedOutput }
+        XCTAssertEqual(session.routeObserver?.isObserving, true)
+    }
+
+    /// Every path that can start audio, each on a new session: when `AVPlayer` first plays, the
+    /// observer is already active.
+    func testTheObserverIsActiveBeforeTheFirstPlayOnEveryPath() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let url = fixture.previews[0].filePath
+        let paths: [(String, @MainActor (ArchivePreviewSession) -> Void)] = [
+            ("audition", { $0.audition(song: fixture.song, openSong: {}) }),
+            ("play the selection", { $0.followSelection(fixture.song, openSong: {}); $0.toggle() }),
+            ("compare", {
+                $0.audition(song: fixture.song, openSong: {})
+                $0.compare(song: fixture.song, candidate: fixture.previews[1])
+            }),
+            ("seek, then play", {
+                $0.followSelection(fixture.song, openSong: {})
+                $0.player.seek(to: 1, url: url)
+                $0.toggle()
+            }),
+            ("prepare, then play", { $0.player.prepare(url: url); $0.player.toggle(at: url) }),
+            ("skip while the preview loads", {
+                $0.audition(song: fixture.song, openSong: {})
+                $0.player.seekRelative(1, url: url)
+            }),
+            ("pause and play again while the preview loads", {
+                $0.audition(song: fixture.song, openSong: {})
+                $0.toggle()
+                $0.toggle()
+            }),
+        ]
+        for (name, play) in paths {
+            let session = ArchivePreviewSession(capture: AudioCaptureActivity())
+            session.volume = 0
+            let player = session.player
+            let gate = TestGate()
+            player.prepareOutput = { [routeObserver = session.routeObserver] in
+                await gate.enterAndWait()
+                await routeObserver?.start()
+            }
+            play(session)
+            try await gate.waitForEntry("\(name): the player asks for the observer")
+            try await ready(player)
+            // The start seek is over and the play request stands; only the observer is missing.
+            XCTAssertTrue(player.playbackIntentActive, name)
+            XCTAssertFalse(player.hasStartedOutput, "\(name): audio started before the observer")
+            XCTAssertEqual(session.routeObserver?.isObserving, false, name)
+
+            gate.open()
+            try await waitUntil("\(name): the output to start", on: player.position, player) { player.hasStartedOutput }
+            XCTAssertEqual(session.routeObserver?.isObserving, true, "\(name): audio started before the observer")
+            session.clear()
+        }
+    }
+
+    func testAPauseBeforeTheObserverIsActiveKeepsThePlayerSilent() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let player = ArchivePreviewPlayer()
+        let gate = TestGate()
+        let returned = TestEvent()
+        player.prepareOutput = { await gate.enterAndWait(); returned.signal() }
+        player.load(url: fixture.previews[0].filePath)
+        try await gate.waitForEntry("the player asks for the observer")
+        try await ready(player)
+        player.pause()
+        gate.open()
+        try await returned.wait("the observer")
+        await drainMainQueue()
+        XCTAssertFalse(player.hasStartedOutput)
+
+        player.toggle(at: fixture.previews[0].filePath)
+        XCTAssertTrue(player.hasStartedOutput, "once the observer is active a play starts at once")
+        player.bind(url: nil)
+    }
+
     private func ready(_ player: ArchivePreviewPlayer, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await waitUntil("the preview to load", on: player, file: file, line: line) {
             !player.isLoading || player.playbackError != nil
