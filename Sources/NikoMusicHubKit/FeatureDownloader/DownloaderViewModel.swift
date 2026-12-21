@@ -59,6 +59,11 @@ public final class DownloaderViewModel: ObservableObject {
     private var downloadStartTask: Task<Void, Never>?
     private var progressFeedbackTask: Task<Void, Never>?
     private var stallMonitor: DownloadStallMonitor?
+    /// The clock of the "no new data" hint; tests set their own.
+    var stallClock: any DownloadStallClock = SystemDownloadStallClock()
+    /// The newest job log entry seen. A line can repeat the one before it (the same percentage), and a full log
+    /// drops its oldest line for each new one, so equal texts do not mean that nothing arrived.
+    private var newestLogEntryID: JobLogEntry.ID?
     private var validationGeneration: UInt64 = 0
     private var observationGeneration: UInt64 = 0
     /// Token for the pending download start registered for quit (ADR-019). A
@@ -82,6 +87,12 @@ public final class DownloaderViewModel: ObservableObject {
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] status in self?.helperStatusChanged(status) }
+    }
+
+    /// The pane was shown for the first time (the shell mounts a pane on its first visit and then keeps it):
+    /// yt-dlp is checked now, so the first URL finds the answer.
+    public func onAppear() {
+        context.helperHealth.check(.ytDlp)
     }
 
     /// Set Up installed yt-dlp, or a path was saved: a URL that failed on
@@ -240,6 +251,7 @@ public final class DownloaderViewModel: ObservableObject {
         )
 
         logEntries = []
+        newestLogEntryID = nil
         progress = 0
         outputURLs = []
         errorMessage = nil
@@ -353,13 +365,15 @@ public final class DownloaderViewModel: ObservableObject {
         generation: UInt64
     ) -> Bool {
         guard observationGeneration == generation, job?.id == id else { return true }
-        let nextLogs = observedJob.logEntries.map(\.message)
         let progressChanged = observedJob.progress != progress
-        let logsChanged = nextLogs != logEntries
-        progress = observedJob.progress
-        logEntries = nextLogs
+        let logsChanged = observedJob.logEntries.last?.id != newestLogEntryID
+        if progressChanged { progress = observedJob.progress }
+        if logsChanged {
+            newestLogEntryID = observedJob.logEntries.last?.id
+            logEntries = observedJob.logEntries.map(\.message)
+        }
         if progressChanged || logsChanged {
-            let phase = logsChanged ? DownloadActivityPhase.latest(in: nextLogs) : nil
+            let phase = logsChanged ? DownloadActivityPhase.latest(in: logEntries) : nil
             stallMonitor?.recordActivity(phase: phase)
             if let phase {
                 postProcessingStatus = phase.statusMessage
@@ -563,6 +577,7 @@ public final class DownloaderViewModel: ObservableObject {
         job = nil
         progress = 0
         logEntries = []
+        newestLogEntryID = nil
         outputURLs = []
         endDownloadProgressFeedback()
     }
@@ -599,7 +614,7 @@ public final class DownloaderViewModel: ObservableObject {
     }
 
     private func beginDownloadProgressFeedback() {
-        let monitor = DownloadStallMonitor()
+        let monitor = DownloadStallMonitor(clock: stallClock)
         monitor.recordActivity()
         stallMonitor = monitor
         downloadStartedAt = Date()
@@ -637,6 +652,7 @@ public extension DownloaderViewModel {
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: context.processRunner),
             helperProbe: context.helperHealth.probe,
+            helperHealth: context.helperHealth,
             jobRunner: context.jobRunner,
             settingsStore: context.settingsStore,
             simulateRunner: context.processRunner

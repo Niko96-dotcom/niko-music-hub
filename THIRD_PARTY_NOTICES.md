@@ -6,7 +6,7 @@ The app bundles [Sparkle](https://github.com/sparkle-project/Sparkle) for signed
 
 The application can invoke these separately installed helpers. They are never shipped inside the app. When the user clicks **Install** in the setup window, the app downloads them at that moment from the upstream publishers listed below, verifies each download against the SHA-256 checksum the publisher provides, and stores them in `~/Library/Application Support/Niko Music Hub/Tools`:
 
-- yt-dlp: `yt-dlp_macos` from the yt-dlp GitHub releases (Unlicense).
+- yt-dlp: `yt-dlp_macos.zip` from the yt-dlp GitHub releases, or `yt-dlp_macos` from a release without it (Unlicense).
 - FFmpeg and ffprobe: macOS arm64 release builds from ffmpeg.martin-riedl.de (signed by their publisher; FFmpeg is LGPL/GPL depending on build configuration).
 - demucs-mlx: version 1.6.1 and the packages it needs (MLX, NumPy and others, each at the exact version and hashes in `Sources/NikoMusicHubKit/AppCore/HelperTools/HelperToolPins.swift`), installed from PyPI by `uv` (Astral, MIT/Apache-2.0), which also downloads a standalone CPython build (PSF License). Each package's license ships with it; demucs-mlx is MIT. PyTorch is not installed. The MLX model weights are converted from the official Demucs release (MIT), come from Hugging Face (`ssmall256/demucs-mlx`), and are checked against SHA-256 values built into demucs-mlx.
 

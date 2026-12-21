@@ -2,6 +2,9 @@ import Foundation
 
 enum DownloaderProgressParsing {
     static let nikoProgressPrefix = "NIKO_PROGRESS:"
+    // Compiled once: every line of a download is parsed.
+    private static let percentStringPattern = try? NSRegularExpression(pattern: "'_percent_str': '([^']*)'")
+    private static let percentPattern = try? NSRegularExpression(pattern: "(\\d+\\.?\\d*)%")
 
     /// Parses progress as a percentage in the 0...100 range.
     static func parseProgressPercentage(from line: String) -> Double? {
@@ -29,9 +32,7 @@ enum DownloaderProgressParsing {
     }
 
     private static func lastPercentString(in dict: String) -> String? {
-        let pattern = "'_percent_str': '([^']*)'"
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.matches(in: dict, range: NSRange(dict.startIndex..., in: dict)).last,
+        guard let match = percentStringPattern?.matches(in: dict, range: NSRange(dict.startIndex..., in: dict)).last,
               let range = Range(match.range(at: 1), in: dict) else {
             return nil
         }
@@ -39,9 +40,7 @@ enum DownloaderProgressParsing {
     }
 
     private static func percentageValue(from text: String) -> Double? {
-        let pattern = "(\\d+\\.?\\d*)%"
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        guard let match = percentPattern?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let range = Range(match.range(at: 1), in: text),
               let value = Double(text[range]) else {
             return nil

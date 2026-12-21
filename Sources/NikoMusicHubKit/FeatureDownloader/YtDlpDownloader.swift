@@ -310,28 +310,13 @@ struct YtDlpDownloader: DownloadRunning {
             return path.isEmpty ? [] : [path]
         }
 
-        let markerPatterns = [
-            #"\[download\]\s+Destination:\s+(.+)$"#,
-            #"\[ExtractAudio\]\s+Destination:\s+(.+)$"#,
-            #"\[Merger\]\s+Merging formats into\s+\"(.+)\""#,
-            #"\[MoveFiles\]\s+Moving file\s+\".+\"\s+to\s+\"(.+)\""#,
-        ]
-        for pattern in markerPatterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern),
-                  let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+        guard mayHoldMarker(line) else { return [] }
+        for pattern in freshDestinationPatterns + [alreadyDownloadedPattern].compactMap(\.self) {
+            guard let match = pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
                   match.numberOfRanges >= 2,
                   let range = Range(match.range(at: 1), in: line) else {
                 continue
             }
-            let path = String(line[range]).trimmingCharacters(in: .whitespacesAndNewlines)
-            return path.isEmpty ? [] : [path]
-        }
-
-        let alreadyDownloadedPattern = Self.alreadyDownloadedPattern
-        if let regex = try? NSRegularExpression(pattern: alreadyDownloadedPattern),
-           let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-           match.numberOfRanges >= 2,
-           let range = Range(match.range(at: 1), in: line) {
             let path = String(line[range]).trimmingCharacters(in: .whitespacesAndNewlines)
             return path.isEmpty ? [] : [path]
         }
@@ -342,8 +327,8 @@ struct YtDlpDownloader: DownloadRunning {
     /// Adapter-boundary provenance: true when this single line has the
     /// already-downloaded skip shape, so its paths tag as pre-existing.
     static func isAlreadyDownloadedMarkerLine(_ line: String) -> Bool {
-        guard let regex = try? NSRegularExpression(pattern: alreadyDownloadedPattern) else { return false }
-        return regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+        mayHoldMarker(line)
+            && alreadyDownloadedPattern?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
     }
 
     /// Adapter-boundary provenance: true when this single line announces an
@@ -355,25 +340,26 @@ struct YtDlpDownloader: DownloadRunning {
     static func isFreshDestinationLine(_ line: String) -> Bool {
         if isAlreadyDownloadedMarkerLine(line) { return false }
         if line.hasPrefix("NIKO_MUSIC_HUB_FILE:") { return false }
-        let freshPatterns = [
-            #"\[download\]\s+Destination:\s+(.+)$"#,
-            #"\[ExtractAudio\]\s+Destination:\s+(.+)$"#,
-            #"\[Merger\]\s+Merging formats into\s+\"(.+)\""#,
-            #"\[MoveFiles\]\s+Moving file\s+\".+\"\s+to\s+\"(.+)\""#,
-        ]
-        for pattern in freshPatterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern),
-                  let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-                  match.numberOfRanges >= 2,
-                  Range(match.range(at: 1), in: line) != nil else {
-                continue
-            }
-            return true
+        guard mayHoldMarker(line) else { return false }
+        return freshDestinationPatterns.contains { pattern in
+            pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
         }
-        return false
     }
 
-    private static let alreadyDownloadedPattern = #"\[download\]\s+(.+)\s+has already been downloaded"#
+    // Compiled once: every line of a download is parsed.
+    private static let freshDestinationPatterns = [
+        #"\[download\]\s+Destination:\s+(.+)$"#,
+        #"\[ExtractAudio\]\s+Destination:\s+(.+)$"#,
+        #"\[Merger\]\s+Merging formats into\s+\"(.+)\""#,
+        #"\[MoveFiles\]\s+Moving file\s+\".+\"\s+to\s+\"(.+)\""#,
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+    private static let alreadyDownloadedPattern =
+        try? NSRegularExpression(pattern: #"\[download\]\s+(.+)\s+has already been downloaded"#)
+
+    /// Every marker pattern needs a `[`, anywhere in the line; a progress line has none, so no pattern runs on it.
+    private static func mayHoldMarker(_ line: String) -> Bool {
+        line.utf8.contains(UInt8(ascii: "["))
+    }
 
     /// D1: the collector already enforces containment, but it accepts any
     /// existing path. Verified propagation requires an existing regular file

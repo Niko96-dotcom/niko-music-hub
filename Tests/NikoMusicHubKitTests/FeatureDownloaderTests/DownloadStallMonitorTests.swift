@@ -148,7 +148,7 @@ final class DownloadStallMonitorTests: XCTestCase {
             .filter { arguments[$0] == "--progress-template" }
             .map { arguments[$0 + 1] }
         XCTAssertEqual(templates, [
-            "NIKO_PROGRESS:%(progress)s",
+            "NIKO_PROGRESS:%(progress._percent_str)s",
             "postprocess:NIKO_POSTPROCESS:%(progress.status)s:%(progress.postprocessor)s",
         ])
     }

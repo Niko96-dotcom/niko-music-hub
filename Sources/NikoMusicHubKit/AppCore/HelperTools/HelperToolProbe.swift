@@ -90,9 +90,9 @@ public struct HelperToolProbe: Sendable {
 
     private static func timeoutSeconds(for tool: HelperTool) -> TimeInterval {
         switch tool {
-        // The official yt-dlp macOS build unpacks itself on every start. On macOS 26 its
-        // `--version` took 6.4 s on an M5 Pro, so a 5 s limit reported a working yt-dlp as
-        // broken. The installer's own check after a download waits 30 s too.
+        // yt-dlp's one-file macOS build, which the app installed before the folder build and
+        // people may bring themselves, unpacks itself on every start. On macOS 26 its
+        // `--version` took 6.4 s on an M5 Pro, so a 5 s limit reported a working yt-dlp as broken.
         case .ytDlp: 30
         case .ffmpeg, .ffprobe: 15
         case .demucsMlx: 30

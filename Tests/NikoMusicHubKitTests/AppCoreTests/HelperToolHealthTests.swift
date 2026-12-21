@@ -83,6 +83,33 @@ final class HelperToolHealthTests: XCTestCase {
         XCTAssertFalse(fixture.health.probing.contains(.ytDlp))
     }
 
+    /// The Helpers popover refreshes its helpers without waiting for one before the next.
+    func testRefreshedHelpersAreProbedAtTheSameTime() async throws {
+        let gate = TestGate()
+        let runner = ScriptedProcessRunner { _ in
+            await gate.enterAndWait()
+            return ExternalProcessResult(exitCode: 0, standardOutput: "2027.01.01\n", standardError: "")
+        }
+        let health = HelperToolHealth(
+            probe: HelperToolProbe(runner: runner, locator: HelperToolLocator(
+                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
+                systemDirectories: [URL(fileURLWithPath: "/fixture/bin", isDirectory: true)],
+                isExecutable: { $0.hasPrefix("/fixture/bin/") }
+            )),
+            appSettings: AppSettingsObserver(store: FixedSettingsStore())
+        )
+        let tools: [HelperTool] = [.ytDlp, .ffmpeg, .demucsMlx]
+
+        for tool in tools { health.refresh(tool) }
+        try await gate.waitForEntry("all three probes, before any answer", times: 3)
+        XCTAssertEqual(health.probing, Set(tools))
+        XCTAssertTrue(health.statuses.isEmpty)
+
+        gate.open()
+        try await health.waitForProbes(of: tools)
+        XCTAssertEqual(Set(health.statuses.keys), Set(tools))
+    }
+
     /// The Helpers strip lists the three helpers in order and flags each one that is not ready.
     func testHealthStripFlagsEveryMissingHelperAndNoReadyOne() {
         let cases: [(name: String, status: HelperToolsHealthStripModel, needsSetup: Bool)] = [

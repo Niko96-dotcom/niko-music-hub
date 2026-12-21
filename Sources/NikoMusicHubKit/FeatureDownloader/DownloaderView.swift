@@ -33,6 +33,7 @@ public struct DownloaderView: View {
                 viewModel.startDownload()
             }
         )
+        .onAppear { viewModel.onAppear() }
     }
 
     private var header: some View {
