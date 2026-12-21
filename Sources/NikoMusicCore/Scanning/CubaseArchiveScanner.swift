@@ -445,9 +445,9 @@ public struct MusicArchiveScanner: Sendable {
         // directory, via the `dev`/`ino` compare) discards the whole song, so no dangling
         // inside paths that now resolve outside are returned and no swapped content is read.
         // Only refused files pay for the fresh base check.
-        var previews: [PreviewCandidate] = []
+        var previews: [(candidate: PreviewCandidate, facts: PreviewFilenameFacts)] = []
         for match in walk.previewMatches {
-            if let candidate = previewDetector.candidate(from: match, in: folder, baseDescriptor: paths.borrowedSongDescriptor) {
+            if let candidate = previewDetector.namedCandidate(from: match, in: folder, baseDescriptor: paths.borrowedSongDescriptor) {
                 previews.append(candidate)
             } else if paths.isSongBaseChanged() {
                 throw ScanError.songBaseLeavesBase(folder.path)
@@ -463,7 +463,6 @@ public struct MusicArchiveScanner: Sendable {
         }
         let previewContext = PreviewRankingProjectContext.from(projectVersions: versions)
         let ranked = previewRanker.rank(previews, projectContext: previewContext)
-        previews = ranked
         let mainPreviewID = previewRanker.mainPreviewID(from: ranked)
         let mainPreview = ranked.first
 
@@ -478,7 +477,7 @@ public struct MusicArchiveScanner: Sendable {
                 projectVersions: versions
             ),
             projectVersions: versions,
-            previewCandidates: previews,
+            previewCandidates: ranked,
             scanWarnings: warnings,
             sidecarNotes: sidecarNotesReader.readNotes(in: folder, borrowing: paths.borrowedSongDescriptor),
             mainPreviewCandidateID: mainPreviewID,

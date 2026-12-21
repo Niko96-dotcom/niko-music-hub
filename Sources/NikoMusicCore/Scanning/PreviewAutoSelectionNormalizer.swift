@@ -49,16 +49,21 @@ public enum PreviewAutoSelectionNormalizer {
         return normalized
     }
 
-    private static func reclassified(_ candidate: PreviewCandidate, songFolder: URL) -> PreviewCandidate {
-        PreviewCandidate(
+    private static func reclassified(
+        _ candidate: PreviewCandidate,
+        songFolder: URL
+    ) -> (candidate: PreviewCandidate, facts: PreviewFilenameFacts) {
+        let facts = PreviewFilenameFacts(candidate.fileName)
+        let reclassified = PreviewCandidate(
             filePath: candidate.filePath,
             fileName: candidate.fileName,
             folderRole: PreviewCandidateDetector.folderRole(for: candidate.filePath, songFolder: songFolder),
             modifiedAt: candidate.modifiedAt,
-            detectedRole: PreviewCandidateDetector.detectedRole(from: candidate.fileName),
+            detectedRole: PreviewCandidateDetector.detectedRole(facts),
             fileExtension: candidate.fileExtension,
-            detectedVersionNumber: PreviewFilenameParser.parseVersionNumber(from: candidate.fileName),
+            detectedVersionNumber: facts.version,
             durationSeconds: candidate.durationSeconds.flatMap { $0.isFinite && $0 >= 0.001 ? $0 : nil }
         )
+        return (reclassified, facts)
     }
 }

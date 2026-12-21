@@ -98,8 +98,16 @@ public struct PreviewCandidateDetector: Sendable {
     /// given, is the pinned verified song-base fd the check/open walks from, so a song folder
     /// swapped for a different real directory at the same path cannot redirect the read.
     func candidate(from match: Match, in songFolder: URL, baseDescriptor: Int32? = nil) -> PreviewCandidate? {
+        namedCandidate(from: match, in: songFolder, baseDescriptor: baseDescriptor)?.candidate
+    }
+
+    /// `candidate(from:in:baseDescriptor:)` with the facts read from its file name, which ranking needs too.
+    func namedCandidate(
+        from match: Match,
+        in songFolder: URL,
+        baseDescriptor: Int32?
+    ) -> (candidate: PreviewCandidate, facts: PreviewFilenameFacts)? {
         let fileURL = match.fileURL
-        let fileName = fileURL.lastPathComponent
         var durationSeconds: Double?
         if !shouldReadDuration(match.canonicalPath ?? PreviewWAVDurationReader.canonicalPath(of: fileURL)) {
             // Not opened (cloud placeholders would download), but still never listed through a link.
@@ -119,16 +127,18 @@ public struct PreviewCandidateDetector: Sendable {
                 durationSeconds = durationReader(fileURL, nil)
             }
         }
-        return PreviewCandidate(
+        let facts = PreviewFilenameFacts(fileURL.lastPathComponent)
+        let candidate = PreviewCandidate(
             filePath: fileURL,
-            fileName: fileName,
+            fileName: facts.fileName,
             folderRole: Self.folderRole(for: fileURL, songFolder: songFolder),
             modifiedAt: match.modifiedAt,
-            detectedRole: Self.detectedRole(from: fileName),
+            detectedRole: Self.detectedRole(facts),
             fileExtension: match.fileExtension,
-            detectedVersionNumber: PreviewFilenameParser.parseVersionNumber(from: fileName),
+            detectedVersionNumber: facts.version,
             durationSeconds: durationSeconds
         )
+        return (candidate, facts)
     }
 
     static func folderRole(for fileURL: URL, songFolder: URL) -> PreviewFolderRole {
@@ -196,19 +206,23 @@ public struct PreviewCandidateDetector: Sendable {
     }
 
     static func detectedRole(from fileName: String) -> PreviewDetectedRole {
-        if let partialExportRole = PreviewFilenameSemantics.partialExportRole(in: fileName) {
+        detectedRole(PreviewFilenameFacts(fileName))
+    }
+
+    static func detectedRole(_ facts: PreviewFilenameFacts) -> PreviewDetectedRole {
+        if let partialExportRole = PreviewFilenameSemantics.partialExportRole(facts) {
             return partialExportRole
         }
 
-        if PreviewSongIdentity.parse(fileName) != nil { return .mainMix }
+        if facts.identity != nil { return .mainMix }
 
-        let lower = fileName.lowercased()
+        let lower = facts.fileName.lowercased()
         if lower.contains("master") { return .master }
         if lower.contains("mixdown")
             || lower.contains(" mix")
             || lower.contains("bounce")
             || lower.contains("preview")
-            || PreviewProductionMaturity.detect(from: fileName) >= .sketch {
+            || facts.maturity >= .sketch {
             return .mainMix
         }
         return .unknown
