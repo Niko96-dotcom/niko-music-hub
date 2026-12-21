@@ -10,15 +10,20 @@ public struct NativeAudioConverter: AudioConverting, Sendable {
     private let outputFileNamer: OutputFileNamer
     private let verifier: WAVOutputVerifier
     @SendableFileManager private var fileManager: FileManager
+    /// Frames read and written per step. The output does not depend on it (a test compares
+    /// sizes); a small size spends most of the run on calls instead of samples.
+    private let framesPerBuffer: AVAudioFrameCount
 
     public init(
         outputFileNamer: OutputFileNamer = OutputFileNamer(),
         verifier: WAVOutputVerifier = WAVOutputVerifier(),
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        framesPerBuffer: AVAudioFrameCount = 65_536
     ) {
         self.outputFileNamer = outputFileNamer
         self.verifier = verifier
         _fileManager = SendableFileManager(fileManager)
+        self.framesPerBuffer = framesPerBuffer
     }
 
     public func convert(_ request: ConversionRequest) async throws -> ConversionResult {
@@ -140,19 +145,28 @@ public struct NativeAudioConverter: AudioConverting, Sendable {
         outputFormat: AVAudioFormat,
         converter: AVAudioConverter
     ) throws {
-        let inputFrameCapacity: AVAudioFrameCount = 4_096
+        // Both buffers serve the whole file. The converter holds the input buffer only until it
+        // calls the input block again (AVAudioConverterInputBlock), and only that call refills it.
+        guard let inputBuffer = AVAudioPCMBuffer(
+            pcmFormat: sourceFile.processingFormat,
+            frameCapacity: framesPerBuffer
+        ) else {
+            throw AudioConversionError.conversionFailed("Could not allocate input buffer.")
+        }
+        guard let outputBuffer = AVAudioPCMBuffer(
+            pcmFormat: outputFormat,
+            frameCapacity: framesPerBuffer
+        ) else {
+            throw AudioConversionError.conversionFailed("Could not allocate output buffer.")
+        }
         let inputState = ConverterInputState()
 
         while true {
             // Runs synchronously inside the conversion Task; a canceled run throws here and
             // `convert` removes the partial temp WAV.
             try Task.checkCancellation()
-            guard let outputBuffer = AVAudioPCMBuffer(
-                pcmFormat: outputFormat,
-                frameCapacity: inputFrameCapacity
-            ) else {
-                throw AudioConversionError.conversionFailed("Could not allocate output buffer.")
-            }
+            // A step that converts nothing must not write the last step's samples again.
+            outputBuffer.frameLength = 0
 
             var conversionError: NSError?
             let status = converter.convert(
@@ -172,20 +186,8 @@ public struct NativeAudioConverter: AudioConverting, Sendable {
                 }
 
                 let framesToRead = AVAudioFrameCount(
-                    min(Int64(inputFrameCapacity), remainingFrames)
+                    min(Int64(inputBuffer.frameCapacity), remainingFrames)
                 )
-                guard let inputBuffer = AVAudioPCMBuffer(
-                    pcmFormat: sourceFile.processingFormat,
-                    frameCapacity: framesToRead
-                ) else {
-                    inputState.error = AudioConversionError.conversionFailed(
-                        "Could not allocate input buffer."
-                    )
-                    inputState.sourceDidFinish = true
-                    outStatus.pointee = .endOfStream
-                    return nil
-                }
-
                 do {
                     try sourceFile.read(into: inputBuffer, frameCount: framesToRead)
                 } catch {
