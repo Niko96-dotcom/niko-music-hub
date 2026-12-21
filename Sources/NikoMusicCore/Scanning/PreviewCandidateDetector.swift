@@ -132,8 +132,8 @@ public struct PreviewCandidateDetector: Sendable {
     }
 
     static func folderRole(for fileURL: URL, songFolder: URL) -> PreviewFolderRole {
-        let parentPath = fileURL.deletingLastPathComponent().standardizedFileURL.path
-        let basePath = songFolder.standardizedFileURL.path
+        let parentPath = standardizedPath(of: fileURL.deletingLastPathComponent())
+        let basePath = standardizedPath(of: songFolder)
         // Only a leading song-folder prefix is removed; a substring replacement
         // would also strip later occurrences of the same text inside the path.
         let relative: String
@@ -166,6 +166,33 @@ public struct PreviewCandidateDetector: Sendable {
         default:
             return components.isEmpty ? .root : .other
         }
+    }
+
+    /// `url.standardizedFileURL.path`. That standardization looks at the disk, and nearly every path of a scan is
+    /// already in its form: absolute, no empty, `.` or `..` component, and outside the two prefixes it strips
+    /// when the shorter path exists. Such a path is its own answer (`PreviewFolderRoleTests`).
+    static func standardizedPath(of url: URL) -> String {
+        var path = url.path
+        path.makeContiguousUTF8()
+        return isStandardized(path) ? path : url.standardizedFileURL.path
+    }
+
+    private static func isStandardized(_ path: String) -> Bool {
+        guard path.utf8.first == UInt8(ascii: "/"),
+              !path.hasPrefix("/private"), !path.hasPrefix("/var/automount") else { return false }
+        var length = 0
+        var dots = 0
+        for byte in path.utf8.dropFirst() {
+            if byte == UInt8(ascii: "/") {
+                if length == dots, length <= 2 { return false }
+                length = 0
+                dots = 0
+            } else {
+                length += 1
+                if byte == UInt8(ascii: ".") { dots += 1 }
+            }
+        }
+        return length > 2 || length != dots
     }
 
     static func detectedRole(from fileName: String) -> PreviewDetectedRole {
