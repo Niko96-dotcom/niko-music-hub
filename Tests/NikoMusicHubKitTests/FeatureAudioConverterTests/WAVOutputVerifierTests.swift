@@ -62,6 +62,42 @@ final class WAVOutputVerifierTests: XCTestCase {
         }
     }
 
+    /// The recorder's one open: the length `AVAudioFile` reports, behind the same checks as `verify`.
+    func testVerifiedFrameCountRunsTheSameChecksAsVerify() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("take.wav")
+        try writeTestWAV(to: url, sampleRate: 48_000, bitDepth: 24, channelCount: 2)
+        let floatURL = directory.appendingPathComponent("float.wav")
+        try writeTestWAV(to: floatURL, sampleRate: 48_000, bitDepth: 32, channelCount: 2, isFloat: true)
+        let brokenURL = directory.appendingPathComponent("broken.wav")
+        try Data("not audio".utf8).write(to: brokenURL)
+        let verifier = WAVOutputVerifier()
+
+        let spec = WAVOutputSpec(sampleRate: 48_000, bitDepth: 24, channelCount: 2)
+        XCTAssertEqual(try verifier.verifiedFrameCount(url: url, expectedSpec: spec), 512)
+        XCTAssertEqual(try AVAudioFile(forReading: url).length, 512)
+
+        let refused: [(URL, WAVOutputSpec)] = [
+            (url, WAVOutputSpec(sampleRate: 44_100, bitDepth: 24, channelCount: 2)),
+            (url, WAVOutputSpec(sampleRate: 48_000, bitDepth: 16, channelCount: 2)),
+            (url, WAVOutputSpec(sampleRate: 48_000, bitDepth: 24, channelCount: 1)),
+            (floatURL, WAVOutputSpec(sampleRate: 48_000, bitDepth: 32, channelCount: 2)),
+            (brokenURL, spec),
+            (directory.appendingPathComponent("missing.wav"), spec),
+        ]
+        for (url, spec) in refused {
+            var refusal: WAVOutputVerificationError?
+            XCTAssertThrowsError(try verifier.verify(url: url, expectedSpec: spec)) {
+                refusal = $0 as? WAVOutputVerificationError
+            }
+            XCTAssertNotNil(refusal)
+            XCTAssertThrowsError(try verifier.verifiedFrameCount(url: url, expectedSpec: spec)) {
+                XCTAssertEqual($0 as? WAVOutputVerificationError, refusal)
+            }
+        }
+    }
+
     private func writeTestWAV(
         to url: URL,
         sampleRate: Int,

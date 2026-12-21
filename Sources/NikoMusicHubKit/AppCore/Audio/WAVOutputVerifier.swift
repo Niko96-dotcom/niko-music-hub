@@ -42,6 +42,21 @@ public struct WAVOutputVerifier: Sendable {
         url: URL,
         expectedSpec: WAVOutputSpec
     ) throws -> WAVOutputSpec {
+        try verifiedFile(url: url, expectedSpec: expectedSpec).spec
+    }
+
+    /// The checks of `verify` and the length of the file, from one open.
+    public func verifiedFrameCount(
+        url: URL,
+        expectedSpec: WAVOutputSpec
+    ) throws -> AVAudioFramePosition {
+        try verifiedFile(url: url, expectedSpec: expectedSpec).file.length
+    }
+
+    private func verifiedFile(
+        url: URL,
+        expectedSpec: WAVOutputSpec
+    ) throws -> (file: AVAudioFile, spec: WAVOutputSpec) {
         guard fileExists(url.path) else {
             throw WAVOutputVerificationError.missingFile(url)
         }
@@ -71,7 +86,7 @@ public struct WAVOutputVerifier: Sendable {
         try verifyBitDepth(actualSpec.bitDepth, expected: expectedSpec.bitDepth)
         try verifyChannelCount(actualSpec.channelCount, expected: expectedSpec.channelCount)
 
-        return actualSpec
+        return (file, actualSpec)
     }
 
     private func isWAVFile(_ url: URL) -> Bool {
