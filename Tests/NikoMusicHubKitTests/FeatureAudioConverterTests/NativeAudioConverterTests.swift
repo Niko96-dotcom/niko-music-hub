@@ -109,6 +109,79 @@ final class NativeAudioConverterTests: XCTestCase {
         }
     }
 
+    /// The step size is speed only: every size writes the file that 4096-frame steps write, sample
+    /// for sample, also where the step ends inside a resampler or decoder block.
+    func testBufferSizeDoesNotChangeTheOutput() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func pcm(_ sampleRate: Double, _ bitDepth: Int, _ channels: Int, isFloat: Bool = false) -> [String: Any] {
+            [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: channels,
+                AVLinearPCMBitDepthKey: bitDepth,
+                AVLinearPCMIsFloatKey: isFloat,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false
+            ]
+        }
+        let sources: [(name: String, settings: [String: Any])] = [
+            ("stereo16.wav", pcm(44_100, 16, 2)),
+            ("mono24.wav", pcm(48_000, 24, 1)),
+            ("float.wav", pcm(48_000, 32, 2, isFloat: true)),
+            ("high.wav", pcm(96_000, 24, 2)),
+            // To 96 kHz the resampler's last bit depends on the size of the output buffer.
+            ("low.wav", pcm(11_025, 24, 2)),
+            ("aac.m4a", [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100.0, AVNumberOfChannelsKey: 2])
+        ]
+        let presets = [
+            AudioPreset(sampleRate: 44_100, bitDepth: 16),
+            AudioPreset(sampleRate: 48_000, bitDepth: 24, channelCount: 1, channelMode: .mono),
+            AudioPreset(sampleRate: 96_000, bitDepth: 32, channelMode: .stereo)
+        ]
+
+        for source in sources {
+            let sourceURL = directory.appendingPathComponent(source.name)
+            // Longer than two of the largest steps, and no multiple of any step.
+            try writeNoise(to: sourceURL, settings: source.settings, frameCount: 150_001)
+            for (index, preset) in presets.enumerated() {
+                func output(framesPerBuffer: AVAudioFrameCount?) async throws -> Data {
+                    let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    let converter = framesPerBuffer.map { NativeAudioConverter(framesPerBuffer: $0) } ?? NativeAudioConverter()
+                    let result = try await converter.convert(
+                        ConversionRequest(sourceURL: sourceURL, outputDirectory: folder, preset: preset, sourceType: .wav)
+                    )
+                    defer { try? FileManager.default.removeItem(at: folder) }
+                    return try Data(contentsOf: result.outputURL)
+                }
+                let reference = try await output(framesPerBuffer: 4_096)
+                XCTAssertGreaterThan(reference.count, 100_000)
+                for framesPerBuffer in [nil, 1_000, 65_536] as [AVAudioFrameCount?] {
+                    let candidate = try await output(framesPerBuffer: framesPerBuffer)
+                    XCTAssertTrue(
+                        candidate == reference,
+                        "\(source.name), preset \(index), \(framesPerBuffer.map(String.init) ?? "default") frames"
+                    )
+                }
+            }
+        }
+    }
+
+    private func writeNoise(to url: URL, settings: [String: Any], frameCount: AVAudioFrameCount) throws {
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount))
+        buffer.frameLength = frameCount
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        var state: UInt32 = 1
+        for channel in 0..<Int(buffer.format.channelCount) {
+            for frame in 0..<Int(frameCount) {
+                state = state &* 1_664_525 &+ 1_013_904_223
+                channels[channel][frame] = Float(Int32(bitPattern: state)) / Float(Int32.max) * 0.5
+            }
+        }
+        try file.write(from: buffer)
+    }
+
     private func writeSingleChannelStereoWAV(to url: URL, activeChannel: Int) throws {
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,

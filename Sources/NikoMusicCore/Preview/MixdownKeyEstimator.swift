@@ -64,34 +64,61 @@ public enum MixdownKeyEstimator {
         count: Int,
         sampleRate: Double
     ) -> Int? {
-        var bestLag = 0
-        var bestCorrelation = 0.0
         // The window is fixed at 1024 frames; at 88.2/96 kHz the 70 Hz lag would
         // exceed it, so clamp instead of skipping every window (which returned
         // nil for every high-sample-rate mixdown).
         let minLag = max(1, Int(sampleRate / 400))
         let maxLag = min(Int(sampleRate / 70), count - 1)
-        guard minLag <= maxLag else { return nil }
-        for lag in minLag...maxLag {
-            guard !Task.isCancelled else { return nil }
-            var sum = 0.0
-            var index = 0
-            while index + lag < count {
-                if index.isMultiple(of: 128), Task.isCancelled { return nil }
-                sum += Double(samples[start + index] * samples[start + index + lag])
-                index += 1
-            }
-            if sum > bestCorrelation {
-                bestCorrelation = sum
-                bestLag = lag
-            }
-        }
-        guard bestLag > 0, bestCorrelation > 0 else { return nil }
-        let frequency = sampleRate / Double(bestLag)
+        guard minLag <= maxLag,
+              let best = strongestLag(in: samples + start, count: count, lags: minLag...maxLag) else { return nil }
+        let frequency = sampleRate / Double(best.lag)
         guard (65...900).contains(frequency) else { return nil }
         let midi = 69 + 12 * log2(frequency / 440)
         let pitchClass = (Int(midi.rounded()) % 12 + 12) % 12
         return pitchClass
+    }
+
+    /// The lag with the largest positive autocorrelation, the smallest such lag on a tie; `nil` when
+    /// there is none or the task is cancelled.
+    ///
+    /// Eight lags run side by side. Each one still adds its own products in order, so every sum is
+    /// bit for bit the sum of a plain loop over that lag.
+    static func strongestLag(
+        in samples: UnsafePointer<Float>,
+        count: Int,
+        lags: ClosedRange<Int>
+    ) -> (lag: Int, correlation: Double)? {
+        var best = (lag: 0, correlation: 0.0)
+        var firstLag = lags.lowerBound
+        while firstLag <= lags.upperBound {
+            guard !Task.isCancelled else { return nil }
+            let lagCount = min(8, lags.upperBound - firstLag + 1)
+            // The indices all eight lags can read; each lag adds its few remaining products below.
+            let sharedCount = lagCount == 8 ? max(0, count - firstLag - 7) : 0
+            let delayed = UnsafeRawPointer(samples + firstLag)
+            var sums = SIMD8<Double>.zero
+            for index in 0..<sharedCount {
+                let delayedSamples = delayed.loadUnaligned(
+                    fromByteOffset: index * MemoryLayout<Float>.stride,
+                    as: SIMD8<Float>.self
+                )
+                sums += SIMD8<Double>(samples[index] * delayedSamples)
+            }
+            for offset in 0..<lagCount {
+                let lag = firstLag + offset
+                var sum = sums[offset]
+                var index = sharedCount
+                while index + lag < count {
+                    sum += Double(samples[index] * samples[index + lag])
+                    index += 1
+                }
+                if sum > best.correlation {
+                    best = (lag, sum)
+                }
+            }
+            firstLag += lagCount
+        }
+        return best.lag > 0 ? best : nil
     }
 
     private static func bestKeyMatch(histogram: [Double]) -> String? {

@@ -29,6 +29,9 @@ final class ArchiveSongAnalysisModel: ObservableObject {
     /// The running BPM/key analysis. Readable so a test can await a cancelled analysis to its end.
     private(set) var mixdownTask: Task<Void, Never>?
     private var pluginTask: Task<Void, Never>?
+    /// Whether the optional `cubase-project-plugins` is on the PATH: looked up once per launch, so a
+    /// Mac without it starts no process per project. `nil` until a look-up has finished.
+    private var pluginToolIsInstalled: Bool?
     private let bpmEstimator: BPMEstimator
     private let keyEstimator: KeyEstimator
     private let processRunner: any ExternalProcessRunning
@@ -119,7 +122,8 @@ final class ArchiveSongAnalysisModel: ObservableObject {
         pluginTask = Task { [weak self] in
             let summary = await CPRPluginSummaryService.loadPlugins(
                 cprURL: cpr.filePath,
-                subprocessRunner: { cprURL in
+                subprocessRunner: { [weak self] cprURL in
+                    guard await self?.shouldRunPluginTool() == true else { return nil }
                     do {
                         let result = try await processRunner.run(
                             ExternalProcessRequest(
@@ -138,6 +142,21 @@ final class ArchiveSongAnalysisModel: ObservableObject {
             guard !Task.isCancelled, let self, self.selectedSong()?.id == songID else { return }
             self.storePluginSummary(summary, forCPRPath: path)
         }
+    }
+
+    /// A look-up that did not finish (cancelled, timed out, killed) answers yes and is not kept: the tool's
+    /// own start then decides.
+    private func shouldRunPluginTool() async -> Bool {
+        if let pluginToolIsInstalled { return pluginToolIsInstalled }
+        let lookUp = ExternalProcessRequest(
+            executableURL: URL(fileURLWithPath: "/usr/bin/which"),
+            arguments: ["cubase-project-plugins"],
+            timeoutSeconds: 5
+        )
+        guard let result = try? await processRunner.run(lookUp), case .exited = result.termination else { return true }
+        let isInstalled = result.exitCode == 0
+        pluginToolIsInstalled = isInstalled
+        return isInstalled
     }
 
     /// The write path of a finished BPM/key load. An entry already there stays.

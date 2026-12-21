@@ -1,4 +1,3 @@
-import AVFAudio
 import Foundation
 import NikoMusicCore
 
@@ -47,6 +46,22 @@ private func messageIndicatesCapturePermissionFailure(_ message: String) -> Bool
     return markers.contains { lowered.contains($0) }
 }
 
+/// The level and clock of the running take. A level arrives with every audio buffer, about 90 times a
+/// second, and on the view model each one redrew the whole recorder page. Only the meter and the time
+/// label observe this.
+@MainActor
+public final class RecorderMeterModel: ObservableObject {
+    @Published public fileprivate(set) var level: RecorderAudioLevel?
+    /// The label shows whole seconds, so this publishes only when the second changes.
+    @Published public private(set) var elapsedSeconds = 0
+
+    fileprivate func setElapsedTime(_ elapsedTime: TimeInterval) {
+        let seconds = Int(elapsedTime)
+        guard seconds != elapsedSeconds else { return }
+        elapsedSeconds = seconds
+    }
+}
+
 @MainActor
 public final class AudioRecorderViewModel: ObservableObject {
     @Published public private(set) var recordingState: RecordingDisplayState = .idle {
@@ -68,8 +83,11 @@ public final class AudioRecorderViewModel: ObservableObject {
     /// `Date()` on every body evaluate.
     @Published public private(set) var proposedFilename: String = ""
     @Published public var maxDurationMinutes: Int = 30
-    @Published public private(set) var elapsedTime: TimeInterval = 0
-    @Published public private(set) var currentLevel: RecorderAudioLevel?
+    public let meter = RecorderMeterModel()
+    public private(set) var currentLevel: RecorderAudioLevel? {
+        get { meter.level }
+        set { meter.level = newValue }
+    }
     @Published public private(set) var error: RecorderError?
     @Published public private(set) var lastRecordedURL: URL?
     @Published public private(set) var showSaveConfirmation = false
@@ -190,7 +208,7 @@ public final class AudioRecorderViewModel: ObservableObject {
         }
 
         recordingState = .starting
-        elapsedTime = 0
+        meter.setElapsedTime(0)
         currentLevel = nil
         error = nil
         keptPartialTakeURL = nil
@@ -249,7 +267,7 @@ public final class AudioRecorderViewModel: ObservableObject {
 
                 for await level in stream {
                     if Task.isCancelled { break }
-                    elapsedTime = level.elapsedTime
+                    meter.setElapsedTime(level.elapsedTime)
                     currentLevel = level
                 }
 
@@ -376,7 +394,6 @@ public final class AudioRecorderViewModel: ObservableObject {
     }
 
     private func finalizeRecording(_ result: RecorderResult) async throws {
-        let verifier = WAVOutputVerifier()
         let expectedSpec = WAVOutputSpec(
             sampleRate: result.sampleRate,
             bitDepth: result.bitDepth,
@@ -389,9 +406,9 @@ public final class AudioRecorderViewModel: ObservableObject {
                     "Recording write failed (\(CountCopy.count(diagnostics.writeErrorCount, "error"))). CoreAudio diagnostics: \(diagnostics.summary)."
                 )
             }
-            _ = try verifier.verify(url: result.outputURL, expectedSpec: expectedSpec)
-            let file = try AVAudioFile(forReading: result.outputURL)
-            guard file.length > 0 else {
+            // On the main actor on purpose: quit and its deadline cannot run between the stop and the inbox entry.
+            let frameCount = try WAVOutputVerifier().verifiedFrameCount(url: result.outputURL, expectedSpec: expectedSpec)
+            guard frameCount > 0 else {
                 // Callbacks without PCM do not establish a permission denial.
                 // Keep the no-audio failure distinct from a corrupt output file.
                 if let diagnostics = result.diagnostics,
@@ -447,7 +464,7 @@ public final class AudioRecorderViewModel: ObservableObject {
         activeTakeURL = nil
         showSaveConfirmation = true
         recordingState = .idle
-        elapsedTime = 0
+        meter.setElapsedTime(0)
         currentLevel = nil
         refreshProposedFilename()
         HubAccessibilityAnnouncer.announce(HubAccessibilityCopy.recordingStopped)

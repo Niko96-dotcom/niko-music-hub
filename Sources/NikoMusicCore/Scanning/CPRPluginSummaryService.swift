@@ -60,14 +60,8 @@ public enum CPRPluginSummaryService {
             summary = CPRPluginSummary(pluginNames: names.sorted(), source: "subprocess")
         } else if Task.isCancelled {
             return .empty
-        } else if let names = parseEmbeddedMarker(in: standard, fileManager: fileManager), !names.isEmpty {
-            summary = CPRPluginSummary(pluginNames: names.sorted(), source: "marker")
-        } else if fileSize(at: standard, fileManager: fileManager) <= maxInMemoryParseBytes,
-                  let names = parsePluginNamesFromData(standard, fileManager: fileManager),
-                  !names.isEmpty {
-            summary = CPRPluginSummary(pluginNames: names.sorted(), source: "parser")
         } else {
-            summary = .empty
+            summary = summaryFromContents(of: standard, fileManager: fileManager)
         }
 
         guard !Task.isCancelled else { return .empty }
@@ -89,11 +83,29 @@ public enum CPRPluginSummaryService {
         }
     }
 
-    static func parseEmbeddedMarker(in url: URL, fileManager: FileManager) -> [String]? {
+    /// The marker's list, else the names the parser finds, from one read of the bounded windows.
+    private static func summaryFromContents(of url: URL, fileManager: FileManager) -> CPRPluginSummary {
         guard let data = readBoundedPrefixAndSuffix(at: url, fileManager: fileManager),
               let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-            return nil
+            return .empty
         }
+        if mayContainMarker(data), let names = parseEmbeddedMarker(in: text) {
+            return CPRPluginSummary(pluginNames: names.sorted(), source: "marker")
+        }
+        if fileSize(at: url, fileManager: fileManager) <= maxInMemoryParseBytes,
+           let names = parsePluginNames(in: text) {
+            return CPRPluginSummary(pluginNames: names.sorted(), source: "parser")
+        }
+        return .empty
+    }
+
+    /// Few projects carry the marker, and the text search for it is slow. The text search also takes
+    /// the Kelvin sign for the K, so the bytes asked for start after it; they have no other spelling.
+    static func mayContainMarker(_ data: Data) -> Bool {
+        data.range(of: Data("_PLUGINS:".utf8)) != nil
+    }
+
+    static func parseEmbeddedMarker(in text: String) -> [String]? {
         guard let range = text.range(of: "NIKO_PLUGINS:") else { return nil }
         let tail = text[range.upperBound...]
         // CPR/project files are binary; the marker list is terminated by a null byte
@@ -106,11 +118,7 @@ public enum CPRPluginSummaryService {
         return names.isEmpty ? nil : names
     }
 
-    static func parsePluginNamesFromData(_ url: URL, fileManager: FileManager) -> [String]? {
-        guard let data = readBoundedPrefixAndSuffix(at: url, fileManager: fileManager) else { return nil }
-        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-            return nil
-        }
+    static func parsePluginNames(in text: String) -> [String]? {
         var names: Set<String> = []
         let patterns = [
             #"Name=\"([^\"]{2,80})\""#,

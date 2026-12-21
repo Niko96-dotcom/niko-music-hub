@@ -179,12 +179,12 @@ public struct AudioRecorderView: View {
             if viewModel.showSaveConfirmation, viewModel.lastRecordedURL != nil {
                 saveConfirmationBanner
             } else {
-                timeDisplay
+                RecorderTimeLabel(meter: viewModel.meter, isRecording: viewModel.isRecording)
             }
             // Reference rule: live surfaces are hidden at rest — the level
             // meter only appears while a recording is actually running.
             if viewModel.isRecording {
-                meterSection
+                RecorderMeterSection(meter: viewModel.meter, isRecording: viewModel.isRecording)
             }
             if let message = viewModel.captureStartupMessage {
                 Text(message)
@@ -222,28 +222,6 @@ public struct AudioRecorderView: View {
             .disabled(viewModel.isCaptureActive)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-    }
-
-    private var meterSection: some View {
-        RecorderLevelMeterView(
-            peaks: meterPeaks,
-            progress: Double(viewModel.currentLevel?.peak ?? 0),
-            isEnabled: viewModel.isRecording
-        )
-        .frame(maxWidth: .infinity)
-        .opacity(viewModel.isRecording ? 1 : 0.35)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: viewModel.currentLevel?.peak)
-    }
-
-    // Bare display type — a timer is not a bounded object, so no card (DS:
-    // "cards only for bounded objects").
-    private var timeDisplay: some View {
-        Text(formatElapsedTime(viewModel.elapsedTime))
-            .font(HubDesignSystem.Typography.readout())
-            .monospacedDigit()
-            .foregroundStyle(viewModel.isRecording ? HubDesignSystem.Palette.textPrimary : HubDesignSystem.Palette.textTertiary)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private var controlSection: some View {
@@ -612,29 +590,6 @@ public struct AudioRecorderView: View {
         }
     }
 
-    private static let meterShape: [Double] = [
-        0.10, 0.24, 0.52, 0.80, 0.58, 0.36, 0.62, 0.90,
-        0.76, 0.48, 0.28, 0.18,
-    ]
-
-    private var meterPeaks: [Double] {
-        let peak = Double(viewModel.currentLevel?.peak ?? 0)
-        guard peak > 0 else {
-            return Self.meterShape.map { $0 * 0.08 }
-        }
-        return Self.meterShape.enumerated().map { index, value in
-            let pulse = 0.62 + (Double(index % 4) * 0.11)
-            return min(max(value * peak * pulse, 0.03), 1)
-        }
-    }
-
-    private func formatElapsedTime(_ interval: TimeInterval) -> String {
-        let hours = Int(interval) / 3600
-        let minutes = (Int(interval) % 3600) / 60
-        let seconds = Int(interval) % 60
-        return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
-    }
-
     private func persistMaxDuration(minutes: Int) {
         let normalized = RecordingDurationOptions.normalized(minutes)
         let previous = lastPersistedMaxDurationMinutes ?? normalized
@@ -654,6 +609,62 @@ public struct AudioRecorderView: View {
         guard viewModel.maxDurationMinutes != normalized else { return }
         viewModel.maxDurationMinutes = normalized
         lastPersistedMaxDurationMinutes = normalized
+    }
+}
+
+/// The time of the take. It observes the meter itself, so a tick redraws this label and not the page.
+private struct RecorderTimeLabel: View {
+    @ObservedObject var meter: RecorderMeterModel
+    let isRecording: Bool
+
+    // Bare display type — a timer is not a bounded object, so no card (DS:
+    // "cards only for bounded objects").
+    var body: some View {
+        Text(formattedTime)
+            .font(HubDesignSystem.Typography.readout())
+            .monospacedDigit()
+            .foregroundStyle(isRecording ? HubDesignSystem.Palette.textPrimary : HubDesignSystem.Palette.textTertiary)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var formattedTime: String {
+        let seconds = meter.elapsedSeconds
+        return String(format: "%02d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
+    }
+}
+
+/// The level of the take. It observes the meter itself, so a level redraws this meter and not the page.
+private struct RecorderMeterSection: View {
+    @ObservedObject var meter: RecorderMeterModel
+    let isRecording: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        RecorderLevelMeterView(
+            peaks: meterPeaks,
+            progress: Double(meter.level?.peak ?? 0),
+            isEnabled: isRecording
+        )
+        .frame(maxWidth: .infinity)
+        .opacity(isRecording ? 1 : 0.35)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: meter.level?.peak)
+    }
+
+    private static let meterShape: [Double] = [
+        0.10, 0.24, 0.52, 0.80, 0.58, 0.36, 0.62, 0.90,
+        0.76, 0.48, 0.28, 0.18,
+    ]
+
+    private var meterPeaks: [Double] {
+        let peak = Double(meter.level?.peak ?? 0)
+        guard peak > 0 else {
+            return Self.meterShape.map { $0 * 0.08 }
+        }
+        return Self.meterShape.enumerated().map { index, value in
+            let pulse = 0.62 + (Double(index % 4) * 0.11)
+            return min(max(value * peak * pulse, 0.03), 1)
+        }
     }
 }
 
