@@ -104,18 +104,11 @@ public struct MusicSearchIndex: Sendable {
         let tokens = MusicSearchMatcher.tokens(from: trimmed)
         guard !tokens.isEmpty else { return [] }
 
-        // Every song is scored independently, so a large catalog is matched on several cores; the
-        // survivors keep the index order, then the same tier pruning and sort below apply.
-        let scored: [(result: MusicSearchResult, tier: MusicSearchMatchTier)] = ParallelMap.map(entries) { entry in
-            guard include(entry.song) else { return nil }
-            let details = MusicSearchMatcher.matchDetails(precomputed: entry.fields, queryTokens: tokens)
-            let score = details.reduce(0) { $0 + $1.score }
-            guard score > 0 else { return nil }
-            // A result's tier is the weakest tier across its per-token details.
-            let tier = details.map(\.kind.tier).max() ?? .primary
-            let result = MusicSearchResult(song: entry.song, score: score, details: details)
-            return (result, tier)
-        }.compactMap { $0 }
+        // A fuzzy hit is the weakest tier, so it only counts when no song matches every token exactly. The exact
+        // checks alone are several times cheaper and give the same details; the fuzzy pass runs when they find nothing.
+        let query = tokens.map(MusicSearchMatcher.QueryToken.init)
+        let exact = scoredResults(query, exactOnly: true, where: include)
+        let scored = exact.isEmpty ? scoredResults(query, exactOnly: false, where: include) : exact
         // Return only the best tier that has at least one result.
         guard let bestTier = scored.map({ $0.tier }).min() else { return [] }
         return scored
@@ -126,4 +119,29 @@ public struct MusicSearchIndex: Sendable {
                 return lhs.song.effectiveDisplayTitle.localizedCaseInsensitiveCompare(rhs.song.effectiveDisplayTitle) == .orderedAscending
             }
     }
+
+    /// Every song is scored independently, so a large catalog is matched on several cores. The hits keep the index order.
+    private func scoredResults(
+        _ query: [MusicSearchMatcher.QueryToken],
+        exactOnly: Bool,
+        where include: @Sendable (Song) -> Bool
+    ) -> [(result: MusicSearchResult, tier: MusicSearchMatchTier)] {
+        let chunks = stride(from: 0, to: entries.count, by: Self.matchChunkSize).map { $0..<min($0 + Self.matchChunkSize, entries.count) }
+        return ParallelMap.map(chunks, minimumParallelCount: 2) { chunk in
+            var hits: [(result: MusicSearchResult, tier: MusicSearchMatchTier)] = []
+            for index in chunk {
+                guard include(entries[index].song) else { continue }
+                let details = MusicSearchMatcher.matchDetails(precomputed: entries[index].fields, query: query, exactOnly: exactOnly)
+                let score = details.reduce(0) { $0 + $1.score }
+                guard score > 0 else { continue }
+                // A result's tier is the weakest tier across its per-token details.
+                let tier = details.map(\.kind.tier).max() ?? .primary
+                hits.append((MusicSearchResult(song: entries[index].song, score: score, details: details), tier))
+            }
+            return hits
+        }.flatMap { $0 }
+    }
+
+    /// Songs matched per task: large enough that handing out the tasks costs nothing, small enough to balance them.
+    private static let matchChunkSize = 64
 }
