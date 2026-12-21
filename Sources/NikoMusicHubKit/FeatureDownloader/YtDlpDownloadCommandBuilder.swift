@@ -1,7 +1,12 @@
 import Foundation
 
 enum YtDlpDownloadCommandBuilder {
-    static let progressTemplate = "NIKO_PROGRESS:%(progress)s"
+    /// Only the percentage: `DownloaderProgressParsing` needs nothing else of yt-dlp's progress.
+    static let progressTemplate = "NIKO_PROGRESS:%(progress._percent_str)s"
+    /// At most four progress lines a second while data flows fast. A download that is slower than that still
+    /// prints a line for each block it reads, so the stall monitors keep seeing it. Every yt-dlp from
+    /// `YtDlpVersionPolicy.youtubeCompatibilityFloor` on has the option.
+    static let progressIntervalSeconds = "0.25"
     /// `--print` makes yt-dlp quiet, so ffmpeg post-processing would otherwise
     /// be invisible. Emits `NIKO_POSTPROCESS:started:ExtractAudio` etc.
     static let postProcessTemplate =
@@ -34,6 +39,7 @@ enum YtDlpDownloadCommandBuilder {
             args.append(contentsOf: ["--ffmpeg-location", ffmpegLocationURL.path])
         }
         args.append(contentsOf: [
+            "--progress-delta", progressIntervalSeconds,
             "--progress-template", progressTemplate,
             "--progress-template", postProcessTemplate,
             "--print", filePrintMarker,
