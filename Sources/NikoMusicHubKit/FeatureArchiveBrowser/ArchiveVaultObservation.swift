@@ -554,6 +554,19 @@ final class ArchiveVaultObservation: ObservableObject {
         return Self.blocksGenericFileActions(at: Self.vaultCanonicalPath(song.folderPath), snapshot: snapshot)
     }
 
+    /// What a card shows for `blocksGenericFileActions(for:)`, without a look at
+    /// the disk for a song of the last card pass. It only enables a control; the
+    /// action behind the control asks `blocksGenericFileActions(for:)`.
+    func cardBlocksFileActions(for song: Song) -> Bool {
+        if let presentation = presentation(for: song) { return presentation.blocksFileActions }
+        // A song with a snapshot has a card while the Vault is on.
+        if context != nil, cardsMatchContext, cardsMatchPathIndex,
+           !liveSongIDs.contains(song.id), cardFolders.knownFolder(at: song.folderPath.path) != nil {
+            return false
+        }
+        return blocksGenericFileActions(for: song)
+    }
+
     private static func blocksGenericFileActions(at songPath: String, snapshot: ProjectVaultRuntimeSnapshot) -> Bool {
         if let restore = snapshot.restore,
            restore.projectID == snapshot.record.id,

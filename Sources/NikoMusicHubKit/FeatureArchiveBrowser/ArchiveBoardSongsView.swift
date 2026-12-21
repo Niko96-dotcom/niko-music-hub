@@ -84,7 +84,7 @@ struct ArchiveBoardSongCard: View, Equatable {
             onPlay: { viewModel.audition(song) },
             onOpenProject: { try? viewModel.fileAccess.openLatestCPR(for: song) },
             onRevealInFinder: { viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: song)) },
-            canRevealInFinder: viewModel.fileAccess.preferredRevealURL(for: song) != nil,
+            canRevealInFinder: !viewModel.vault.cardBlocksFileActions(for: song),
             onWorkflowStatusChange: { viewModel.metadata.applyWorkflowStatus($0, for: song) }
         )
     }

@@ -244,6 +244,12 @@ final class ArchiveVaultController {
         observation.blocksGenericFileActions(for: song)
     }
 
+    /// What a card shows for `blocksGenericProjectVaultFileActions(for:)`,
+    /// prepared with the card. The action behind the control asks again.
+    func cardBlocksFileActions(for song: Song) -> Bool {
+        observation.cardBlocksFileActions(for: song)
+    }
+
     /// The card answers from the last card rebuild; the live file-action check
     /// here also refuses a lock that newer snapshots brought before the cards
     /// were rebuilt.
@@ -494,16 +500,19 @@ final class ArchiveVaultController {
     }
 
     var projectVaultActivityMessages: [String: String] {
-        var messages: [String: String] = [:]
-        for (index, operation) in operations.pendingOperations.enumerated() {
-            messages[operation.songID] = "Queued · \(index + 1) ahead"
-        }
-        if let operation = operations.activeOperation {
-            messages[operation.songID] = dialogs.projectVaultRestoreProgress?.title
-                ?? projectVaultLiveArchivePhaseMessage(for: operation.songID)
+        let songIDs = Set(operations.pendingOperations.map(\.songID) + [operations.activeOperation?.songID].compactMap(\.self))
+        return songIDs.reduce(into: [:]) { $0[$1] = projectVaultActivityMessage(for: $1) }
+    }
+
+    /// One card's activity line. A list row asks for its own, so only the row of
+    /// the running operation looks up the archive phase.
+    func projectVaultActivityMessage(for songID: String) -> String? {
+        if let operation = operations.activeOperation, operation.songID == songID {
+            return dialogs.projectVaultRestoreProgress?.title
+                ?? projectVaultLiveArchivePhaseMessage(for: songID)
                 ?? operation.startMessage
         }
-        return messages
+        return operations.pendingOperations.lastIndex { $0.songID == songID }.map { "Queued · \($0 + 1) ahead" }
     }
 
     func projectVaultQueueMessage(for song: Song) -> String? {

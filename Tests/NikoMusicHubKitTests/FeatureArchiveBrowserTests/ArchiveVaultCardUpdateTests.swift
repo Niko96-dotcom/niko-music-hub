@@ -7,7 +7,7 @@ import XCTest
 
 /// A card pass builds only the cards that can have changed and keeps the other
 /// songs' resolved folders. These tests hold it to the map a build of every card
-/// gives.
+/// gives, and hold every action to its own look at the disk.
 @MainActor
 final class ArchiveVaultCardUpdateTests: XCTestCase {
     // MARK: - Every pass equals a full rebuild
@@ -27,6 +27,12 @@ final class ArchiveVaultCardUpdateTests: XCTestCase {
                 XCTAssertEqual(
                     fast.presentationsBySongID, full.presentationsBySongID, "seed \(seed), step \(step): \(label)"
                 )
+                for song in world.songs {
+                    XCTAssertEqual(
+                        fast.cardBlocksFileActions(for: song), full.blocksGenericFileActions(for: song),
+                        "seed \(seed), step \(step): \(label), \(song.id)"
+                    )
+                }
                 guard fast.presentationsBySongID == full.presentationsBySongID else { return }
                 seen.formUnion(fast.presentationsBySongID.values.flatMap(Self.traits))
             }
@@ -81,6 +87,63 @@ final class ArchiveVaultCardUpdateTests: XCTestCase {
         }))
         XCTAssertNil(store.vault.projectVaultPresentation(for: moved))
         XCTAssertNotNil(store.vault.projectVaultPresentation(for: edited))
+    }
+
+    /// The hard line: what a card shows never answers a Vault lookup, a file
+    /// action or a status change.
+    func testAStaleCardNeverDecidesAFileActionOrAVaultLookup() throws {
+        let world = try World(seed: 1)
+        defer { world.remove() }
+        let store = ArchiveLibraryStore(
+            context: TestToolContext.make(settingsStore: InMemorySettingsStore(world.settings)),
+            archiveRootWatcher: NoopArchiveRootWatcher()
+        )
+        let song = world.songs[0]
+        let (copy, generation) = try world.verifiedCopy(of: world.songs[1])
+        store.applyCatalogEdit(.load(world.songs))
+        store.vault.observation.stageSnapshots([copy])
+        store.vault.rebuildProjectVaultPresentationCache()
+        XCTAssertNil(store.vault.projectVaultSnapshot(for: song))
+        XCTAssertFalse(store.vault.cardBlocksFileActions(for: song))
+        XCTAssertNotNil(store.fileAccess.preferredRevealURL(for: song))
+
+        // The song's folder now leads into the Vault copy of another project.
+        try world.replaceWithLink(song, to: generation)
+
+        XCTAssertFalse(store.vault.cardBlocksFileActions(for: song), "the card is stale until the next scan")
+        XCTAssertEqual(store.vault.projectVaultSnapshot(for: song)?.record.id, copy.record.id)
+        XCTAssertTrue(store.vault.blocksGenericProjectVaultFileActions(for: song))
+        XCTAssertNil(store.fileAccess.preferredRevealURL(for: song))
+        XCTAssertFalse(store.vault.canMutateWorkflowStatus(for: song))
+    }
+
+    /// A list row asks for its own line; the board asks for all of them.
+    func testOneSongsActivityLineIsItsLineOfTheQueue() throws {
+        let world = try World(seed: 1)
+        defer { world.remove() }
+        let store = ArchiveLibraryStore(
+            context: TestToolContext.make(settingsStore: InMemorySettingsStore(world.settings)),
+            archiveRootWatcher: NoopArchiveRootWatcher()
+        )
+        store.applyCatalogEdit(.load(world.songs))
+        let queue = store.vault.operations
+        defer { queue.cancelForTeardown() }
+        for song in world.songs.prefix(3) {
+            queue.enqueue(
+                songID: song.id, projectKey: song.id, songName: song.displayTitle, label: "Archive",
+                startMessage: "Starting \(song.displayTitle)", rootIDs: [], trigger: nil, perform: { true }
+            )
+        }
+
+        let expected = [
+            world.songs[0].id: "Starting Song 0",
+            world.songs[1].id: "Queued · 1 ahead",
+            world.songs[2].id: "Queued · 2 ahead",
+        ]
+        XCTAssertEqual(store.vault.projectVaultActivityMessages, expected)
+        for song in world.songs {
+            XCTAssertEqual(store.vault.projectVaultActivityMessage(for: song.id), expected[song.id])
+        }
     }
 }
 
