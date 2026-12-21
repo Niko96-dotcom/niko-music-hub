@@ -53,7 +53,7 @@ struct HelperToolsHealthStrip: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .hubSurface(.card, state: stripState, cornerRadius: HubDesignSystem.Radius.popover)
         .task {
-            await refresh()
+            refresh()
         }
     }
 
@@ -117,11 +117,11 @@ struct HelperToolsHealthStrip: View {
         }
     }
 
-    /// Opening the popover probes every helper again, as before; the rows
-    /// show the owner's answers as they arrive.
-    private func refresh() async {
+    /// Opening the popover probes every helper again, all at the same time;
+    /// the rows show the owner's answers as they arrive.
+    private func refresh() {
         for tool in [HelperTool.ytDlp, .ffmpeg, .demucsMlx] {
-            await helperHealth.recheck(tool)
+            helperHealth.refresh(tool)
         }
     }
 
