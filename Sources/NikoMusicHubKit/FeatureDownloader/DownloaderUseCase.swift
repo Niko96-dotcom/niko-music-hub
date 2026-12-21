@@ -88,16 +88,19 @@ final class DownloaderUseCase: DownloaderUseCaseRunning, Sendable {
     static let activityVerb = "Downloading"
     private let downloader: any DownloadRunning
     private let helperProbe: HelperToolProbe
+    private let helperHealth: HelperToolHealth?
     private let jobRunner: any JobRunning
     private let settingsStore: any SettingsStore
     private let simulateRunner: any ExternalProcessRunning
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private var locator: HelperToolLocator { helperProbe.locator }
 
-    /// `sleep` waits out the retry backoff in seconds; tests pass one that returns at once.
+    /// `helperHealth` gets the answer of the check at download start. `sleep` waits out the retry backoff in
+    /// seconds; tests pass one that returns at once.
     init(
         downloader: any DownloadRunning,
         helperProbe: HelperToolProbe,
+        helperHealth: HelperToolHealth? = nil,
         jobRunner: any JobRunning,
         settingsStore: any SettingsStore,
         simulateRunner: any ExternalProcessRunning,
@@ -105,6 +108,7 @@ final class DownloaderUseCase: DownloaderUseCaseRunning, Sendable {
     ) {
         self.downloader = downloader
         self.helperProbe = helperProbe
+        self.helperHealth = helperHealth
         self.jobRunner = jobRunner
         self.settingsStore = settingsStore
         self.simulateRunner = simulateRunner
@@ -116,58 +120,16 @@ final class DownloaderUseCase: DownloaderUseCaseRunning, Sendable {
     func simulateAndEnqueue(url: URL, options: DownloadJobOptions) async throws -> Job {
         let settings = try loadSettingsForDownload()
 
-        let status = await helperProbe.status(of: .ytDlp, settings: settings.helperTools)
+        // The version check and the title lookup each start yt-dlp, which can take seconds, so they run at the
+        // same time. The check decides: when it fails, leaving this scope cancels the lookup and waits for it,
+        // and the lookup's own answer or error is dropped.
+        async let title = lookUpTitle(url: url, options: options, settings: settings.helperTools)
+        let status = await checkYtDlp(settings: settings.helperTools)
+        try Task.checkCancellation()
         guard case .ready = status else {
             throw DownloadUseCaseError.ytDlpUnavailable(status)
         }
-
-        guard let ytDlpURL = locator.resolve(.ytDlp, settings: settings.helperTools) else {
-            throw DownloadUseCaseError.ytDlpUnavailable(.missing)
-        }
-
-        let simulateRequest = ExternalProcessRequest(
-            executableURL: ytDlpURL,
-            arguments: YtDlpDownloadCommandBuilder.simulateArguments(
-                formatSelection: options.formatSelection,
-                sourceURL: url,
-                ffmpegLocationURL: DownloaderHelperToolResolver.ffmpegLocationURL(settings: settings.helperTools, locator: locator),
-                playlistMode: options.playlistMode
-            ),
-            environment: DownloaderHelperToolResolver.processEnvironment(settings: settings.helperTools, locator: locator),
-            timeoutSeconds: 30
-        )
-
-        let simulateTitle: String
-        do {
-            let result = try await simulateRunner.run(simulateRequest)
-            if result.exitCode != 0 {
-                throw DownloadUseCaseError.failed(DownloadFailure(
-                    kind: .processFailed,
-                    message: Self.ytDlpFailureMessage(from: result),
-                    isRetryable: false,
-                    outputs: []
-                ))
-            }
-            // Playlist mode prints one title per entry; name the job after the first.
-            let title = result.standardOutput
-                .split(whereSeparator: \.isNewline)
-                .lazy
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .first { !$0.isEmpty } ?? ""
-            simulateTitle = title.isEmpty ? Self.fallbackJobTitle(for: url) : title
-        } catch let error as DownloadUseCaseError {
-            throw error
-        } catch {
-            if error is CancellationError {
-                throw error
-            }
-            throw DownloadUseCaseError.failed(DownloadFailure(
-                kind: .processFailed,
-                message: error.localizedDescription,
-                isRetryable: false,
-                outputs: []
-            ))
-        }
+        let simulateTitle = try await title
 
         let capturedUseCase = self
         let capturedURL = url
@@ -194,6 +156,61 @@ final class DownloaderUseCase: DownloaderUseCaseRunning, Sendable {
         }
 
         return job
+    }
+
+    private func checkYtDlp(settings: HelperToolSettings) async -> HelperToolStatus {
+        guard let helperHealth else { return await helperProbe.status(of: .ytDlp, settings: settings) }
+        return await helperHealth.checkForRun(.ytDlp, settings: settings)
+    }
+
+    /// Asks yt-dlp for the media title, which names the job.
+    private func lookUpTitle(url: URL, options: DownloadJobOptions, settings: HelperToolSettings) async throws -> String {
+        guard let ytDlpURL = locator.resolve(.ytDlp, settings: settings) else {
+            throw DownloadUseCaseError.ytDlpUnavailable(.missing)
+        }
+
+        let simulateRequest = ExternalProcessRequest(
+            executableURL: ytDlpURL,
+            arguments: YtDlpDownloadCommandBuilder.simulateArguments(
+                formatSelection: options.formatSelection,
+                sourceURL: url,
+                ffmpegLocationURL: DownloaderHelperToolResolver.ffmpegLocationURL(settings: settings, locator: locator),
+                playlistMode: options.playlistMode
+            ),
+            environment: DownloaderHelperToolResolver.processEnvironment(settings: settings, locator: locator),
+            timeoutSeconds: 30
+        )
+
+        do {
+            let result = try await simulateRunner.run(simulateRequest)
+            if result.exitCode != 0 {
+                throw DownloadUseCaseError.failed(DownloadFailure(
+                    kind: .processFailed,
+                    message: Self.ytDlpFailureMessage(from: result),
+                    isRetryable: false,
+                    outputs: []
+                ))
+            }
+            // Playlist mode prints one title per entry; name the job after the first.
+            let title = result.standardOutput
+                .split(whereSeparator: \.isNewline)
+                .lazy
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty } ?? ""
+            return title.isEmpty ? Self.fallbackJobTitle(for: url) : title
+        } catch let error as DownloadUseCaseError {
+            throw error
+        } catch {
+            if error is CancellationError {
+                throw error
+            }
+            throw DownloadUseCaseError.failed(DownloadFailure(
+                kind: .processFailed,
+                message: error.localizedDescription,
+                isRetryable: false,
+                outputs: []
+            ))
+        }
     }
 
     /// Direct download for programmatic consumers (e.g. Stems): pre-existing

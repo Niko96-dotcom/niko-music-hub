@@ -20,7 +20,8 @@ public final class HelperToolHealth: ObservableObject, @unchecked Sendable {
     /// completion even when the status value does not change.
     @Published public private(set) var probing: Set<HelperTool> = []
     /// Run-time gates (a download, the Converter's FFmpeg fallback) probe again
-    /// with it, so they never act on an old status.
+    /// with it, so they never act on an old status. A download start goes through
+    /// `checkForRun`, which also keeps the answer.
     public let probe: HelperToolProbe
     public var locator: HelperToolLocator { probe.locator }
 
@@ -89,6 +90,20 @@ public final class HelperToolHealth: ObservableObject, @unchecked Sendable {
             if Task.isCancelled { break }
         }
         return statuses[tool] ?? .missing
+    }
+
+    /// The check of a run-time gate that is about to start `tool`: always a fresh probe with the caller's
+    /// `settings`. It runs in the caller's task, so cancelling the caller ends the helper process too. The answer
+    /// becomes the last status, unless the caller was cancelled or a probe that started later owns it.
+    @MainActor
+    public func checkForRun(_ tool: HelperTool, settings: HelperToolSettings) async -> HelperToolStatus {
+        askedFor.insert(tool)
+        let generation = probeGenerations[tool]
+        let (status, resolvedPath) = await probe.statusWithResolvedURL(of: tool, settings: settings)
+        if !Task.isCancelled, probeGenerations[tool] == generation, running[tool] == nil {
+            commit(status, of: tool, resolvedPath: resolvedPath)
+        }
+        return status
     }
 
     /// Helpers changed on disk or in settings: probe again every helper a
@@ -196,6 +211,11 @@ public final class HelperToolHealth: ObservableObject, @unchecked Sendable {
         running[tool] = nil
         probing.remove(tool)
         guard !wasCancelled else { return }
+        commit(status, of: tool, resolvedPath: resolvedPath)
+    }
+
+    @MainActor
+    private func commit(_ status: HelperToolStatus, of tool: HelperTool, resolvedPath: URL?) {
         probedPaths[tool] = resolvedPath
         if statuses[tool] != status {
             statuses[tool] = status

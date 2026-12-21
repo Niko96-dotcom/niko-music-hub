@@ -637,6 +637,7 @@ public extension DownloaderViewModel {
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: context.processRunner),
             helperProbe: context.helperHealth.probe,
+            helperHealth: context.helperHealth,
             jobRunner: context.jobRunner,
             settingsStore: context.settingsStore,
             simulateRunner: context.processRunner
