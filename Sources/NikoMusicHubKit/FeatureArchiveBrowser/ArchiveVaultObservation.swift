@@ -364,6 +364,14 @@ final class ArchiveVaultObservation: ObservableObject {
         return snapshotsByPath[Self.vaultCanonicalPath(song.folderPath)]
     }
 
+    /// `ProjectVaultCardPresentation.allowsWorkflowMutation` for the folder as it
+    /// resolves on disk now. Without a snapshot a card never refuses.
+    func snapshotAllowsWorkflowMutation(for song: Song) -> Bool {
+        guard let context, !snapshotsByPath.isEmpty else { return true }
+        let folder = ArchiveVaultCardFolders.resolve(song.folderPath, activeRoot: cardFolders.activeRoot)
+        return makePresentation(for: song, in: folder, context: context)?.allowsWorkflowMutation ?? true
+    }
+
     func archivedOnlySnapshots(from snapshots: [ProjectVaultRuntimeSnapshot]) -> [ProjectVaultRuntimeSnapshot] {
         guard let generationResolver = context?.generationReviewResolver else {
             return []

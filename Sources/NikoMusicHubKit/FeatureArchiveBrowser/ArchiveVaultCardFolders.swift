@@ -8,7 +8,8 @@ import NikoMusicCore
 ///
 /// For display only. A kept folder says which card a song shows; a Vault
 /// action, an admission or a permission check resolves the song's folder again
-/// (`ArchiveVaultObservation.snapshot(for:)`, `blocksGenericFileActions(for:)`).
+/// (`ArchiveVaultObservation.snapshot(for:)`, `blocksGenericFileActions(for:)`,
+/// `snapshotAllowsWorkflowMutation(for:)`).
 struct ArchiveVaultCardFolders {
     struct Folder: Equatable, Sendable {
         /// The folder's key in the snapshot path index (`KeepLocalPins.canonicalFolderPath`).
@@ -66,7 +67,8 @@ struct ArchiveVaultCardFolders {
         return folders.compactMap(\.self)
     }
 
-    private static func resolve(_ folder: URL, activeRoot: [String]?) -> Folder {
+    /// Looks at the disk and keeps nothing.
+    static func resolve(_ folder: URL, activeRoot: [String]?) -> Folder {
         let resolved = folder.standardizedFileURL.resolvingSymlinksInPath()
         let canonicalPath = KeepLocalPins.canonicalPath(ofResolvedFolder: resolved)
         return Folder(

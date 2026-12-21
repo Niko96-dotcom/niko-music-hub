@@ -117,6 +117,35 @@ final class ArchiveVaultCardUpdateTests: XCTestCase {
         XCTAssertFalse(store.vault.canMutateWorkflowStatus(for: song))
     }
 
+    /// A copy in progress blocks no file action, so only the state of the live
+    /// snapshot refuses the status change.
+    func testAStaleCardNeverAllowsAStatusChangeDuringACopy() throws {
+        let world = try World(seed: 1)
+        defer { world.remove() }
+        let store = ArchiveLibraryStore(
+            context: TestToolContext.make(settingsStore: InMemorySettingsStore(world.settings)),
+            archiveRootWatcher: NoopArchiveRootWatcher()
+        )
+        let (song, copied) = (world.songs[0], world.songs[1])
+        let (made, _) = try world.verifiedCopy(of: copied)
+        var transfer = try XCTUnwrap(made.transfer)
+        transfer.plantJournalState(.copyingToArchiveStaging)
+        store.applyCatalogEdit(.load(world.songs))
+        store.vault.observation.stageSnapshots([ProjectVaultRuntimeSnapshot(record: made.record, transfer: transfer)])
+        store.vault.rebuildProjectVaultPresentationCache()
+        XCTAssertTrue(store.vault.canMutateWorkflowStatus(for: song))
+        XCTAssertFalse(store.vault.canMutateWorkflowStatus(for: copied))
+
+        // The song's folder now leads to the folder that is being copied.
+        try world.replaceWithLink(song, to: copied.folderPath)
+        store.vault.refreshProjectVaultPresentationContext()
+
+        XCTAssertFalse(store.vault.blocksGenericProjectVaultFileActions(for: song))
+        XCTAssertFalse(store.vault.canMutateWorkflowStatus(for: song))
+        store.metadata.updateWorkflowStatus(for: song, status: .prod)
+        XCTAssertEqual(store.songs.first { $0.id == song.id }?.workflowStatus, .song)
+    }
+
     /// A list row asks for its own line; the board asks for all of them.
     func testOneSongsActivityLineIsItsLineOfTheQueue() throws {
         let world = try World(seed: 1)

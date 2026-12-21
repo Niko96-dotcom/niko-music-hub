@@ -250,12 +250,13 @@ final class ArchiveVaultController {
         observation.cardBlocksFileActions(for: song)
     }
 
-    /// The card answers from the last card rebuild; the live file-action check
-    /// here also refuses a lock that newer snapshots brought before the cards
-    /// were rebuilt.
+    /// The card answers from the last card rebuild; the live checks here also
+    /// refuse a lock that newer snapshots brought before the cards were rebuilt,
+    /// and a Vault project the folder leads to since then.
     func canMutateWorkflowStatus(for song: Song) -> Bool {
-        guard !blocksGenericProjectVaultFileActions(for: song) else { return false }
-        return projectVaultPresentation(for: song)?.allowsWorkflowMutation ?? true
+        guard !blocksGenericProjectVaultFileActions(for: song),
+              projectVaultPresentation(for: song)?.allowsWorkflowMutation ?? true else { return false }
+        return observation.snapshotAllowsWorkflowMutation(for: song)
     }
 
     /// False while the Vault is off or its folders are not chosen: Done is then
