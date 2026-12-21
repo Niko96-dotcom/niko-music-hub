@@ -64,6 +64,46 @@ final class MixdownEstimatorTests: XCTestCase {
         XCTAssertEqual(MixdownKeyEstimator.estimate(url: url)?.key, "C major")
     }
 
+    func testStrongestLagIsBitForBitThePlainLoop() throws {
+        /// One lag after the other, one product after the other.
+        func plainLoop(_ samples: [Float], _ lags: ClosedRange<Int>) -> (lag: Int, correlation: Double)? {
+            var best = (lag: 0, correlation: 0.0)
+            for lag in lags {
+                var sum = 0.0
+                for index in 0..<max(0, samples.count - lag) {
+                    sum += Double(samples[index] * samples[index + lag])
+                }
+                if sum > best.correlation { best = (lag, sum) }
+            }
+            return best.lag > 0 ? best : nil
+        }
+        var random = SystemRandomNumberGenerator()
+        var signals: [String: [Float]] = [
+            "silence": [Float](repeating: 0, count: 1024),
+            // Every lag of the period ties: the smallest must win.
+            "pulses": (0..<1024).map { $0.isMultiple(of: 40) ? 1 : 0 },
+            "alternating": (0..<1024).map { $0.isMultiple(of: 2) ? 0.5 : -0.5 },
+        ]
+        for take in 0..<3 {
+            signals["noise \(take)"] = (0..<1024).map { _ in Float.random(in: -1...1, using: &random) }
+            let frequency = Double.random(in: 60...900, using: &random)
+            signals["tone \(frequency) Hz"] = (0..<1024).map {
+                Float(0.4 * sin(2 * .pi * frequency * Double($0) / 44_100)) + Float.random(in: -0.05...0.05, using: &random)
+            }
+        }
+        // 44.1 kHz, 96 kHz (clamped at the window's end) and ranges shorter than one block of lags.
+        for lags in [110...630, 240...1023, 1...7, 5...12, 1020...1023] {
+            for (name, samples) in signals {
+                let expected = plainLoop(samples, lags)
+                let actual = samples.withUnsafeBufferPointer {
+                    MixdownKeyEstimator.strongestLag(in: $0.baseAddress!, count: $0.count, lags: lags)
+                }
+                XCTAssertEqual(actual?.lag, expected?.lag, "\(name), lags \(lags)")
+                XCTAssertEqual(actual?.correlation.bitPattern, expected?.correlation.bitPattern, "\(name), lags \(lags)")
+            }
+        }
+    }
+
     // MARK: Synthetic files
 
     private func writeClickTrack(bpm: Double, firstOnset: Double, seconds: Double, kick: Bool = false) throws -> URL {
