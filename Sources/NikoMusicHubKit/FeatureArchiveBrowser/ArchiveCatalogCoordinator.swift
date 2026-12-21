@@ -151,6 +151,8 @@ struct SongMetadataRepairResult {
 @MainActor
 struct ArchiveCatalogCoordinator {
     let archiveIndexStore: (any ArchiveIndexStoring)?
+    /// Lets the rescan after launch reuse unchanged songs. Nil: every scan is a full scan.
+    let folderFingerprintStore: SQLiteFolderFingerprintStore?
     let songMetadataStore: (any SongUserMetadataStoring)?
     /// True only when the production metadata store failed to open. A nil
     /// store with this false is the deliberate in-memory mode (tests, smoke
@@ -169,6 +171,7 @@ struct ArchiveCatalogCoordinator {
 
     init(
         archiveIndexStore: (any ArchiveIndexStoring)?,
+        folderFingerprintStore: SQLiteFolderFingerprintStore? = nil,
         songMetadataStore: (any SongUserMetadataStoring)?,
         songMetadataStorageUnavailable: Bool = false,
         collaboratorStore: (any CollaboratorStoring)?,
@@ -179,6 +182,7 @@ struct ArchiveCatalogCoordinator {
     ) {
         self.beforeIncrementalScan = beforeIncrementalScan
         self.archiveIndexStore = archiveIndexStore
+        self.folderFingerprintStore = folderFingerprintStore
         self.songMetadataStore = songMetadataStore
         self.songMetadataStorageUnavailable = songMetadataStorageUnavailable
         self.collaboratorStore = collaboratorStore
@@ -204,11 +208,36 @@ struct ArchiveCatalogCoordinator {
     /// A rescan behind cached songs takes the background worker budget, so it leaves cores and battery to
     /// the live UI. Both budgets keep user-initiated priority: utility moves the walk onto the efficiency
     /// cores and made the rescan after a cached launch about 50 % slower in the referee (2026-10-20).
-    func performScanDetached(roots: [URL], budget: ScanWorkerBudget = .interactive) async throws -> ScanResult {
+    ///
+    /// `cachedSongs` is for the rescan after launch only: a song folder that is proven unchanged keeps its cached
+    /// song (`RescanBaseline`). Without cached songs or a fingerprint store every folder is read.
+    func performScanDetached(
+        roots: [URL],
+        budget: ScanWorkerBudget = .interactive,
+        reusing cachedSongs: [Song] = []
+    ) async throws -> ScanResult {
         try Task.checkCancellation()
         let exclusionTerms = Self.loadExclusionTerms(settingsStore: settingsStore)
-        let scanTask = Task.detached(priority: .userInitiated) {
-            try MusicArchiveScanner(exclusionTerms: exclusionTerms, workerBudget: budget).scan(roots: roots)
+        let store = cachedSongs.isEmpty ? nil : folderFingerprintStore
+        let scanTask = Task.detached(priority: .userInitiated) { [diagnostics] in
+            let scanner = MusicArchiveScanner(exclusionTerms: exclusionTerms, workerBudget: budget)
+            guard let store else { return try scanner.scan(roots: roots) }
+            let baseline: RescanBaseline
+            do {
+                baseline = try store.baseline(for: cachedSongs)
+            } catch {
+                diagnostics.log(.warning, "Song folder fingerprints could not be read; every folder is scanned: \(error)")
+                return try scanner.scan(roots: roots)
+            }
+            let rescan = try scanner.scan(roots: roots, reusing: baseline)
+            diagnostics.log(.info, "Rescan after launch: \(CountCopy.count(rescan.reusedSongCount, "song folder")) unchanged, "
+                + "\(CountCopy.count(rescan.result.songs.count, "song")) in all")
+            do {
+                try store.save(rescan.fingerprints, replacing: baseline)
+            } catch {
+                diagnostics.log(.warning, "Song folder fingerprints could not be saved: \(error)")
+            }
+            return rescan.result
         }
         return try await withTaskCancellationHandler(operation: {
             let result = try await scanTask.value

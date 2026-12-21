@@ -368,6 +368,7 @@ public final class ArchiveLibraryStore: ObservableObject {
     public convenience init(
         context: ToolContext,
         archiveIndexStore: (any ArchiveIndexStoring)? = nil,
+        folderFingerprintStore: SQLiteFolderFingerprintStore? = nil,
         songMetadataStore: (any SongUserMetadataStoring)? = nil,
         songMetadataStorageUnavailable: Bool = false,
         archiveRootWatcher: (any ArchiveRootWatching)? = nil,
@@ -380,6 +381,7 @@ public final class ArchiveLibraryStore: ObservableObject {
         self.init(
             context: context,
             archiveIndexStore: archiveIndexStore,
+            folderFingerprintStore: folderFingerprintStore,
             songMetadataStore: songMetadataStore,
             songMetadataStorageUnavailable: songMetadataStorageUnavailable,
             archiveRootWatcher: archiveRootWatcher,
@@ -395,6 +397,7 @@ public final class ArchiveLibraryStore: ObservableObject {
     init(
         context: ToolContext,
         archiveIndexStore: (any ArchiveIndexStoring)? = nil,
+        folderFingerprintStore: SQLiteFolderFingerprintStore? = nil,
         songMetadataStore: (any SongUserMetadataStoring)? = nil,
         songMetadataStorageUnavailable: Bool = false,
         archiveRootWatcher: (any ArchiveRootWatching)? = nil,
@@ -427,6 +430,7 @@ public final class ArchiveLibraryStore: ObservableObject {
         self.bookmarkProvider = bookmarkProvider
         self.catalog = ArchiveCatalogCoordinator(
             archiveIndexStore: archiveIndexStore,
+            folderFingerprintStore: folderFingerprintStore,
             songMetadataStore: songMetadataStore,
             songMetadataStorageUnavailable: songMetadataStorageUnavailable,
             collaboratorStore: collaboratorStore,
@@ -452,13 +456,13 @@ public final class ArchiveLibraryStore: ObservableObject {
         addressBook.load()
         refreshFirstRunState()
         restartArchiveRootWatching()
-        loadCachedIndexIfAvailable()
+        let cachedIndex = loadCachedIndexIfAvailable()
         Task {
             await self.vault.recoverProjectVaultAndRefresh()
         }
         if archiveRootWatcher != nil, !roots.isEmpty, !runtime.usesFixtureRoot {
             setStatusMessage("Scanning archive...")
-            Task { await scanInBackground() }
+            Task { await scanOrchestrator.scanAfterLaunch(cachedIndex: cachedIndex) }
         }
     }
 
@@ -928,7 +932,7 @@ extension ArchiveLibraryStore {
     /// Cache integrity is applied only for a current loaded result, after those freshness
     /// checks, so a late cache read can neither clear a newer corrupt-row gate nor block a
     /// clean newer scan. Empty/failed cache results never touch the gate.
-    /// Returns the load's task; nothing in the app awaits it, a test does.
+    /// Returns the load's task; the rescan at launch awaits it when it may reuse the cached songs.
     @discardableResult
     func loadCachedIndexIfAvailable() -> Task<Void, Never> {
         let rootsSnapshot = roots
