@@ -175,6 +175,14 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
                     table.insertRows(at: IndexSet(nextIDs.indices.filter { !oldSet.contains(nextIDs[$0]) }), withAnimation: .effectGap)
                     table.endUpdates()
                 }
+            } else if !animated, old != nil, let edit = Self.smallEdit(from: oldIDs, to: nextIDs) {
+                // A status change from a menu, the detail or a key: the other rows stay as they
+                // are, with their measured heights, instead of building every visible card again.
+                enteringIDs = []
+                table.beginUpdates()
+                table.removeRows(at: IndexSet(edit.removed), withAnimation: [])
+                table.insertRows(at: IndexSet(edit.inserted), withAnimation: [])
+                table.endUpdates()
             } else {
                 enteringIDs = []
                 table.reloadData()
@@ -270,6 +278,19 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
     /// touching the selected row, whose pill stands on its own.
     static func showsSeparator(below row: Int, count: Int, selectedRow: Int?) -> Bool {
         row < count - 1 && selectedRow != row && selectedRow != row + 1
+    }
+
+    /// The rows to remove from `old` and then insert for `next` when one or two rows at one place
+    /// differ (a song left or joined the lane); nil for a larger change.
+    static func smallEdit(from old: [String], to next: [String]) -> (removed: Range<Int>, inserted: Range<Int>)? {
+        guard abs(old.count - next.count) <= 2 else { return nil }
+        let shorter = min(old.count, next.count)
+        var head = 0
+        while head < shorter, old[head] == next[head] { head += 1 }
+        var tail = 0
+        while tail < shorter - head, old[old.count - 1 - tail] == next[next.count - 1 - tail] { tail += 1 }
+        let removed = head..<(old.count - tail), inserted = head..<(next.count - tail)
+        return removed.count + inserted.count <= 2 ? (removed, inserted) : nil
     }
 
     /// The one row that moved when `next` is `old` with a single song placed
