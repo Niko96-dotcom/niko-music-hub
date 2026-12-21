@@ -84,6 +84,12 @@ public final class DownloaderViewModel: ObservableObject {
             .sink { [weak self] status in self?.helperStatusChanged(status) }
     }
 
+    /// The pane was shown for the first time (the shell mounts a pane on its first visit and then keeps it):
+    /// yt-dlp is checked now, so the first URL finds the answer.
+    public func onAppear() {
+        context.helperHealth.check(.ytDlp)
+    }
+
     /// Set Up installed yt-dlp, or a path was saved: a URL that failed on
     /// yt-dlp is checked again once it is ready; a ready URL shows the problem.
     private func helperStatusChanged(_ status: HelperToolStatus?) {

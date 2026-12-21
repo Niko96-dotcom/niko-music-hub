@@ -142,6 +142,25 @@ final class DownloadStartCheckTests: XCTestCase {
         XCTAssertTrue(fixture.jobRunner.listJobs().isEmpty)
         XCTAssertNil(fixture.health.statuses[.ytDlp], "a cancelled check is no answer")
     }
+
+    /// The pane asks for yt-dlp when it is first shown, so the first URL finds an answer; the model alone asks for nothing.
+    func testThePaneChecksYtDlpWhenItIsFirstShown() async throws {
+        let runner = GatedYtDlp()
+        runner.check.signal()
+        let fixture = Fixture(runner: runner)
+        let model = DownloaderViewModel(context: fixture.context, useCase: fixture.useCase, debounceDuration: .seconds(60))
+        await passMainQueueTurns(3)
+        XCTAssertEqual(runner.checkStarted.count, 0, "building the model must not start yt-dlp")
+
+        model.onAppear()
+        try await waitUntil("yt-dlp's status", on: fixture.health) { fixture.health.statuses[.ytDlp] != nil }
+        model.onAppear()
+        // The 60 s wait before a new check never runs: the pane's answer covers the first URL.
+        model.urlText = url.absoluteString
+        model.urlTextDidChange()
+        try await waitUntil("the ready URL", on: model) { model.downloadState == .readyToDownload }
+        XCTAssertEqual(runner.checkStarted.count, 1)
+    }
 }
 
 @MainActor
