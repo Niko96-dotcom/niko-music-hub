@@ -128,6 +128,44 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
         XCTAssertEqual(try store.loadLatest(), second)
     }
 
+    /// The load reads the rows in table order and sorts them itself. The reference is SQLite's own `ORDER BY`,
+    /// also where positions are equal, which only a damaged or hand-edited database holds.
+    func testLoadOrderEqualsSQLiteOrderByAlsoForEqualPositions() throws {
+        let databaseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let songs = (0..<300).map { index in
+            Song(folderPath: URL(fileURLWithPath: "/tmp/Order \(index)", isDirectory: true),
+                 originalFolderName: "Order \(index)", displayTitle: "Order \(index)", appNote: String(repeating: "n", count: index * 7))
+        }
+        let snapshot = { (songs: [Song]) in
+            ArchiveIndexSnapshot(roots: ["/archive"], songs: songs, scannedAt: Date(timeIntervalSince1970: 1))
+        }
+        try SQLiteArchiveIndexStore(databaseURL: databaseURL).save(snapshot(songs))
+        // Table order (insertion) and position order now differ.
+        try SQLiteArchiveIndexStore(databaseURL: databaseURL).save(snapshot(songs.reversed()))
+        XCTAssertEqual(try SQLiteArchiveIndexStore(databaseURL: databaseURL).loadLatest()?.songs, songs.reversed())
+
+        for ties in ["position / 7", "position % 5", "-position / 40", "3"] {
+            try executeSQL("UPDATE archive_snapshot_song SET position = \(ties);", databaseURL: databaseURL)
+            let expected = try strings("SELECT song_id FROM archive_snapshot_song ORDER BY position ASC;", databaseURL: databaseURL)
+            XCTAssertEqual(try SQLiteArchiveIndexStore(databaseURL: databaseURL).loadLatest()?.songs.map(\.id), expected, ties)
+        }
+    }
+
+    func testDamagedUTF8InARowLoadsWithReplacementCharacters() throws {
+        let databaseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let store = try SQLiteArchiveIndexStore(databaseURL: databaseURL)
+        let song = Song(folderPath: URL(fileURLWithPath: "/tmp/Song A", isDirectory: true),
+                        originalFolderName: "Song A", displayTitle: "Song A", appNote: "before MARK after")
+        try store.save(ArchiveIndexSnapshot(roots: ["/archive"], songs: [song], scannedAt: Date(timeIntervalSince1970: 1)))
+        try executeSQL("UPDATE archive_snapshot_song SET song_json = replace(song_json, 'MARK', CAST(x'FF' AS TEXT));", databaseURL: databaseURL)
+
+        XCTAssertEqual(try store.loadLatest()?.songs.map(\.appNote), ["before \u{FFFD} after"])
+    }
+
     func testLegacySingleBlobSnapshotLoadsAndMigratesOnSave() throws {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
@@ -261,6 +299,23 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
             XCTAssertFalse(description.localizedCaseInsensitiveContains("database is locked"), description)
         }
         XCTAssertTrue(capturedErrors.isEmpty, "Unexpected persistence errors: \(capturedErrors)")
+    }
+
+    /// The first column of every row, in the order the query returns them.
+    private func strings(_ sql: String, databaseURL: URL) throws -> [String] {
+        var db: OpaquePointer?
+        guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
+            throw SQLiteTestError.open
+        }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw SQLiteTestError.exec }
+        defer { sqlite3_finalize(statement) }
+        var values: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            values.append(String(cString: sqlite3_column_text(statement, 0)))
+        }
+        return values
     }
 
     private func executeSQL(_ sql: String, databaseURL: URL) throws {
