@@ -14,7 +14,10 @@ final class YtDlpFolderInstallTests: XCTestCase {
 
         XCTAssertEqual(tools.server.requests, ["SHA2-256SUMS", "SHA2-256SUMS.sig", "yt-dlp_macos.zip", "ffmpeg.zip", "ffprobe.zip"])
         let folder = try XCTUnwrap(tools.onlyFolder())
-        XCTAssertEqual(try tools.linkTarget(), folder.appendingPathComponent("yt-dlp_macos").path)
+        XCTAssertEqual(
+            try tools.linkTarget(), "../yt-dlp/\(folder.lastPathComponent)/yt-dlp_macos",
+            "relative, so it survives a renamed home folder"
+        )
         XCTAssertEqual(tools.locator.resolve(.ytDlp, settings: HelperToolSettings()), tools.ytDlp)
         XCTAssertTrue(tools.installer.isInstalled(.downloadAndConvert))
         let status = await tools.probe().status(of: .ytDlp, settings: HelperToolSettings())

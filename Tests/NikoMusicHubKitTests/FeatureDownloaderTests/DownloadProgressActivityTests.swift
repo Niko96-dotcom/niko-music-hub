@@ -58,7 +58,7 @@ final class DownloadProgressActivityTests: XCTestCase {
         model.downloadState = .readyToDownload
 
         model.startDownload()
-        for _ in 0..<3 { nextLine.signal() }
+        for _ in 0..<2 { nextLine.signal() }
         try await waitUntil("the full log", on: model) { model.logEntries.count == 2 && model.job != nil }
         await passMainQueueTurns(3)
         clock.advance(by: DownloadStallMonitor.slowHintSeconds + 1)
@@ -79,7 +79,7 @@ private struct RepeatingDownload: DownloaderUseCaseRunning {
     func simulateAndEnqueue(url: URL, options: DownloadJobOptions) async throws -> Job {
         let nextLine = nextLine
         return jobRunner.enqueue(title: "Download: Song", sourceToolID: .downloader) { progress in
-            for line in 1...4 {
+            for line in 1...3 {
                 await nextLine.parkUntilSignaled(times: line)
                 progress.log("NIKO_PROGRESS:  0.1%")
             }

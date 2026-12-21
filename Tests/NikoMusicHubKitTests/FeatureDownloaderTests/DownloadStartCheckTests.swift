@@ -90,15 +90,15 @@ final class DownloadStartCheckTests: XCTestCase {
         let start = fixture.start(url)
         try await runner.checkStarted.wait("the check at start")
 
-        // Set Up finished an install meanwhile: its probe is newer than the check at start.
+        // Set Up finished an install meanwhile: its probe is newer than the check at start, and answers first.
+        runner.setCheckAnswer(ExternalProcessResult(exitCode: 0, standardOutput: "2026.09.01\n", standardError: ""), atOnce: true)
         fixture.health.refresh(.ytDlp)
-        try await runner.checkStarted.wait("the newer probe", times: 2)
-        runner.setCheckAnswer(ExternalProcessResult(exitCode: 0, standardOutput: "2026.09.01\n", standardError: ""))
+        try await fixture.health.waitForProbes(of: [.ytDlp])
+        XCTAssertEqual(fixture.health.statuses[.ytDlp], .ready(version: "2026.09.01"))
         runner.check.signal()
         runner.lookup.signal()
         try await waitFor("the start", start)
-        try await fixture.health.waitForProbes(of: [.ytDlp])
-        XCTAssertEqual(fixture.health.statuses[.ytDlp], .ready(version: "2026.09.01"))
+        XCTAssertEqual(fixture.health.statuses[.ytDlp], .ready(version: "2026.09.01"), "the older answer came last")
 
         // With no other probe, the next start's own answer is the status.
         runner.setCheckAnswer(ExternalProcessResult(exitCode: 0, standardOutput: "2026.09.15\n", standardError: ""))
@@ -229,9 +229,10 @@ private final class GatedYtDlp: StreamingExternalProcessRunning, @unchecked Send
     let answered = TestEvent()
     let lookupEnded = TestEvent()
     private let lookupFails: Bool
-    /// `checkAnswer` is read and written only under `lock`.
+    /// `checkAnswer` and `checkAnswersAtOnce` are read and written only under `lock`.
     private let lock = NSLock()
     private var checkAnswer: ExternalProcessResult
+    private var checkAnswersAtOnce = false
 
     init(
         checkAnswer: ExternalProcessResult = ExternalProcessResult(exitCode: 0, standardOutput: "2026.08.19\n", standardError: ""),
@@ -241,8 +242,9 @@ private final class GatedYtDlp: StreamingExternalProcessRunning, @unchecked Send
         self.lookupFails = lookupFails
     }
 
-    func setCheckAnswer(_ answer: ExternalProcessResult) {
-        lock.withLock { checkAnswer = answer }
+    /// The answer of every check that starts from now on; with `atOnce` it does not wait for `check`.
+    func setCheckAnswer(_ answer: ExternalProcessResult, atOnce: Bool = false) {
+        lock.withLock { (checkAnswer, checkAnswersAtOnce) = (answer, atOnce) }
     }
 
     func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
@@ -255,10 +257,11 @@ private final class GatedYtDlp: StreamingExternalProcessRunning, @unchecked Send
         onStandardError: @escaping @Sendable (String) -> Void
     ) async throws -> ExternalProcessResult {
         if request.arguments == ["--version"] {
+            let (answer, atOnce) = lock.withLock { (checkAnswer, checkAnswersAtOnce) }
             checkStarted.signal()
-            await check.parkUntilSignaled()
+            if !atOnce { await check.parkUntilSignaled() }
             answered.signal()
-            return lock.withLock { checkAnswer }
+            return answer
         }
         lookupStarted.signal()
         defer { lookupEnded.signal() }

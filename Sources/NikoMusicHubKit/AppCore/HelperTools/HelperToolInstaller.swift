@@ -657,16 +657,21 @@ public actor HelperToolInstaller {
     /// Moves the checked folder to its permanent path, then puts a link to it in the place of `bin/yt-dlp` with one
     /// rename. The earlier yt-dlp, a file or a link, runs until that rename; without the rename it stays.
     private func publishYtDlpFolder(_ folder: URL, staging: URL) throws {
-        let installed = ytDlpFolders.appendingPathComponent(staging.lastPathComponent, isDirectory: true)
+        let attempt = staging.lastPathComponent
+        let installed = ytDlpFolders.appendingPathComponent(attempt, isDirectory: true)
+        // Relative, so the link still works after the home folder was renamed or moved to another Mac. It is made
+        // beside the folders because `../yt-dlp` means the same there as in `bin`.
+        let link = ytDlpFolders.appendingPathComponent(attempt + ".link", isDirectory: false)
         try fileManager.createDirectory(at: ytDlpFolders, withIntermediateDirectories: true)
         do {
             try fileManager.moveItem(at: folder, to: installed)
-            let link = staging.appendingPathComponent("yt-dlp-link", isDirectory: false)
             try fileManager.createSymbolicLink(
-                at: link, withDestinationURL: installed.appendingPathComponent(Self.ytDlpExecutable)
+                atPath: link.path,
+                withDestinationPath: "../\(ytDlpFolders.lastPathComponent)/\(attempt)/\(Self.ytDlpExecutable)"
             )
             try installExecutable(from: link, to: locator.managedExecutableURL(for: .ytDlp))
         } catch {
+            try? fileManager.removeItem(at: link)
             try? fileManager.removeItem(at: installed)
             throw error
         }
