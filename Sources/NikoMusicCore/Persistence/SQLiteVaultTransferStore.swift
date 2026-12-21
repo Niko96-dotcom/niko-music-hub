@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SQLite3
 
@@ -129,6 +130,14 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultRestoreStorin
 
     public func allTransferRecords() throws -> [VaultTransferRecord] {
         try query("SELECT record FROM vault_transfers ORDER BY updated_at DESC;", bind: { _ in })
+    }
+
+    /// `allTransferRecords()` for a caller that reads the journal again and
+    /// again: every row is still read, but only a changed one is decoded.
+    public func allTransferRecords(
+        reusing decoded: inout DecodedVaultJournalRows<VaultTransferRecord>
+    ) throws -> [VaultTransferRecord] {
+        try records("SELECT record FROM vault_transfers ORDER BY updated_at DESC;", reusing: &decoded)
     }
 
     public func allTransferRecordsReport() throws -> VaultJournalReadReport<VaultTransferRecord> {
@@ -264,6 +273,14 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultRestoreStorin
         ).filter { $0.phase != .superseded && $0.supersededBy == nil }
     }
 
+    /// `recoverableRestoreRecords()`, decoding only the rows that changed.
+    public func recoverableRestoreRecords(
+        reusing decoded: inout DecodedVaultJournalRows<VaultRestoreRecord>
+    ) throws -> [VaultRestoreRecord] {
+        try records("SELECT record FROM vault_restores ORDER BY updated_at;", reusing: &decoded)
+            .filter { $0.completedAt == nil && $0.phase != .superseded && $0.supersededBy == nil }
+    }
+
     public func reconcileRestoreRecordsForRecovery() throws -> [VaultRestoreRecord] {
         try reconcileRestores(reportingUnreadable: false).records
     }
@@ -364,11 +381,39 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultRestoreStorin
             return try stepRecords(
                 statement,
                 on: db,
-                as: VaultTransferRecord.self,
                 step: step,
-                reportingUnreadable: reportingUnreadable ? .transfers : nil
+                reportingUnreadable: reportingUnreadable ? .transfers : nil,
+                decode: { try decodedRecord(VaultTransferRecord.self, from: $0) }
             )
         }
+    }
+
+    /// Every row of `sql`, which selects only `record`. Like the plain reads it
+    /// throws when a step or a row's decoding fails; `decoded` then stays as it was.
+    private func records<T: Decodable & Sendable>(
+        _ sql: String,
+        reusing decoded: inout DecodedVaultJournalRows<T>
+    ) throws -> [T] {
+        let known = decoded.recordsByBlobDigest
+        var current: [SHA256Digest: T] = [:]
+        let step = stepForTesting ?? { sqlite3_step($0) }
+        let records = try database.withConnection { db in
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+                throw SQLiteArchiveDatabase.StoreError.prepare(SQLiteStatement.errorMessage(db))
+            }
+            return try stepRecords(statement, on: db, step: step, reportingUnreadable: nil) { statement in
+                let digest = SHA256.hash(data: UnsafeRawBufferPointer(
+                    start: sqlite3_column_blob(statement, 0), count: Int(sqlite3_column_bytes(statement, 0))
+                ))
+                let record = try known[digest] ?? decodedRecord(T.self, from: statement)
+                current[digest] = record
+                return record
+            }.records
+        }
+        decoded.recordsByBlobDigest = current
+        return records
     }
 
     /// Reads every row of a prepared statement whose column 0 is the `record`
@@ -379,16 +424,16 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultRestoreStorin
     private func stepRecords<T: Decodable & Sendable>(
         _ statement: OpaquePointer?,
         on db: OpaquePointer?,
-        as type: T.Type,
         step: (OpaquePointer?) -> Int32,
-        reportingUnreadable journal: VaultJournalUnreadableRow.Journal?
+        reportingUnreadable journal: VaultJournalUnreadableRow.Journal?,
+        decode: (OpaquePointer?) throws -> T
     ) throws -> VaultJournalReadReport<T> {
         var report = VaultJournalReadReport<T>(records: [])
         while true {
             switch step(statement) {
             case SQLITE_ROW:
                 do {
-                    report.records.append(try decodedRecord(type, from: statement))
+                    report.records.append(try decode(statement))
                 } catch let error as SQLiteArchiveDatabase.StoreError {
                     guard let journal, case .decode = error else { throw error }
                     report.unreadableRows.append(VaultJournalUnreadableRow(
@@ -508,7 +553,10 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultRestoreStorin
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
             throw SQLiteArchiveDatabase.StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        return try stepRecords(statement, on: db, as: type, step: { sqlite3_step($0) }, reportingUnreadable: journal)
+        return try stepRecords(
+            statement, on: db, step: { sqlite3_step($0) }, reportingUnreadable: journal,
+            decode: { try decodedRecord(type, from: $0) }
+        )
     }
 
     private static func execute(_ sql: String, on db: OpaquePointer) throws {
@@ -576,6 +624,16 @@ public struct SQLiteVaultTransferStore: VaultTransferStoring, VaultRestoreStorin
         }
     }
 
+}
+
+/// The Vault journal rows of a caller's last read, by the SHA-256 of their
+/// `record` blob. Decoding depends on the blob alone, so a row whose blob is
+/// unchanged gives the same record without decoding its manifest again. Rows
+/// that are gone or changed are dropped with the next read.
+public struct DecodedVaultJournalRows<Record: Sendable>: Sendable {
+    fileprivate var recordsByBlobDigest: [SHA256Digest: Record] = [:]
+
+    public init() {}
 }
 
 /// A Vault journal row whose `record` blob could not be decoded: a damaged blob,
