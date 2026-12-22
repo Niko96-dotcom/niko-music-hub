@@ -81,9 +81,9 @@ public enum HubTool: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Up to 1.9.1 a tool ID was a struct whose synthesized `Codable` wrote the object
+/// In older builds a tool ID was a struct whose synthesized `Codable` wrote the object
 /// `{"rawValue": "<id>"}` (Output Inbox rows). Decoding accepts that object and a bare string.
-/// Encoding keeps the object, so a 1.9.1 build still reads a file this build wrote (downgrade).
+/// Encoding keeps the object, so an older build still reads a file this build wrote (downgrade).
 /// An unknown ID is a `DecodingError`.
 extension HubTool: Codable {
     private enum LegacyKey: String, CodingKey { case rawValue }

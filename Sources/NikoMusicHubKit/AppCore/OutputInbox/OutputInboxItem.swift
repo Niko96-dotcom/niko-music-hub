@@ -10,8 +10,8 @@ public enum OutputInboxItemStatus: String, Codable, Sendable, CaseIterable {
 public struct OutputInboxItem: Identifiable, Equatable, Codable, Sendable {
     /// The stored ID of the tool that wrote a row, kept exactly as stored. It stays open on
     /// purpose: a row from a tool this build does not know (an older or newer build wrote it)
-    /// still decodes, is listed and is written back unchanged, as in 1.9.1. Its synthesized
-    /// encoding is 1.9.1's object `{"rawValue": "<id>"}`, so a 1.9.1 build still reads the file
+    /// still decodes, is listed and is written back unchanged. Its synthesized
+    /// encoding is the older object `{"rawValue": "<id>"}`, so an older build still reads the file
     /// after a downgrade; decoding also accepts a bare string. Route and filter by `tool`.
     public struct SourceToolID: Hashable, Codable, Sendable {
         public let rawValue: String

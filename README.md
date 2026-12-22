@@ -67,7 +67,7 @@ Convert a bounce, capture system audio, download a reference, separate stems loc
 ## Built to respect your library
 
 - **Read-only browsing.** Scanning, previews and project opening do not reorganise or rewrite music files.
-- **Optional archival.** Project Vault is off by default. Archiving needs your explicit authorization and a verified copy; the only automatic archiving is a copy of Done songs, which never removes the folder. You can keep a verified copy or archive and free up space, and restores keep the song's workflow stage. See the [Project Vault contract](docs/vault-contract.md).
+- **Optional archival.** Project Vault is off by default. Archiving needs your explicit authorization and a verified copy; the only automatic archiving is a copy of Done songs, which never removes the folder. After archiving, you can keep the folder on this Mac or remove it, and restores keep the song's workflow stage. See the [Project Vault contract](docs/vault-contract.md).
 - **Local workspace.** The index and settings live on your Mac. Downloads and optional helper installation use their respective network services.
 - **One output destination.** Choose where produced files go; the default is `~/Music/Niko Music Hub/Inbox`.
 
