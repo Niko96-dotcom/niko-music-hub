@@ -2,12 +2,7 @@ import SwiftUI
 
 struct StandardErrorCard: View {
     let card: AppErrorCard
-    var onRecovery: ((AppErrorCard.RecoveryActionType) -> Void)?
-
-    init(card: AppErrorCard, onRecovery: ((AppErrorCard.RecoveryActionType) -> Void)? = nil) {
-        self.card = card
-        self.onRecovery = onRecovery
-    }
+    var onRecovery: ((AppErrorCard.RecoveryActionType) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: HubDesignSystem.Spacing.controlGap) {

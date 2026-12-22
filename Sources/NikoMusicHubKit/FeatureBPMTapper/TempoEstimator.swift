@@ -49,20 +49,6 @@ public struct TempoEstimate: Equatable, Sendable {
     public let acceptedIntervalCount: Int
     public let status: TempoEstimatorStatus
     public let intervalAccepted: Bool
-
-    public init(
-        bpm: Double?,
-        tapCount: Int,
-        acceptedIntervalCount: Int,
-        status: TempoEstimatorStatus,
-        intervalAccepted: Bool
-    ) {
-        self.bpm = bpm
-        self.tapCount = tapCount
-        self.acceptedIntervalCount = acceptedIntervalCount
-        self.status = status
-        self.intervalAccepted = intervalAccepted
-    }
 }
 
 /// Reads the tempo of a tap run from the slope of a least-squares line of tap

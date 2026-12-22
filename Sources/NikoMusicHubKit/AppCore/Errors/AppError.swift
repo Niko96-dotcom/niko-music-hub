@@ -19,12 +19,6 @@ struct AppErrorCard {
         let style: ActionStyle
         enum ActionStyle { case primary, secondary, destructive }
         let action: RecoveryActionType
-
-        init(label: String, style: ActionStyle, action: RecoveryActionType) {
-            self.label = label
-            self.style = style
-            self.action = action
-        }
     }
 
     enum RecoveryActionType: Equatable {
@@ -37,19 +31,5 @@ struct AppErrorCard {
         case revealInFinder
         case openTerminal
         case dismiss
-    }
-
-    init(
-        category: AppErrorCategory,
-        label: String,
-        icon: String,
-        body: String,
-        recoveryActions: [RecoveryAction]
-    ) {
-        self.category = category
-        self.label = label
-        self.icon = icon
-        self.body = body
-        self.recoveryActions = recoveryActions
     }
 }

@@ -47,12 +47,6 @@ public struct RecorderAudioLevel: Sendable {
     public let peak: Float
     public let average: Float
     public let elapsedTime: TimeInterval
-
-    public init(peak: Float, average: Float, elapsedTime: TimeInterval) {
-        self.peak = peak
-        self.average = average
-        self.elapsedTime = elapsedTime
-    }
 }
 
 public struct RecorderResult: Sendable {

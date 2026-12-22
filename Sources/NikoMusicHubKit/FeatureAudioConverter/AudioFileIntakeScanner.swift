@@ -104,19 +104,9 @@ public struct AudioFileIntakeScanner {
 }
 
 public struct AudioFileIntakeResult: Equatable, Sendable {
-    public var supportedFiles: [ScannedAudioFile]
-    public var unsupportedFiles: [UnsupportedAudioFile]
-    public var notices: [AudioFileIntakeNotice]
-
-    public init(
-        supportedFiles: [ScannedAudioFile] = [],
-        unsupportedFiles: [UnsupportedAudioFile] = [],
-        notices: [AudioFileIntakeNotice] = []
-    ) {
-        self.supportedFiles = supportedFiles
-        self.unsupportedFiles = unsupportedFiles
-        self.notices = notices
-    }
+    public var supportedFiles: [ScannedAudioFile] = []
+    public var unsupportedFiles: [UnsupportedAudioFile] = []
+    public var notices: [AudioFileIntakeNotice] = []
 }
 
 public struct ScannedAudioFile: Identifiable, Equatable, Sendable {

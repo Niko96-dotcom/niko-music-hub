@@ -3,10 +3,6 @@ import SwiftUI
 struct StatusDot: View {
     let state: JobState
 
-    init(state: JobState) {
-        self.state = state
-    }
-
     var body: some View {
         Image(systemName: symbolName)
             .foregroundStyle(color)

@@ -177,11 +177,6 @@ public enum HubDesignSystem {
         public let color: Color
         public let radius: CGFloat
         public let y: CGFloat
-        public init(color: Color, radius: CGFloat, y: CGFloat) {
-            self.color = color
-            self.radius = radius
-            self.y = y
-        }
     }
 
     public enum Elevation {
