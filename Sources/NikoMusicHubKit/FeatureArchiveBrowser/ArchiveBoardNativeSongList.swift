@@ -71,7 +71,9 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         table.focusRingType = .none
         table.selectionHighlightStyle = .none
         table.intercellSpacing = .zero
-        table.rowHeight = 74
+        // The estimate for a row that is not measured yet. It is the height of a plain card: AppKit moves the
+        // scroll position by the difference, which left a gap above the first card near the top of a lane.
+        table.rowHeight = 50
         table.usesAutomaticRowHeights = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         let column = NSTableColumn(identifier: Self.cellID)

@@ -298,10 +298,7 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
 
                 XCTAssertEqual(table.numberOfRows, songs.count, context)
                 let end = max(0, table.frame.height - fixture.list.contentView.bounds.height)
-                // AppKit measures a row that joins above the ones on screen and moves the position with
-                // the correction (up to a row), so what is on screen stays where it is.
-                let joinsAbove = joins.map { $0 < visible.location } ?? false
-                XCTAssertEqual(fixture.list.contentView.bounds.minY, min(top, end), accuracy: joinsAbove ? 50 : 0.5, context)
+                XCTAssertEqual(fixture.list.contentView.bounds.minY, min(top, end), accuracy: 0.5, context)
                 let rows = table.rows(in: table.visibleRect)
                 if top < end { XCTAssertLessThanOrEqual(abs(rows.location - visible.location), 1, context) }
                 XCTAssertGreaterThan(rows.length, 5, context)
@@ -318,6 +315,28 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
                     XCTAssertEqual(rowView.showsSeparator, ArchiveBoardNativeSongListView.showsSeparator(
                         below: row, count: songs.count, selectedRow: songs.firstIndex { $0.id == selected }), context)
                 }
+            }
+        }
+    }
+
+    /// A song joins as the first card while the lane is scrolled down by less than a card.
+    func testARowThatJoinsAboveNearTheTopLeavesNoGap() throws {
+        let added = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Added"), originalFolderName: "Added", displayTitle: "Added")
+        for animated in [false, true] {
+            for offset in [0, 10, 20, 60] as [CGFloat] {
+                let fixture = makeFixture()
+                defer { fixture.window.close() }
+                let clip = fixture.list.contentView
+                settle(fixture)
+                clip.scroll(to: NSPoint(x: 0, y: offset))
+                fixture.list.reflectScrolledClipView(clip)
+                settle(fixture)
+                fixture.list.apply(ArchiveBoardNativeSongList(
+                    songs: [added] + fixture.songs, selectedSongID: nil, vaultPresentations: [:], vaultActivity: [:],
+                    viewModel: fixture.model, dropLayout: fixture.layout, colorScheme: .light, reduceMotion: true
+                ), animated: animated)
+                settle(fixture)
+                XCTAssertEqual(clip.bounds.minY, offset, accuracy: 0.5, "scrolled by \(offset), animated \(animated)")
             }
         }
     }
