@@ -22,7 +22,7 @@
   <img alt="Apple silicon" src="https://img.shields.io/badge/Apple_silicon-arm64-333431">
 </p>
 
-![Niko Music Hub’s native project board, with twelve demo songs organised across writing and production stages](docs/assets/board.png)
+![Niko Music Hub’s native project board, with 24 demo songs organised across writing and production stages](docs/assets/board.png)
 
 <p align="center"><sub>Real app screenshots with a synthetic demo library. Your music stays yours.</sub></p>
 
@@ -32,13 +32,13 @@ That idea from last month. The mix you sent for feedback. The project called “
 
 | Find your next session | Keep the work moving | Make room with care |
 | --- | --- | --- |
-| Browse Cubase and Ableton projects as a board or searchable library. Search titles, aliases, notes and collaborators. | Track songs from an early idea through production and feedback. Open the project version you need. | Optional Project Vault verifies archive copies, retains recovery records and restores projects when you need them. |
+| Browse Cubase and Ableton projects as a board or searchable library. Search titles, aliases, notes and collaborators. | Track songs from an early idea through production and feedback, and drag them into the order you want. Open the project version you need. | Optional Project Vault verifies archive copies, retains recovery records and restores projects when you need them. |
 
 ## Hear where you left off
 
-Audition a bounce before opening a session. The persistent player follows you between pages. Compare two previews at the same elapsed position, choose a main preview, and keep project versions together.
+Audition a bounce before opening a session. The persistent player follows you between pages. Compare two previews at the same elapsed position, choose a main preview, and keep project versions together. The song page estimates tempo and key from the bounce.
 
-![Song detail with its main Cubase project, version history and song information](docs/assets/song-detail.png)
+![Song detail with its main Cubase project, version history, notes, and estimated tempo and key](docs/assets/song-detail.png)
 
 <details>
 <summary><strong>See preview comparison</strong></summary>
@@ -53,8 +53,8 @@ Convert a bounce, capture system audio, download a reference, separate stems loc
 
 <table>
 <tr>
-<td width="50%"><img src="docs/assets/converter.png" alt="WAV Converter with an audio file ready for conversion"><br><strong>WAV Converter</strong><br>DAW-ready formats, sample rates and bit depths.</td>
-<td width="50%"><img src="docs/assets/bpm-tapper.png" alt="BPM Tapper ready for tapping a tempo"><br><strong>BPM Tapper</strong><br>Find the pulse without leaving your workspace.</td>
+<td width="50%"><img src="docs/assets/converter.png" alt="WAV Converter with a converted and verified audio file"><br><strong>WAV Converter</strong><br>DAW-ready formats, sample rates and bit depths.</td>
+<td width="50%"><img src="docs/assets/bpm-tapper.png" alt="BPM Tapper showing a tapped tempo of 124 BPM"><br><strong>BPM Tapper</strong><br>Find the pulse without leaving your workspace.</td>
 </tr>
 <tr>
 <td><img src="docs/assets/downloader.png" alt="Downloader with format and destination controls"><br><strong>Downloader</strong><br>Bring references into a consistent output workflow.</td>
@@ -67,7 +67,7 @@ Convert a bounce, capture system audio, download a reference, separate stems loc
 ## Built to respect your library
 
 - **Read-only browsing.** Scanning, previews and project opening do not reorganise or rewrite music files.
-- **Optional archival.** Project Vault is off by default. Archiving needs your explicit authorization and a verified copy; the only automatic archiving is a copy of Done songs, which never removes the folder. After archiving, you can keep the folder on this Mac or remove it, and restores keep the song's workflow stage. See the [Project Vault contract](docs/vault-contract.md).
+- **Optional archival.** Project Vault is off by default. When you turn it on, marking a song Done copies its project to your archive folder and verifies the copy; the project stays on this Mac. Removing a project from this Mac always needs your confirmation, and restores keep the song's workflow stage. See the [Project Vault contract](docs/vault-contract.md).
 - **Local workspace.** The index and settings live on your Mac. Downloads and optional helper installation use their respective network services.
 - **One output destination.** Choose where produced files go; the default is `~/Music/Niko Music Hub/Inbox`.
 
@@ -81,7 +81,7 @@ Convert a bounce, capture system audio, download a reference, separate stems loc
 
 Public releases are Developer ID signed and notarized. The release includes a SHA-256 checksum if you want to verify the download. Use **Niko Music Hub → Check for Updates…** for updates; automatic checks are configurable in **Settings → Updates**.
 
-Helper tools: [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) for downloading and some conversions, and [demucs-mlx](docs/user-guide-stem-separation.md) for stem separation. The app downloads them from their official release pages into its own folder (`~/Library/Application Support/Niko Music Hub/Tools`), checks each download's SHA-256 checksum, and never needs Homebrew, Python, or Terminal. Copies you already installed with Homebrew are used too.
+Helper tools: [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) for downloading and some conversions, and [demucs-mlx](docs/user-guide-stem-separation.md) for stem separation. The app downloads them into its own folder (`~/Library/Application Support/Niko Music Hub/Tools`) and never needs Homebrew, Python, or Terminal. It checks every download: FFmpeg and demucs-mlx against SHA-256 checksums built into the app, yt-dlp against the checksum list signed by the yt-dlp project. Copies you already installed with Homebrew are used too.
 
 [Installation guide](docs/install.md) · [Stem separation guide](docs/user-guide-stem-separation.md) · [Report an issue](https://github.com/Niko96-dotcom/niko-music-hub/issues)
 
