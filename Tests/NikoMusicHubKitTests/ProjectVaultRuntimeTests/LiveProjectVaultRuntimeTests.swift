@@ -4910,8 +4910,9 @@ private actor InterruptingRetryProvider: ArchiveStorageProvider {
 // MARK: - Catalog identity from fresh source evidence (Slice 1)
 
 extension LiveProjectVaultRuntimeTests {
-    /// The two live failure paths: a Done song evaluated once from the cached index (whole-second
-    /// timestamps) and once from a fresh scan (nanoseconds) must not fork into two catalog entries.
+    /// The live failure paths: a Done song evaluated once from the cached index (whole-second timestamps in a row
+    /// an older build wrote, exact ones otherwise) and once from a fresh scan (nanoseconds) must not fork into two
+    /// catalog entries.
     func testArchiveDoneSongFromCachedAndFreshRepresentationsWritesOneCatalogEntry() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -4931,8 +4932,15 @@ extension LiveProjectVaultRuntimeTests {
         let indexStore = try SQLiteArchiveIndexStore(database: fixture.database)
         try indexStore.save(ArchiveIndexSnapshot(roots: [fixture.active.path], songs: [fresh], scannedAt: Date()))
         let cached = try XCTUnwrap(try indexStore.loadLatest()?.songs.first)
+        // A row an older build wrote has no exact times, only the whole-second dates.
+        try fixture.database.withConnection { db in
+            let sql = "UPDATE archive_snapshot_song SET song_json = json_remove(song_json, '$.exactFileTimes');"
+            XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        }
+        let cachedByOlderBuild = try XCTUnwrap(try indexStore.loadLatest()?.songs.first)
         XCTAssertEqual(fresh.projectVersions.first?.modifiedAt, onDisk)
-        XCTAssertNotEqual(cached.projectVersions.first?.modifiedAt, onDisk, "the cached index is expected to drop fractional seconds")
+        XCTAssertEqual(cached.projectVersions.first?.modifiedAt, onDisk, "the cached index keeps fractional seconds")
+        XCTAssertNotEqual(cachedByOlderBuild.projectVersions.first?.modifiedAt, onDisk, "an older build's row drops fractional seconds")
 
         let gib: Int64 = 1_073_741_824
         let blocked = try fixture.runtime(capacity: ProjectVaultCapacitySnapshot(
@@ -4940,7 +4948,7 @@ extension LiveProjectVaultRuntimeTests {
             archiveAvailableCapacityBytes: 7 * gib,
             projectedArchiveBytes: 4 * gib
         ))
-        for song in [cached, fresh, cached] {
+        for song in [cachedByOlderBuild, fresh, cached, cachedByOlderBuild] {
             do {
                 _ = try await blocked.archive(song: song, trigger: .workflowDone)
                 XCTFail("expected capacity postponement after the catalog entry is recorded")

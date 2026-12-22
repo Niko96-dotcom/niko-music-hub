@@ -40,6 +40,7 @@ struct StoredSongRowReader {
         let collaboratorNames = try required("collaboratorNames") { try $0.strings() }
         let cprSelectionMode = try required("cprSelectionMode") { try $0.value(CPRSelectionMode.self) }
         let displayTitle = try required("displayTitle") { try $0.string() }
+        let exactFileTimes = try optional("exactFileTimes") { try $0.array { try $0.double() } }
         let folderPath = try required("folderPath") { try $0.url() }
         let ignoredCPRVersionIDs = try required("ignoredCPRVersionIDs") { try $0.strings() }
         let ignoredPreviewCandidateIDs = try required("ignoredPreviewCandidateIDs") { try $0.strings() }
@@ -56,7 +57,7 @@ struct StoredSongRowReader {
         let virtualTitle = try optional("virtualTitle") { try $0.string() }
         let workflowStatus = try optional("workflowStatus") { try $0.value(ProjectWorkflowStatus.self) }
         try expect("}")
-        return Song(
+        let song = Song(
             folderPath: folderPath,
             originalFolderName: originalFolderName,
             displayTitle: displayTitle,
@@ -80,6 +81,7 @@ struct StoredSongRowReader {
             manualMainCPRID: manualMainCPRID,
             ignoredCPRVersionIDs: ignoredCPRVersionIDs
         )
+        return exactFileTimes.map { StoredSongRow(song: song, exactFileTimes: $0).song } ?? song
     }
 
     private mutating func projectVersion() throws -> ProjectVersion {

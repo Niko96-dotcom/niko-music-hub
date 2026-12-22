@@ -30,7 +30,7 @@ final class StoredSongRowReaderTests: XCTestCase {
         var readRows = 0
         for _ in 0..<400 {
             let row = try Self.row(random.song())
-            let decoded = try Self.decoder.decode(Song.self, from: row)
+            let decoded = try Self.decoder.decode(StoredSongRow.self, from: row).song
             // `\u` escapes are the one spelling of the encoder that the reader leaves to `JSONDecoder`.
             guard let read = StoredSongRowReader.song(from: row) else {
                 XCTAssertTrue(String(decoding: row, as: UTF8.self).contains("\\u"), String(decoding: row, as: UTF8.self))
@@ -61,7 +61,7 @@ final class StoredSongRowReaderTests: XCTestCase {
             default: damaged.insert(random.pick(Array(#"0-.e,:"{}[]\n "#.utf8)), at: position)
             }
             guard let read = StoredSongRowReader.song(from: damaged) else { continue }
-            let decoded = try? Self.decoder.decode(Song.self, from: damaged)
+            let decoded = try? Self.decoder.decode(StoredSongRow.self, from: damaged).song
             XCTAssertEqual(read, decoded, "\(position): \(String(decoding: damaged, as: UTF8.self))")
         }
     }
@@ -80,6 +80,33 @@ final class StoredSongRowReaderTests: XCTestCase {
         XCTAssertNil(StoredSongRowReader.song(from: Data((row + " ").utf8)))
     }
 
+    /// Whatever stands in `exactFileTimes`, both ways give the same song: its exact times, or its whole-second ones.
+    func testExactFileTimesAreReadAsJSONDecoderReadsThem() throws {
+        var song = Self.fullSong()
+        song.previewCandidates = []
+        let whole = Date(timeIntervalSince1970: 1_700_000_000), exact = Date(timeIntervalSinceReferenceDate: 1.5)
+        song.projectVersions[0].modifiedAt = whole.addingTimeInterval(0.25)
+        song.latestCPR?.modifiedAt = whole.addingTimeInterval(0.25)
+        let row = String(decoding: try Self.row(song), as: UTF8.self)
+        let stored = "[721692800.25,721692800.25]"
+        XCTAssertTrue(row.contains(#""exactFileTimes":\#(stored),"#))
+        for (value, isRead, time) in [
+            ("[1.5,2.5]", true, exact), ("[15e-1,2.5E+0]", true, exact), ("[]", true, whole), ("[1.5]", true, whole), ("[1.5,2.5,3.5]", true, whole),
+            ("null", false, whole), (#""text""#, false, whole), ("1.5", false, whole), ("{}", false, whole), (#"["1.5",2.5]"#, false, whole),
+            ("[null,2.5]", false, whole), ("[[1.5],2.5]", false, whole), ("[1e400,2.5]", false, whole), ("[1e-400,2.5]", false, whole),
+        ] as [(String, Bool, Date)] {
+            let changed = Data(row.replacingOccurrences(of: stored, with: value).utf8)
+            let decoded = try Self.decoder.decode(StoredSongRow.self, from: changed).song
+            XCTAssertEqual(decoded.projectVersions[0].modifiedAt, time, value)
+            let read = StoredSongRowReader.song(from: changed)
+            XCTAssertEqual(read, isRead ? decoded : nil, value)
+        }
+        let older = Data(row.replacingOccurrences(of: #""exactFileTimes":\#(stored),"#, with: "").utf8)
+        let read = try XCTUnwrap(StoredSongRowReader.song(from: older), "a row of an older build")
+        XCTAssertEqual(read, try Self.decoder.decode(StoredSongRow.self, from: older).song)
+        XCTAssertEqual(read.projectVersions[0].modifiedAt, whole)
+    }
+
     // MARK: - Rows
 
     private static let decoder: JSONDecoder = {
@@ -93,7 +120,7 @@ final class StoredSongRowReaderTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(song)
+        return try encoder.encode(StoredSongRow(song: song))
     }
 
     private static func fullSong() -> Song {
@@ -103,10 +130,10 @@ final class StoredSongRowReaderTests: XCTestCase {
                                      modifiedAt: date, detectedVersionNumber: 3)
         var candidate = PreviewCandidate(
             filePath: folder.appendingPathComponent("Artist - Glühwurm mix.wav"), fileName: "Artist - Glühwurm mix.wav", folderRole: .mixdown,
-            modifiedAt: date.addingTimeInterval(1), detectedRole: .mainMix, detectedVersionNumber: 2, durationSeconds: 181.25,
+            modifiedAt: date.addingTimeInterval(0.123_456_7), detectedRole: .mainMix, detectedVersionNumber: 2, durationSeconds: 181.25,
             confidenceScore: 8.5, confidenceReasons: ["folder:mixdown", "recency"]
         )
-        candidate.namedDeliveryModifiedAt = date.addingTimeInterval(2)
+        candidate.namedDeliveryModifiedAt = date.addingTimeInterval(1.0 / 3)
         return Song(
             folderPath: folder, originalFolderName: "Glühwurm", displayTitle: "Glühwurm 🔥", projectVersions: [version],
             previewCandidates: [candidate], scanWarnings: ["A warning"], sidecarNotes: "Line 1\nLine 2\t\\ end\r\n",
@@ -142,7 +169,7 @@ final class StoredSongRowReaderTests: XCTestCase {
         }
 
         mutating func date() -> Date {
-            Date(timeIntervalSince1970: Double(below(2_000_000_000)))
+            Date(timeIntervalSince1970: Double(below(2_000_000_000)) + pick([0, 0, 0.5, 0.123_456_7]))
         }
 
         mutating func url(isDirectory: Bool = false) -> URL {
