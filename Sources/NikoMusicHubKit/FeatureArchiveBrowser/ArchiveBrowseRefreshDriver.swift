@@ -3,6 +3,12 @@ import NikoMusicCore
 
 protocol ArchiveBrowseProjecting: Sendable {
     func project(_ state: ArchiveBrowseState) async -> ArchiveBrowseResult?
+    /// The index behind the last search, or nil when the projector keeps none.
+    func searchIndex() async -> MusicSearchIndex?
+}
+
+extension ArchiveBrowseProjecting {
+    func searchIndex() async -> MusicSearchIndex? { nil }
 }
 
 /// Serial isolation keeps expensive live searches off the main actor without
@@ -13,6 +19,8 @@ protocol ArchiveBrowseProjecting: Sendable {
 /// global cache). Empty queries never touch the index.
 actor ArchiveBrowseProjector: ArchiveBrowseProjecting {
     private var cachedIndex = MusicSearchIndex()
+
+    func searchIndex() -> MusicSearchIndex? { cachedIndex }
 
     func project(_ state: ArchiveBrowseState) -> ArchiveBrowseResult? {
         guard !Task.isCancelled else { return nil }
@@ -53,7 +61,8 @@ final class ArchiveBrowseRefreshDriver {
 
     func scheduleDebouncedBrowseRecompute(
         snapshot: @escaping @MainActor () -> ArchiveBrowseState?,
-        apply: @escaping @MainActor (ArchiveBrowseResult) -> Void
+        apply: @escaping @MainActor (ArchiveBrowseResult) -> Void,
+        adoptIndex: @escaping @MainActor (MusicSearchIndex) -> Void = { _ in }
     ) {
         debounceTask?.cancel()
         debounceTask = Task { @MainActor [projector, debounceNanoseconds] in
@@ -64,6 +73,9 @@ final class ArchiveBrowseRefreshDriver {
             // Cancellation and publication are checked together on the main actor.
             // A superseding query/catalog/root change cannot slip between them.
             apply(result)
+            // After the results, so handing the index over never delays them.
+            guard let index = await projector.searchIndex(), !Task.isCancelled else { return }
+            adoptIndex(index)
         }
     }
 }

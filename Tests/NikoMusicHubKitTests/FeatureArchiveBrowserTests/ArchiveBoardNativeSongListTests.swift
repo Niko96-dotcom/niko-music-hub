@@ -264,6 +264,107 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
         XCTAssertEqual(table.numberOfRows, songs.count)
     }
 
+    /// A status change from a menu, the detail or a key takes one row out of a lane or puts one in.
+    /// The other rows stay the same views with their heights and the lane keeps its scroll position;
+    /// every row shows its own song, its hairline and its selection.
+    func testAStatusChangeWithoutAnimationKeepsTheOtherRowsAndTheScrollPosition() throws {
+        let added = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Added"), originalFolderName: "Added", displayTitle: "Added")
+        // The row that leaves or joins: above, in and below the rows on screen, and at both ends.
+        for scrolledTo in [100, 199] {
+            for (leaves, joins) in [(0, nil), (nil, 0), (99, nil), (nil, 99), (101, 101), (199, nil), (nil, 200), (5, nil), (nil, 180)] as [(Int?, Int?)] {
+                let context = "scrolled to \(scrolledTo), out \(String(describing: leaves)), in \(String(describing: joins))"
+                let fixture = makeFixture()
+                defer { fixture.window.close() }
+                let table = try XCTUnwrap(fixture.list.documentView as? NSTableView)
+                fixture.window.contentView?.layoutSubtreeIfNeeded()
+                table.scrollRowToVisible(scrolledTo)
+                settle(fixture)
+                let top = fixture.list.contentView.bounds.minY
+                var songs = fixture.songs
+                if let leaves { songs.remove(at: leaves) }
+                if let joins { songs.insert(added, at: joins) }
+                let visible = table.rows(in: table.visibleRect)
+                var views: [String: NSTableRowView] = [:]
+                for row in visible.location..<NSMaxRange(visible) {
+                    views[fixture.songs[row].id] = table.rowView(atRow: row, makeIfNecessary: false)
+                }
+
+                let selected = songs[min(visible.location + 2, songs.count - 1)].id
+                fixture.list.apply(ArchiveBoardNativeSongList(
+                    songs: songs, selectedSongID: selected, vaultPresentations: [:], vaultActivity: [:],
+                    viewModel: fixture.model, dropLayout: fixture.layout, colorScheme: .light, reduceMotion: false
+                ), animated: false)
+                settle(fixture)
+
+                XCTAssertEqual(table.numberOfRows, songs.count, context)
+                let end = max(0, table.frame.height - fixture.list.contentView.bounds.height)
+                XCTAssertEqual(fixture.list.contentView.bounds.minY, min(top, end), accuracy: 0.5, context)
+                let rows = table.rows(in: table.visibleRect)
+                if top < end { XCTAssertLessThanOrEqual(abs(rows.location - visible.location), 1, context) }
+                XCTAssertGreaterThan(rows.length, 5, context)
+                for row in rows.location..<NSMaxRange(rows) {
+                    let cell = try XCTUnwrap(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ArchiveBoardCardCell, context)
+                    let card = try XCTUnwrap(cell.displayedContent?.card)
+                    XCTAssertEqual(card.song, songs[row], context)
+                    XCTAssertEqual(card.isSelected, songs[row].id == selected, context)
+                    let rowView = try XCTUnwrap(table.rowView(atRow: row, makeIfNecessary: false) as? ArchiveBoardCardRow)
+                    if let held = views[songs[row].id] { XCTAssertTrue(rowView === held, "row \(row) was built again, \(context)") }
+                    XCTAssertEqual(rowView.alphaValue, 1, context)
+                    XCTAssertEqual(rowView.frame, table.rect(ofRow: row), context)
+                    XCTAssertEqual(rowView.frame.height, 50, accuracy: 0.5, context)
+                    XCTAssertEqual(rowView.showsSeparator, ArchiveBoardNativeSongListView.showsSeparator(
+                        below: row, count: songs.count, selectedRow: songs.firstIndex { $0.id == selected }), context)
+                }
+            }
+        }
+    }
+
+    /// A song joins as the first card while the lane is scrolled down by less than a card.
+    func testARowThatJoinsAboveNearTheTopLeavesNoGap() throws {
+        let added = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Added"), originalFolderName: "Added", displayTitle: "Added")
+        for animated in [false, true] {
+            for offset in [0, 10, 20, 60] as [CGFloat] {
+                let fixture = makeFixture()
+                defer { fixture.window.close() }
+                let clip = fixture.list.contentView
+                settle(fixture)
+                clip.scroll(to: NSPoint(x: 0, y: offset))
+                fixture.list.reflectScrolledClipView(clip)
+                settle(fixture)
+                fixture.list.apply(ArchiveBoardNativeSongList(
+                    songs: [added] + fixture.songs, selectedSongID: nil, vaultPresentations: [:], vaultActivity: [:],
+                    viewModel: fixture.model, dropLayout: fixture.layout, colorScheme: .light, reduceMotion: true
+                ), animated: animated)
+                settle(fixture)
+                XCTAssertEqual(clip.bounds.minY, offset, accuracy: 0.5, "scrolled by \(offset), animated \(animated)")
+            }
+        }
+    }
+
+    func testASmallEditIsOneOrTwoRowsAtOnePlace() {
+        func edit(_ old: String, _ next: String) -> [Range<Int>]? {
+            ArchiveBoardNativeSongListView.smallEdit(from: old.map(String.init), to: next.map(String.init)).map { [$0.removed, $0.inserted] }
+        }
+        XCTAssertEqual(edit("abcd", "abd"), [2..<3, 2..<2])
+        XCTAssertEqual(edit("abd", "abcd"), [2..<2, 2..<3])
+        XCTAssertEqual(edit("", "a"), [0..<0, 0..<1])
+        XCTAssertEqual(edit("a", ""), [0..<1, 0..<0])
+        XCTAssertEqual(edit("abc", "axc"), [1..<2, 1..<2])
+        XCTAssertEqual(edit("aab", "ab"), [1..<2, 1..<1])
+        XCTAssertNil(edit("abcd", "bacd"))
+        XCTAssertNil(edit("abcd", "bcda"))
+        XCTAssertNil(edit("abcd", "a"))
+        XCTAssertNil(edit("abcd", "bc" + "xy"))
+    }
+
+    /// The list corrects a scroll position past its end on the next turn.
+    private func settle(_ fixture: Fixture) {
+        for _ in 0..<2 {
+            fixture.window.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
     private func makeFixture(boardScroll: ArchiveBoardScrollController? = nil) -> Fixture {
         let model = ArchiveLibraryStore(context: TestToolContext.make())
         let songs = (0..<200).map {

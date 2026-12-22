@@ -21,6 +21,32 @@ struct ArchiveBrowseResult: Equatable, Sendable {
     var isSearching: Bool = false
 }
 
+/// One song replaced in a browse list: its value in the list before and after the
+/// edit (nil where the list does not show it).
+struct ArchiveBrowseListEdit: Equatable, Sendable {
+    let before: Song?
+    let after: Song?
+    /// The list shows the song at the same index as before.
+    let keepsPlace: Bool
+}
+
+/// Names one applied browse list, so a reader that holds the list before it can
+/// take the one-song edit between them instead of projecting the list again.
+struct ArchiveBrowseListVersion: Equatable, Sendable {
+    private(set) var number: UInt64 = 0
+    /// The only difference from the list before; nil when a full pass made the list.
+    private(set) var edit: ArchiveBrowseListEdit?
+
+    func next(_ edit: ArchiveBrowseListEdit?) -> Self {
+        Self(number: number &+ 1, edit: edit)
+    }
+
+    /// The edit that leads from the list `held` names to this one.
+    func edit(since held: Self?) -> ArchiveBrowseListEdit? {
+        held?.number == number &- 1 ? edit : nil
+    }
+}
+
 /// Pure browse projection: shelf → search → filter → sort.
 enum ArchiveBrowseProjection {
     static func shelfSongs(from state: ArchiveBrowseState) -> [Song] {
@@ -30,6 +56,49 @@ enum ArchiveBrowseProjection {
             shelf: state.selectedShelf,
             collaboratorID: state.selectedShelf == .byCollaborator ? state.selectedCollaboratorID : nil
         )
+    }
+
+    /// The list `project(state)` gives when `state.songs` differs from the catalog behind
+    /// `shown` only in the one song of `change`: the song is replaced, moved, added or removed
+    /// in `shown`. Nil when only the full pass is sure to give the same list:
+    ///
+    /// - a search (relevance) and the shelves with their own order or their own clock;
+    /// - a song whose new place is shared with an equal one, because the catalog order
+    ///   decides between them.
+    static func replacing(
+        _ change: SongCatalogChange.ChangedSong,
+        in shown: [Song],
+        state: ArchiveBrowseState
+    ) -> (songs: [Song], edit: ArchiveBrowseListEdit)? {
+        guard state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              state.selectedShelf == .allSongs || state.selectedShelf == .hasStems else { return nil }
+        func listed(_ song: Song) -> Song? {
+            var alone = state
+            alone.songs = [song]
+            return project(alone).filteredSongs.first
+        }
+        let before = listed(change.before), after = listed(change.after)
+        guard before != nil || after != nil else {
+            return (shown, ArchiveBrowseListEdit(before: nil, after: nil, keepsPlace: true))
+        }
+        let order = { ArchiveBrowseSortMode.order($0, $1, mode: state.sortMode) }
+        var songs = shown
+        var oldIndex: Int?
+        if let before {
+            guard let index = songs.index(ofSongWithID: before.id) else { return nil }
+            if let after, order(before, after) == .orderedSame {
+                songs[index] = after
+                return (songs, ArchiveBrowseListEdit(before: before, after: after, keepsPlace: true))
+            }
+            songs.remove(at: index)
+            oldIndex = index
+        }
+        if let after {
+            guard let index = songs.insertionIndex(of: after, order: order) else { return nil }
+            songs.insert(after, at: index)
+            return (songs, ArchiveBrowseListEdit(before: before, after: after, keepsPlace: index == oldIndex))
+        }
+        return (songs, ArchiveBrowseListEdit(before: before, after: nil, keepsPlace: false))
     }
 
     static func project(
@@ -74,5 +143,31 @@ enum ArchiveBrowseProjection {
             skippedSearchMatches: skippedMatches,
             isSearching: !trimmed.isEmpty
         )
+    }
+}
+
+extension Array where Element == Song {
+    /// The first song with this id. Reads the ids in place: `first(where:)` copies every song it passes.
+    func index(ofSongWithID id: String) -> Int? {
+        indices.first { self[$0].id == id }
+    }
+
+    func song(withID id: String) -> Song? {
+        index(ofSongWithID: id).map { self[$0] }
+    }
+
+    /// Where a stable sort by `order` puts `song` in this sorted list, or nil when an equal song is
+    /// there: which of the two comes first is then not in the order itself.
+    func insertionIndex(of song: Song, order: (Song, Song) -> ComparisonResult) -> Int? {
+        var low = startIndex, high = endIndex
+        while low < high {
+            let middle = low + (high - low) / 2
+            switch order(self[middle], song) {
+            case .orderedAscending: low = middle + 1
+            case .orderedDescending: high = middle
+            case .orderedSame: return nil
+            }
+        }
+        return low
     }
 }

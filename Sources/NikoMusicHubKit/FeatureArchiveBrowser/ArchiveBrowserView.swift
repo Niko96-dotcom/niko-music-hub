@@ -205,7 +205,10 @@ private struct ArchiveBrowserPage: View {
         self._previewSession = ObservedObject(wrappedValue: viewModel.previewSession)
         self._previewPlayer = ObservedObject(wrappedValue: viewModel.previewSession.player)
         _boardProjectionCache = StateObject(
-            wrappedValue: ArchiveBoardProjectionCache(songs: viewModel.browse.filteredSongs, preservingOrder: viewModel.browse.isSearching)
+            wrappedValue: ArchiveBoardProjectionCache(
+                songs: viewModel.browse.filteredSongs, preservingOrder: viewModel.browse.isSearching,
+                version: viewModel.browse.listVersion
+            )
         )
     }
 

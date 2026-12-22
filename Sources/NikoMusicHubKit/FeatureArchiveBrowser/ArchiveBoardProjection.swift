@@ -38,23 +38,57 @@ struct ArchiveBoardColumn: Equatable, Identifiable {
 enum ArchiveBoardProjection {
     static func columns(from songs: [Song], preservingOrder: Bool = false) -> [ArchiveBoardColumn] {
         let statuses: [ProjectWorkflowStatus?] = [nil] + ProjectWorkflowStatus.allCases
-        return statuses.map { status in
-            let matching = songs.filter { $0.workflowStatus == status }
-            if preservingOrder {
-                return ArchiveBoardColumn(status: status, songs: matching)
-            }
-            // CPR selection walks version/ignore lists. Derive the key once per member
-            // instead of repeating that walk in every comparison, and sort (index, key)
-            // pairs: moving `(Song, Double)` tuples copied and retained every song's arrays.
-            let keyed = matching.enumerated().map { (index: $0.offset, key: sortKey(for: $0.element)) }
-            let members = keyed
-                .sorted { lhs, rhs in
-                    if lhs.key != rhs.key { return lhs.key < rhs.key }
-                    return matching[lhs.index].effectiveDisplayTitle.localizedCaseInsensitiveCompare(matching[rhs.index].effectiveDisplayTitle) == .orderedAscending
-                }
-                .map { matching[$0.index] }
-            return ArchiveBoardColumn(status: status, songs: members)
+        return statuses.map { column($0, from: songs, preservingOrder: preservingOrder) }
+    }
+
+    /// One of the `columns(from:)`, without the work for the others.
+    static func column(
+        _ status: ProjectWorkflowStatus?, from songs: [Song], preservingOrder: Bool = false
+    ) -> ArchiveBoardColumn {
+        let matching = songs.filter { $0.workflowStatus == status }
+        if preservingOrder {
+            return ArchiveBoardColumn(status: status, songs: matching)
         }
+        // CPR selection walks version/ignore lists. Derive the key once per member
+        // instead of repeating that walk in every comparison, and sort (index, key)
+        // pairs: moving `(Song, Double)` tuples copied and retained every song's arrays.
+        let keyed = matching.enumerated().map { (index: $0.offset, key: sortKey(for: $0.element)) }
+        let members = keyed
+            .sorted { lhs, rhs in
+                laneOrder(matching[lhs.index], lhs.key, matching[rhs.index], rhs.key) == .orderedAscending
+            }
+            .map { matching[$0.index] }
+        return ArchiveBoardColumn(status: status, songs: members)
+    }
+
+    /// By key, then by title. `.orderedSame`: the browse list's order decides.
+    private static func laneOrder(_ lhs: Song, _ lhsKey: Double, _ rhs: Song, _ rhsKey: Double) -> ComparisonResult {
+        if lhsKey != rhsKey { return lhsKey < rhsKey ? .orderedAscending : .orderedDescending }
+        return lhs.effectiveDisplayTitle.localizedCaseInsensitiveCompare(rhs.effectiveDisplayTitle)
+    }
+
+    /// The columns `columns(from:)` gives after one song of the browse list was replaced; only the
+    /// lanes that hold it change. Nil when an equal song shares its new place in the lane, or when
+    /// `columns` is not the projection of the list before: only the full pass is sure then.
+    static func columns(_ columns: [ArchiveBoardColumn], replacing edit: ArchiveBrowseListEdit) -> [ArchiveBoardColumn]? {
+        func lane(of song: Song) -> Int? { columns.firstIndex { $0.status == song.workflowStatus } }
+        let order: (Song, Song) -> ComparisonResult = { laneOrder($0, sortKey(for: $0), $1, sortKey(for: $1)) }
+        var next = columns
+        if let before = edit.before {
+            guard let lane = lane(of: before), let row = columns[lane].songs.index(ofSongWithID: before.id) else { return nil }
+            if let after = edit.after, edit.keepsPlace, after.workflowStatus == before.workflowStatus,
+               order(before, after) == .orderedSame {
+                next[lane].songs[row] = after
+                return next
+            }
+            next[lane].songs.remove(at: row)
+        }
+        if let after = edit.after {
+            guard let lane = lane(of: after),
+                  let row = next[lane].songs.insertionIndex(of: after, order: order) else { return nil }
+            next[lane].songs.insert(after, at: row)
+        }
+        return next
     }
 
     /// The lanes that collapse when the owner collapses empty board columns:
@@ -102,9 +136,12 @@ final class ArchiveBoardProjectionCache: ObservableObject {
 
     private var cachedPreservingOrder: Bool
     private var cachedSongs: [Song]
+    /// The browse list in `cachedSongs`; nil when the caller did not name it.
+    private var cachedVersion: ArchiveBrowseListVersion?
     private(set) var projectionGeneration: UInt64 = 0
 
-    init(songs: [Song], preservingOrder: Bool = false) {
+    init(songs: [Song], preservingOrder: Bool = false, version: ArchiveBrowseListVersion? = nil) {
+        cachedVersion = version
         cachedPreservingOrder = preservingOrder
         cachedSongs = songs
         columns = ArchiveBoardProjection.columns(from: songs, preservingOrder: preservingOrder)
@@ -113,9 +150,20 @@ final class ArchiveBoardProjectionCache: ObservableObject {
 
     /// Rebuild only when the browse projection actually changed. The cached
     /// input is an array value, so its copy-on-write storage is shared with
-    /// the view model until one side changes it.
+    /// the view model until one side changes it. `version` names the list: an edit of one
+    /// song in the held list changes only the lanes that show it.
     @discardableResult
-    func refresh(with songs: [Song], preservingOrder: Bool = false) -> Bool {
+    func refresh(with songs: [Song], preservingOrder: Bool = false, version: ArchiveBrowseListVersion? = nil) -> Bool {
+        defer { cachedVersion = version }
+        if let edit = version?.edit(since: cachedVersion), !preservingOrder, !cachedPreservingOrder,
+           let next = ArchiveBoardProjection.columns(columns, replacing: edit),
+           next.reduce(0, { $0 + $1.songs.count }) == songs.count {
+            cachedSongs = songs
+            guard edit.before != nil || edit.after != nil else { return false }
+            columns = next
+            projectionGeneration &+= 1
+            return true
+        }
         guard !songs.equalsConcurrently(cachedSongs) || preservingOrder != cachedPreservingOrder else { return false }
 
         cachedPreservingOrder = preservingOrder
