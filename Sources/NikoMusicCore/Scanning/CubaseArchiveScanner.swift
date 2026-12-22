@@ -43,11 +43,24 @@ public struct MusicArchiveScanner: Sendable {
     }
 
     public func scan(roots: [URL]) throws -> ScanResult {
+        try scan(roots: roots, reusing: nil).result
+    }
+
+    /// `scan(roots:)` that takes the song of each folder that `baseline` proves unchanged instead of reading its
+    /// files. The result is the one of a full scan: roots, root entries, exclusions and project files at a root
+    /// are read as always, and a folder with any doubt is scanned. `fingerprints` belong to the next baseline;
+    /// `reusedSongCount` songs came from this one.
+    public func scan(
+        roots: [URL],
+        reusing baseline: RescanBaseline?
+    ) throws -> (result: ScanResult, fingerprints: [String: Data], reusedSongCount: Int) {
         try Task.checkCancellation()
         var songs: [Song] = []
         var globalWarnings: [String] = []
         var skippedEntries: [SkippedScanEntry] = []
         var unusableSongFolderIDs: Set<String> = []
+        var fingerprints: [String: Data] = [:]
+        var reusedSongCount = 0
 
         for root in roots {
             try Task.checkCancellation()
@@ -168,7 +181,7 @@ public struct MusicArchiveScanner: Sendable {
                 ))
             }
 
-            var outcomes = try scanSongFolders(songFolders, root: standardizedRoot).makeIterator()
+            var outcomes = try scanSongFolders(songFolders, root: standardizedRoot, reusing: baseline).makeIterator()
             for entry in entries {
                 switch entry {
                 case .skipped(let skipped):
@@ -176,8 +189,13 @@ public struct MusicArchiveScanner: Sendable {
                 case .songFolder:
                     guard let outcome = outcomes.next() else { preconditionFailure("A song folder has no scan outcome") }
                     switch outcome {
-                    case .song(let song):
-                        if let song { songs.append(song) }
+                    case .song(let song, let fingerprint):
+                        songs.append(song)
+                        if let fingerprint { fingerprints[song.id] = fingerprint }
+                    case .reused(let song, let fingerprint):
+                        songs.append(song)
+                        fingerprints[song.id] = fingerprint
+                        reusedSongCount += 1
                     case .failed(let skipped, let unusablePath):
                         if let unusablePath { unusableSongFolderIDs.insert(unusablePath) }
                         skippedEntries.append(skipped)
@@ -193,12 +211,13 @@ public struct MusicArchiveScanner: Sendable {
             if kindOrder != .orderedSame { return kindOrder == .orderedAscending }
             return $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending
         }
-        return ScanResult(
+        let result = ScanResult(
             songs: songs,
             globalWarnings: globalWarnings,
             skippedEntries: skippedEntries,
             unusableSongFolderIDs: unusableSongFolderIDs
         )
+        return (result, fingerprints, reusedSongCount)
     }
 
     /// One archive-root entry in directory order: either already decided, or a song folder whose
@@ -209,7 +228,9 @@ public struct MusicArchiveScanner: Sendable {
     }
 
     private enum FolderOutcome {
-        case song(Song?)
+        /// `fingerprint` is for the next `RescanBaseline`; nil without a baseline and for a folder in doubt.
+        case song(Song, fingerprint: Data?)
+        case reused(Song, fingerprint: Data)
         /// `unusablePath` is set when the song base itself failed, so the incremental merge drops the card.
         case failed(SkippedScanEntry, unusablePath: String?)
     }
@@ -225,14 +246,23 @@ public struct MusicArchiveScanner: Sendable {
     /// Threads scanning song folders at once: the smaller of what the root's volume handles well
     /// (`ScanWorkerBudget.volumeLimit`) and the caller's budget. Each folder is dozens of file opens and
     /// header reads; past a handful of threads the kernel spends the gain on contention (see `ParallelMap`).
-    private func scanThreads(for root: URL) -> Int {
+    private func scanThreads(for root: URL, budget: ScanWorkerBudget) -> Int {
         if let workerLimitOverride { return max(1, workerLimitOverride) }
-        return max(1, min(ScanWorkerBudget.volumeLimit(for: root), workerBudget.maximumWorkers))
+        return max(1, min(ScanWorkerBudget.volumeLimit(for: root), budget.maximumWorkers))
     }
 
-    private func scanOutcome(of folder: URL) throws -> FolderOutcome {
+    private func scanOutcome(of folder: URL, reusing baseline: RescanBaseline?) throws -> FolderOutcome {
         do {
-            return .song(try scanSongFolder(folder))
+            try Task.checkCancellation()
+            guard let baseline, let state = SongFolderState(folder: folder) else {
+                return .song(try scanSongFolder(folder).song, fingerprint: nil)
+            }
+            if let known = baseline.song(for: folder, in: state) {
+                return .reused(known.song, fingerprint: known.fingerprint)
+            }
+            let (song, isComplete) = try scanSongFolder(folder)
+            guard isComplete else { return .song(song, fingerprint: nil) }
+            return .song(song, fingerprint: baseline.fingerprint(of: song, before: state, after: SongFolderState(folder: folder)))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -250,14 +280,18 @@ public struct MusicArchiveScanner: Sendable {
 
     /// Outcomes in the order of `folders`. The race hooks run test code that assumes one folder at a
     /// time, so a scanner with one of them installed keeps the serial walk.
-    private func scanSongFolders(_ folders: [URL], root: URL) throws -> [FolderOutcome] {
-        let threads = scanThreads(for: root)
+    private func scanSongFolders(
+        _ folders: [URL],
+        root: URL,
+        reusing baseline: RescanBaseline?
+    ) throws -> [FolderOutcome] {
+        let threads = scanThreads(for: root, budget: workerBudget)
         guard raceHooks.entryListed == nil, raceHooks.songWalked == nil, threads > 1,
               folders.count >= Self.parallelScanMinimumFolders else {
             return try folders.map { folder in
                 try Task.checkCancellation()
                 raceHooks.folderWillScan?(folder)
-                return try autoreleasepool { try scanOutcome(of: folder) }
+                return try autoreleasepool { try scanOutcome(of: folder, reusing: baseline) }
             }
         }
         // Cancellation inside a batch: the workers run on GCD threads, where `Task.isCancelled` is always
@@ -269,15 +303,19 @@ public struct MusicArchiveScanner: Sendable {
         outcomes.reserveCapacity(folders.count)
         var start = 0
         var batchSize = Self.minimumScanBatchSize
+        var reusesSongs = true
         while start < folders.count {
             try Task.checkCancellation()
             let end = min(folders.count, start + batchSize)
             let began = ContinuousClock.now
+            // Without one reused song the rescan after launch is a full scan (a new app or system build):
+            // it gets every worker, or it would take longer than a scan without a baseline.
             outcomes.append(contentsOf: try ParallelMap.map(
-                Array(folders[start..<end]), minimumParallelCount: 2, maximumThreads: threads
+                Array(folders[start..<end]), minimumParallelCount: 2,
+                maximumThreads: reusesSongs ? threads : scanThreads(for: root, budget: .interactive)
             ) { folder in
                 folderWillScan?(folder)
-                return try scanOutcome(of: folder)
+                return try scanOutcome(of: folder, reusing: baseline)
             })
             let elapsed = began.duration(to: .now)
             let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
@@ -286,6 +324,9 @@ public struct MusicArchiveScanner: Sendable {
                 batchSize = min(Self.maximumScanBatchSize, max(Self.minimumScanBatchSize, Int(scaled)))
             } else {
                 batchSize = Self.maximumScanBatchSize
+            }
+            if baseline != nil {
+                reusesSongs = outcomes[start..<end].contains { if case .reused = $0 { true } else { false } }
             }
             start = end
         }
@@ -322,9 +363,7 @@ public struct MusicArchiveScanner: Sendable {
             // the existing silent-drop behavior. No fail-open `resourceValues`/`fileExists`
             // sequence that a swap could slip between.
             do {
-                if let song = try scanSongFolder(folder) {
-                    songs.append(song)
-                }
+                songs.append(try scanSongFolder(folder).song)
             } catch is CancellationError {
                 throw CancellationError()
             } catch ScanError.songBaseLeavesBase {
@@ -409,7 +448,9 @@ public struct MusicArchiveScanner: Sendable {
         }
     }
 
-    private func scanSongFolder(_ folder: URL) throws -> Song? {
+    /// `isComplete` is false when a subfolder could not be listed or a listed preview could not be opened: another
+    /// scan of the same files could then find more.
+    private func scanSongFolder(_ folder: URL) throws -> (song: Song, isComplete: Bool) {
         try Task.checkCancellation()
         let folderName = folder.lastPathComponent
         var warnings: [String] = []
@@ -445,9 +486,9 @@ public struct MusicArchiveScanner: Sendable {
         // directory, via the `dev`/`ino` compare) discards the whole song, so no dangling
         // inside paths that now resolve outside are returned and no swapped content is read.
         // Only refused files pay for the fresh base check.
-        var previews: [PreviewCandidate] = []
+        var previews: [(candidate: PreviewCandidate, facts: PreviewFilenameFacts)] = []
         for match in walk.previewMatches {
-            if let candidate = previewDetector.candidate(from: match, in: folder, baseDescriptor: paths.borrowedSongDescriptor) {
+            if let candidate = previewDetector.namedCandidate(from: match, in: folder, baseDescriptor: paths.borrowedSongDescriptor) {
                 previews.append(candidate)
             } else if paths.isSongBaseChanged() {
                 throw ScanError.songBaseLeavesBase(folder.path)
@@ -463,13 +504,12 @@ public struct MusicArchiveScanner: Sendable {
         }
         let previewContext = PreviewRankingProjectContext.from(projectVersions: versions)
         let ranked = previewRanker.rank(previews, projectContext: previewContext)
-        previews = ranked
         let mainPreviewID = previewRanker.mainPreviewID(from: ranked)
         let mainPreview = ranked.first
 
         let latest = projectDetector.latestProject(from: versions)
 
-        return Song(
+        let song = Song(
             folderPath: folder,
             originalFolderName: folderName,
             displayTitle: titleResolver.displayTitle(
@@ -478,12 +518,13 @@ public struct MusicArchiveScanner: Sendable {
                 projectVersions: versions
             ),
             projectVersions: versions,
-            previewCandidates: previews,
+            previewCandidates: ranked,
             scanWarnings: warnings,
             sidecarNotes: sidecarNotesReader.readNotes(in: folder, borrowing: paths.borrowedSongDescriptor),
             mainPreviewCandidateID: mainPreviewID,
             latestCPR: latest
         )
+        return (song, walk.isComplete && previews.count == walk.previewMatches.count)
     }
 
     /// One recursive enumeration of a song folder feeding both `ProjectVersionDetector` and
@@ -501,7 +542,7 @@ public struct MusicArchiveScanner: Sendable {
     private func walkSongFolder(
         _ folder: URL,
         paths: EnumeratedPathResolver
-    ) throws -> (versions: [ProjectVersion], previewMatches: [PreviewCandidateDetector.Match]) {
+    ) throws -> (versions: [ProjectVersion], previewMatches: [PreviewCandidateDetector.Match], isComplete: Bool) {
         try Task.checkCancellation()
         switch paths.songBaseValidity {
         case .leavesBase:
@@ -516,12 +557,16 @@ public struct MusicArchiveScanner: Sendable {
         // Errors on nested folders keep the existing behavior: that subtree is left out.
         let songBasePath = folder.standardizedFileURL.path
         var songBaseListingError: Error?
+        var isComplete = true
         guard let enumerator = fileManager.enumerator(
             at: folder,
             includingPropertiesForKeys: EnumeratedPathResolver.prefetchedKeys,
             options: [.skipsHiddenFiles],
             errorHandler: { url, error in
-                guard url.standardizedFileURL.path == songBasePath else { return true }
+                guard url.standardizedFileURL.path == songBasePath else {
+                    isComplete = false
+                    return true
+                }
                 songBaseListingError = error
                 return false
             }
@@ -570,7 +615,7 @@ public struct MusicArchiveScanner: Sendable {
             throw ScanError.songBaseUnlistable(underlying: songBaseListingError)
         }
         if let previewError { throw previewError }
-        return (versions.sorted(by: ProjectVersionDetector.newestFirst), previewMatches)
+        return (versions.sorted(by: ProjectVersionDetector.newestFirst), previewMatches, isComplete)
     }
 
     private enum ScanError: LocalizedError {

@@ -57,7 +57,15 @@ public struct PreviewConfidenceRanker: Sendable {
         _ candidates: [PreviewCandidate],
         projectContext: PreviewRankingProjectContext? = nil
     ) -> [PreviewCandidate] {
-        var scoredCandidates = candidates.map { scored($0, projectContext: projectContext) }
+        rank(candidates.map { ($0, PreviewFilenameFacts($0.fileName)) }, projectContext: projectContext)
+    }
+
+    /// Each candidate comes with the facts of its file name.
+    func rank(
+        _ candidates: [(candidate: PreviewCandidate, facts: PreviewFilenameFacts)],
+        projectContext: PreviewRankingProjectContext?
+    ) -> [PreviewCandidate] {
+        var scoredCandidates = candidates.map { scored($0.candidate, facts: $0.facts, projectContext: projectContext) }
         var familyDates: [String: Date] = [:]
         for item in scoredCandidates {
             guard let family = item.deliveryFamily else { continue }
@@ -99,8 +107,8 @@ public struct PreviewConfidenceRanker: Sendable {
         let rv = runnerUp.detectedVersionNumber ?? 0
         if lv != rv { return .version }
         if projectContext?.anchorCPRVersion != nil,
-           titleTokenMatchCount(winner.fileName, context: projectContext)
-            != titleTokenMatchCount(runnerUp.fileName, context: projectContext) {
+           titleTokenMatchCount(PreviewFilenameSemantics.tokens(in: winner.fileName), context: projectContext)
+            != titleTokenMatchCount(PreviewFilenameSemantics.tokens(in: runnerUp.fileName), context: projectContext) {
             return .titleMatch
         }
         if winner.modifiedAt != runnerUp.modifiedAt { return .recency }
@@ -180,32 +188,31 @@ public struct PreviewConfidenceRanker: Sendable {
     }
 
     private func titleTokenMatchCount(
-        _ fileName: String,
+        _ tokens: Set<String>,
         context: PreviewRankingProjectContext?
     ) -> Int {
         guard let context else { return 0 }
-        let tokens = PreviewFilenameSemantics.tokens(in: fileName)
         return min(3, context.titleTokens.filter { tokens.contains($0) }.count)
     }
 
     private func scored(
         _ candidate: PreviewCandidate,
+        facts: PreviewFilenameFacts,
         projectContext: PreviewRankingProjectContext?
     ) -> RankedCandidate {
         var score = 0.0
         var reasons: [String] = []
 
-        let maturity = PreviewProductionMaturity.detect(from: candidate.fileName)
-        let parsedVersion = PreviewFilenameParser.effectiveRankVersion(from: candidate.fileName)
+        let maturity = facts.maturity
+        let parsedVersion = facts.rankVersion
         let previewVersion = parsedVersion ?? candidate.detectedVersionNumber
-        let tokenHits = titleTokenMatchCount(candidate.fileName, context: projectContext)
-        let identity = candidate.folderRole != .samples && candidate.folderRole != .stems
-            ? PreviewSongIdentity.parse(candidate.fileName) : nil
-        if identity != nil, !PreviewFilenameSemantics.isPartialExport(in: candidate.fileName) {
+        let tokenHits = titleTokenMatchCount(facts.tokens, context: projectContext)
+        let identity = candidate.folderRole != .samples && candidate.folderRole != .stems ? facts.identity : nil
+        if identity != nil, !facts.isPartialExport {
             score += 55
             reasons.append("filename:artist-title")
         }
-        if PreviewSongIdentity.isTechnicalExport(candidate.fileName) {
+        if facts.isTechnicalExport {
             score -= 65
             reasons.append("filename:negative-technical-export")
         }
@@ -255,7 +262,7 @@ public struct PreviewConfidenceRanker: Sendable {
         }
 
         let lower = candidate.fileName.lowercased()
-        let filenameTokens = PreviewFilenameSemantics.roleTokens(in: candidate.fileName)
+        let filenameTokens = facts.roleTokens
         if maturity == .none {
             if lower.contains("mixdown") || lower.contains("mix") || lower.contains("master") || lower.contains("bounce") {
                 score += 15
@@ -267,11 +274,11 @@ public struct PreviewConfidenceRanker: Sendable {
             score -= 35
             reasons.append("filename:negative-\(negative.label)")
         }
-        for token in PreviewFilenameSemantics.taggedPartialExportTokens(in: candidate.fileName).sorted() {
+        for token in facts.taggedPartialExportTokens.sorted() {
             score -= 35
             reasons.append("filename:negative-\(token)")
         }
-        if filenameTokens.contains("cover"), PreviewFilenameSemantics.isPartialExport(in: candidate.fileName) {
+        if filenameTokens.contains("cover"), facts.isPartialExport {
             score -= 35
             reasons.append("filename:negative-cover")
         }
@@ -331,11 +338,10 @@ public struct PreviewConfidenceRanker: Sendable {
         var updated = candidate
         updated.confidenceScore = score
         updated.confidenceReasons = ConfidenceReasonPool.shared.canonical(reasons)
-        let isDelivery = identity != nil && !PreviewFilenameSemantics.isPartialExport(in: candidate.fileName)
-            && !PreviewSongIdentity.isTechnicalExport(candidate.fileName)
+        let isDelivery = identity != nil && !facts.isPartialExport && !facts.isTechnicalExport
             && candidate.folderRole != .stems && candidate.folderRole != .samples && (candidate.durationSeconds ?? 30) >= 30
         return RankedCandidate(
-            candidate: updated, isSongPreview: PreviewFilenameSemantics.isSongPreview(updated),
+            candidate: updated, isSongPreview: PreviewFilenameSemantics.isSongPreview(updated, facts: facts),
             maturity: identity != nil && maturity != .sketch ? .demo : maturity,
             version: previewVersion, titleMatches: tokenHits,
             deliveryFamily: isDelivery ? identity?.displayTitle.lowercased() : nil

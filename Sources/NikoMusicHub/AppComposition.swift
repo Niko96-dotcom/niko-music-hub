@@ -183,6 +183,9 @@ struct AppComposition {
         let archiveViewModel = ArchiveLibraryStore(
             context: context,
             archiveIndexStore: archiveIndexStore,
+            folderFingerprintStore: archiveDatabase.map {
+                SQLiteFolderFingerprintStore(database: $0, appBuild: AppBuildIdentity().compactLabel)
+            },
             songMetadataStore: songMetadataStore,
             // The production database always exists here, so a nil store means it failed
             // to open: refuse song edits instead of showing changes that are never saved.

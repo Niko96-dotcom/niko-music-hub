@@ -28,6 +28,7 @@ public enum PreviewProductionMaturity: Int, Sendable, Comparable, CaseIterable {
 
     /// Highest production tier matched in `fileName` (fuzzy / slang tolerant).
     public static func detect(from fileName: String) -> PreviewProductionMaturity {
+        if let maturity = detectFromASCIIWords(of: fileName) { return maturity }
         let normalized = normalize(fileName)
         let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
         for (tier, patterns) in compiledTierPatterns {
@@ -41,6 +42,43 @@ public enum PreviewProductionMaturity: Int, Sendable, Comparable, CaseIterable {
         }
         return .none
     }
+
+    /// The answer of the patterns below for an ASCII name, from its words: there, a pattern of one word matches
+    /// exactly when a run of letters and digits equals it. Nil when a phrase could still raise the tier (a run
+    /// starts like a phrase's last word), and for any other name.
+    private static func detectFromASCIIWords(of fileName: String) -> PreviewProductionMaturity? {
+        var highest = PreviewProductionMaturity.none
+        var mayHoldPhrase = false
+        var run = ""
+        func endRun() {
+            guard !run.isEmpty else { return }
+            if let tier = tiersByWord[run], tier > highest { highest = tier }
+            if !mayHoldPhrase { mayHoldPhrase = phraseEndings.contains(where: run.hasPrefix) }
+            run.removeAll(keepingCapacity: true)
+        }
+        for byte in fileName.utf8 {
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "0")...UInt8(ascii: "9"):
+                run.unicodeScalars.append(Unicode.Scalar(byte))
+            case UInt8(ascii: "A")...UInt8(ascii: "Z"):
+                run.unicodeScalars.append(Unicode.Scalar(byte | 0x20))
+            case 0x80...: return nil
+            default: endRun()
+            }
+        }
+        endRun()
+        return mayHoldPhrase && highest < highestPhraseTier ? nil : highest
+    }
+
+    private static let tiersByWord: [String: PreviewProductionMaturity] = Dictionary(
+        tierPatterns.flatMap { tier, patterns in patterns.filter { !$0.contains(" ") }.map { ($0, tier) } },
+        uniquingKeysWith: max
+    )
+    private static let phrases = tierPatterns.flatMap { tier, patterns in
+        patterns.filter { $0.contains(" ") }.map { (tier: tier, text: $0) }
+    }
+    private static let phraseEndings = Set(phrases.compactMap { $0.text.split(separator: " ").last.map(String.init) })
+    private static let highestPhraseTier = phrases.map(\.tier).max() ?? .none
 
     private static func normalize(_ fileName: String) -> String {
         fileName

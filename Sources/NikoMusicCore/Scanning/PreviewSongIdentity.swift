@@ -53,9 +53,9 @@ struct PreviewSongIdentity {
         )
     }
 
-    static func isTechnicalExport(_ fileName: String) -> Bool {
-        let text = parse(fileName)?.annotations ?? fileName
-        return technicalExportLabel.hasMatch(in: text)
+    /// `identity` is the file name's parsed identity: a label inside a song title is not an export label.
+    static func isTechnicalExport(_ fileName: String, identity: PreviewSongIdentity?) -> Bool {
+        technicalExportLabel.hasMatch(in: identity?.annotations ?? fileName)
     }
 
     /// A full export does not need an artist prefix to carry the song's title.

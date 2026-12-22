@@ -11,11 +11,16 @@ enum PreviewFilenameSemantics {
     /// Eligibility precedes scoring: export age/version/format cannot turn a
     /// stem, reference or DAW handoff into the main song when a full mix exists.
     static func isSongPreview(_ candidate: PreviewCandidate) -> Bool {
+        isSongPreview(candidate, facts: PreviewFilenameFacts(candidate.fileName))
+    }
+
+    /// `facts` are those of the candidate's file name.
+    static func isSongPreview(_ candidate: PreviewCandidate, facts: PreviewFilenameFacts) -> Bool {
         guard candidate.folderRole != .samples, candidate.folderRole != .stems,
               (candidate.durationSeconds ?? 30) >= 30,
-              !isPartialExport(in: candidate.fileName),
-              !PreviewSongIdentity.isTechnicalExport(candidate.fileName),
-              roleTokens(in: candidate.fileName).isDisjoint(with: ["ref", "reference"]),
+              !facts.isPartialExport,
+              !facts.isTechnicalExport,
+              facts.roleTokens.isDisjoint(with: ["ref", "reference"]),
               !videoLabel.hasMatch(in: candidate.fileName) else {
             return false
         }
@@ -63,34 +68,27 @@ enum PreviewFilenameSemantics {
     }
 
     static func isPartialExport(in fileName: String) -> Bool {
-        let allTokens = roleTokens(in: fileName)
-        return isPartialExport(allTokens)
-            || !taggedPartialExportTokens(in: fileName).isEmpty
+        PreviewFilenameFacts(fileName).isPartialExport
     }
 
     /// Returns the role implied by a filename's explicit partial-export labels.
     /// The order deliberately preserves the more descriptive historic roles for
     /// vocals and instrumentals before falling back to the generic stem role.
-    static func partialExportRole(in fileName: String) -> PreviewDetectedRole? {
-        let allTokens = roleTokens(in: fileName)
-        if containsAny(vocalStemTokens, in: allTokens) {
+    static func partialExportRole(_ facts: PreviewFilenameFacts) -> PreviewDetectedRole? {
+        if containsAny(vocalStemTokens, in: facts.roleTokens) {
             return .acapella
         }
-        if containsAny(instrumentalTokens, in: allTokens) {
+        if containsAny(instrumentalTokens, in: facts.roleTokens) {
             return .instrumental
         }
-        if containsAny(drumStemTokens, in: allTokens)
-            || containsAny(stemTokens, in: allTokens)
-            || !taggedPartialExportTokens(in: fileName).isEmpty {
-            return .stems
-        }
-        return nil
+        return facts.isPartialExport ? .stems : nil
     }
 
     /// Extracts role labels from parenthesized filename annotations.  This is
     /// intentionally conservative: `Bass` in a song title is not enough to
     /// declare a preview a stem, while `(Bass)` is an export annotation.
     static func taggedPartialExportTokens(in fileName: String) -> Set<String> {
+        guard fileName.utf8.contains(UInt8(ascii: "(")) else { return [] }
         let stem = (fileName as NSString).deletingPathExtension
         var tagTokens: Set<String> = []
         var remaining = Substring(stem)
@@ -107,10 +105,11 @@ enum PreviewFilenameSemantics {
         return tagTokens.intersection(taggedStemTokens)
     }
 
-    static func roleTokens(in fileName: String) -> Set<String> {
+    /// `identity` and `allTokens` are those of the file name.
+    static func roleTokens(identity: PreviewSongIdentity?, allTokens: Set<String>) -> Set<String> {
         // Song words such as "Drums" or "Vocal" are not export labels when
         // they belong to a structured artist/title. Only inspect its suffix.
-        guard let identity = PreviewSongIdentity.parse(fileName) else { return tokens(in: fileName) }
+        guard let identity else { return allTokens }
         return tokens(in: identity.annotations + ".wav")
     }
 

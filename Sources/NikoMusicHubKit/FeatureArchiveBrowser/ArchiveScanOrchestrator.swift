@@ -144,6 +144,12 @@ final class ArchiveScanOrchestrator {
         await runFullScan(isBackground: true)
     }
 
+    /// The rescan at launch, and the only scan that may reuse songs: it waits for the cached songs and keeps those
+    /// whose folders are proven unchanged. Rescan, file changes and root changes read every file.
+    func scanAfterLaunch(cachedIndex: Task<Void, Never>) async {
+        await runFullScan(isBackground: true, cachedIndex: cachedIndex)
+    }
+
     func scanSync() {
         guard let host else { return }
         runFullScanSync(isBackground: false) { roots in
@@ -151,14 +157,16 @@ final class ArchiveScanOrchestrator {
         }
     }
 
-    private func runFullScan(isBackground: Bool) async {
+    private func runFullScan(isBackground: Bool, cachedIndex: Task<Void, Never>? = nil) async {
         guard let request = beginScan(isBackground: isBackground) else { return }
         defer { finishScan(request) }
         do {
             let scannedAt = Date()
             let scanTask = Task { @MainActor [weak self] () throws -> ScanResult in
                 guard let self else { throw CancellationError() }
-                return try await self.performScanDetached(roots: request.roots, isBackground: isBackground)
+                return try await self.performScanDetached(
+                    roots: request.roots, isBackground: isBackground, cachedIndex: cachedIndex
+                )
             }
             activeFullScanTask = scanTask
             if userCancelRequested {
@@ -259,7 +267,11 @@ final class ArchiveScanOrchestrator {
         host?.applyScanFailure(error)
     }
 
-    private func performScanDetached(roots: [URL], isBackground: Bool) async throws -> ScanResult {
+    private func performScanDetached(
+        roots: [URL],
+        isBackground: Bool,
+        cachedIndex: Task<Void, Never>?
+    ) async throws -> ScanResult {
         guard let host else {
             throw CancellationError()
         }
@@ -268,10 +280,16 @@ final class ArchiveScanOrchestrator {
             try Task.checkCancellation()
             return result
         }
+        var cachedSongs: [Song] = []
+        if let cachedIndex, host.catalog.folderFingerprintStore != nil {
+            await cachedIndex.value
+            try Task.checkCancellation()
+            cachedSongs = host.scannedSongs
+        }
         // The smaller budget only while the cached songs are on screen: a first scan in the background
         // still leaves the board empty until it finishes, so it takes every worker.
         let budget: ScanWorkerBudget = isBackground && !host.scannedSongs.isEmpty ? .background : .interactive
-        return try await host.catalog.performScanDetached(roots: roots, budget: budget)
+        return try await host.catalog.performScanDetached(roots: roots, budget: budget, reusing: cachedSongs)
     }
 
     private func enqueueIncrementalRescan(paths: [URL]) {
