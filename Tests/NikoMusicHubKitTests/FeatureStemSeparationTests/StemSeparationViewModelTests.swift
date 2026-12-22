@@ -52,11 +52,12 @@ final class StemSeparationViewModelTests: XCTestCase {
         }
     }
 
-    func testHandleDrop_rejectsNonAudioFile() {
+    func testHandleDrop_rejectsNonAudioFileAndAcceptsWAV() {
         let vm = makeViewModel()
-        let url = URL(fileURLWithPath: "/Users/music/song.txt")
-        XCTAssertEqual(vm.handleDrop(urls: [url]), false)
+        XCTAssertEqual(vm.handleDrop(urls: [URL(fileURLWithPath: "/Users/music/song.txt")]), false)
         XCTAssertNotNil(vm.errorMessage)
+        XCTAssertEqual(vm.handleDrop(urls: [URL(fileURLWithPath: "/Users/music/song.wav")]), true)
+        XCTAssertNil(vm.errorMessage)
     }
 
     func testTestStartSeparationUsesLatestHelperPath() async throws {
