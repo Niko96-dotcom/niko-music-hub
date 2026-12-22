@@ -1,11 +1,6 @@
 import AVFAudio
 import Foundation
 
-enum RecorderCaptureBackendIdentity: String, Sendable {
-    case coreAudio = "core-audio"
-    case screenCaptureKit = "screen-capture-kit"
-}
-
 struct RecorderBackendMetadata: Sendable {
     let outputDeviceUID: String
     let sourceSampleRate: Double
@@ -29,7 +24,7 @@ typealias RecorderPCMWriterFactory = @Sendable (URL, AudioPreset) throws -> any 
 let wavRecorderWriterFactory: RecorderPCMWriterFactory = { try WAVRecorderWriter(outputURL: $0, preset: $1) }
 
 /// One serialized conversion-and-writing boundary for the complete logical take.
-/// Backend replacement changes only the accepted generation; it never replaces the writer.
+/// A tap rebuild changes only the accepted generation; it never replaces the writer.
 /// `@unchecked`: every `var` is read and written only under `lock`; IO queues call `accept`.
 final class RecorderPCMWriterPipeline: @unchecked Sendable {
     private enum FinalizationState {
@@ -44,11 +39,13 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
     private let diagnostics: RecorderSessionDiagnostics
     private let onLevel: @Sendable (RecorderAudioLevel) -> Void
     private let onWriteError: @Sendable (RecorderError) -> Void
+    /// The integer bit depth the file stores (the preset's), which decides what is silent.
+    private let storedBitDepth: Int
     private var converter: AVAudioConverter?
     private var converterSourceFormat: AVAudioFormat?
     private var acceptedGeneration = 0
     private var finalizationState: FinalizationState = .active
-    private var capturedNonZeroSample = false
+    private var wroteNonZeroSample = false
     private var failedWrite: RecorderError?
     private var keptPartialTake = false
 
@@ -65,6 +62,7 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
         self.diagnostics = diagnostics
         self.onLevel = onLevel
         self.onWriteError = onWriteError
+        self.storedBitDepth = preset.bitDepth
         diagnostics.setOutputSampleRate(writer.processingFormat.sampleRate)
     }
 
@@ -163,8 +161,9 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
             return false
         }
         diagnostics.setWrittenFrameCount(writer.writtenFrameCount)
-        if !capturedNonZeroSample, Self.containsNonZeroSample(buffer) {
-            capturedNonZeroSample = true
+        // Classify what was written, while it is still in memory: no second pass over the file.
+        if !wroteNonZeroSample, Self.storesNonZeroSample(converted, bitDepth: storedBitDepth) {
+            wroteNonZeroSample = true
         }
         let level = RecorderAudioLevel(
             peak: Self.meterPeak(from: buffer),
@@ -191,7 +190,7 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
         let snapshot = diagnostics.snapshot()
         guard writer.writtenFrameCount > 0 else {
             let error = RecorderError.noAudioCaptured(
-                "The recorder tried both system-audio capture methods, but macOS did not deliver audio frames. "
+                "macOS did not deliver any audio frames to the recorder. "
                     + "Start audio playback and try again. If it keeps happening, allow Niko Music Hub in System Settings → Privacy & Security → Screen & System Audio Recording. Diagnostics: \(snapshot.summary)."
             )
             finalizationState = .failed(error)
@@ -233,7 +232,7 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
         return message.contains(keptPartialTakeNote(url))
     }
 
-    /// Capture ended on its own (route loss with no working fallback). Keep the
+    /// Capture ended on its own (a route change whose tap rebuild failed). Keep the
     /// take when audio already reached disk: finalizing caches the result, so the
     /// follow-up `stop()` hands the recording to the user instead of an error.
     /// Only an empty take is discarded.
@@ -252,34 +251,59 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
         lock.withLock { failedWrite }
     }
 
-    /// True until a written buffer carried at least one nonzero sample. A take that is
-    /// exact digital silence is what a Core Audio tap delivers when macOS withholds
-    /// system-audio capture, and also what it delivers when nothing is playing.
+    /// True while every sample the file stores is zero. A take that is exact digital
+    /// silence is what a Core Audio tap delivers when macOS withholds system-audio
+    /// capture, and also what it delivers when nothing is playing. It reads the written
+    /// samples, not the float level meter, which shows 0 for integer PCM. It survives
+    /// route rebuilds: `activate(generation:)` does not reset it.
     var containsOnlyDigitalSilence: Bool {
-        lock.withLock { !capturedNonZeroSample }
+        lock.withLock { !wroteNonZeroSample }
     }
 
-    /// Scans the valid frames byte-for-byte. Integer and float PCM silence is all-zero
-    /// bytes; a format this cannot vouch for counts as audio so it never looks silent.
-    static func containsNonZeroSample(_ buffer: AVAudioPCMBuffer) -> Bool {
-        let format = buffer.format
-        switch format.commonFormat {
-        case .pcmFormatFloat32, .pcmFormatFloat64, .pcmFormatInt16, .pcmFormatInt32:
-            break
-        default:
-            return true
-        }
-        let bytesPerFrame = Int(format.streamDescription.pointee.mBytesPerFrame)
-        let validBytes = Int(buffer.frameLength) * bytesPerFrame
-        guard validBytes > 0 else { return false }
+    /// True when a valid sample of `buffer` (the writer's processing format) is nonzero once
+    /// the file stores it as `bitDepth`-bit integer PCM. The WAV writer rounds float half up
+    /// (+0.5 LSB → 1, −0.5 LSB → 0), so a float is stored as 0 exactly when
+    /// −0.5 LSB ≤ x < +0.5 LSB; that covers −0.0 and values too small for the file.
+    /// Integer samples count as stored unchanged. A NaN, or a format or depth this cannot
+    /// read, counts as audio so it never looks silent.
+    static func storesNonZeroSample(_ buffer: AVAudioPCMBuffer, bitDepth: Int) -> Bool {
+        let frames = Int(buffer.frameLength)
+        guard frames > 0 else { return false }
+        guard (1...32).contains(bitDepth) else { return true }
         let buffers = UnsafeMutableAudioBufferListPointer(
             UnsafeMutablePointer(mutating: buffer.audioBufferList)
         )
+        // Half an LSB of a `bitDepth`-bit integer, as a fraction of full scale: 2^-bitDepth.
+        let halfStep = 1 / Double(1 << bitDepth)
+        switch buffer.format.commonFormat {
+        case .pcmFormatFloat32:
+            let limit = Float(halfStep)
+            return anySample(in: buffers, frames: frames, of: Float.self) { !($0 >= -limit && $0 < limit) }
+        case .pcmFormatFloat64:
+            return anySample(in: buffers, frames: frames, of: Double.self) { !($0 >= -halfStep && $0 < halfStep) }
+        case .pcmFormatInt16:
+            return anySample(in: buffers, frames: frames, of: Int16.self) { $0 != 0 }
+        case .pcmFormatInt32:
+            return anySample(in: buffers, frames: frames, of: Int32.self) { $0 != 0 }
+        default:
+            return true
+        }
+    }
+
+    private static func anySample<Sample>(
+        in buffers: UnsafeMutableAudioBufferListPointer,
+        frames: Int,
+        of _: Sample.Type,
+        where isAudible: (Sample) -> Bool
+    ) -> Bool {
         for audioBuffer in buffers {
             guard let data = audioBuffer.mData else { continue }
-            let count = min(validBytes, Int(audioBuffer.mDataByteSize))
-            let bytes = UnsafeRawBufferPointer(start: data, count: count)
-            if bytes.contains(where: { $0 != 0 }) { return true }
+            let count = min(
+                frames * Int(audioBuffer.mNumberChannels),
+                Int(audioBuffer.mDataByteSize) / MemoryLayout<Sample>.stride
+            )
+            let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Sample.self), count: count)
+            if samples.contains(where: isAudible) { return true }
         }
         return false
     }
@@ -355,10 +379,8 @@ private final class RecorderConverterInputState {
 /// `@unchecked`: every `var` is read and written only under `lock`.
 final class RecorderSessionDiagnostics: @unchecked Sendable {
     private let lock = NSLock()
-    private var selectedBackend = ""
-    private var attemptedBackends: [String] = []
+    private var startAttemptCount = 0
     private var coreAudioRebuildCount = 0
-    private var screenCaptureKitFallbackCount = 0
     private var routeChangeCount = 0
     private var startupTimeoutCount = 0
     private var outputDeviceUID = ""
@@ -375,16 +397,8 @@ final class RecorderSessionDiagnostics: @unchecked Sendable {
     private var converterErrorCount = 0
     private var writeErrorCount = 0
 
-    func recordAttempt(_ backend: RecorderCaptureBackendIdentity) {
-        lock.withLock { attemptedBackends.append(backend.rawValue) }
-    }
-
-    func select(_ backend: RecorderCaptureBackendIdentity) {
-        lock.withLock { selectedBackend = backend.rawValue }
-    }
-
+    func recordStartAttempt() { lock.withLock { startAttemptCount += 1 } }
     func recordCoreAudioRebuild() { lock.withLock { coreAudioRebuildCount += 1 } }
-    func recordScreenCaptureKitFallback() { lock.withLock { screenCaptureKitFallbackCount += 1 } }
     func recordRouteChange() { lock.withLock { routeChangeCount += 1 } }
     func recordStartupTimeout() { lock.withLock { startupTimeoutCount += 1 } }
     func recordStructuralNoData() {
@@ -421,10 +435,8 @@ final class RecorderSessionDiagnostics: @unchecked Sendable {
     func snapshot() -> RecorderDiagnostics {
         lock.withLock {
             RecorderDiagnostics(
-                selectedBackend: selectedBackend,
-                attemptedBackends: attemptedBackends,
+                startAttemptCount: startAttemptCount,
                 coreAudioRebuildCount: coreAudioRebuildCount,
-                screenCaptureKitFallbackCount: screenCaptureKitFallbackCount,
                 routeChangeCount: routeChangeCount,
                 startupTimeoutCount: startupTimeoutCount,
                 outputDeviceUID: outputDeviceUID,

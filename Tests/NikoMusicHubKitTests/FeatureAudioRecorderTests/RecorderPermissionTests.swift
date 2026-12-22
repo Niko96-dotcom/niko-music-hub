@@ -1,6 +1,5 @@
 @testable import NikoMusicHubKit
 import AVFAudio
-import ScreenCaptureKit
 import XCTest
 
 final class RecorderPermissionTests: XCTestCase {
@@ -14,126 +13,46 @@ final class RecorderPermissionTests: XCTestCase {
         }
     }
 
-    // MARK: - Probe verdict
-
-    func testProbeHearingItsOwnToneIsAuthorized() {
-        let evidence = SystemAudioCapturePermissionEvidence(
-            referenceSecondsRendered: 0.05,
-            tapDeliveredNonZeroSample: true
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .authorized)
-    }
-
-    func testProbeReadingZerosWhileItsToneRendersIsBlocked() {
-        let evidence = SystemAudioCapturePermissionEvidence(
-            tapSecondsBeforeTone: 0.05,
-            tapSecondsDuringWarmup: 0.2,
-            tapSecondsObservedAfterWarmup: 0.4,
-            referenceSecondsRendered: 0.7,
-            referenceSecondsRenderedAfterWarmup: 0.45
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .blocked)
-    }
-
-    func testProbeWithoutTapFramesIsInconclusive() {
-        // Empty IO buffers are the known route failure, not a permission signature.
-        let evidence = SystemAudioCapturePermissionEvidence(
-            referenceSecondsRendered: 1.3,
-            referenceSecondsRenderedAfterWarmup: 1,
-            tapStructuralNoDataCallbacks: 105
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .inconclusive)
-    }
-
-    func testProbeWithStructuralGapsAfterWarmupIsInconclusive() {
-        let evidence = SystemAudioCapturePermissionEvidence(
-            tapSecondsDuringWarmup: 0.2,
-            tapSecondsObservedAfterWarmup: 0.5,
-            referenceSecondsRendered: 0.9,
-            referenceSecondsRenderedAfterWarmup: 0.5,
-            tapStructuralNoDataCallbacks: 1,
-            tapStructuralNoDataCallbacksAfterWarmup: 1
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .inconclusive)
-    }
-
-    func testProbeWhoseToneStoppedRenderingIsInconclusive() {
-        // Zeros only prove a block while the tone is provably rendering into the tap.
-        let evidence = SystemAudioCapturePermissionEvidence(
-            tapSecondsDuringWarmup: 0.2,
-            tapSecondsObservedAfterWarmup: 1,
-            referenceSecondsRendered: 0.25,
-            referenceSecondsRenderedAfterWarmup: 0.05
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .inconclusive)
-    }
-
-    func testProbeWithTooLittleSilentTapAudioAfterWarmupIsInconclusive() {
-        // Startup zeros before the tone and during warm-up never count.
-        let evidence = SystemAudioCapturePermissionEvidence(
-            tapSecondsBeforeTone: 1,
-            tapSecondsDuringWarmup: 0.2,
-            tapSecondsObservedAfterWarmup: 0.1,
-            referenceSecondsRendered: 1,
-            referenceSecondsRenderedAfterWarmup: 0.8
-        )
-        XCTAssertEqual(SystemAudioCapturePermissionClassifier.verdict(for: evidence), .inconclusive)
-    }
-
-    // MARK: - ScreenCaptureKit authorization failures
-
-    func testScreenCaptureKitUserDeclinedIsAPermissionFailure() {
-        let error = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.userDeclined.rawValue)
-        XCTAssertTrue(ScreenCaptureKitAudioSession.isCapturePermissionFailure(error, screenCaptureAccessGranted: { true }))
-    }
-
-    func testOtherScreenCaptureKitFailureWithAccessGrantedIsNotAPermissionFailure() {
-        let error = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.noCaptureSource.rawValue)
-        XCTAssertFalse(ScreenCaptureKitAudioSession.isCapturePermissionFailure(error, screenCaptureAccessGranted: { true }))
-    }
-
-    func testScreenCaptureKitFailureWithFailedPreflightIsAPermissionFailure() {
-        let error = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.noCaptureSource.rawValue)
-        XCTAssertTrue(ScreenCaptureKitAudioSession.isCapturePermissionFailure(error, screenCaptureAccessGranted: { false }))
-    }
-
-    func testScreenCaptureKitStopBeforeStreamExistsKeepsStartFromCapturing() async {
-        // cancelStart can stop the session while it has no stream yet; start must not begin a capture afterwards.
-        let session = ScreenCaptureKitAudioSession()
-        await session.stop()
-        let callbacks = RecorderBackendCallbacks(
-            onPCM: { _, _, _, _ in true },
-            onStructuralNoData: { _ in },
-            onMetadata: { _ in },
-            onRouteChange: {},
-            onFailure: { _ in }
-        )
-        do {
-            try await session.start(generation: 1, callbacks: callbacks)
-            XCTFail("A stopped session must not start capturing")
-        } catch {
-            XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)")
-        }
-    }
-
     // MARK: - Digital silence detection
 
     func testExactZeroFloatBufferIsDigitalSilence() throws {
         let buffer = try makeFloatBuffer(frames: 256)
-        XCTAssertFalse(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
     }
 
     func testQuietFloatSampleIsNotDigitalSilence() throws {
         let buffer = try makeFloatBuffer(frames: 256)
         buffer.floatChannelData![1][200] = 0.000_01
-        XCTAssertTrue(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertTrue(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
+    }
+
+    func testFloatSamplesThatRoundToZeroIn24BitAreDigitalSilence() throws {
+        let lsb = Float(1) / Float(1 << 23)
+        let buffer = try makeFloatBuffer(frames: 256)
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        channels[0][10] = 0.49 * lsb
+        channels[1][20] = -0.5 * lsb // rounds half up, to 0
+        channels[0][30] = -0.0
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
+
+        channels[1][40] = 0.5 * lsb // rounds half up, to 1
+        XCTAssertTrue(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
+    }
+
+    func testNegativeZeroIsDigitalSilence() throws {
+        let buffer = try makeFloatBuffer(frames: 256)
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        for channel in 0..<2 {
+            for frame in 0..<256 { channels[channel][frame] = -0.0 }
+        }
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
     }
 
     func testSamplesBeyondFrameLengthAreIgnored() throws {
         let buffer = try makeFloatBuffer(frames: 256)
         buffer.floatChannelData![0][255] = 0.5
         buffer.frameLength = 128
-        XCTAssertFalse(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
     }
 
     func testInterleavedInt16NonZeroSampleIsDetected() throws {
@@ -142,9 +61,9 @@ final class RecorderPermissionTests: XCTestCase {
         buffer.frameLength = 64
         let samples = try XCTUnwrap(buffer.int16ChannelData)[0]
         for index in 0..<128 { samples[index] = 0 }
-        XCTAssertFalse(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertFalse(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
         samples[127] = 1
-        XCTAssertTrue(RecorderPCMWriterPipeline.containsNonZeroSample(buffer))
+        XCTAssertTrue(RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24))
     }
 
     func testDigitalSilenceFlagClearsOnceRealAudioWasWritten() throws {

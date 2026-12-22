@@ -8,8 +8,8 @@ import XCTest
 /// The private aggregate carries the output device's own input streams (an audio
 /// interface's mics) ahead of the tap. On a Universal Audio Thunderbolt the IO proc sees
 /// `[10-ch interface input, 2-ch tap]`; wrapping that whole list in the tap's stereo
-/// format failed every callback, so Core Audio capture never produced PCM and the
-/// recorder fell back to ScreenCaptureKit. Only the tap's buffers may reach the pipeline.
+/// format failed every callback, so Core Audio capture never produced PCM. Only the tap's
+/// buffers may reach the pipeline.
 final class SystemAudioTapInputLayoutTests: XCTestCase {
     private let frames = 480
 
@@ -140,14 +140,11 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
     // MARK: Session
 
     func testSessionDeliversTapPCMNotStructuralNoDataWhenTheInterfaceHasInputs() async throws {
-        let hal = FakeTapHAL(hang: .none, outputDeviceInputChannels: [10], interfaceInputIsLive: true)
-        let session = SystemAudioProcessTapSession(
-            makeTapDescription: { CATapDescription(stereoMixdownOfProcesses: []) },
-            hal: hal.hal
-        )
+        let hal = FakeTapHAL(outputDeviceInputChannels: [10], interfaceInputIsLive: true)
+        let session = SystemAudioProcessTapSession(hal: hal.hal)
         let record = DeliveryRecord()
-        try session.startSynchronously(generation: 3, callbacks: record.callbacks)
-        defer { session.stopSynchronously() }
+        try await session.start(generation: 3, callbacks: record.callbacks)
+        addTeardownBlock { await session.stop() }
 
         try await record.pcmDelivered.wait("three PCM buffers", times: 3)
         let snapshot = record.snapshot
@@ -160,29 +157,26 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
     }
 
     func testSessionDeliversTheTapSignalAlongsideASilentInterface() async throws {
-        let hal = FakeTapHAL(hang: .none, echoesTone: { true }, outputDeviceInputChannels: [10])
-        let session = SystemAudioProcessTapSession(
-            makeTapDescription: { CATapDescription(stereoMixdownOfProcesses: []) },
-            hal: hal.hal
-        )
+        let hal = FakeTapHAL(tapIsAudible: true, outputDeviceInputChannels: [10])
+        let session = SystemAudioProcessTapSession(hal: hal.hal)
         let record = DeliveryRecord()
-        try session.startSynchronously(generation: 1, callbacks: record.callbacks)
-        defer { session.stopSynchronously() }
+        try await session.start(generation: 1, callbacks: record.callbacks)
+        addTeardownBlock { await session.stop() }
 
         try await record.pcmDelivered.wait("three PCM buffers", times: 3)
         XCTAssertTrue(record.snapshot.sawNonZero, "the tap's audio is what gets recorded")
         XCTAssertEqual(record.snapshot.structural, 0)
     }
 
-    func testUnrecognizedAggregateLayoutFailsTheCoreAudioAttemptCleanly() {
-        let hal = FakeTapHAL(hang: .none, outputDeviceInputChannels: [10], aggregateInputChannels: [2, 10])
-        let session = SystemAudioProcessTapSession(
-            makeTapDescription: { CATapDescription(stereoMixdownOfProcesses: []) },
-            hal: hal.hal
-        )
+    func testUnrecognizedAggregateLayoutFailsTheCoreAudioAttemptCleanly() async {
+        let hal = FakeTapHAL(outputDeviceInputChannels: [10], aggregateInputChannels: [2, 10])
+        let session = SystemAudioProcessTapSession(hal: hal.hal)
         let record = DeliveryRecord()
 
-        XCTAssertThrowsError(try session.startSynchronously(generation: 1, callbacks: record.callbacks)) { error in
+        do {
+            try await session.start(generation: 1, callbacks: record.callbacks)
+            XCTFail("an unknown layout must fail the attempt")
+        } catch {
             guard case .apiError(let message) = error as? RecorderError else {
                 return XCTFail("expected a diagnostic RecorderError.apiError, got \(error)")
             }
@@ -191,38 +185,62 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
         XCTAssertTrue(hal.startCalls.isEmpty, "the device must never start on an unknown layout")
         XCTAssertEqual(hal.destroyedAggregates, [FakeTapHAL.aggregateID])
         XCTAssertEqual(hal.destroyedTaps, [FakeTapHAL.tapID])
-        XCTAssertFalse(hal.muted)
     }
 
-    // MARK: Permission probe
+    func testRepeatedStopTearsDownTheGraphOnce() async throws {
+        let hal = FakeTapHAL()
+        let session = SystemAudioProcessTapSession(hal: hal.hal)
+        let record = DeliveryRecord()
+        try await session.start(generation: 1, callbacks: record.callbacks)
+        try await record.pcmDelivered.wait("a PCM buffer")
 
-    /// Interface input noise must not make the probe say "authorized" while the tap is zero.
-    func testProbeIgnoresLiveInterfaceInputWhenTheTapIsSilent() async throws {
-        let scenario = ProbeScenario()
-        let hal = FakeTapHAL(hang: .none, outputDeviceInputChannels: [10], interfaceInputIsLive: true)
-        let tap = MutedSelfProcessTap(lookupProcessObject: { 1_234 }, makeSession: hal.makeSession)
-        let probe = SystemAudioCapturePermissionProbe(makeTap: { tap }, makeTone: { FakeProbeTone(scenario: scenario) })
+        await session.stop()
+        await session.stop()
 
-        let outcome = try await scenario.run(probe, timeout: 5)
-
-        XCTAssertEqual(outcome.verdict, .blocked, "stage: \(outcome.stage)")
-        XCTAssertEqual(outcome.evidence.tapStructuralNoDataCallbacks, 0)
+        XCTAssertEqual(hal.destroyedAggregates, [FakeTapHAL.aggregateID], "the aggregate goes before the tap, once")
+        XCTAssertEqual(hal.destroyedTaps, [FakeTapHAL.tapID])
     }
 
-    /// A silent interface input must not hide the tap's echo of the reference tone.
-    func testProbeSeesTheToneThroughTheTapBehindASilentInterface() async throws {
-        let scenario = ProbeScenario()
-        let hal = FakeTapHAL(
-            hang: .none,
-            echoesTone: { scenario.toneRendering },
-            outputDeviceInputChannels: [10]
-        )
-        let tap = MutedSelfProcessTap(lookupProcessObject: { 1_234 }, makeSession: hal.makeSession)
-        let probe = SystemAudioCapturePermissionProbe(makeTap: { tap }, makeTone: { FakeProbeTone(scenario: scenario) })
+    func testStopBeforeStartKeepsTheTapFromCapturing() async {
+        // Ported from the ScreenCaptureKit fallback: a stop can reach the tap's lock while
+        // the session has no graph yet; the start that follows must not capture.
+        let hal = FakeTapHAL(tapIsAudible: true)
+        let session = SystemAudioProcessTapSession(hal: hal.hal)
+        await session.stop()
 
-        let outcome = try await scenario.run(probe, timeout: 5)
+        await assertStartIsCancelled(session, DeliveryRecord())
 
-        XCTAssertEqual(outcome.verdict, .authorized, "stage: \(outcome.stage)")
+        XCTAssertEqual(hal.createdObjectCount, 0, "no HAL object for a stopped session")
+        XCTAssertTrue(hal.startCalls.isEmpty)
+    }
+
+    func testAStoppedTapNeverStartsAgain() async throws {
+        let hal = FakeTapHAL(tapIsAudible: true)
+        let session = SystemAudioProcessTapSession(hal: hal.hal)
+        let record = DeliveryRecord()
+        try await session.start(generation: 1, callbacks: record.callbacks)
+        try await record.pcmDelivered.wait("a PCM buffer")
+        await session.stop()
+
+        await assertStartIsCancelled(session, record)
+
+        XCTAssertEqual(hal.startCalls.count, 1, "only the first start reached the device")
+        XCTAssertFalse(hal.deviceIsRunning)
+        XCTAssertEqual(hal.liveObjectCount, 0)
+    }
+
+    private func assertStartIsCancelled(
+        _ session: SystemAudioProcessTapSession,
+        _ record: DeliveryRecord,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        do {
+            try await session.start(generation: 2, callbacks: record.callbacks)
+            XCTFail("A stopped tap must not start capturing", file: file, line: line)
+        } catch {
+            XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)", file: file, line: line)
+        }
     }
 
     // MARK: Helpers
@@ -268,7 +286,7 @@ private final class DeliveryRecord: @unchecked Sendable {
     var callbacks: RecorderBackendCallbacks {
         RecorderBackendCallbacks(
             onPCM: { [self] generation, format, buffer, bytes in
-                let nonZero = RecorderPCMWriterPipeline.containsNonZeroSample(buffer)
+                let nonZero = RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24)
                 lock.withLock {
                     value.pcm += 1
                     value.channels = format.channelCount
@@ -282,8 +300,7 @@ private final class DeliveryRecord: @unchecked Sendable {
             },
             onStructuralNoData: { [self] _ in lock.withLock { value.structural += 1 } },
             onMetadata: { _ in },
-            onRouteChange: {},
-            onFailure: { _ in }
+            onRouteChange: {}
         )
     }
 }

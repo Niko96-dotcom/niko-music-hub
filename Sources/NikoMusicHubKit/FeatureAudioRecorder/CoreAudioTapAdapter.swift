@@ -141,9 +141,9 @@ public final class CoreAudioTapAdapter: @unchecked Sendable, AudioCapturePort {
         // (`NSAudioCaptureUsageDescription`). Apple does not expose a public
         // preflight/request API for that permission, so the first real
         // `AudioDeviceStart` is what requests it. A denied tap still starts and
-        // delivers exact zeros; ResilientSystemAudioRecordingSession diagnoses that
-        // after the fact (SystemAudioCapturePermissionProbe) and throws
-        // `RecorderError.permissionDenied`, which lands on the permission card.
+        // delivers exact zeros, so a take that is exact digital silence is saved and
+        // flagged (`RecorderResult.isDigitalSilence`), which adds the "check
+        // permission" card.
         return .authorized
     }
 
