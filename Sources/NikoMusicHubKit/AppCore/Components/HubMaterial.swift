@@ -154,11 +154,6 @@ struct HubSidebarNavRow: ViewModifier {
 }
 
 public extension View {
-    /// Semantic shell background (real primitive — not deprecated).
-    func hubShellBackground() -> some View {
-        background(HubShellBackground())
-    }
-
     /// Sidebar nav row selection (real primitive — restyled, not deprecated).
     func hubSidebarNavRow(isSelected: Bool) -> some View {
         modifier(HubSidebarNavRow(isSelected: isSelected))

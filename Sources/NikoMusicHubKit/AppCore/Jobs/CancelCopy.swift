@@ -5,7 +5,6 @@ public enum CancelCopy: Sendable {
     public static let cancelDownload = "Cancel Download"
     public static let cancelScan = "Cancel Scan"
     public static let cancelTransfer = "Cancel Transfer"
-    public static let cancelQueuedRequest = "Cancel queued request"
     public static let cancelOperation = "Cancel"
 
     public static let scanCanceled = "Scan canceled. Songs already in the catalog stay available."

@@ -60,9 +60,6 @@ enum DownloaderCopy {
     }
     static let unsupportedURL = "This URL is not supported or yt-dlp could not access it."
     static let settingsUnreadable = "Settings couldn’t be read, so the download didn’t start. Repair them in Settings, then try again."
-    static let downloadFailedError = "Download failed"
-    static let retryableError = "Download failed (will retry): "
-    static let permanentError = "Download failed (permanent): "
     /// NMH-141 (TOOL-30): informational status when yt-dlp skips because the
     /// file is already in the Output Inbox. Sentence case, no alert.
     static let alreadyExistsInInbox = "This file already exists in the Output Inbox."
@@ -73,8 +70,4 @@ enum DownloaderCopy {
 
     static let download = "Download"
     static let clear = "Clear"
-    static let showInFinder = "Show in Finder"
-
-    static let retryInSeconds = "Retrying in"
-    static let attempt = "Attempt"
 }

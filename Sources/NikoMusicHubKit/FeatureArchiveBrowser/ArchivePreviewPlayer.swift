@@ -373,23 +373,6 @@ final class ArchivePreviewPlayer: ObservableObject {
         seek(to: currentTime + delta, url: url)
     }
 
-    var playbackProgress: Double {
-        guard duration > 0 else { return 0 }
-        return min(max(currentTime / duration, 0), 1)
-    }
-
-    func pauseIfPlaying(url: URL?) {
-        guard let url, activeURL == url else { return }
-        playbackIntentActive = false
-        guard isPlaying(url) else { return }
-        player?.pause()
-    }
-
-    func stopIfPlaying(url: URL?) {
-        guard activeURL == url, hasPlaybackResources else { return }
-        stop()
-    }
-
     /// Releases a prepared or playing player before the session binds another URL.
     ///
     /// A bound URL without AVFoundation state is intentionally retained: resetting it would

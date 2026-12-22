@@ -12,13 +12,6 @@ public enum HubToolLayout {
     public static let headerHeight: CGFloat = 56
     public static let headerMinHeight: CGFloat = headerHeight
 
-    // Tool-page slot grid. Pages fill the slots in this order and skip the ones
-    // they do not have, so equal roles land on equal keylines across tools:
-    // header → primary card → field/summary row → chip row → action row.
-    /// Drop zones, the tap pad, the capture readout, the URL entry card.
-    public static let primaryCardHeight: CGFloat = 168
-    /// Preset summary, output-folder row, secondary URL field.
-    public static let fieldRowHeight: CGFloat = 44
     /// Gap from a header band to the secondary content row (tool item, search, preview card).
     public static let secondaryRowGap: CGFloat =
         HubDesignSystem.Spacing.sectionHeaderTop + HubDesignSystem.Spacing.sectionHeaderBandHeight

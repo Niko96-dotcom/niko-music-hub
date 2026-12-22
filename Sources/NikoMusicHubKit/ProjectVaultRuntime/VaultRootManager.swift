@@ -3,7 +3,6 @@ import NikoMusicCore
 
 enum VaultRootManagerError: Error, Equatable, Sendable {
     case unsupportedRole(MusicRootRole)
-    case missingCompanionRoot(MusicRootRole)
 }
 
 public struct VaultRootManager: Sendable {

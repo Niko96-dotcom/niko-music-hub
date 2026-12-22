@@ -126,9 +126,4 @@ enum PreviewFilenameSemantics {
     static func containsAny(_ expected: Set<String>, in tokens: Set<String>) -> Bool {
         !expected.isDisjoint(with: tokens)
     }
-
-    static func containsLabel(_ label: String, in tokens: Set<String>) -> Bool {
-        let labelTokens = Self.tokens(in: label)
-        return !labelTokens.isEmpty && labelTokens.isSubset(of: tokens)
-    }
 }

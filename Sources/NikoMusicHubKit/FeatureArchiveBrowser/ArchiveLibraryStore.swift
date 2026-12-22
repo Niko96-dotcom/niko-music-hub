@@ -184,11 +184,6 @@ public final class ArchiveLibraryStore: ObservableObject {
         songCatalog.song(id: id) ?? fallback
     }
 
-    /// The catalog's song with this id, or nil when the catalog has none.
-    func heldSong(id: String) -> Song? {
-        songCatalog.song(id: id)
-    }
-
     /// The songs of `incoming` that the catalog does not hold as they are (new or different).
     func changedSongs(in incoming: [Song]) -> [Song] {
         songCatalog.changedSongs(in: incoming)
@@ -941,8 +936,6 @@ extension ArchiveLibraryStore {
         scanOrchestrator.cancelActiveScan()
     }
 
-    public var isArchiveScanning: Bool { isScanning }
-
     func restartArchiveRootWatching() {
         scanOrchestrator.restartArchiveRootWatching()
     }
@@ -1620,9 +1613,5 @@ enum ArchiveRootDisplayPolicy {
             let canonical = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
             return seen.insert(canonical.path).inserted ? canonical : nil
         }
-    }
-
-    static func displayPath(_ url: URL, homeDirectory: String = NSHomeDirectory()) -> String {
-        HumanFriendlyPath.archiveRootSubtitle(url, homeDirectory: homeDirectory)
     }
 }

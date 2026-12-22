@@ -273,23 +273,6 @@ public struct DownloaderView: View {
         }
     }
 
-    private var audioFormatChipTitle: String {
-        switch viewModel.formatSelection.audioContainer {
-        case .best: return "Best"
-        case .wav: return "WAV"
-        case .mp3: return "MP3"
-        case .m4a: return "M4A"
-        }
-    }
-
-    private var videoFormatChipTitle: String {
-        switch viewModel.formatSelection.videoQuality {
-        case .mp4_360: return "MP4 360p"
-        case .mp4_720: return "MP4 720p"
-        case .best: return "Best"
-        }
-    }
-
     /// `downloadStartedAt` is set in the same turn as `.downloading`, so the meter
     /// line (percent and elapsed time) shows for the whole download.
     private var progressSection: some View {
@@ -446,28 +429,5 @@ public struct DownloaderView: View {
                 AppErrorCard.RecoveryAction(label: "Retry", style: .primary, action: .tryAgain)
             ]
         )
-    }
-}
-
-// MARK: - Chip helpers
-
-/// Inspector menu row: nav-row height, value on the left, chevron on the right.
-private struct DownloaderChipLabel: View {
-    let title: String
-
-    var body: some View {
-        HStack(spacing: HubDesignSystem.Spacing.inlineGap) {
-            Text(title)
-                .font(HubDesignSystem.Typography.bodySmall().weight(.medium))
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(HubDesignSystem.Palette.textSecondary)
-        }
-        .foregroundStyle(HubDesignSystem.Palette.textPrimary)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity)
-        .frame(height: HubDesignSystem.Spacing.navRowHeight)
-        .contentShape(RoundedRectangle(cornerRadius: HubDesignSystem.Radius.row, style: .continuous))
     }
 }

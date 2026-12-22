@@ -73,17 +73,6 @@ public enum StemSeparationPreset: String, CaseIterable, Codable, Sendable, Ident
         }
     }
 
-    public var shortDescription: String {
-        switch self {
-        case .fast4:
-            return "Fast separation into vocals, drums, bass, and other."
-        case .best4:
-            return "Fine-tuned 4-stem separation with higher-quality inference."
-        case .experimental6:
-            return "Experimental separation including guitar and piano."
-        }
-    }
-
     public var demucsModelID: String {
         switch self {
         case .fast4:

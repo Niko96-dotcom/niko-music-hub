@@ -745,17 +745,6 @@ struct ArchiveCatalogCoordinator {
         return result
     }
 
-    func mergeUserMetadata(
-        into scanned: [Song],
-        collaborators: [Collaborator]
-    ) -> [Song] {
-        let merged = mergeUserMetadataWithReport(into: scanned, collaborators: collaborators)
-        if let warning = merged.persistenceWarning {
-            diagnostics.log(.error, warning)
-        }
-        return merged.songs
-    }
-
     /// Detached cache load without integrity side effects. The caller applies
     /// the returned integrity only after confirming the result is still current
     /// (same root generation and no fresher scan applied); a stale cache result

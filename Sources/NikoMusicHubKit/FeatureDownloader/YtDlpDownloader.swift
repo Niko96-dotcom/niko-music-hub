@@ -56,7 +56,6 @@ enum DownloadFailureKind: String, Equatable, Sendable {
     case processFailed
     case downloadStalled
     case postProcessingStalled
-    case noOutput
     case outputLimitExceeded
 }
 

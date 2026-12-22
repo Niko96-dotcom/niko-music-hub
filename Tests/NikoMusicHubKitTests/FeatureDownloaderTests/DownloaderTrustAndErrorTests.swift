@@ -2,7 +2,7 @@
 import XCTest
 
 final class DownloaderTrustAndErrorTests: XCTestCase {
-    /// The visible copy: trust notice, labels, buttons, the actionable errors, retry guidance and the
+    /// The visible copy: trust notice, labels, buttons, the actionable errors and the
     /// secondary cancelled status.
     func testDownloaderCopyStrings() {
         let cases: [(name: String, actual: String, expected: String)] = [
@@ -17,8 +17,6 @@ final class DownloaderTrustAndErrorTests: XCTestCase {
                 "yt-dlp is not installed. Use Install Tools, or choose it in Settings → Helpers."
             ),
             ("unsupported URL", DownloaderCopy.unsupportedURL, "This URL is not supported or yt-dlp could not access it."),
-            ("retryable error", DownloaderCopy.retryableError, "Download failed (will retry): "),
-            ("permanent error", DownloaderCopy.permanentError, "Download failed (permanent): "),
             ("canceled", DownloaderCopy.downloadCanceled, "Download canceled"),
             ("canceled detail", DownloaderCopy.downloadCanceledDetail, "Download canceled. The Output Inbox was not updated.")
         ]

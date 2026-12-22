@@ -50,7 +50,6 @@ struct AppComposition {
         let jobRunner = JobRunner()
         let jobStatusCenter = ShellJobStatusCenter(jobRunner: jobRunner)
         let fileActions = AppKitFileActions()
-        // Shipped app uses unified logging; tests/CLI keep ConsoleDiagnostics.
         let diagnostics = OSLogDiagnostics(category: .general)
         let launchAtLogin = SMAppServiceLaunchAtLoginController()
         // Automated end-to-end runs must never contact the feed or stage an

@@ -1181,14 +1181,6 @@ final class ArchiveVaultController {
         }
     }
 
-    /// Cancels a bounded Done retry without reusing its approval. Also releases
-    /// any recorded capacity postponement so a fresh explicit Done (or undo +
-    /// re-Done) resumes normal automatic behavior; a still-full destination
-    /// simply records it again on the next rejection. Owned by
-    /// `ProjectVaultOperationCoordinator`.
-    func cancelDoneArchiveRetry(for songID: String) {
-        operations.cancelDoneRetry(for: songID)
-    }
     // MARK: - Bound authorization (final contract)
     //
     // Every explicit confirmation captures its authorization BEFORE the dialog

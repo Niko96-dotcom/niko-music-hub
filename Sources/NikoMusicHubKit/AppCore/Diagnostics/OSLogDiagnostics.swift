@@ -35,7 +35,7 @@ public enum HubLogging {
 }
 
 /// Unified-logging `Diagnostics` for the shipped app target.
-/// Tests keep `ConsoleDiagnostics` or `CapturingDiagnostics` (in the HubTestSupport test target).
+/// Tests use `CapturingDiagnostics` (in the HubTestSupport test target).
 public struct OSLogDiagnostics: Diagnostics {
     private let logger: Logger
     public let category: DiagnosticsCategory
@@ -84,7 +84,7 @@ public struct OSLogDiagnostics: Diagnostics {
 public extension Diagnostics {
     /// Minimal per-feature scoping without changing the protocol: when the
     /// underlying value is `OSLogDiagnostics`, returns a logger for the
-    /// requested category; otherwise returns `self` (console/capturing).
+    /// requested category; otherwise returns `self` (a test double).
     func scoped(to category: DiagnosticsCategory) -> any Diagnostics {
         if let oslog = self as? OSLogDiagnostics {
             return oslog.scoped(to: category)

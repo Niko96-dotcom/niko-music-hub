@@ -70,10 +70,6 @@ public final class AudioConverterViewModel: ObservableObject {
         isConverting && !isCancelRequested && stopController?.isStopRequested == false
     }
 
-    public var queuedConvertibleCount: Int {
-        rows.filter { $0.state == .queued && $0.isConvertible }.count
-    }
-
     public var presetSummaryText: String {
         "\(Self.sampleRateLabel(for: currentAudioPreset.sampleRate)) - \(currentAudioPreset.bitDepth)-bit - \(Self.channelModeLabel(for: currentAudioPreset.channelMode))"
     }

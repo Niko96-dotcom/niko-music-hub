@@ -5,7 +5,6 @@ import Foundation
 /// So two saves at once can send in the reverse order of what was stored; `AppSettingsObserver` reads the store
 /// again on each notice, so it ends on the last save.
 public struct UserDefaultsSettingsStore: SettingsStore, @unchecked Sendable {
-    public static let defaultOutputFolderDisplayPath = "~/Music/Niko Music Hub/Inbox"
     private static let serializationLock = NSLock()
 
     private let userDefaults: UserDefaults
