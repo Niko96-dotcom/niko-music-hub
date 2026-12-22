@@ -32,6 +32,10 @@ public actor LiveProjectVaultRuntime: ProjectVaultOperating {
     private var mutationFileLease: ProjectVaultMutationFileLease?
     var recoveryTask: (id: UUID, task: Task<Void, Never>)?
     var pendingIdentityReview: ProjectIdentityReview?
+    /// `snapshots()` runs every 750 ms while an archive operation runs. Its
+    /// journal rows, each with a whole manifest, change only between phases.
+    private var decodedTransfers = DecodedVaultJournalRows<VaultTransferRecord>()
+    private var decodedRestores = DecodedVaultJournalRows<VaultRestoreRecord>()
 
     // MARK: - Init
 
@@ -338,8 +342,8 @@ extension LiveProjectVaultRuntime {
         let transfers: [VaultTransferRecord]
         let restores: [VaultRestoreRecord]
         do {
-            transfers = try transferStore.allTransferRecords()
-            restores = try transferStore.recoverableRestoreRecords()
+            transfers = try transferStore.allTransferRecords(reusing: &decodedTransfers)
+            restores = try transferStore.recoverableRestoreRecords(reusing: &decodedRestores)
         } catch SQLiteArchiveDatabase.StoreError.decode {
             // Still fail closed: a snapshot without that row would let a Done
             // song whose transfer is unreadable look unarchived.

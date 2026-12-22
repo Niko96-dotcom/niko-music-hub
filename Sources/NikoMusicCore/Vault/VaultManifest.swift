@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 
@@ -112,7 +111,7 @@ public struct VaultManifest: Codable, Equatable, Sendable, Identifiable {
             ).map(String.init)
             guard !entry.relativePath.isEmpty,
                   !entry.relativePath.hasPrefix("/"),
-                  !entry.relativePath.contains("\0"),
+                  !entry.relativePath.utf8.contains(0),
                   !components.isEmpty,
                   components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
                   components.joined(separator: "/") == entry.relativePath,
@@ -140,12 +139,15 @@ public struct VaultManifest: Codable, Equatable, Sendable, Identifiable {
             try archiveStorageManifest.validatePersistedContentEnvelope()
         }
 
+        // Every folder above an entry must be a directory entry. Walk up only
+        // to the first folder met before: the folders above it were checked then.
+        var checkedFolders: Set<Substring> = []
         for entry in entries {
-            let components = entry.relativePath.split(separator: "/").map(String.init)
-            guard components.count > 1 else { continue }
-            for end in 1..<components.count {
-                let parent = components.prefix(end).joined(separator: "/")
-                guard typesByPath[parent] == .directory else {
+            var folder = entry.relativePath[...]
+            while let slash = folder.lastIndex(of: "/") {
+                folder = folder[..<slash]
+                guard checkedFolders.insert(folder).inserted else { break }
+                guard typesByPath[String(folder)] == .directory else {
                     throw VaultManifestError.invalidRelativePath(entry.relativePath)
                 }
             }
@@ -335,11 +337,12 @@ public struct VaultManifestBuilder: Sendable {
     typealias ContentHasher = @Sendable (URL) throws -> (byteCount: Int64, sha256: String)
 
     @SendableFileManager private var fileManager: FileManager
-    private let contentHasher: ContentHasher
+    /// Tests only: hashes one file after the other in place of `VaultContentHashPass`.
+    private let contentHasher: ContentHasher?
 
     public init(fileManager: FileManager = .default) {
         _fileManager = SendableFileManager(fileManager)
-        self.contentHasher = Self.hashRegularFile
+        self.contentHasher = nil
     }
 
     init(
@@ -376,7 +379,10 @@ public struct VaultManifestBuilder: Sendable {
             }
         ) else { throw VaultManifestError.missingRoot }
 
-        var entries: [VaultManifest.Entry] = []
+        // Completed at the end: a file's digest can still be running while the
+        // next files are read.
+        var entries: [() -> VaultManifest.Entry] = []
+        let hashPass = VaultContentHashPass()
         while let url = enumerator.nextObject() as? URL {
             try Task.checkCancellation()
             let metadata = try metadata(at: url, keys: keys)
@@ -393,7 +399,7 @@ public struct VaultManifestBuilder: Sendable {
             let allocatedByteCount = metadata.allocatedByteCount
             let extendedAttributeBytes = metadata.extendedAttributeBytes
             if values.isDirectory == true {
-                entries.append(.init(
+                entries.append { .init(
                     relativePath: relativePath,
                     type: .directory,
                     byteCount: 0,
@@ -401,18 +407,18 @@ public struct VaultManifestBuilder: Sendable {
                     sha256: nil,
                     allocatedByteCount: allocatedByteCount,
                     extendedAttributeBytes: extendedAttributeBytes
-                ))
+                ) }
             } else if values.isRegularFile == true {
-                let (byteCount, digest) = try contentHasher(url)
-                entries.append(.init(
+                let content = try readContent(of: url, in: hashPass)
+                entries.append { .init(
                     relativePath: relativePath,
                     type: .regularFile,
-                    byteCount: byteCount,
+                    byteCount: content.byteCount,
                     modifiedAt: modifiedAt,
-                    sha256: digest,
+                    sha256: content.sha256(),
                     allocatedByteCount: allocatedByteCount,
                     extendedAttributeBytes: extendedAttributeBytes
-                ))
+                ) }
             } else {
                 throw VaultManifestError.unsupportedFileType(relativePath)
             }
@@ -421,7 +427,7 @@ public struct VaultManifestBuilder: Sendable {
         return VaultManifest(
             id: id,
             createdAt: createdAt,
-            entries: entries,
+            entries: entries.map { $0() },
             rootAllocatedByteCount: rootAllocatedByteCount,
             rootExtendedAttributeBytes: rootExtendedAttributeBytes
         )
@@ -448,18 +454,58 @@ public struct VaultManifestBuilder: Sendable {
         }
         guard expectedStructure == actualStructure else { throw VaultManifestError.mismatch }
 
-        for (expectedEntry, actualEntry) in zip(expectedEntries, actual) where expectedEntry.type == .regularFile {
-            try Task.checkCancellation()
-            let hashed = try contentHasher(actualEntry.url)
-            guard hashed.byteCount == expectedEntry.byteCount,
-                  hashed.sha256 == expectedEntry.sha256 else {
-                throw VaultManifestError.mismatch
-            }
-        }
+        try verifyContents(of: actual, match: expectedEntries)
         if let stampsBeforeHashing {
             let stampsAfterHashing = try Self.stabilityStamps(of: verificationInventory(at: root))
             guard stampsAfterHashing == stampsBeforeHashing else { throw VaultManifestError.mismatch }
         }
+    }
+
+    /// Throws what hashing the files one by one in path order would throw: the
+    /// first file that fails decides, also when a later file cannot be read
+    /// while the digest of an earlier one is still running.
+    private func verifyContents(
+        of actual: [VerificationInventoryEntry],
+        match expectedEntries: [VaultManifest.Entry]
+    ) throws {
+        let hashPass = VaultContentHashPass()
+        var contents: [(expected: VaultManifest.Entry, actual: VaultContentHashPass.Content)] = []
+        var checkedCount = 0
+        func checkContents(waiting: Bool) throws {
+            while checkedCount < contents.count {
+                let (expected, actual) = contents[checkedCount]
+                guard let sha256 = waiting ? actual.sha256() : actual.sha256IfHashed else { return }
+                guard actual.byteCount == expected.byteCount, sha256 == expected.sha256 else {
+                    throw VaultManifestError.mismatch
+                }
+                checkedCount += 1
+            }
+        }
+
+        do {
+            for (expectedEntry, actualEntry) in zip(expectedEntries, actual) where expectedEntry.type == .regularFile {
+                try Task.checkCancellation()
+                let content = try readContent(of: actualEntry.url, in: hashPass) { _ in
+                    try checkContents(waiting: false)
+                }
+                contents.append((expectedEntry, content))
+                try checkContents(waiting: false)
+            }
+        } catch {
+            try checkContents(waiting: true)
+            throw error
+        }
+        try checkContents(waiting: true)
+    }
+
+    private func readContent(
+        of url: URL,
+        in hashPass: VaultContentHashPass,
+        afterChunk: (Int64) throws -> Void = { _ in }
+    ) throws -> VaultContentHashPass.Content {
+        guard let contentHasher else { return try hashPass.read(url, afterChunk: afterChunk) }
+        let hashed = try contentHasher(url)
+        return .init(byteCount: hashed.byteCount, sha256: hashed.sha256)
     }
 
     /// Archive paths may use an explicitly versioned representation. Original
@@ -596,53 +642,21 @@ public struct VaultManifestBuilder: Sendable {
         return inventory.sorted { $0.entry.relativePath < $1.entry.relativePath }
     }
 
-    /// Cubase projects routinely contain multi-gigabyte audio. Hash through one
-    /// reusable POSIX buffer so Foundation does not accumulate autoreleased
-    /// `NSData` chunks on a long-lived Swift concurrency worker. Each chunk
-    /// checks for cancellation, so a stopped transfer does not hash on to the
-    /// end of a multi-gigabyte file.
-    static func hashRegularFile(at url: URL) throws -> (byteCount: Int64, sha256: String) {
-        try hashRegularFile(at: url, afterChunk: { _ in })
-    }
-
-    /// `afterChunk` receives the bytes hashed so far; tests use it to cancel mid-file.
+    /// One file on its own, hashed as a manifest pass hashes it. The injected
+    /// hashers of the tests call it, and use `afterChunk` to cancel mid-file.
     static func hashRegularFile(
         at url: URL,
-        afterChunk: (Int64) -> Void
+        afterChunk: (Int64) -> Void = { _ in }
     ) throws -> (byteCount: Int64, sha256: String) {
-        let descriptor = try Self.openForReading(url)
-        defer { Darwin.close(descriptor) }
-
-        var buffer = [UInt8](repeating: 0, count: 1_048_576)
-        var hasher = SHA256()
-        var byteCount: Int64 = 0
-        while true {
-            try Task.checkCancellation()
-            let readCount = buffer.withUnsafeMutableBytes { bytes in
-                Darwin.read(descriptor, bytes.baseAddress, bytes.count)
-            }
-            if readCount < 0 {
-                if errno == EINTR { continue }
-                throw Self.posixReadError(url: url)
-            }
-            guard readCount > 0 else { break }
-            let (nextByteCount, overflow) = byteCount.addingReportingOverflow(Int64(readCount))
-            guard !overflow else { throw VaultManifestError.invalidSize }
-            byteCount = nextByteCount
-            buffer.withUnsafeBytes { bytes in
-                hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: bytes.prefix(readCount)))
-            }
-            afterChunk(byteCount)
-        }
-        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        return (byteCount, digest)
+        let content = try VaultContentHashPass().read(url, afterChunk: afterChunk)
+        return (content.byteCount, content.sha256())
     }
 
     /// The inventory already refused symlinks, but a file can be swapped for
     /// one before it is opened. Never follow it, and hash only a regular file.
     /// `O_NONBLOCK` keeps a swapped-in FIFO from blocking the open; it is
     /// cleared again once the descriptor is known to be a regular file.
-    private static func openForReading(_ url: URL) throws -> Int32 {
+    static func openForReading(_ url: URL) throws -> Int32 {
         let (descriptor, openErrno) = url.withUnsafeFileSystemRepresentation { path -> (Int32, Int32) in
             guard let path else { return (-1, EINVAL) }
             let descriptor = Darwin.open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
@@ -675,7 +689,7 @@ public struct VaultManifestBuilder: Sendable {
         posixError(errno, url: url)
     }
 
-    private static func posixError(_ code: Int32, url: URL) -> NSError {
+    static func posixError(_ code: Int32, url: URL) -> NSError {
         NSError(
             domain: NSPOSIXErrorDomain,
             code: Int(code),

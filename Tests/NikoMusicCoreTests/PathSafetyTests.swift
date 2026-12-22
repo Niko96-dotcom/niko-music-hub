@@ -225,6 +225,108 @@ final class PathSafetyTests: XCTestCase {
         XCTAssertTrue(safety.resolvedPathsOverlapIgnoringCase(fsRoot, inside))
     }
 
+    /// The check resolves its root once. The version that resolved it again
+    /// for the second comparison is kept here: both must give the same answer
+    /// for every kind of root and candidate.
+    func testNestedSymlinkCheckAgreesWithTheVersionThatResolvedTheRootAgain() throws {
+        let fm = FileManager.default
+        let parent = try makeFixtureDirectory()
+        defer {
+            chmod(parent.appendingPathComponent("real/closed").path, 0o700)
+            try? fm.removeItem(at: parent)
+        }
+        for folder in ["real/a/b/c", "real/closed/a", "real/Ume\u{301}", "outside/a/b"] {
+            try fm.createDirectory(at: parent.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        for file in ["real/file", "real/a/file", "outside/file"] {
+            try Data("x".utf8).write(to: parent.appendingPathComponent(file))
+        }
+        for (link, target) in [
+            ("link", "real"), ("real/out", "../outside"), ("real/a/in", "b"), ("real/a/up", ".."),
+            ("real/a/b/gone", "nowhere/at/all"), ("gone", "missing/root"), ("loop", "loop"), ("real/loop", "loop"),
+            ("outside/back", parent.appendingPathComponent("real").path),
+        ] {
+            try fm.createSymbolicLink(atPath: parent.appendingPathComponent(link).path, withDestinationPath: target)
+        }
+        XCTAssertEqual(chmod(parent.appendingPathComponent("real/closed").path, 0), 0)
+
+        let base = parent.path
+        XCTAssertTrue(base.hasPrefix("/private/tmp/"))
+        let aliasBase = String(base.dropFirst("/private".count))
+        var roots = ["", "/real", "/real/", "/link", "/real/a", "/real/a/in", "/real/out", "/gone", "/missing", "/link/missing",
+                     "/loop", "/real/file", "/real/closed", "/REAL", "/real/a/../a", "/outside/back"].flatMap { [base + $0, aliasBase + $0] }
+        roots += ["/", "/private/tmp", "/tmp"]
+        let names = ["a", "b", "c", "file", "in", "out", "up", "gone", "loop", "closed", "missing", "Um\u{E9}", "A", "..", "."]
+
+        let safety = PathSafety(fileManager: fm)
+        var random = SystemRandomNumberGenerator()
+        var answers: [Bool: Int] = [:]
+        func check(_ candidate: URL, in root: URL) {
+            let expected = isContainedResolvingTheRootAgain(candidate, in: root, safety: safety)
+            XCTAssertEqual(
+                safety.isResolvedContainedWithoutNestedSymlinks(candidate, in: root), expected,
+                "\(candidate.path) in \(root.path)"
+            )
+            answers[expected, default: 0] += 1
+        }
+        for rootPath in roots {
+            let root = URL(fileURLWithPath: rootPath)
+            let starts = [root, root.standardizedFileURL.resolvingSymlinksInPath(), parent]
+            for start in starts {
+                check(start, in: root)
+                for _ in 0..<60 {
+                    var candidate = start
+                    for _ in 0..<Int.random(in: 1...4, using: &random) {
+                        candidate.appendPathComponent(names.randomElement(using: &random)!)
+                    }
+                    check(candidate, in: root)
+                }
+            }
+        }
+        XCTAssertGreaterThan(answers[true, default: 0], 500)
+        XCTAssertGreaterThan(answers[false, default: 0], 500)
+
+        // A firmlink leads out of a root and is not a symlink. Only resolving
+        // the candidate shows it, so that comparison has to stay.
+        let dataVolume = URL(fileURLWithPath: "/System/Volumes/Data", isDirectory: true)
+        let users = dataVolume.appendingPathComponent("Users", isDirectory: true)
+        if fm.fileExists(atPath: users.path) {
+            check(users, in: dataVolume)
+            XCTAssertFalse(safety.isResolvedContainedWithoutNestedSymlinks(users, in: dataVolume))
+        }
+    }
+
+    /// `isResolvedContainedWithoutNestedSymlinks` as it was up to 48b73fc6.
+    private func isContainedResolvingTheRootAgain(_ path: URL, in root: URL, safety: PathSafety) -> Bool {
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let candidate = path.standardizedFileURL
+        guard safety.isContained(candidate, in: [canonicalRoot]),
+              safety.isResolvedContained(candidate, in: [canonicalRoot]) else { return false }
+
+        let rootComponents = canonicalRoot.pathComponents
+        let candidateComponents = candidate.pathComponents
+        guard candidateComponents.count >= rootComponents.count,
+              Array(candidateComponents.prefix(rootComponents.count)) == rootComponents else {
+            return false
+        }
+
+        var current = canonicalRoot
+        for component in candidateComponents.dropFirst(rootComponents.count) {
+            current.appendPathComponent(component)
+            var information = stat()
+            let result = current.path.withCString { Darwin.lstat($0, &information) }
+            if result == 0 {
+                if (information.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+                    return false
+                }
+                continue
+            }
+            if errno == ENOENT { break }
+            return false
+        }
+        return true
+    }
+
     private func makeFixtureDirectory(
         in parent: URL = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
     ) throws -> URL {
