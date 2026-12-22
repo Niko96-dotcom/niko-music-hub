@@ -28,7 +28,9 @@ protocol ArchiveBrowseLibrary: AnyObject {
 /// - An empty query never touches the search index: filter, sort and clear stay a
 ///   cheap shelf → filter → sort pass. A non-empty query syncs the one reusable
 ///   `MusicSearchIndex` with the current shelf, so only new or changed songs are
-///   normalized again (no index per keystroke, no copy of the catalog).
+///   normalized again (no index per keystroke, no copy of the catalog). A typed search
+///   hands over the index it built in the background, so an edit or a filter change
+///   while its results show does not build another one on the main thread.
 /// - `isSearching` changes before `filteredSongs` publishes, so the board reads
 ///   the applied query mode. `listVersion` does too, so the board can take a one-song
 ///   edit into its lanes.
@@ -87,7 +89,8 @@ final class ArchiveBrowseModel: ObservableObject {
         } else {
             refreshDriver.scheduleDebouncedBrowseRecompute(
                 snapshot: { [weak self] in self?.state() },
-                apply: { [weak self] result in self?.apply(result) }
+                apply: { [weak self] result in self?.apply(result) },
+                adoptIndex: { [weak self] index in self?.searchIndex = index }
             )
         }
     }

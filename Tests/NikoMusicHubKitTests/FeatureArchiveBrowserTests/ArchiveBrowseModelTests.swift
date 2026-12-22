@@ -195,6 +195,41 @@ final class ArchiveBrowseModelTests: XCTestCase {
         XCTAssertEqual(model.selectedCollaboratorID, "second")
     }
 
+    /// A typed search builds its index in the background and hands it over after the results, so
+    /// the next recompute on the main thread only brings the changed songs up to date.
+    func testATypedSearchHandsItsIndexToTheNextImmediateRecompute() async throws {
+        let source = Source()
+        let model = makeBrowse(source, debounceNanoseconds: 0)
+        source.songs = songs()
+        model.recompute()
+
+        model.setSearchQuery("neon")
+        await model.refreshDriver.debounceTask?.value
+        XCTAssertEqual(model.filteredSongs.map(\.displayTitle), ["Neon Hook"])
+        XCTAssertEqual(model.searchIndex.songs, source.songs)
+
+        // The handed-over index follows the catalog like one of the model's own.
+        source.songs[1].virtualTitle = "Neon Ocean"
+        model.recompute()
+        XCTAssertEqual(model.filteredSongs, ArchiveBrowseProjection.project(model.state()).filteredSongs)
+        XCTAssertEqual(model.filteredSongs.count, 2)
+    }
+
+    /// A search that a root change superseded leaves the new roots' index empty.
+    func testARootChangeTakesNoIndexFromASearchForTheOldRoots() async throws {
+        let source = Source()
+        let model = makeBrowse(source, debounceNanoseconds: 0)
+        source.songs = songs()
+        model.setSearchQuery("neon")
+        let search = try XCTUnwrap(model.refreshDriver.debounceTask)
+        // The usual interruption: right after the results, before the index.
+        for _ in 0..<20 where model.filteredSongs.isEmpty { await Task.yield() }
+        model.clearForRootChange()
+        await search.value
+        XCTAssertTrue(model.searchIndex.songs.isEmpty)
+        XCTAssertTrue(model.filteredSongs.isEmpty)
+    }
+
     func testARootChangeRestoresTheDefaultsWithoutRecomputing() {
         let source = Source()
         let model = makeBrowse(source)

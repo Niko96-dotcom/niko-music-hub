@@ -155,7 +155,7 @@ Esc and ⌘.: each job has a `cancelTarget` and a `sourceToolID` (`nil` for shel
 
 | Owner | Holds |
 | --- | --- |
-| `ArchiveLibraryStore` | Scan list and loaded roots, access, first run, scanning, the song catalog and its one writer `applyCatalogEdit(_:)`, the footer, the root reset, the jobs-strip scan row. It builds the other three and wires them in its initializer. Its parts: `ArchiveBrowseModel` (search, shelf, filters, sort, filtered list, the one `MusicSearchIndex`), `ArchivePageModel` (page, selected song, route), `ArchiveFooterStatus`, `ArchiveSongAnalysisModel`, `ArchiveAddressBookModel`, `ArchiveFileAccessModel`. |
+| `ArchiveLibraryStore` | Scan list and loaded roots, access, first run, scanning, the song catalog and its one writer `applyCatalogEdit(_:)`, the footer, the root reset, the jobs-strip scan row. It builds the other three and wires them in its initializer. Its parts: `ArchiveBrowseModel` (search, shelf, filters, sort, filtered list, the one `MusicSearchIndex`, which a typed search builds in the background and hands over), `ArchivePageModel` (page, selected song, route), `ArchiveFooterStatus`, `ArchiveSongAnalysisModel`, `ArchiveAddressBookModel`, `ArchiveFileAccessModel`. |
 | `ArchiveMetadataController` | Edit validation and persistence order, notes and status Undo, repair-song IDs, delayed index persist. Holds no catalog copy; its peers come in as protocols and are held weakly. A missing peer fails every edit closed. |
 | `ArchivePreviewSession` | Playback. Its `ArchivePreviewPlayer` is the only AVFoundation player in the archive. |
 | `ArchiveVaultController` | The Vault's observation, queue and dialogs, and the archive, restore, Keep Local and Done intents. |
