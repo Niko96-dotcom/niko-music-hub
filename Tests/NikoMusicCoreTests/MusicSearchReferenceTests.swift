@@ -83,6 +83,15 @@ final class MusicSearchReferenceTests: XCTestCase {
         }
     }
 
+    func testTitlesAreRankedOnlyWhereTheirOrderIsKnown() {
+        for identifier in ["de_DE", "de_AT@collation=phonebook", "en_US", "en_DE"] {
+            XCTAssertTrue(MusicSearchIndex.ordersASCIITitles(Locale(identifier: identifier)), identifier)
+        }
+        for identifier in ["cy_GB", "sq_AL", "uz_UZ", "da_DK", "tlh_AQ"] {
+            XCTAssertFalse(MusicSearchIndex.ordersASCIITitles(Locale(identifier: identifier)), identifier)
+        }
+    }
+
     /// One line per result: a readable difference instead of a dump of whole songs.
     static func lines(_ results: [MusicSearchResult]) -> [String] {
         results.map { result in

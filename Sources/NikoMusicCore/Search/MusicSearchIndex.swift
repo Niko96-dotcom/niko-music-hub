@@ -80,6 +80,10 @@ public struct MusicSearchIndex: Sendable {
     /// locale; equal titles share a number. A query then sorts thousands of hits by number instead of by title.
     private mutating func rankTitles() {
         titleRankLocale = .current
+        guard Self.ordersASCIITitles(titleRankLocale) else {
+            for index in entries.indices { entries[index].titleRank = nil }
+            return
+        }
         var order = entries.indices.filter { entries[$0].titleRank != nil }
         let titles = entries.map(\.song.effectiveDisplayTitle)
         let normalized = entries.map(\.fields.title)
@@ -94,6 +98,13 @@ public struct MusicSearchIndex: Sendable {
             if position > 0, titles[order[position - 1]].localizedCaseInsensitiveCompare(titles[index]) != .orderedSame { rank += 1 }
             entries[index].titleRank = rank
         }
+    }
+
+    /// Languages where `localizedCaseInsensitiveCompare` is checked to give all printable ASCII titles one order. Some
+    /// others sort letter pairs ("ng" in Welsh, "sh" in Albanian) in a way that is not transitive.
+    static func ordersASCIITitles(_ locale: Locale) -> Bool {
+        let sortOrder = locale.collatorIdentifier.map(Locale.init(identifier:)) ?? locale
+        return ["de", "en"].contains(sortOrder.language.languageCode?.identifier)
     }
 
     /// True when every field read by `MusicSearchMatcher.precompute` matches.
@@ -139,7 +150,7 @@ public struct MusicSearchIndex: Sendable {
         let hits = exact.isEmpty ? hits(query, exactOnly: false, where: include) : exact
         // Return only the best tier that has at least one result.
         guard let bestTier = hits.map(\.tier).min() else { return [] }
-        let ranksHold = titleRankLocale == .current
+        let ranksHold = titleRankLocale == .current && Self.ordersASCIITitles(titleRankLocale)
         return hits
             .filter { $0.tier == bestTier }
             .sorted { lhs, rhs in
