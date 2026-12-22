@@ -72,7 +72,7 @@ final class ArchiveLaunchRescanTests: XCTestCase {
             try FileManager.default.createDirectory(at: song, withIntermediateDirectories: true)
             let project = song.appendingPathComponent("\(name).cpr")
             try Data("project".utf8).write(to: project)
-            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: project.path)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000.123_4)], ofItemAtPath: project.path)
         }
         let database = try SQLiteArchiveDatabase(databaseURL: folder.appendingPathComponent("index.sqlite"))
         let indexStore = try SQLiteArchiveIndexStore(database: database)

@@ -22,13 +22,75 @@ enum MusicSearchMatcher {
         let scanWarnings: [String]
         let appNote: String?
         let sidecarNotes: String?
+        /// The exact checks over all of the above as one byte search; nil when a field is not ASCII.
+        fileprivate(set) var exactText: ExactText?
+    }
+
+    /// Every searchable field of one song in one run of ASCII bytes, strongest field first. The first occurrence of
+    /// a token then lies in the strongest field that holds it, so one substring search answers the whole exact
+    /// cascade of `exactTokenMatch`. Control bytes separate the values. A normalized token holds only letters and
+    /// digits, so it never matches across two of them.
+    struct ExactText: Sendable {
+        private static let valueEnd: UInt8 = 0
+        private static let fieldEnd: UInt8 = 1
+        /// The match for each field of `init(_:)`, in the same order. Kinds and scores are those of `exactTokenMatch`.
+        private static let matches: [(kind: MusicSearchMatchKind, score: Int)] = [
+            (.titleContains, 100), (.alias, 90), (.collaborator, 88), (.workflowStatus, 86), (.folderName, 60),
+            (.appNote, 55), (.projectVersionFileName, 40), (.previewFileName, 40), (.scanWarning, 45), (.songNote, 50),
+        ]
+
+        private let bytes: [UInt8]
+
+        /// Nil when a value is not ASCII: substring search then has to respect grapheme boundaries and canonical
+        /// equivalence.
+        init?(_ indexed: IndexedFields) {
+            let fields = [
+                [indexed.title], indexed.aliases, indexed.collaborators, indexed.workflowStatus.map { [$0] } ?? [], [indexed.folder],
+                indexed.appNote.map { [$0] } ?? [], indexed.projectFileNames + indexed.projectAppNames, indexed.previewFileNames,
+                indexed.scanWarnings, indexed.sidecarNotes.map { [$0] } ?? [],
+            ]
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(fields.joined().reduce(fields.count) { $0 + $1.utf8.count + 1 })
+            for field in fields {
+                for value in field {
+                    bytes.append(contentsOf: value.utf8)
+                    bytes.append(Self.valueEnd)
+                }
+                bytes.append(Self.fieldEnd)
+            }
+            guard bytes.allSatisfy({ $0 < 0x80 }) else { return nil }
+            self.bytes = bytes
+        }
+
+        func firstMatch(_ token: [UInt8]) -> (kind: MusicSearchMatchKind, score: Int)? {
+            bytes.withUnsafeBytes { text in
+                guard let start = text.baseAddress,
+                      let hit = token.withUnsafeBytes({ memmem(start, text.count, $0.baseAddress, $0.count) }) else { return nil }
+                let offset = UnsafeRawPointer(hit) - start
+                // The title is the first value: a hit at the very start is a prefix of it.
+                if offset == 0 { return (.titlePrefix, 120) }
+                return Self.matches[text[..<offset].count { $0 == Self.fieldEnd }]
+            }
+        }
+    }
+
+    /// One normalized token of a query. `ascii` is nil when it holds other text, which only the `String` checks compare.
+    struct QueryToken: Sendable {
+        let text: String
+        let ascii: [UInt8]?
+
+        init(_ text: String) {
+            self.text = text
+            let bytes = Array(text.utf8)
+            ascii = bytes.allSatisfy { $0 < 0x80 } ? bytes : nil
+        }
     }
 
     static func precompute(song: Song) -> IndexedFields {
         let titleRaw = song.effectiveDisplayTitle
         let folderRaw = song.originalFolderName
         let aliasRaws = song.aliases
-        return IndexedFields(
+        var fields = IndexedFields(
             title: normalize(titleRaw),
             titleWords: tokens(from: titleRaw),
             aliases: aliasRaws.map { normalize($0) },
@@ -44,10 +106,14 @@ enum MusicSearchMatcher {
             appNote: song.appNote.map { normalize($0) },
             sidecarNotes: song.sidecarNotes.map { normalize($0) }
         )
+        fields.exactText = ExactText(fields)
+        return fields
     }
 
     static func tokens(from query: String) -> [String] {
-        query
+        // In ASCII text the separators below are exactly the bytes `normalize` drops.
+        if let words = withASCII(query, { $0.split { normalizedASCII($0) == nil }.map { normalizedASCII($0) } }) { return words }
+        return query
             .split(whereSeparator: { $0.isWhitespace || (!$0.isLetter && !$0.isNumber) })
             .map { normalize(String($0)) }
             .filter { !$0.isEmpty }
@@ -80,23 +146,31 @@ enum MusicSearchMatcher {
     }
 
     static func matchDetails(precomputed fields: IndexedFields, queryTokens: [String]) -> [MusicSearchMatchDetail] {
-        guard !queryTokens.isEmpty else { return [] }
+        matchDetails(precomputed: fields, query: queryTokens.map(QueryToken.init), exactOnly: false)
+    }
+
+    /// `exactOnly` reports a song only when every token matches exactly, with the same details as the full match.
+    static func matchDetails(precomputed fields: IndexedFields, query: [QueryToken], exactOnly: Bool) -> [MusicSearchMatchDetail] {
         var details: [MusicSearchMatchDetail] = []
-        for token in queryTokens {
+        for token in query {
             // Search requires every token. Once one misses, later field checks
             // cannot make this song eligible again.
-            guard let match = bestTokenMatch(token, fields: fields) else { return [] }
-            details.append(MusicSearchMatchDetail(queryToken: token, kind: match.kind, score: match.score))
+            guard !token.text.isEmpty,
+                  let match = exactTokenMatch(token, fields: fields) ?? (exactOnly ? nil : fuzzyTokenMatch(token.text, fields: fields))
+            else { return [] }
+            details.append(MusicSearchMatchDetail(queryToken: token.text, kind: match.kind, score: match.score))
         }
         return details
     }
 
-    private static func bestTokenMatch(_ token: String, fields: IndexedFields) -> (kind: MusicSearchMatchKind, score: Int)? {
-        guard !token.isEmpty else { return nil }
+    // The cascade is ordered by tier so a weaker field never shadows a
+    // stronger one: the first hit wins, and the index keeps only the best
+    // tier, so exact primary beats exact secondary beats fuzzy.
 
-        // The cascade is ordered by tier so a weaker field never shadows a
-        // stronger one: the first hit wins, and the index keeps only the best
-        // tier, so exact primary beats exact secondary beats fuzzy.
+    private static func exactTokenMatch(_ query: QueryToken, fields: IndexedFields) -> (kind: MusicSearchMatchKind, score: Int)? {
+        if let exactText = fields.exactText, let ascii = query.ascii { return exactText.firstMatch(ascii) }
+        let token = query.text
+
         // Pass 1: exact primary checks, highest score first.
         if fields.title.hasPrefix(token) { return (.titlePrefix, 120) }
         if fields.title.contains(token) { return (.titleContains, 100) }
@@ -128,7 +202,10 @@ enum MusicSearchMatcher {
         if let normalizedNotes = fields.sidecarNotes, normalizedNotes.contains(token) {
             return (.songNote, 50)
         }
+        return nil
+    }
 
+    private static func fuzzyTokenMatch(_ token: String, fields: IndexedFields) -> (kind: MusicSearchMatchKind, score: Int)? {
         // Pass 3: fuzzy checks in the existing relative order.
         if fields.aliases.contains(where: { isSubsequenceWithinBound(token, in: $0) }) {
             return (.fuzzyAlias, 22)
@@ -178,15 +255,48 @@ enum MusicSearchMatcher {
         return nil
     }
 
+    /// Runs `body` over the UTF-8 bytes of an ASCII string; nil when the string holds anything else.
+    private static func withASCII<Result>(_ value: String, _ body: (UnsafeBufferPointer<UInt8>) -> Result) -> Result? {
+        var value = value
+        return value.withUTF8 { bytes in
+            bytes.allSatisfy { $0 < 0x80 } ? body(bytes) : nil
+        }
+    }
+
+    /// What normalization keeps of an ASCII byte: letters in lower case and digits.
+    private static func normalizedASCII(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x61...0x7A, 0x30...0x39: byte
+        case 0x41...0x5A: byte | 0x20
+        default: nil
+        }
+    }
+
+    private static func normalizedASCII(_ bytes: some Collection<UInt8>) -> String {
+        String(unsafeUninitializedCapacity: bytes.count) { buffer in
+            var count = 0
+            for byte in bytes {
+                guard let kept = normalizedASCII(byte) else { continue }
+                buffer[count] = kept
+                count += 1
+            }
+            return count
+        }
+    }
+
+    private static let foldingLocale = Locale(identifier: "en_US_POSIX")
+
     static func normalize(_ value: String) -> String {
+        // Folding ASCII text only lowers A to Z, and almost every file name is ASCII. Foundation takes a locale lock
+        // for each string, which made this most of the index build and kept the build on one thread.
+        if let ascii = withASCII(value, { normalizedASCII($0) }) { return ascii }
         // Stable search folding: Locale.current is Turkish-sensitive on some
         // hosts (ASCII "I" folds to dotless "ı"), which would split indexed
         // metadata from queries. Folding with en_US_POSIX keeps ASCII case
         // pairs stable while preserving diacritic stripping. Lowercasing uses
         // plain .lowercased(): .lowercased(with:) truncates after embedded
         // controls/NUL on this host's Foundation, dropping the remainder.
-        let searchLocale = Locale(identifier: "en_US_POSIX")
-        let folded = value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: searchLocale)
+        let folded = value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: foldingLocale)
             .lowercased()
         // Keep stable POSIX folding. Once its output is ASCII,
         // byte classification is equivalent to Character's Unicode properties.

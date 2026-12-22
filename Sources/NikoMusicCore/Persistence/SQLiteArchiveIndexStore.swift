@@ -58,9 +58,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         switch stored?.snapshot {
         case .perSong(let rows):
             // Rows are independent: decoded on all cores, in the original row order.
-            let songs = try ParallelMap.map(rows.songJSON) { row in
-                try Self.makeDecoder().decode(Song.self, from: row)
-            }
+            let songs = try ParallelMap.map(rows.songJSON) { try Self.decodeSong($0) }
             // A snapshot of the current preview semantics is what the launch load keeps as it is (it renormalizes
             // only songs with hidden previews), so the decoded songs share their storage with the live catalog and
             // remembering them costs no second copy. An older snapshot is rewritten song by song at launch: the
@@ -80,6 +78,17 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
             return snapshot
         case nil:
             return nil
+        }
+    }
+
+    private static func decodeSong(_ row: Data) throws -> Song {
+        if let song = StoredSongRowReader.song(from: row) { return song }
+        do {
+            return try makeDecoder().decode(StoredSongRow.self, from: row).song
+        } catch {
+            // Damaged UTF-8 in a row is read as replacement characters rather than failing the whole load.
+            let repaired = String(decoding: row.prefix { $0 != 0 }, as: UTF8.self)
+            return try makeDecoder().decode(StoredSongRow.self, from: Data(repaired.utf8)).song
         }
     }
 
@@ -197,32 +206,38 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
 
         var songsStatement: OpaquePointer?
         defer { sqlite3_finalize(songsStatement) }
-        let songsSQL = "SELECT song_json, song_id FROM archive_snapshot_song ORDER BY position ASC;"
+        // Read in table order and put in position order below: `ORDER BY` has SQLite copy the whole catalog's
+        // JSON through a temporary B-tree (10,000 songs: about 100 MB and most of the time of this read).
+        let songsSQL = "SELECT song_json, song_id, position FROM archive_snapshot_song;"
         guard sqlite3_prepare_v2(db, songsSQL, -1, &songsStatement, nil) == SQLITE_OK else {
             throw StoreError.prepare(SQLiteStatement.errorMessage(db))
         }
-        var rows: [Data] = []
-        var ids: [String] = []
+        var rows: [(position: Int64, id: String, json: Data)] = []
         while true {
             let stepResult = sqlite3_step(songsStatement)
             switch stepResult {
             case SQLITE_ROW:
                 break
             case SQLITE_DONE:
+                // Equal positions keep the table order, as SQLite's sorter does.
+                let order = rows.indices.sorted { (rows[$0].position, $0) < (rows[$1].position, $1) }
                 return PerSongRows(
                     roots: roots,
                     scannedAt: scannedAt,
                     previewSemanticsVersion: previewSemanticsVersion,
-                    songJSON: rows,
-                    songIDs: ids
+                    songJSON: order.map { rows[$0].json },
+                    songIDs: order.map { rows[$0].id }
                 )
             default:
                 throw StoreError.step(SQLiteStatement.errorMessage(db))
             }
-            guard let songCString = sqlite3_column_text(songsStatement, 0),
+            guard let songText = sqlite3_column_text(songsStatement, 0),
                   let idCString = sqlite3_column_text(songsStatement, 1) else { continue }
-            ids.append(String(cString: idCString))
-            rows.append(Data(String(cString: songCString).utf8))
+            rows.append((
+                position: sqlite3_column_int64(songsStatement, 2),
+                id: String(cString: idCString),
+                json: Data(bytes: songText, count: Int(sqlite3_column_bytes(songsStatement, 0)))
+            ))
         }
     }
 
@@ -316,7 +331,7 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         while start < songs.count {
             let end = min(start + Self.rowBatchSize, songs.count)
             let rows: [(id: String, json: String)] = try ParallelMap.map(Array(songs[start..<end])) { song in
-                let songData = try Self.makeEncoder().encode(song)
+                let songData = try Self.makeEncoder().encode(StoredSongRow(song: song))
                 guard let songJSON = String(data: songData, encoding: .utf8) else {
                     throw StoreError.encode("utf8")
                 }

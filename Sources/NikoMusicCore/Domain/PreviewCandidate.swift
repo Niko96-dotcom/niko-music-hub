@@ -23,7 +23,7 @@ public struct PreviewCandidate: Identifiable, Hashable, Sendable, Codable {
     @ArchiveFileURL public var filePath: URL
     public let fileName: String
     public let folderRole: PreviewFolderRole
-    public let modifiedAt: Date
+    public internal(set) var modifiedAt: Date
     public let detectedRole: PreviewDetectedRole
     public let fileExtension: String
     public let detectedVersionNumber: Int?
@@ -79,5 +79,34 @@ public struct PreviewCandidate: Identifiable, Hashable, Sendable, Codable {
         self.confidenceScore = confidenceScore
         self.confidenceReasons = confidenceReasons
         self.id = filePath.path
+    }
+
+    /// A stored candidate keeps the id it was stored with, as decoding does.
+    init(
+        storedID: String,
+        filePath: URL,
+        fileName: String,
+        folderRole: PreviewFolderRole,
+        modifiedAt: Date,
+        detectedRole: PreviewDetectedRole,
+        fileExtension: String,
+        detectedVersionNumber: Int?,
+        durationSeconds: Double?,
+        namedDeliveryModifiedAt: Date?,
+        confidenceScore: Double,
+        confidenceReasons: [String]
+    ) {
+        self.id = storedID
+        self._filePath = ArchiveFileURL(wrappedValue: filePath)
+        self.fileName = fileName
+        self.folderRole = folderRole
+        self.modifiedAt = modifiedAt
+        self.detectedRole = detectedRole
+        self.fileExtension = fileExtension
+        self.detectedVersionNumber = detectedVersionNumber
+        self.durationSeconds = durationSeconds
+        self.namedDeliveryModifiedAt = namedDeliveryModifiedAt
+        self.confidenceScore = confidenceScore
+        self.confidenceReasons = confidenceReasons
     }
 }

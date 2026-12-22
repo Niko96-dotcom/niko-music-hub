@@ -28,8 +28,9 @@ final class SQLiteFolderFingerprintStoreTests: XCTestCase {
         let baseline = try SQLiteFolderFingerprintStore(database: database, appBuild: "1").baseline(for: cached)
         let rescan = try MusicArchiveScanner().scan(roots: [root], reusing: baseline)
         XCTAssertEqual(rescan.result, scanned)
-        // The files have sub-second times. A snapshot that rounds them holds other songs, and those are read again.
-        XCTAssertEqual(rescan.reusedSongCount, cached == scanned.songs ? 5 : 0)
+        // The files have sub-second times, and the snapshot keeps them (`StoredSongRow`).
+        XCTAssertEqual(cached, scanned.songs)
+        XCTAssertEqual(rescan.reusedSongCount, 5)
 
         let updated = try SQLiteFolderFingerprintStore(database: database, appBuild: "2").baseline(for: scanned.songs)
         XCTAssertEqual(try MusicArchiveScanner().scan(roots: [root], reusing: updated).reusedSongCount, 0)

@@ -18,11 +18,19 @@ final class ConfidenceReasonPool: @unchecked Sendable {
     private var canonicalByReasons: [[String]: [String]] = [:]
 
     func canonical(_ reasons: [String]) -> [String] {
-        guard !reasons.isEmpty else { return reasons }
-        return lock.withLock {
-            if let shared = canonicalByReasons[reasons] { return shared }
-            if canonicalByReasons.count < Self.capacity { canonicalByReasons[reasons] = reasons }
-            return reasons
-        }
+        canonicalLists([reasons])[0]
+    }
+
+    /// The shared copy of every list, under one lock. The launch load asks for each candidate of the archive from
+    /// several threads: with one lock per list, they mostly waited for each other.
+    func canonicalLists(_ lists: [[String]]) -> [[String]] {
+        lock.withLock { lists.map(sharedCopy) }
+    }
+
+    private func sharedCopy(of reasons: [String]) -> [String] {
+        if reasons.isEmpty { return reasons }
+        if let shared = canonicalByReasons[reasons] { return shared }
+        if canonicalByReasons.count < Self.capacity { canonicalByReasons[reasons] = reasons }
+        return reasons
     }
 }
