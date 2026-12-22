@@ -37,8 +37,10 @@ final class ArchiveLaunchScanTests: XCTestCase {
         try await waitUntil("the launch scan", on: launch.store) { launch.store.isScanning }
         await drainMainQueue()
         launch.store.cancelScan()
-        launch.watcher.settle(0, started: true)
+        // Before the watcher answers: `fseventsd` can need seconds.
         try await waitUntil("the cancel", on: launch.store) { !launch.store.isScanning }
+        XCTAssertEqual(launch.store.statusBaseMessage, CancelCopy.scanCanceled)
+        launch.watcher.settle(0, started: true)
         try await launch.store.waitForQueuedScanDrains()
         XCTAssertEqual(launch.scans.count, 0)
         XCTAssertEqual(launch.store.statusBaseMessage, CancelCopy.scanCanceled)

@@ -286,8 +286,7 @@ final class ArchiveScanOrchestrator {
         // The folders are read only once their watcher is live: a change made after the scan has read
         // a folder is then always an event.
         if let pendingWatcherStart {
-            _ = await pendingWatcherStart.value
-            try Task.checkCancellation()
+            _ = try await pendingWatcherStart.valueUnlessCancelled()
         }
         if let scanOverride = host.scanOverride {
             let result = try await scanOverride(roots)
@@ -473,5 +472,20 @@ enum OffMainRelease {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + holdSeconds) {
             withExtendedLifetime(value) {}
         }
+    }
+}
+
+private extension Task where Failure == Never {
+    /// `value`, but a waiter that is cancelled throws at once; the task itself runs on. `value` alone
+    /// would keep Cancel Scan waiting for a system that does not answer.
+    func valueUnlessCancelled() async throws -> Success {
+        let (settled, settle) = AsyncStream<Void>.makeStream()
+        Task<Void, Never> {
+            _ = await value
+            settle.finish()
+        }
+        for await _ in settled {}
+        try Task<Never, Never>.checkCancellation()
+        return await value
     }
 }
