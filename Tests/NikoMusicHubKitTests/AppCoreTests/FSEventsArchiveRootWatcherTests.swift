@@ -2,6 +2,7 @@
 import CoreServices
 import CoreTestSupport
 import Foundation
+import os
 import XCTest
 
 final class FSEventsArchiveRootWatcherTests: XCTestCase {
@@ -334,6 +335,135 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
         }
     }
 
+    // MARK: - Starts off the main thread
+
+    /// `FSEventStreamStart` waits for `fseventsd`, for seconds on a busy Mac. Each test below runs on the
+    /// main thread while a start is held on the event queue; a call that waited for it would hang.
+    @MainActor
+    func testStartWatchingReturnsBeforeTheStreamStartsAndThenDelivers() async throws {
+        let start = HeldStreamStart()
+        let watcher = start.makeWatcher(label: "watcher-pending-start")
+        defer { watcher.stop() }
+        let delivery = DeliveryProbe()
+        let pending = try pendingStart(watcher.startWatching([FileManager.default.temporaryDirectory]) { delivery.record($0) })
+        try await start.entered.wait("the stream start on the event queue")
+        watcher.simulateChangedPaths(["/tmp/after-start"])
+        XCTAssertEqual(delivery.count, 0)
+
+        start.release()
+        let started = await pending.value
+        XCTAssertTrue(started)
+        try await delivery.delivered.wait("the delivery")
+        XCTAssertEqual(delivery.paths.map(\.path), ["/tmp/after-start"])
+    }
+
+    @MainActor
+    func testAFailedPendingStartAnswersFalseAndDeliversNothing() async throws {
+        let start = HeldStreamStart(succeeds: false)
+        let watcher = start.makeWatcher(label: "watcher-pending-failure")
+        let delivery = DeliveryProbe()
+        let pending = try pendingStart(watcher.startWatching([FileManager.default.temporaryDirectory]) { delivery.record($0) })
+        start.release()
+        let started = await pending.value
+        XCTAssertFalse(started)
+        watcher.simulateChangedPaths(["/tmp/never"])
+        start.drainTwice()
+        await drainMainQueue()
+        XCTAssertEqual(delivery.count, 0)
+    }
+
+    @MainActor
+    func testStopDuringAPendingStartReturnsAtOnceAndSilencesTheRoots() async throws {
+        let start = HeldStreamStart()
+        let watcher = start.makeWatcher(label: "watcher-stop-pending")
+        let delivery = DeliveryProbe()
+        let pending = try pendingStart(watcher.startWatching([FileManager.default.temporaryDirectory]) { delivery.record($0) })
+        try await start.entered.wait("the stream start on the event queue")
+        watcher.simulateChangedPaths(["/tmp/before-stop"])
+        watcher.stop()
+
+        start.release()
+        let started = await pending.value
+        XCTAssertTrue(started, "a replaced start did not fail")
+        watcher.simulateChangedPaths(["/tmp/after-stop"])
+        start.drainTwice()
+        await drainMainQueue()
+        XCTAssertEqual(delivery.count, 0)
+    }
+
+    @MainActor
+    func testStopAndNewRootsSilenceADeliveryThatAlreadyWaitsForTheMainActor() async throws {
+        let root = FileManager.default.temporaryDirectory
+        let changes: [(String, (FSEventsArchiveRootWatcher) -> Void)] = [
+            ("stop", { $0.stop() }),
+            ("new roots", { _ = $0.startWatching([root]) { _ in } }),
+        ]
+        for (name, change) in changes {
+            let eventQueue = DispatchQueue(label: "watcher-queued-delivery")
+            let watcher = FSEventsArchiveRootWatcher(debounceInterval: 0, eventQueue: eventQueue)
+            let delivery = DeliveryProbe()
+            XCTAssertTrue(watcher.setRoots([root]) { delivery.record($0) })
+            queueSeparateBatches(watcher, eventQueue: eventQueue, root: root)
+            // The event queue is busy, so only what the call does on this thread can silence the delivery.
+            let busy = DispatchSemaphore(value: 0)
+            eventQueue.async { busy.wait() }
+            change(watcher)
+            await drainMainQueue()
+            XCTAssertEqual(delivery.count, 0, name)
+            busy.signal()
+        }
+    }
+
+    @MainActor
+    func testANewRootDuringAPendingStartReplacesItAndOnlyTheNewRootDelivers() async throws {
+        let start = HeldStreamStart()
+        let watcher = start.makeWatcher(label: "watcher-replace-pending")
+        defer { watcher.stop() }
+        let old = DeliveryProbe(), skipped = DeliveryProbe(), new = DeliveryProbe()
+        let root = FileManager.default.temporaryDirectory
+        let first = try pendingStart(watcher.startWatching([root]) { old.record($0) })
+        try await start.entered.wait("the first stream start")
+        watcher.simulateChangedPaths(["/tmp/old"])
+        // Replaced before its turn: it never opens a stream.
+        let second = try pendingStart(watcher.startWatching([root]) { skipped.record($0) })
+        let third = try pendingStart(watcher.startWatching([root]) { new.record($0) })
+
+        start.release()
+        let answers = await [first.value, second.value, third.value]
+        XCTAssertEqual(answers, [true, true, true])
+        XCTAssertEqual(start.count, 2)
+        watcher.simulateChangedPaths(["/tmp/new"])
+        try await new.delivered.wait("the new root's delivery")
+        await drainMainQueue()
+        XCTAssertEqual(new.paths.map(\.path), ["/tmp/new"])
+        XCTAssertEqual(old.count, 0)
+        XCTAssertEqual(skipped.count, 0)
+    }
+
+    @MainActor
+    func testReleasingTheWatcherDuringAPendingStartDoesNotWaitForItAndDeallocates() async throws {
+        let start = HeldStreamStart()
+        weak var weakWatcher: FSEventsArchiveRootWatcher?
+        var pending: Task<Bool, Never>?
+        try autoreleasepool {
+            let watcher = start.makeWatcher(label: "watcher-release-pending")
+            weakWatcher = watcher
+            pending = try pendingStart(watcher.startWatching([FileManager.default.temporaryDirectory]) { _ in })
+            blockUntil(start.entered, "the stream start on the event queue")
+        }
+        start.release()
+        _ = await pending?.value
+        start.drainTwice()
+        XCTAssertNil(weakWatcher)
+    }
+
+    private func pendingStart(_ start: ArchiveRootWatchStart) throws -> Task<Bool, Never> {
+        guard case .pending(let task) = start else {
+            throw NotPending()
+        }
+        return task
+    }
+
     @MainActor
     private func queueSeparateBatches(
         _ watcher: FSEventsArchiveRootWatcher,
@@ -368,6 +498,46 @@ final class FSEventsArchiveRootWatcherTests: XCTestCase {
         timer.schedule(deadline: .now() + 5)
         timer.resume()
         return timer
+    }
+}
+
+private struct NotPending: Error {}
+
+/// A stream start the test holds on the watcher's event queue until `release()`.
+private final class HeldStreamStart: Sendable {
+    let entered = TestEvent()
+    private let released = DispatchSemaphore(value: 0)
+    private let succeeds: Bool
+    private let starts = OSAllocatedUnfairLock(initialState: 0)
+    private let queue = OSAllocatedUnfairLock<DispatchQueue?>(initialState: nil)
+
+    init(succeeds: Bool = true) {
+        self.succeeds = succeeds
+    }
+
+    var count: Int { starts.withLock { $0 } }
+
+    func makeWatcher(label: String) -> FSEventsArchiveRootWatcher {
+        let eventQueue = DispatchQueue(label: label)
+        queue.withLock { $0 = eventQueue }
+        return FSEventsArchiveRootWatcher(debounceInterval: 0, eventQueue: eventQueue, streamStarter: { [self] stream in
+            starts.withLock { $0 += 1 }
+            entered.signal()
+            released.wait()
+            released.signal()
+            return succeeds && FSEventStreamStart(stream)
+        })
+    }
+
+    func release() {
+        released.signal()
+    }
+
+    /// A batch queued before the call and its zero debounce have run (see `runBatchAndItsDebounce`).
+    func drainTwice() {
+        let eventQueue = queue.withLock { $0 }
+        eventQueue?.sync {}
+        eventQueue?.sync {}
     }
 }
 

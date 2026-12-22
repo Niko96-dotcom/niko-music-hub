@@ -35,39 +35,45 @@ final class ArchivePreviewRouteObserver {
 
     private weak var player: ArchivePreviewPlayer?
     private let notificationCenter: NotificationCenter
-    private var observations = Set<AnyCancellable>()
-    private var coreAudioRegistrations: [CoreAudioRegistration] = []
-    private let listenerQueue = DispatchQueue(label: "com.nikomusichub.archive-preview.route-observer")
-
-    private struct CoreAudioRegistration {
-        var objectID: AudioObjectID
-        var address: AudioObjectPropertyAddress
-        var block: AudioObjectPropertyListenerBlock
-    }
+    private var configurationObservation: AnyCancellable?
+    private(set) var installation: Task<Void, Never>?
+    /// True once a change of the output device pauses the player.
+    private(set) var isObserving = false
+    private let listenerQueue = DispatchQueue(label: "com.nikomusichub.archive-preview.route-observer", qos: .userInitiated)
 
     init(player: ArchivePreviewPlayer, notificationCenter: NotificationCenter = .default) {
         self.player = player
         self.notificationCenter = notificationCenter
     }
 
-    /// Starts observing and returns the retained observer. The caller
-    /// (`ArchivePreviewSession`) must retain the result while observation is wanted.
-    @discardableResult
-    static func start(pausing player: ArchivePreviewPlayer) -> ArchivePreviewRouteObserver {
-        let observer = ArchivePreviewRouteObserver(player: player)
-        observer.start()
-        return observer
-    }
-
-    /// Installs the engine-configuration and default-output-device observers. Idempotent.
-    func start() {
-        guard observations.isEmpty && coreAudioRegistrations.isEmpty else { return }
-        notificationCenter.publisher(for: Notification.Name.AVAudioEngineConfigurationChange)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.handleRouteChange(.oldDeviceUnavailable) }
-            .store(in: &observations)
-        addCoreAudioListener(selector: kAudioHardwarePropertyDefaultOutputDevice)
-        addCoreAudioListener(selector: kAudioHardwarePropertyDefaultSystemOutputDevice)
+    /// Installs the engine-configuration and default-output-device observers and returns when they
+    /// are active. Idempotent; they stay for the observer's lifetime.
+    ///
+    /// The first CoreAudio call of a process connects to the audio server (0.15 to 0.3 s), so the
+    /// listeners are added on `listenerQueue`. The archive store calls this at launch, so the
+    /// first preview does not wait for the connection.
+    func start() async {
+        if installation == nil {
+            configurationObservation = notificationCenter.publisher(for: Notification.Name.AVAudioEngineConfigurationChange)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.handleRouteChange(.oldDeviceUnavailable) }
+            let outputChanged: @Sendable () -> Void = { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.handleRouteChange(.oldDeviceUnavailable)
+                }
+            }
+            installation = Task { [weak self, listenerQueue] in
+                await withCheckedContinuation { installed in
+                    listenerQueue.async {
+                        Self.addCoreAudioListener(selector: kAudioHardwarePropertyDefaultOutputDevice, on: listenerQueue, outputChanged)
+                        Self.addCoreAudioListener(selector: kAudioHardwarePropertyDefaultSystemOutputDevice, on: listenerQueue, outputChanged)
+                        installed.resume()
+                    }
+                }
+                self?.isObserving = true
+            }
+        }
+        await installation?.value
     }
 
     /// Test hook and signal entry point. Pauses on unplug; never clears the session.
@@ -76,42 +82,18 @@ final class ArchivePreviewRouteObserver {
         player?.pause()
     }
 
-    /// Removes installed observers. Optional; the session-owned observer lives for app lifetime.
-    func stop() {
-        observations.removeAll()
-        for var registration in coreAudioRegistrations {
-            AudioObjectRemovePropertyListenerBlock(
-                registration.objectID,
-                &registration.address,
-                listenerQueue,
-                registration.block
-            )
-        }
-        coreAudioRegistrations.removeAll()
-    }
-
-    private func addCoreAudioListener(selector: AudioObjectPropertySelector) {
+    private nonisolated static func addCoreAudioListener(
+        selector: AudioObjectPropertySelector,
+        on queue: DispatchQueue,
+        _ outputChanged: @escaping @Sendable () -> Void
+    ) {
         var address = AudioObjectPropertyAddress(
             mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                self?.handleRouteChange(.oldDeviceUnavailable)
-            }
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue) { _, _ in
+            outputChanged()
         }
-        let status = AudioObjectAddPropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            listenerQueue,
-            block
-        )
-        guard status == noErr else { return }
-        coreAudioRegistrations.append(CoreAudioRegistration(
-            objectID: AudioObjectID(kAudioObjectSystemObject),
-            address: address,
-            block: block
-        ))
     }
 }

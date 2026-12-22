@@ -1,11 +1,16 @@
 import CoreServices
 import Foundation
+import os
 
 /// Debounced FSEvents observer for archive root directories.
 ///
 /// All stream and callback state is confined to `eventQueue`. The FSEvents
 /// context uses an unretained pointer because the watcher owns the stream and
 /// synchronously drains the queue before releasing it.
+///
+/// `FSEventStreamStart` waits for the system's `fseventsd`: some milliseconds, or
+/// many seconds while other programs write a lot. The main actor therefore uses
+/// `startWatching`, which leaves the stream work to `eventQueue`.
 public final class FSEventsArchiveRootWatcher: ArchiveRootWatching, @unchecked Sendable {
     typealias StreamStarter = (FSEventStreamRef) -> Bool
 
@@ -36,6 +41,8 @@ public final class FSEventsArchiveRootWatcher: ArchiveRootWatching, @unchecked S
         private let lock = NSLock()
         private var isActive = true
 
+        var isCancelled: Bool { lock.withLock { !isActive } }
+
         func cancel() {
             lock.withLock { isActive = false }
         }
@@ -56,6 +63,10 @@ public final class FSEventsArchiveRootWatcher: ArchiveRootWatching, @unchecked S
     private let maximumPendingPathCount: Int
     private let queueKey = DispatchSpecificKey<UUID>()
     private let queueID = UUID()
+
+    /// The token of the latest roots, replaced on the caller's thread: the previous roots are
+    /// silent when the call returns, also while their stream still waits on `eventQueue`.
+    private let latestToken = OSAllocatedUnfairLock<DeliveryToken?>(initialState: nil)
 
     // eventQueue-confined state
     private var stream: FSEventStreamRef?
@@ -109,63 +120,101 @@ public final class FSEventsArchiveRootWatcher: ArchiveRootWatching, @unchecked S
         _ roots: [URL],
         onChange: @escaping @MainActor (ArchiveRootWatchEvent) -> Void
     ) -> Bool {
-        withEventQueueSync {
-            stopLocked()
-            guard !roots.isEmpty else { return true }
-
-            self.onChange = onChange
-            rootPrefixes = Self.rootPrefixes(for: roots)
-            isActive = true
-            let token = DeliveryToken()
-            deliveryToken = token
-            let paths = roots.map(\.path) as CFArray
-            var context = FSEventStreamContext(
-                version: 0,
-                info: Unmanaged.passUnretained(self).toOpaque(),
-                retain: nil,
-                release: nil,
-                copyDescription: nil
-            )
-            let flags = Self.streamCreateFlags
-            guard let createdStream = FSEventStreamCreate(
-                nil,
-                { _, info, numEvents, eventPaths, eventFlags, _ in
-                    guard let info, numEvents > 0 else { return }
-                    let watcher = Unmanaged<FSEventsArchiveRootWatcher>
-                        .fromOpaque(info)
-                        .takeUnretainedValue()
-                    let array = unsafeBitCast(eventPaths, to: CFArray.self)
-                    watcher.recordFSEventBatchLocked(
-                        paths: array,
-                        eventFlags: eventFlags,
-                        count: numEvents
-                    )
-                },
-                &context,
-                paths,
-                FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-                0.3,
-                flags
-            ) else {
-                stopLocked()
-                return false
-            }
-
-            stream = createdStream
-            FSEventStreamSetDispatchQueue(createdStream, eventQueue)
-            guard streamStarter(createdStream) else {
-                stopLocked()
-                return false
-            }
-            streamStarted = true
-            return true
+        let token = DeliveryToken()
+        replaceLatestToken(with: token)
+        return withEventQueueSync {
+            startLocked(roots, token: token, onChange: onChange)
         }
     }
 
-    public func stop() {
-        withEventQueueSync {
-            stopLocked()
+    public func startWatching(
+        _ roots: [URL],
+        onChange: @escaping @MainActor (ArchiveRootWatchEvent) -> Void
+    ) -> ArchiveRootWatchStart {
+        let token = DeliveryToken()
+        replaceLatestToken(with: token)
+        // Queued here, not in the task: calls keep their order, and a released watcher starts nothing.
+        let answer = OSAllocatedUnfairLock(initialState: true)
+        eventQueue.async { [weak self] in
+            guard let self, !token.isCancelled else { return }
+            let started = self.startLocked(roots, token: token, onChange: onChange)
+            answer.withLock { $0 = started }
         }
+        return .pending(Task { [eventQueue] in
+            await withCheckedContinuation { settled in
+                eventQueue.async { settled.resume(returning: answer.withLock { $0 }) }
+            }
+        })
+    }
+
+    public func stop() {
+        replaceLatestToken(with: nil)
+        eventQueue.async { [weak self] in
+            self?.stopLocked()
+        }
+    }
+
+    private func replaceLatestToken(with token: DeliveryToken?) {
+        latestToken.withLock { latest in
+            latest?.cancel()
+            latest = token
+        }
+    }
+
+    private func startLocked(
+        _ roots: [URL],
+        token: DeliveryToken,
+        onChange: @escaping @MainActor (ArchiveRootWatchEvent) -> Void
+    ) -> Bool {
+        dispatchPrecondition(condition: .onQueue(eventQueue))
+        stopLocked()
+        guard !roots.isEmpty else { return true }
+
+        self.onChange = onChange
+        rootPrefixes = Self.rootPrefixes(for: roots)
+        isActive = true
+        deliveryToken = token
+        let paths = roots.map(\.path) as CFArray
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil,
+            release: nil,
+            copyDescription: nil
+        )
+        let flags = Self.streamCreateFlags
+        guard let createdStream = FSEventStreamCreate(
+            nil,
+            { _, info, numEvents, eventPaths, eventFlags, _ in
+                guard let info, numEvents > 0 else { return }
+                let watcher = Unmanaged<FSEventsArchiveRootWatcher>
+                    .fromOpaque(info)
+                    .takeUnretainedValue()
+                let array = unsafeBitCast(eventPaths, to: CFArray.self)
+                watcher.recordFSEventBatchLocked(
+                    paths: array,
+                    eventFlags: eventFlags,
+                    count: numEvents
+                )
+            },
+            &context,
+            paths,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            0.3,
+            flags
+        ) else {
+            stopLocked()
+            return false
+        }
+
+        stream = createdStream
+        FSEventStreamSetDispatchQueue(createdStream, eventQueue)
+        guard streamStarter(createdStream) else {
+            stopLocked()
+            return false
+        }
+        streamStarted = true
+        return true
     }
 
     /// Behavioral test hook that enters through the same queue-confined path

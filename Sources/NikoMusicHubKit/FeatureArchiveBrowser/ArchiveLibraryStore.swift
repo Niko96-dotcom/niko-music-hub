@@ -433,6 +433,7 @@ public final class ArchiveLibraryStore: ObservableObject {
         self.fileActions = context.fileActions
         self.jobStatusCenter = context.jobStatusCenter
         self.previewSession = ArchivePreviewSession(capture: context.audioCaptureActivity)
+        previewSession.openOutputConnection()
         self.processRunner = context.processRunner
         self.collaboratorStore = collaboratorStore
         self.archiveRootWatcher = archiveRootWatcher

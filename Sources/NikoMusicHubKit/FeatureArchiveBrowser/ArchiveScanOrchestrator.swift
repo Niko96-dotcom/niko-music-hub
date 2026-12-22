@@ -56,6 +56,9 @@ final class ArchiveScanOrchestrator {
     /// a newer batch (larger id) started afterwards is unaffected.
     private var canceledIncrementalThrough: UInt64 = 0
 
+    /// The watcher's start for the current roots while it runs. A full scan waits for it.
+    private var pendingWatcherStart: Task<Bool, Never>?
+
     init(host: ArchiveLibraryStore) {
         self.host = host
     }
@@ -115,7 +118,7 @@ final class ArchiveScanOrchestrator {
         guard let host else { return }
         guard let archiveRootWatcher = host.archiveRootWatcher else { return }
         let rootsSnapshot = host.roots
-        let started = archiveRootWatcher.setRoots(rootsSnapshot) { [weak self] event in
+        let start = archiveRootWatcher.startWatching(rootsSnapshot) { [weak self] event in
             guard let self else { return }
             guard let host = self.host, !host.roots.isEmpty else { return }
             switch event {
@@ -125,15 +128,32 @@ final class ArchiveScanOrchestrator {
                 self.enqueueFullRescan()
             }
         }
-        if !started {
-            host.diagnostics.log(
-                .error,
-                "Archive filesystem watcher could not start; incremental rescans are disabled until the next root change."
-            )
-            host.setBackgroundStatusMessage(
-                "Archive filesystem watcher unavailable — use Rescan to refresh after external edits."
-            )
+        switch start {
+        case .settled(let started):
+            pendingWatcherStart = nil
+            if !started { reportWatcherUnavailable() }
+        case .pending(let pending):
+            pendingWatcherStart = pending
+            Task { [weak self] in
+                let started = await pending.value
+                guard let self, self.pendingWatcherStart == pending else { return }
+                self.pendingWatcherStart = nil
+                if !started { self.reportWatcherUnavailable() }
+            }
         }
+    }
+
+    private func reportWatcherUnavailable() {
+        guard let host else { return }
+        host.diagnostics.log(
+            .error,
+            "Archive filesystem watcher could not start; incremental rescans are disabled until the next root change."
+        )
+        // A running scan's status line stays in charge.
+        guard !host.isScanning else { return }
+        host.setBackgroundStatusMessage(
+            "Archive filesystem watcher unavailable — use Rescan to refresh after external edits."
+        )
     }
 
     func scan() async {
@@ -275,6 +295,11 @@ final class ArchiveScanOrchestrator {
         guard let host else {
             throw CancellationError()
         }
+        // The folders are read only once their watcher is live: a change made after the scan has read
+        // a folder is then always an event.
+        if let pendingWatcherStart {
+            _ = try await pendingWatcherStart.valueUnlessCancelled()
+        }
         if let scanOverride = host.scanOverride {
             let result = try await scanOverride(roots)
             try Task.checkCancellation()
@@ -282,8 +307,7 @@ final class ArchiveScanOrchestrator {
         }
         var cachedSongs: [Song] = []
         if let cachedIndex, host.catalog.folderFingerprintStore != nil {
-            await cachedIndex.value
-            try Task.checkCancellation()
+            try await cachedIndex.valueUnlessCancelled()
             cachedSongs = host.scannedSongs
         }
         // The smaller budget only while the cached songs are on screen: a first scan in the background
@@ -465,5 +489,20 @@ enum OffMainRelease {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + holdSeconds) {
             withExtendedLifetime(value) {}
         }
+    }
+}
+
+private extension Task where Failure == Never {
+    /// `value`, but a waiter that is cancelled throws at once; the task itself runs on. `value` alone
+    /// would keep Cancel Scan waiting for a system that does not answer.
+    func valueUnlessCancelled() async throws -> Success {
+        let (settled, settle) = AsyncStream<Void>.makeStream()
+        Task<Void, Never> {
+            _ = await value
+            settle.finish()
+        }
+        for await _ in settled {}
+        try Task<Never, Never>.checkCancellation()
+        return await value
     }
 }
