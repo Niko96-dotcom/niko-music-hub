@@ -54,7 +54,7 @@ for file in "${FILES[@]}"; do
   fi
   [[ -f "$file" ]] || continue
   case "$file" in
-    script/public-tree-hygiene.sh|docs/release.md|docs/release-validation.md) ;;
+    script/public-tree-hygiene.sh|docs/release.md) ;;
     *) scan "$file" "$SECRET_PATTERN" "credential-shaped string" ;;
   esac
   if [[ "$PUBLIC_RELEASE" == true ]]; then

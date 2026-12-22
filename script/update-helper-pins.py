@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pin new helper builds for Set Up's one-click install (docs/decisions/023-pinned-helper-downloads.md).
+"""Pin new helper builds for Set Up's one-click install (docs/architecture.md, "Helper tools").
 
 Finds the newest FFmpeg/ffprobe macOS arm64 release build on ffmpeg.martin-riedl.de, the newest uv release and
 the newest demucs-mlx on PyPI, or the versions you name. It checks each download against its publisher:
@@ -144,7 +144,7 @@ def write_pins(build, ffmpeg, uv_version, uv_pin, demucs_version, lock):
     ffmpeg_version = build.split("_", 1)[1]
     text = f'''import Foundation
 
-// Written by script/update-helper-pins.py (docs/decisions/023-pinned-helper-downloads.md); change it through the
+// Written by script/update-helper-pins.py (docs/architecture.md, "Helper tools"); change it through the
 // script. The helper builds this release installs:
 // - FFmpeg and ffprobe {ffmpeg_version}: macOS arm64 release build by Martin Riedl, Developer ID team {FFMPEG_TEAM}.
 // - uv {uv_version}.

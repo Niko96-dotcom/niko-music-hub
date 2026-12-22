@@ -224,10 +224,10 @@ public enum HubDesignSystem {
     // MARK: - Semantic Palette
     //
     // 14+ purpose-named color roles (DS-02/DS-03). Dark-mode RGB values are locked by
-    // calm-native.css; light-mode values are coherent low-chroma variants (CONTEXT.md
-    // "the agent's Discretion"). Increase Contrast pairs live on the same provider
-    // (lightHigh/darkHigh). Every token flips automatically on appearance change
-    // via `NSColor(name:dynamicProvider:)` — no mutable global ThemeManager (DS-09).
+    // calm-native.css; light-mode values are coherent low-chroma variants. Increase
+    // Contrast pairs live on the same provider (lightHigh/darkHigh). Every token flips
+    // automatically on appearance change via `NSColor(name:dynamicProvider:)` — no
+    // mutable global ThemeManager (DS-09).
 
     public enum Palette {
         /// Window background, opaque. Dark = Codex content column measured rgb(45,45,43)
@@ -423,7 +423,7 @@ public enum HubDesignSystem {
 
     // MARK: - Motion
     //
-    // Locked durations per CONTEXT.md (150/250/400ms). `duration(_:reduceMotion:)`
+    // Locked durations: 150/250/400 ms. `duration(_:reduceMotion:)`
     // returns 0 when Reduce Motion is on (A11Y-07).
 
     public enum Motion {

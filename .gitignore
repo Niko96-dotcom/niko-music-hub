@@ -17,23 +17,14 @@ __pycache__/
 .DS_Store
 Bildschirmfoto*.png
 
-# Local scratch: agent run output, UI captures, working dirs
+# Local scratch
 tmp/
 output/
-.ai/runs/
-.ai/ui-review-*.png
-.ai/ui-review-tabs/
-
-# Generated planning intel (regenerate with gsd-map-codebase)
-.planning/codebase/
 
 # Other agent harnesses' local state (not project source)
 .commandcode/
 .opencode/
 goal-agents/
-
-# Ultimate De-Slop runtime state (the skill itself is vendored under .cursor/skills/)
-.deslop/
 
 # Private working state: planning history, agent harness state, vendored skills.
 # These live only on the maintainer's machine and never in the public tree.
@@ -44,7 +35,7 @@ goal-agents/
 .claude/
 .ultracode/
 .audit/
-
+.deslop/
 
 # Generated test fixtures (script/fixtures/generate_cubase_archive_fixtures.sh)
 Fixtures/CubaseArchive/*

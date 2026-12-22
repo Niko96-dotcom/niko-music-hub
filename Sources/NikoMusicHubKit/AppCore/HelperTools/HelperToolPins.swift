@@ -1,6 +1,6 @@
 import Foundation
 
-// Written by script/update-helper-pins.py (docs/decisions/023-pinned-helper-downloads.md); change it through the
+// Written by script/update-helper-pins.py (docs/architecture.md, "Helper tools"); change it through the
 // script. The helper builds this release installs:
 // - FFmpeg and ffprobe 9.0.2: macOS arm64 release build by Martin Riedl, Developer ID team KU3N25YGLU.
 // - uv 0.13.6.

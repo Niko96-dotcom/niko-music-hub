@@ -96,7 +96,7 @@ public final class QuickAccessRouter: ObservableObject {
 
     /// Reset the Output Inbox reveal trigger.
     /// `AppShellView` calls this after reading `revealOutputInbox = true`
-    /// to prevent the flag from remaining stuck (per RESEARCH.md pitfall 3).
+    /// so the flag does not stay set.
     public func clearRevealOutputInbox() {
         revealOutputInbox = false
     }
