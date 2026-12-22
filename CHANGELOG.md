@@ -27,6 +27,16 @@
 - Export or open a recovery copy in Settings → Project Vault in the background, so the app keeps responding while they run; Export… and Open… keep showing Working… also after you close and reopen Settings, so a second run cannot start meanwhile.
 - Make Quit ask before it ends a recovery copy export or open, instead of cutting it off without a word: the alert names the work ("Exporting a recovery copy", "Opening a recovery copy"), says it cannot stop part-way and that quitting waits up to 5 seconds for it, then ends it unfinished, and its button reads "Wait and Quit" instead of "Stop and Quit". With other running work in the alert, those lines add "· cannot stop part-way" and the button stays "Stop and Quit".
 - Open the main window again when you click the Dock icon after closing the window with ⌘W or the close button, instead of only activating the app with no window.
+- Show the archive sooner after launch: with 10,000 synthetic songs on a Mac Studio, the saved songs appear after about 0.8 seconds instead of 1.6. The window no longer waits for macOS to start watching the music folders, which could take seconds on a busy Mac.
+- Rescan at launch only the song folders that changed: a folder whose files, sizes and dates are proven the same as at the last scan keeps its saved songs. In the same benchmark the launch rescan is finished after about 2 seconds instead of 6 and uses about a tenth of the processor time. The first launch after this update still reads everything once, and Scan Archive always does.
+- Cancel Scan also works while a scan still waits for the folder watcher or the saved songs, instead of doing nothing until the scan has started.
+- Answer an archive search and load the saved library about three times as fast with a large library.
+- Change one song without working through all of them: a note edit, a status change or a move to another lane updates that song's row and the lanes it touches. In a benchmark with 10,000 synthetic songs, a move went from about 200 ms to about 35 ms and a note edit from about 90 ms to about 25 ms; with Project Vault on, a note edit went from about a second to about 40 ms, and a step of a running transfer from about a second to about 2 ms.
+- Copy to and restore from the Vault with less waiting on fast drives: checksums of a project with several large files are calculated side by side (about 500 ms to about 150 ms for 900 MB in memory). External spinning disks and single files take as long as before.
+- Start a download sooner: the yt-dlp check and the title lookup run at the same time, and a check that just passed counts for the download you start right after it. The Downloader and Stem Separation check their helpers when you first open them.
+- Install the yt-dlp build that starts in about half a second instead of about six (measured on a Mac Studio), so checks and downloads begin sooner. The next install or update in Set Up Niko Music Hub brings it; until then the installed yt-dlp keeps working.
+- Convert audio about a quarter faster in the WAV Converter, and find a song's key about eight times as fast.
+- Read the plug-in list of a Cubase project about three times as fast.
 
 ## 1.9.1 - 2026-10-28
 
@@ -34,7 +44,6 @@
 - Install Stem Separation without PyTorch: demucs-mlx and every package it needs come at fixed versions with checked hashes, into a fresh environment, about 1 GB instead of about 1.2 GB. An existing install keeps working; Install again replaces it and removes the old environment.
 - Install a yt-dlp release only when the yt-dlp signing key signed its checksum list and the release is not older than the oldest yt-dlp that still works with YouTube. A refused release says to update the app if it happens again.
 - Start a helper download again, up to two more times, when its connection drops or does not come up.
-- Install the yt-dlp build that starts in about half a second instead of about six (measured on a Mac Studio), so checks and downloads begin sooner. The next install or update in Set Up Niko Music Hub brings it; until then the installed yt-dlp keeps working.
 - Read the BPM Tapper's tempo from a beat grid fitted to all recent taps instead of the median tap interval: ordinary timing wobble lands three to four times closer to the song's tempo, and a missed beat counts the beats it skipped instead of being thrown out.
 - Make the first click in the compact archive list select a song after the archive folder changes, instead of opening a song detail.
 - Make Esc, Return, Space and the arrow keys in the archive, the BPM Tapper and the Audio Recorder change the page right after SwiftUI draws it, not while it draws it; the app no longer logs "Publishing changes from within view updates".
