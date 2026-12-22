@@ -72,7 +72,7 @@ final class StoredSongRowReaderTests: XCTestCase {
             (#"{"aliases":"#, #"{ "aliases":"#), (#""isIgnored":true"#, #""isIgnored":1"#), (#""isIgnored":true,"#, ""),
             (#""aliases":"#, #""zUnknown":1,"aliases":"#), (#""appNote":"A note""#, #""appNote":null"#),
             ("2023-11-14T22:13:20Z", "2023-11-14T22:13:20.5Z"), (#""boardPosition":697.7"#, #""boardPosition":0697.7"#),
-            ("A note", #"A \u006eote"#), (#""cprSelectionMode":"manual""#, #""cprSelectionMode":"other""#),
+            ("A note", #"A \u006eote"#), (#""boardPosition":697.7"#, #""boardPosition":1e-400"#), (#""cprSelectionMode":"manual""#, #""cprSelectionMode":"other""#),
         ] {
             XCTAssertTrue(row.contains(usual), usual)
             XCTAssertNil(StoredSongRowReader.song(from: Data(row.replacingOccurrences(of: usual, with: unusual).utf8)), unusual)

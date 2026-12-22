@@ -268,9 +268,9 @@ struct StoredSongRowReader {
             if next == UInt8(ascii: "-") || next == UInt8(ascii: "+") { position += 1 }
             try skipDigits()
         }
-        guard let value = Double(String(decoding: bytes[start..<position], as: UTF8.self)), value.isFinite else {
-            throw Unexpected()
-        }
+        let text = String(decoding: bytes[start..<position], as: UTF8.self)
+        // `JSONDecoder` refuses a number that is too large or too small for a `Double`; `Double` makes it infinite or 0.
+        guard let value = Double(text), value.isFinite, value != 0 || text == "0" || text == "-0" else { throw Unexpected() }
         return value
     }
 
