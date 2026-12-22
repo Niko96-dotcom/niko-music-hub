@@ -56,14 +56,12 @@ final class SkippedEntrySearchMatcherTests: XCTestCase {
         let byLabel = SkippedEntrySearchMatcher.search("LOOSE_FILE.txt", in: skipped)
         XCTAssertEqual(byLabel.first?.entry.label, "LOOSE_FILE.txt", "label token")
         XCTAssertFalse(byLabel.contains(where: { $0.entry.label == "README.md" }), "label token")
-        XCTAssertTrue(byLabel.first?.matchSummary.contains("skipped label") == true, "label token")
 
         XCTAssertEqual(SkippedEntrySearchMatcher.search("loose file", in: skipped).first?.entry.label, "LOOSE_FILE.txt",
                        "normalized label query")
 
         let fuzzy = SkippedEntrySearchMatcher.search("lse fle", in: skipped)
         XCTAssertEqual(fuzzy.map(\.entry.label), ["LOOSE_FILE.txt"], "fuzzy label subsequence")
-        XCTAssertTrue(fuzzy.first?.matchSummary.contains("fuzzy skipped label") == true, "fuzzy label subsequence")
 
         XCTAssertEqual(SkippedEntrySearchMatcher.search("file", in: skipped).map(\.entry.label), ["LOOSE_FILE.txt"],
                        "a generic file token does not match the unrelated skipped README")

@@ -76,8 +76,7 @@ package enum OutputInboxTestError: LocalizedError {
 }
 
 /// Keeps every added row in memory. `addError` refuses every add; `refusingFirstAdds` refuses only that many
-/// adds with `OutputInboxTestError.forced`. `updateItem` replaces a stored row with the same ID; refresh does
-/// nothing.
+/// adds with `OutputInboxTestError.forced`. Refresh does nothing.
 package final class RecordingOutputInboxStore: OutputInboxStore, @unchecked Sendable {
     /// `stored` and `refusalsLeft` are read and written only under `lock`.
     private let lock = NSLock()

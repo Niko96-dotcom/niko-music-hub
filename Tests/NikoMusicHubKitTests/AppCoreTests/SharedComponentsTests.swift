@@ -56,15 +56,11 @@ final class SharedComponentsTests: XCTestCase {
 
     // MARK: - HumanFriendlyPath
 
-    func testMusicFolderUsesFriendlyLabelAndArchiveRootSubtitle() {
+    func testMusicFolderUsesFriendlyLabel() {
         let home = "/Users/tester"
         XCTAssertEqual(
             HumanFriendlyPath.display(URL(fileURLWithPath: "\(home)/Music/Niko Music Hub/Inbox", isDirectory: true), homeDirectory: home),
             "Music/Niko Music Hub/Inbox"
-        )
-        XCTAssertEqual(
-            HumanFriendlyPath.archiveRootSubtitle(URL(fileURLWithPath: "\(home)/Music/00_Cubase Project", isDirectory: true), homeDirectory: home),
-            "In Music"
         )
     }
 

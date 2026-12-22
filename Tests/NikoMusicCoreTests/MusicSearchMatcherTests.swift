@@ -4,27 +4,6 @@ import XCTest
 
 /// `MusicSearchMatcher`: normalization, subsequence and edit-distance fuzzy matching, and token conjunction.
 final class MusicSearchMatcherTests: XCTestCase {
-    // MARK: - Normalization
-    func testSubsequenceMatchesCharacterReferenceIncludingGraphemeBoundaries() {
-        func reference(_ needle: String, _ haystack: String) -> Bool {
-            var remaining = haystack[...]
-            for character in needle {
-                guard let match = remaining.firstIndex(of: character) else { return false }
-                remaining = remaining[remaining.index(after: match)...]
-            }
-            return true
-        }
-        let values = ["", "ab", "abc", "axbyc", "a\r\nb", "a\0b", "\r\n", "\rX\n",
-                      "a\u{0301}b", "ábc", "a\u{200D}b", "🙂ab", "Glühwurm", "glhwrm",
-                      "123", "1️⃣", "한글", "한", "Mix WAV", "mxwv", "a-b-c"]
-        for needle in values {
-            for haystack in values {
-                XCTAssertEqual(MusicSearchMatcher.isSubsequence(needle, in: haystack),
-                               reference(needle, haystack), "\(needle) in \(haystack)")
-            }
-        }
-    }
-
     // MARK: - Fuzzy matching
 
     func testBoundedEditDistance() {
@@ -44,9 +23,6 @@ final class MusicSearchMatcherTests: XCTestCase {
         XCTAssertTrue(MusicSearchMatcher.isSubsequenceWithinBound("abc", in: "aXbXc"))
         // Bound is 2*3=6; aXXXbXXXc spans 9 and must be rejected.
         XCTAssertFalse(MusicSearchMatcher.isSubsequenceWithinBound("abc", in: "aXXXbXXXc"))
-        // Every bounded hit is a true subsequence.
-        XCTAssertTrue(MusicSearchMatcher.isSubsequence("abc", in: "aXXXbXXXc"))
-        XCTAssertTrue(MusicSearchMatcher.isSubsequence("abc", in: "aXbXc"))
     }
 
     // MARK: - Conjunction

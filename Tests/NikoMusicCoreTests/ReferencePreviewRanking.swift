@@ -122,7 +122,9 @@ enum ReferencePreviewRanking {
         var reasons: [String] = []
 
         let maturity = maturity(from: candidate.fileName)
-        let parsedVersion = PreviewFilenameParser.effectiveRankVersion(from: candidate.fileName)
+        let parsedVersion = PreviewFilenameParser.effectiveRankVersion(
+            from: candidate.fileName, explicit: PreviewFilenameParser.parseVersionNumber(from: candidate.fileName)
+        )
         let previewVersion = parsedVersion ?? candidate.detectedVersionNumber
         let tokenHits = titleTokenMatchCount(candidate.fileName, context: projectContext)
         let identity = candidate.folderRole != .samples && candidate.folderRole != .stems

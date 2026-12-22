@@ -20,10 +20,6 @@ public struct AppBuildIdentity: Equatable, Sendable {
         return "v\(value)"
     }
 
-    public var shortSourceCommit: String? {
-        sourceCommit.map { String($0.prefix(12)) }
-    }
-
     private static func nonEmptyString(_ value: Any?) -> String? {
         guard let value = value as? String,
               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }

@@ -158,8 +158,6 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         }
     }
 
-
-
     // MARK: - Exact token reaches queued execution and bounded retry
 
     func testExactAuthorizationReachesQueueAndRetry() async throws {
@@ -251,8 +249,6 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertTrue(runtime.copyCalls.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
-
-
 
     // MARK: - Inflight capture revoked by Undo never presents a late modal
 
@@ -683,5 +679,4 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         XCTAssertEqual(viewModel.vault.operations.canceledIDsForBatch, [second.id])
         XCTAssertEqual(viewModel.vault.operations.operationMessages[second.id], revokedMessage)
     }
-
 }

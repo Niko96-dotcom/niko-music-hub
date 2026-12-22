@@ -266,10 +266,6 @@ struct YtDlpDownloader: DownloadRunning {
         throw CancellationError()
     }
 
-    static func parseProgressPercentage(from line: String) -> Double? {
-        DownloaderProgressParsing.parseProgressPercentage(from: line)
-    }
-
     static func outputPathCandidates(from line: String) -> [String] {
         if line.hasPrefix("NIKO_MUSIC_HUB_FILE:") {
             let path = String(line.dropFirst("NIKO_MUSIC_HUB_FILE:".count))

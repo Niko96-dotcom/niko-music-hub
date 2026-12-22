@@ -101,12 +101,6 @@ public final class StemSeparationViewModel: ObservableObject {
     // NMH-061: shared allow-list for drop targeting and unit tests.
     nonisolated public static let allowedDropExtensions: Set<String> = ["wav", "aiff", "aif", "mp3", "m4a", "flac"]
 
-    /// NMH-061: URL-based acceptance matching `handleDrop` for unit tests.
-    nonisolated public func canAcceptDrop(urls: [URL]) -> Bool {
-        guard let first = urls.first else { return false }
-        return Self.allowedDropExtensions.contains(first.pathExtension.lowercased())
-    }
-
     public func selectFile() {
         guard let url = context.fileActions.chooseAudioFile(prompt: "Choose Audio File") else { return }
         _ = handleDrop(urls: [url])

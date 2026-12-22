@@ -4,7 +4,6 @@ import XCTest
 final class ArchiveFooterStatusTests: XCTestCase {
     private typealias Warning = ArchiveFooterStatus.Warning
 
-
     // MARK: - Composition
 
     func testTextJoinsMessageAndWarningWithOneSpace() {
@@ -21,7 +20,6 @@ final class ArchiveFooterStatusTests: XCTestCase {
         footer.clearWarning()
         XCTAssertEqual(footer.text, "")
     }
-
 
     // MARK: - Warning sentences and kinds (byte-for-byte as before the footer type)
 
@@ -40,15 +38,6 @@ final class ArchiveFooterStatusTests: XCTestCase {
             Warning.settingsSaveFailed(undecodable),
             Warning(kind: .settings, text: ArchiveWriteGuardError.settingsUnreadable.localizedDescription)
         )
-    }
-
-    func testArchiveWriteRefusedIsASettingsWarningOnlyForUnreadableSettings() {
-        XCTAssertEqual(
-            Warning.archiveWriteRefused(ArchiveWriteGuardError.settingsUnreadable),
-            Warning(kind: .settings, text: ArchiveWriteGuardError.settingsUnreadable.localizedDescription)
-        )
-        let other = NSError(domain: "test", code: 2, userInfo: [NSLocalizedDescriptionKey: "Bookmark refused."])
-        XCTAssertEqual(Warning.archiveWriteRefused(other), Warning(kind: .other, text: "Bookmark refused."))
     }
 
     /// A repair replaces exactly the warnings `SongMetadataIntegrityCopy` calls

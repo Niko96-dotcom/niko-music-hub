@@ -51,7 +51,7 @@ public extension OutputInboxStore {
     ///
     /// Fake/no-op stores inherit this so they can never resurrect a removed
     /// row or overwrite newer fields. This default must never be a
-    /// list-read + `updateItem` upsert: that pattern writes a stale snapshot
+    /// list-read + upsert: that pattern writes a stale snapshot
     /// back over the live row. Real stores override with a locked
     /// load-check-patch-save.
     func patchBPMMetadata(id: UUID, expectedFileURL: URL, bpmMetadata: [String: String]) throws -> Bool {

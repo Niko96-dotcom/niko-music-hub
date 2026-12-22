@@ -229,4 +229,4 @@ Real defaults: only `AppComposition.makeUserDefaults` picks the person's real `U
 | The hard invariants the compiler cannot check | `Tests/NikoMusicHubKitTests/AppCoreTests/InvariantGuardTests.swift` (frozen; the only source-text test) |
 | GUI | `script/e2e_user_smoke.sh` ([user-e2e.md](user-e2e.md)) |
 
-Archive tests use the generated synthetic archive (`script/fixtures/generate_cubase_archive_fixtures.sh`) and never a real music folder. Vault tests build temporary roots (`FriendsWorkflowFixture`, `ProjectVaultSyntheticFixtures`). A test waits for the event it needs (a job started, a store's own change callback), never for time; the shared waits are in `CoreTestSupport`'s `EventWaits.swift`.
+Archive tests use the generated synthetic archive (`script/fixtures/generate_cubase_archive_fixtures.sh`) and never a real music folder. Vault tests build temporary roots (`FriendsWorkflowFixture`). A test waits for the event it needs (a job started, a store's own change callback), never for time; the shared waits are in `CoreTestSupport`'s `EventWaits.swift`.

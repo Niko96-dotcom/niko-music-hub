@@ -4,7 +4,6 @@ import XCTest
 final class MenuBarMenuModelTests: XCTestCase {
     private let entries = MenuBarMenuModel.menuBarEntries
 
-
     // MARK: - Dividers
 
     func testDividersFollowOpenAppAndFrameTheToolRows() throws {

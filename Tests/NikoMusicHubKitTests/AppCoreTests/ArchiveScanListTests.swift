@@ -31,8 +31,6 @@ final class ArchiveScanListTests: XCTestCase {
         XCTAssertEqual(added.musicRoots.count, settings.musicRoots.count)
     }
 
-
-
     // MARK: - Helpers
 
     private func makeFolder(_ name: String) throws -> URL {

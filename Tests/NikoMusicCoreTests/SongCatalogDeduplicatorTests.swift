@@ -40,6 +40,4 @@ final class SongCatalogDeduplicatorTests: XCTestCase {
             shared.withUnsafeBufferPointer { new in XCTAssertEqual(old.baseAddress, new.baseAddress) }
         }
     }
-
-    // MARK: - Songs differing from the held catalog
 }

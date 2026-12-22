@@ -174,7 +174,6 @@ final class ArchiveVaultCardUpdateTests: XCTestCase {
             XCTAssertEqual(store.vault.projectVaultActivityMessage(for: song.id), expected[song.id])
         }
     }
-
 }
 
 /// A small archive on disk with an Active root behind a symbolic link, and the

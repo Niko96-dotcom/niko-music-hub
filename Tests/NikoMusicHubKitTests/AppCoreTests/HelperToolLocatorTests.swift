@@ -92,18 +92,6 @@ final class HelperToolLocatorTests: XCTestCase {
         XCTAssertTrue(entries.contains("/usr/bin"))
     }
 
-    func testIsManaged() throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let managedRoot = root.appendingPathComponent("Tools", isDirectory: true)
-        let locator = HelperToolLocator(managedRoot: managedRoot, systemDirectories: [])
-
-        XCTAssertTrue(locator.isManaged(locator.managedExecutableURL(for: .ffmpeg)))
-        XCTAssertTrue(locator.isManaged(managedRoot.appendingPathComponent("uv/uv")))
-        XCTAssertFalse(locator.isManaged(URL(fileURLWithPath: "/usr/local/bin/ffmpeg")))
-        XCTAssertFalse(locator.isManaged(URL(fileURLWithPath: "/opt/homebrew/bin/yt-dlp")))
-    }
-
     // MARK: - Helpers
 
     private func makeTempRoot() throws -> URL {

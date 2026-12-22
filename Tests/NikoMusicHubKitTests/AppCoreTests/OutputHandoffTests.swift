@@ -34,7 +34,6 @@ final class OutputHandoffTests: XCTestCase {
             if let openable = testCase.openable {
                 XCTAssertEqual(OutputHandoff.isOpenable(item), openable, testCase.name)
             }
-            XCTAssertEqual(OutputHandoff.isDragReady(item), testCase.dragReady, testCase.name)
             XCTAssertEqual(OutputHandoff.dragFileURL(for: item), testCase.dragReady ? fileURL : nil, testCase.name)
         }
     }

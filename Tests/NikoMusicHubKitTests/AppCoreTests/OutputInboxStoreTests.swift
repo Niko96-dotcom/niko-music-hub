@@ -218,7 +218,7 @@ final class OutputInboxStoreTests: XCTestCase {
         var newer = try XCTUnwrap(try store.listItems().first(where: { $0.id == item.id }))
         newer.metadata["session"] = "live"
         newer.metadata["note"] = "newer"
-        try store.updateItem(newer)
+        try store.addItem(newer)
 
         let applied = try store.patchBPMMetadata(
             id: item.id,
@@ -270,7 +270,6 @@ final class OutputInboxStoreTests: XCTestCase {
         struct NoopStore: OutputInboxStore {
             func listItems() throws -> [OutputInboxItem] { [] }
             func addItem(_ item: OutputInboxItem) throws {}
-            func updateItem(_ item: OutputInboxItem) throws {}
             func refreshAvailability() throws {}
         }
         let store = NoopStore()

@@ -51,7 +51,6 @@ final class OutputInboxRefreshTests: XCTestCase {
         XCTAssertEqual(store.mainThreadObserved, false, "refresh I/O must run off the main actor")
     }
 
-
     // MARK: - Concurrent updates are not overwritten
 
     func testConcurrentAddsDuringAvailabilityRefreshArePreserved() async throws {

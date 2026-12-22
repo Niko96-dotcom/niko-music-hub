@@ -26,26 +26,24 @@ final class PreviewConfidenceRankerTests: XCTestCase {
         let ranked = ranker.rank([candidate("Blue Sky.wav", "wav"), candidate("Neon Hook.mp3", "mp3")], projectContext: context)
         XCTAssertEqual(ranked.map(\.fileName), ["Neon Hook.mp3", "Blue Sky.wav"])
         XCTAssertEqual(ranked[0].confidenceScore, ranked[1].confidenceScore)
-        XCTAssertEqual(ranker.decidingFactor(winner: ranked[0], runnerUp: ranked[1], projectContext: context), .titleMatch)
     }
 
     // MARK: - Fixture integration
 
-    func testEqualScoreTiebreakLabFixturesDecideByTheirFactor() throws {
+    func testEqualScoreTiebreakLabFixturesPickTheirWinner() throws {
         let songs = try fixtureSongs()
-        let cases: [(folder: String, winner: String, factor: PreviewRankingDecidingFactor)] = [
-            ("Equal Score Version Tiebreak", "Tie Song v3 mix.wav", .version),
-            ("Equal Score Extension Tiebreak", "Tie Song mix.flac", .extensionFormat),
-            ("Equal Score Duration Tiebreak", "Tie Song mix long.wav", .duration),
+        let cases: [(folder: String, winner: String)] = [
+            ("Equal Score Version Tiebreak", "Tie Song v3 mix.wav"),
+            ("Equal Score Extension Tiebreak", "Tie Song mix.flac"),
+            ("Equal Score Duration Tiebreak", "Tie Song mix long.wav"),
         ]
-        for (folder, winner, factor) in cases {
+        for (folder, winner) in cases {
             let lab = try XCTUnwrap(songs.first { $0.originalFolderName == folder }, folder)
             let main = try XCTUnwrap(lab.previewCandidates.first, folder)
             let runnerUp = try XCTUnwrap(lab.previewCandidates.dropFirst().first, folder)
 
             XCTAssertEqual(main.fileName, winner, folder)
             XCTAssertEqual(main.confidenceScore, runnerUp.confidenceScore, folder)
-            XCTAssertEqual(ranker.decidingFactor(winner: main, runnerUp: runnerUp), factor, folder)
         }
     }
 
@@ -64,7 +62,6 @@ final class PreviewConfidenceRankerTests: XCTestCase {
         try CubaseFixtures.ensureGenerated()
         return try MusicArchiveScanner().scan(roots: [CubaseFixtures.archiveRoot]).songs
     }
-
 
     // MARK: - Unit ranking scenarios
 

@@ -64,7 +64,4 @@ final class ArchiveBrowseProjectionTests: XCTestCase {
         XCTAssertFalse(mixed.contains(".."))
         XCTAssertFalse(mixed.contains("Settings → Archive"))
     }
-
-
-    // MARK: - Fixtures
 }

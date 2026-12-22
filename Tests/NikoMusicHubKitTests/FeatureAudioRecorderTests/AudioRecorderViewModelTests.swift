@@ -101,6 +101,53 @@ final class AudioRecorderViewModelTests: XCTestCase {
         XCTAssertEqual(vm.proposedFilename, "Recording 2020-01-02 03-04-05.wav")
     }
 
+    func testStopRecordingFinalizesAndAddsOutputInboxItem() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recorder-vm-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let port = WritingCapturePort(writesAudioFrames: true)
+        // The real store at a temp path, so the row is read back from disk below.
+        let inboxURL = tempDir.appendingPathComponent("output-inbox.json")
+        let outputInbox = OutputInboxModel { onDidChange in
+            JSONOutputInboxStore(storageURL: inboxURL, onDidChange: onDidChange)
+        }
+        let inbox = outputInbox.store
+        let vm = AudioRecorderViewModel(
+            capturePort: port,
+            destination: .noProtectedRoots(at: tempDir),
+            outputInbox: outputInbox
+        )
+
+        await vm.startRecording()
+        try await port.started.wait("the capture to start")
+        await vm.stopRecording()
+
+        XCTAssertEqual(vm.recordingState, .idle)
+        let items = try inbox.listItems()
+        XCTAssertEqual(items.count, 1)
+        let item = try XCTUnwrap(items.first)
+        XCTAssertEqual(item.tool, .audioRecorder)
+        XCTAssertNotNil(OutputHandoff.dragFileURL(for: item), "the saved take must be a real file the inbox can hand off")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(vm.lastRecordedURL).path))
+        XCTAssertTrue(vm.showSaveConfirmation)
+
+        // The saved take tops the page's list: the store's change signal refreshed the model.
+        try await waitUntil("the saved take listed", on: vm.outputInbox) {
+            vm.recentOutputs.first?.fileURL.standardizedFileURL == vm.lastRecordedURL?.standardizedFileURL
+        }
+
+        // A second store on the same file (the next launch) reads the same one row back.
+        let reread = try JSONOutputInboxStore(storageURL: inboxURL).listItems()
+        XCTAssertEqual(reread.count, 1)
+        let stored = try XCTUnwrap(reread.first)
+        XCTAssertEqual(stored.sourceToolID.rawValue, "audio-recorder")
+        XCTAssertNotNil(OutputHandoff.dragFileURL(for: stored), "the stored take must be a real file the inbox can hand off")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stored.fileURL.path))
+        XCTAssertEqual(stored.fileURL.standardizedFileURL, try XCTUnwrap(vm.lastRecordedURL).standardizedFileURL)
+    }
+
     func testRecentOutputsShowTheFiveNewestTakesOnAppear() async throws {
         let inbox = RecordingOutputInboxStore()
         for second in 1...6 {

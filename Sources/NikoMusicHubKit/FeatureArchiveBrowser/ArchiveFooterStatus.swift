@@ -118,14 +118,6 @@ extension ArchiveFooterStatus.Warning {
         )
     }
 
-    /// A refused archive write; unreadable settings clear with a settings repair.
-    static func archiveWriteRefused(_ error: any Error) -> Self {
-        if error as? ArchiveWriteGuardError == .settingsUnreadable {
-            return Self(kind: .settings, text: error.localizedDescription)
-        }
-        return Self(error.localizedDescription)
-    }
-
     static func projectVaultUnreadable(recordsOnly: Bool) -> Self {
         Self(
             kind: .projectVaultRead,

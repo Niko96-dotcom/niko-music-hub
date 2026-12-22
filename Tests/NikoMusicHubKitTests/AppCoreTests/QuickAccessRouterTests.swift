@@ -46,7 +46,6 @@ final class QuickAccessRouterTests: XCTestCase {
         XCTAssertFalse(router.revealOutputInbox)
     }
 
-
     // MARK: - Find
 
     func testFocusArchiveSearchSelectsExistingArchiveAndLeavesOnePendingRequest() {
@@ -56,7 +55,6 @@ final class QuickAccessRouterTests: XCTestCase {
         XCTAssertTrue(router.archiveSearchFocusPending)
         // Repeats before the archive took it are the same request.
         router.execute(.focusArchiveSearch)
-        router.execute(.restoreProject)
         XCTAssertTrue(router.consumeArchiveSearchFocus())
         XCTAssertFalse(router.archiveSearchFocusPending)
         XCTAssertFalse(router.consumeArchiveSearchFocus(), "a reopened window finds nothing to replay")
@@ -118,7 +116,6 @@ final class QuickAccessRouterTests: XCTestCase {
     func testASettingsPaneRequestSelectsNoToolAndClears() {
         let requests: [(name: String, expected: HubSettingsPane, ask: (QuickAccessRouter) -> Void)] = [
             ("requestSettingsPane(.helpers)", .helpers, { $0.requestSettingsPane(.helpers) }),
-            ("openSettingsHelpers()", .helpers, { $0.openSettingsHelpers() }),
             ("requestSettingsPane(.vault)", .vault, { $0.requestSettingsPane(.vault) }),
         ]
         for request in requests {

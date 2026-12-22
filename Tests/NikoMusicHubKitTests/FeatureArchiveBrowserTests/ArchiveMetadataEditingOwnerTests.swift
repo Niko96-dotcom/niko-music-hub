@@ -172,8 +172,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         XCTAssertEqual(coordinator.repairSongIDs, [song.id])
     }
 
-
-
     // MARK: - Refused status change registers no Undo
 
     private func makeStatusHarness(

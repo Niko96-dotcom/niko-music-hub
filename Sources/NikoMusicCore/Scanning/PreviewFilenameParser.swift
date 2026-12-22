@@ -16,11 +16,6 @@ enum PreviewFilenameParser {
         return nil
     }
 
-    /// `v0.6`-style tags count as version 0 (before a real v1) for CPR anchor comparisons.
-    static func effectiveRankVersion(from fileName: String) -> Int? {
-        effectiveRankVersion(from: fileName, explicit: parseVersionNumber(from: fileName))
-    }
-
     /// `version` is what `parseVersionNumber` found in the name.
     static func effectiveRankVersion(from fileName: String, explicit version: Int?) -> Int? {
         if let version { return version }

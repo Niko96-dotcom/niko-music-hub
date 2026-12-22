@@ -1,20 +1,6 @@
 import NikoMusicCore
 import SwiftUI
 
-/// Shared list / board / Song-menu command model (NMH-046).
-/// `pausePreview` occupies the same slot as `playPreview`.
-enum SongItemCommand: Equatable, CaseIterable, Sendable {
-    case openProject
-    case playPreview
-    case pausePreview
-    case revealInFinder
-    case workflowStatus
-
-    static let menuOrder: [SongItemCommand] = [
-        .openProject, .playPreview, .revealInFinder, .workflowStatus,
-    ]
-}
-
 public enum SongItemCommandCopy {
     public static let openProject = "Open Project"
     public static let playPreview = "Play Preview"

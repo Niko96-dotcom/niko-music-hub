@@ -57,7 +57,6 @@ enum DownloaderCopy {
         case .broken: "yt-dlp Can't Start"
         }
     }
-    static let unsupportedURL = "This URL is not supported or yt-dlp could not access it."
     static let settingsUnreadable = "Settings couldn’t be read, so the download didn’t start. Repair them in Settings, then try again."
     /// NMH-141 (TOOL-30): informational status when yt-dlp skips because the
     /// file is already in the Output Inbox. Sentence case, no alert.

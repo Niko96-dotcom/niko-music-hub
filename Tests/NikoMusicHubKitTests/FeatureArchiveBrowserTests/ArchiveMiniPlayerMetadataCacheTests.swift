@@ -36,7 +36,7 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
         )
 
         let replacementPlayer = ArchivePreviewPlayer()
-        replacementPlayer.prefetch(url: url)
+        replacementPlayer.prepare(url: url)
         replacementPlayer.toggle(at: url)
 
         XCTAssertEqual(
@@ -156,7 +156,7 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
 
         // Prime duration only, so the model has to perform a fresh hook analysis during play.
         let durationPrimer = ArchivePreviewPlayer()
-        durationPrimer.prefetch(url: url)
+        durationPrimer.prepare(url: url)
         _ = try await waitForDuration(on: durationPrimer)
         durationPrimer.forceStop()
 

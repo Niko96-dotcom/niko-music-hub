@@ -25,7 +25,6 @@ final class HelperToolProbeTests: XCTestCase {
         ScriptedProcessRunner(output: text, exitCode: exitCode, error: error)
     }
 
-
     // MARK: - yt-dlp
 
     func testYtDlpReadyWithItsVersionAndAThirtySecondTimeout() async {

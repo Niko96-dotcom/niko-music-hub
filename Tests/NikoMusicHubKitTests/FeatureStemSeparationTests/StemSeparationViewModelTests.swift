@@ -59,14 +59,6 @@ final class StemSeparationViewModelTests: XCTestCase {
         XCTAssertNotNil(vm.errorMessage)
     }
 
-    func testCanAcceptDrop_isFalseForTxtAndTrueForWav() {
-        let vm = makeViewModel()
-        let txt = URL(fileURLWithPath: "/Users/music/song.txt")
-        let wav = URL(fileURLWithPath: "/Users/music/song.wav")
-        XCTAssertEqual(vm.canAcceptDrop(urls: [txt]), false)
-        XCTAssertEqual(vm.canAcceptDrop(urls: [wav]), true)
-    }
-
     func testTestStartSeparationUsesLatestHelperPath() async throws {
         let settingsStore = stemSettingsStore()
         XCTAssertNil(settingsStore.settings.helperTools.demucsMlx)

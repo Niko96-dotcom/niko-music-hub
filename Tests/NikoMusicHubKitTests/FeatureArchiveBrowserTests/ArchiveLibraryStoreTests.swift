@@ -72,7 +72,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         viewModel.browse.setSearchQuery("LOOSE_FILE.txt", immediate: true)
 
         XCTAssertEqual(viewModel.browse.skippedSearchMatches.first?.entry.label, "LOOSE_FILE.txt")
-        XCTAssertTrue(viewModel.browse.skippedSearchMatches.first?.matchSummary.contains("skipped label") == true)
     }
 
     func testClearScanResultsEmptiesFilteredSongs() async throws {

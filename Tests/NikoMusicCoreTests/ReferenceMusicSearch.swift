@@ -201,8 +201,7 @@ struct ReferenceMusicSearch {
 
     /// Bounded subsequence check for fuzzy matching: the needle must occur
     /// in order inside a window of at most `2 * needle.count` characters.
-    /// `isSubsequence(_:in:)` itself is unchanged in meaning; this helper
-    /// additionally rejects letters spread thinly across a long field.
+    /// The window rejects letters spread thinly across a long field.
     /// The minimal window is computed exactly (greedy match per start
     /// position ends earliest for that start, so the minimum over starts
     /// is the true minimum), not greedy-from-first-occurrence.
