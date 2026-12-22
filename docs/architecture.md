@@ -29,7 +29,7 @@ Test support (not products): CoreTestSupport (over Core), HubTestSupport (adds N
 | --- | --- |
 | `NikoMusicCore` | Pure domain: scanning, preview ranking, search, browse rules, `PathSafety`, `ReadOnlyArchivePolicy`, opening, the SQLite stores and the Project Vault engines (`Vault/`). No UI. Links `sqlite3`. |
 | `NikoMusicHubKit` | One subfolder per area: `AppCore` (shell kit), `ProjectVaultRuntime`, `FeatureArchiveBrowser`, `FeatureAudioConverter`, `FeatureAudioRecorder`, `FeatureBPMTapper`, `FeatureDownloader`, `FeatureStemSeparation`. No Sparkle. |
-| `AppUpdates` | The only file group that imports Sparkle (2.9.6, pinned exactly). See [update-feed.md](update-feed.md). |
+| `AppUpdates` | The only file group that imports Sparkle (2.11.0, pinned exactly). See [update-feed.md](update-feed.md). |
 | `NikoMusicHub` | The app: composition root, shell views, menus, Settings, Help, onboarding. |
 
 The compiler no longer separates the areas inside `NikoMusicHubKit`. These edges are a convention. Keep them by review:

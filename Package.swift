@@ -40,7 +40,7 @@ let package = Package(
     dependencies: [
         // Pinned exactly: the appcast enclosure signature contract depends on the
         // signing tools shipped alongside this exact framework build.
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6")
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")
     ],
     targets: [
         .target(

@@ -1,6 +1,6 @@
 # In-app updates
 
-Niko Music Hub updates itself with [Sparkle](https://sparkle-project.org) 2.9.6, pinned exactly in `Package.swift`. Only the `AppUpdates` target imports it. Updates travel through the same channel as manual downloads: the DMG on a GitHub Release.
+Niko Music Hub updates itself with [Sparkle](https://sparkle-project.org) 2.11.0, pinned exactly in `Package.swift`. Only the `AppUpdates` target imports it. Updates travel through the same channel as manual downloads: the DMG on a GitHub Release.
 
 ## Contract
 
