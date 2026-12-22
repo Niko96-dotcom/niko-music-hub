@@ -1,6 +1,5 @@
 import Combine
 import Foundation
-import NikoMusicCore
 
 /// The Project Vault dialogs the archive page presents, and the bound-authorization
 /// capture that comes before the archive dialog: the archive/Done confirmation,

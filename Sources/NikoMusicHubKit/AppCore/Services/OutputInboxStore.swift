@@ -7,7 +7,6 @@ public protocol OutputInboxStore: Sendable {
     /// when this throws, none of them is. Real stores must override this with a
     /// single write; the default below is not atomic.
     func addItems(_ items: [OutputInboxItem]) throws
-    func updateItem(_ item: OutputInboxItem) throws
     /// Atomically patches BPM metadata keys for one row.
     ///
     /// The caller supplies only BPM keys (for example `"bpm"` and

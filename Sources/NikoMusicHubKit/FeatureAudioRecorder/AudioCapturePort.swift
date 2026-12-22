@@ -171,9 +171,7 @@ public struct RecorderDiagnostics: Equatable, Sendable {
 }
 
 public protocol AudioCapturePort: Sendable {
-    var recording: Bool { get }
     func checkPermission() async -> RecorderPermissionState
-    func requestPermission() async -> RecorderPermissionState
     func isCompatibleMacOS() -> Bool
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel>
     func stopRecording() async throws -> RecorderResult

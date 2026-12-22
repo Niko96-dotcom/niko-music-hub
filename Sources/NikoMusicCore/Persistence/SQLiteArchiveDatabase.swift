@@ -95,14 +95,6 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
         }
     }
 
-    public static func defaultDatabaseURL(fileManager: FileManager = .default) -> URL {
-        let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return support
-            .appendingPathComponent("Niko Music Hub", isDirectory: true)
-            .appendingPathComponent("archive-index.sqlite", isDirectory: false)
-    }
-
     public func withConnection<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
         try accessQueue.sync {
             let db = try openConnectionIfNeeded()

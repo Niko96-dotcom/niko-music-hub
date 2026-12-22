@@ -344,15 +344,6 @@ public final class AudioRecorderViewModel: ObservableObject {
         }
     }
 
-    public func requestPermission() async {
-        let state = await capturePort.requestPermission()
-        if case .authorized = state {
-            await startRecording()
-            return
-        }
-        recordingState = .permissionNeeded
-    }
-
     private static func isActive(_ state: RecordingDisplayState) -> Bool {
         switch state {
         case .starting, .recording, .reconnecting, .stopping: true

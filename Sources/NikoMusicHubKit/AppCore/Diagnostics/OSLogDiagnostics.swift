@@ -28,10 +28,6 @@ public enum HubLogging {
     public static func logger(category: DiagnosticsCategory) -> Logger {
         Logger(subsystem: subsystem, category: category.rawValue)
     }
-
-    public static func logger(categoryName: String) -> Logger {
-        Logger(subsystem: subsystem, category: categoryName)
-    }
 }
 
 /// Unified-logging `Diagnostics` for the shipped app target.
@@ -43,18 +39,6 @@ public struct OSLogDiagnostics: Diagnostics {
     public init(category: DiagnosticsCategory = .general) {
         self.category = category
         self.logger = HubLogging.logger(category: category)
-    }
-
-    public init(categoryName: String) {
-        // For one-off categories; uses the known category when the name matches
-        // one, otherwise logs under the custom name and reports `.general`.
-        if let known = DiagnosticsCategory(rawValue: categoryName) {
-            self.category = known
-            self.logger = HubLogging.logger(category: known)
-        } else {
-            self.category = .general
-            self.logger = HubLogging.logger(categoryName: categoryName)
-        }
     }
 
     /// Returns a diagnostics scoped to another category (same subsystem).

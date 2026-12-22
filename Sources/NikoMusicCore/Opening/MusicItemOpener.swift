@@ -2,7 +2,6 @@ import Foundation
 
 public protocol WorkspaceOpening: Sendable {
     func open(_ url: URL) -> Bool
-    func revealInFinder(_ url: URL)
 }
 
 public enum MusicItemOpenerError: Error, Equatable, Sendable {

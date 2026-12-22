@@ -17,10 +17,6 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
         try self.init(database: SQLiteArchiveDatabase(databaseURL: databaseURL, fileManager: fileManager))
     }
 
-    public static func defaultStoreURL(fileManager: FileManager = .default) -> URL {
-        SQLiteArchiveIndexStore.defaultStoreURL(fileManager: fileManager)
-    }
-
     /// Tolerant read: every row decodes independently, so one corrupt row
     /// (malformed JSON, undecodable value) is skipped without hiding the good
     /// rows. SQLite-level failures (prepare/step) still throw.

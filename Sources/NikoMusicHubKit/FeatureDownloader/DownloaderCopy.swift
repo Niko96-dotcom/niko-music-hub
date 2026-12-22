@@ -21,7 +21,6 @@ enum DownloaderCopy {
         }
     }
     static let downloadComplete = "Downloaded"
-    static let downloadFailed = "Download failed"
     static let downloadCanceled = "Download canceled"
     static let downloadCanceledDetail = "Download canceled. The Output Inbox was not updated."
 

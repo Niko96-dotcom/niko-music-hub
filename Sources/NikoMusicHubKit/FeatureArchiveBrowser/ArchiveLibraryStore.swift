@@ -184,11 +184,6 @@ public final class ArchiveLibraryStore: ObservableObject {
         songCatalog.song(id: id) ?? fallback
     }
 
-    /// The songs of `incoming` that the catalog does not hold as they are (new or different).
-    func changedSongs(in incoming: [Song]) -> [Song] {
-        songCatalog.changedSongs(in: incoming)
-    }
-
     /// The ways the catalog changes. `applyCatalogEdit(_:)` applies them.
     enum SongCatalogEdit {
         /// The cached index at launch.

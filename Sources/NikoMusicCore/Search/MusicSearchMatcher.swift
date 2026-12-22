@@ -124,18 +124,8 @@ enum MusicSearchMatcher {
         return matchScore(song: song, queryTokens: queryTokens) > 0
     }
 
-    static func matches(precomputed fields: IndexedFields, queryTokens: [String]) -> Bool {
-        guard !queryTokens.isEmpty else { return true }
-        return matchScore(precomputed: fields, queryTokens: queryTokens) > 0
-    }
-
     static func matchScore(song: Song, queryTokens: [String]) -> Int {
         matchDetails(song: song, queryTokens: queryTokens)
-            .reduce(0) { $0 + $1.score }
-    }
-
-    static func matchScore(precomputed fields: IndexedFields, queryTokens: [String]) -> Int {
-        matchDetails(precomputed: fields, queryTokens: queryTokens)
             .reduce(0) { $0 + $1.score }
     }
 

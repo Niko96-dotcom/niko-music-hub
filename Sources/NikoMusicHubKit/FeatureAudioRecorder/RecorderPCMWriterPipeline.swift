@@ -66,8 +66,6 @@ final class RecorderPCMWriterPipeline: @unchecked Sendable {
         diagnostics.setOutputSampleRate(writer.processingFormat.sampleRate)
     }
 
-    var processingFormat: AVAudioFormat { writer.processingFormat }
-
     func activate(generation: Int) {
         lock.lock()
         acceptedGeneration = generation

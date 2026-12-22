@@ -300,7 +300,6 @@ struct AppComposition {
 
 private struct AppKitVaultWorkspaceOpener: WorkspaceOpening {
     func open(_ url: URL) -> Bool { NSWorkspace.shared.open(url) }
-    func revealInFinder(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
 }
 
 private enum AppPaths {

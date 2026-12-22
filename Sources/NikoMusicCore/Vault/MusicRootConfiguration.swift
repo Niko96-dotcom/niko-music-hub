@@ -171,10 +171,6 @@ public struct MusicRootValidator: Sendable {
         return validated
     }
 
-    public func canonicalURL(for url: URL) -> URL {
-        canonical(url)
-    }
-
     private func validatedDirectory(_ url: URL) throws -> URL {
         let standardized = url.standardizedFileURL
         var isDirectory: ObjCBool = false

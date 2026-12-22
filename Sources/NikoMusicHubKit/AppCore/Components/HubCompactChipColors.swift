@@ -36,13 +36,4 @@ public struct HubCompactChipColors: Sendable {
         unselectedFill: Color.white.opacity(0.04),
         unselectedStroke: HubDesignSystem.Palette.separator
     )
-
-    public static let archive = HubCompactChipColors(
-        selectedFill: HubDesignSystem.Palette.accentFill,
-        selectedForeground: HubDesignSystem.Palette.accent,
-        selectedStroke: HubDesignSystem.Palette.accentDeep.opacity(0.55),
-        unselectedForeground: HubDesignSystem.Palette.textSecondary,
-        unselectedFill: Color.white.opacity(0.04),
-        unselectedStroke: HubDesignSystem.Palette.separator
-    )
 }
