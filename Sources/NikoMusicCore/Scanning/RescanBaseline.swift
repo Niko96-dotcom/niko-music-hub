@@ -23,6 +23,10 @@ public struct RescanBaseline: Sendable {
 
     /// Create it before the scan starts. `songs` may carry user metadata; `fingerprints` are keyed by song ID.
     public init(songs: [Song], fingerprints: [String: Data], appBuild: String, startedAt: Date = Date()) {
+        self.init(songs: songs, fingerprints: fingerprints, appBuild: appBuild, startedAt: startedAt, nameOrder: Self.nameOrder)
+    }
+
+    init(songs: [Song], fingerprints: [String: Data], appBuild: String, startedAt: Date, nameOrder: [String]) {
         self.songs = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.fingerprints = fingerprints
         settledBefore = startedAt.timeIntervalSince1970 - Self.settlingSeconds
@@ -30,11 +34,14 @@ public struct RescanBaseline: Sendable {
         rules.add(Self.scannerVersion)
         rules.add(PreviewAutoSelectionNormalizer.currentVersion)
         rules.add(appBuild)
-        // Audio files other than WAV are read by a system framework, and names are compared in the user's language.
+        // Audio files other than WAV are read by a system framework.
         rules.add(Self.systemBuild)
-        rules.add(Locale.current.identifier)
+        rules.add(list: nameOrder) { $0.add($1) }
         self.rules = rules
     }
+
+    /// Equal previews are ranked by name in the user's language and "List sort order" (System Settings).
+    static var nameOrder: [String] { [Locale.current.identifier, Locale.current.collatorIdentifier ?? ""] }
 
     /// The song a scan of `folder` would give, without the user's metadata. Nil: scan the folder.
     func song(for folder: URL, in state: SongFolderState) -> (song: Song, fingerprint: Data)? {

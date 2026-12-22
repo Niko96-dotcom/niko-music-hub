@@ -84,6 +84,29 @@ final class RescanBaselineTests: XCTestCase {
 
     private final class Recorder { var folders: Set<String> = [] }
 
+    /// Holds workers until `needs` of them are here at once; gives up after ten seconds.
+    private final class WorkerMeeting: @unchecked Sendable {
+        private let condition = NSCondition()
+        private var ignored: Int
+        private var present = 0
+        private let needs: Int
+        private var gaveUp = false
+
+        init(ignoring: Int, needs: Int) { (ignored, self.needs) = (ignoring, needs) }
+
+        var isComplete: Bool { condition.withLock { present >= needs && !gaveUp } }
+
+        func arrive() {
+            condition.withLock {
+                if ignored > 0 { ignored -= 1; return }
+                present += 1
+                condition.broadcast()
+                let deadline = Date(timeIntervalSinceNow: 10)
+                while present < needs, !gaveUp { if !condition.wait(until: deadline) { gaveUp = true } }
+            }
+        }
+    }
+
     // MARK: - What is never reused
 
     func testAFolderInDoubtGetsNoFingerprint() throws {
@@ -164,6 +187,44 @@ final class RescanBaselineTests: XCTestCase {
         let rescan = try scan(root, [titled], first.fingerprints)
         XCTAssertEqual(rescan.reusedSongCount, 1)
         XCTAssertEqual(rescan.result, first.result, "the user's own values are left to the metadata merge")
+    }
+
+    /// The order of names picks the main preview among equal ones, so another order is another rule.
+    func testAnotherLanguageOrListSortOrderIsNotReused() throws {
+        let root = try makeRoot()
+        _ = try makeSong("Song", in: root)
+        func scan(_ nameOrder: [String], _ earlier: (songs: [Song], fingerprints: [String: Data])) throws -> ([Song], [String: Data], Int) {
+            let rescan = try MusicArchiveScanner().scan(roots: [root], reusing: RescanBaseline(
+                songs: earlier.songs, fingerprints: earlier.fingerprints, appBuild: "1", startedAt: .now + 60, nameOrder: nameOrder
+            ))
+            return (rescan.result.songs, rescan.fingerprints, rescan.reusedSongCount)
+        }
+        let (songs, fingerprints, _) = try scan(["de_DE", "de-DE"], ([], [:]))
+        XCTAssertEqual(try scan(["de_DE", "de-DE"], (songs, fingerprints)).2, 1)
+        XCTAssertEqual(try scan(["de_DE", "de@collation=phonebook"], (songs, fingerprints)).2, 0)
+        XCTAssertEqual(try scan(["sv_SE", "de-DE"], (songs, fingerprints)).2, 0)
+        XCTAssertEqual(RescanBaseline.nameOrder, [Locale.current.identifier, Locale.current.collatorIdentifier ?? ""])
+    }
+
+    /// The rescan after launch leaves the board some room, but not when it has to scan every folder.
+    func testARescanThatReusesNothingGetsEveryWorker() throws {
+        let background = ScanWorkerBudget.background.maximumWorkers
+        try XCTSkipIf(ProcessInfo.processInfo.activeProcessorCount <= background, "needs more cores")
+        let root = try makeRoot()
+        for index in 0..<100 { _ = try makeSong("Song \(index)", in: root) }
+        let first = try scan(root, [], [:])
+        for reuses in [false, true] {
+            // From the second batch on, a folder waits until more than the small budget are in flight.
+            let meeting = WorkerMeeting(ignoring: 32, needs: reuses ? 0 : background + 1)
+            var scanner = MusicArchiveScanner(workerBudget: .background)
+            scanner.raceHooks.folderWillScan = { _ in meeting.arrive() }
+            let rescan = try scanner.scan(roots: [root], reusing: RescanBaseline(
+                songs: first.result.songs, fingerprints: reuses ? first.fingerprints : [:], appBuild: "1", startedAt: .now + 60
+            ))
+            XCTAssertEqual(rescan.result, first.result)
+            XCTAssertEqual(rescan.reusedSongCount, reuses ? 100 : 0)
+            XCTAssertEqual(meeting.isComplete, true, "reuses: \(reuses)")
+        }
     }
 
     func testCancellationStopsARescanThatReusesEverySong() async throws {

@@ -246,9 +246,9 @@ public struct MusicArchiveScanner: Sendable {
     /// Threads scanning song folders at once: the smaller of what the root's volume handles well
     /// (`ScanWorkerBudget.volumeLimit`) and the caller's budget. Each folder is dozens of file opens and
     /// header reads; past a handful of threads the kernel spends the gain on contention (see `ParallelMap`).
-    private func scanThreads(for root: URL) -> Int {
+    private func scanThreads(for root: URL, budget: ScanWorkerBudget) -> Int {
         if let workerLimitOverride { return max(1, workerLimitOverride) }
-        return max(1, min(ScanWorkerBudget.volumeLimit(for: root), workerBudget.maximumWorkers))
+        return max(1, min(ScanWorkerBudget.volumeLimit(for: root), budget.maximumWorkers))
     }
 
     private func scanOutcome(of folder: URL, reusing baseline: RescanBaseline?) throws -> FolderOutcome {
@@ -285,7 +285,7 @@ public struct MusicArchiveScanner: Sendable {
         root: URL,
         reusing baseline: RescanBaseline?
     ) throws -> [FolderOutcome] {
-        let threads = scanThreads(for: root)
+        let threads = scanThreads(for: root, budget: workerBudget)
         guard raceHooks.entryListed == nil, raceHooks.songWalked == nil, threads > 1,
               folders.count >= Self.parallelScanMinimumFolders else {
             return try folders.map { folder in
@@ -303,12 +303,16 @@ public struct MusicArchiveScanner: Sendable {
         outcomes.reserveCapacity(folders.count)
         var start = 0
         var batchSize = Self.minimumScanBatchSize
+        var reusesSongs = true
         while start < folders.count {
             try Task.checkCancellation()
             let end = min(folders.count, start + batchSize)
             let began = ContinuousClock.now
+            // Without one reused song the rescan after launch is a full scan (a new app or system build):
+            // it gets every worker, or it would take longer than a scan without a baseline.
             outcomes.append(contentsOf: try ParallelMap.map(
-                Array(folders[start..<end]), minimumParallelCount: 2, maximumThreads: threads
+                Array(folders[start..<end]), minimumParallelCount: 2,
+                maximumThreads: reusesSongs ? threads : scanThreads(for: root, budget: .interactive)
             ) { folder in
                 folderWillScan?(folder)
                 return try scanOutcome(of: folder, reusing: baseline)
@@ -320,6 +324,9 @@ public struct MusicArchiveScanner: Sendable {
                 batchSize = min(Self.maximumScanBatchSize, max(Self.minimumScanBatchSize, Int(scaled)))
             } else {
                 batchSize = Self.maximumScanBatchSize
+            }
+            if baseline != nil {
+                reusesSongs = outcomes[start..<end].contains { if case .reused = $0 { true } else { false } }
             }
             start = end
         }
