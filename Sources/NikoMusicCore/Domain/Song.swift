@@ -268,12 +268,17 @@ public enum RootLevelSongIdentity {
             .lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static let prefix = "loose-project:"
+
+    /// False for the path that every song folder has as its ID.
+    static func isLooseProjectID(_ id: String) -> Bool { id.utf8.starts(with: prefix.utf8) }
+
     public static func id(forProjectFile file: URL) -> String? {
         guard file.isFileURL, ProjectFileFormat(url: file) != nil else { return nil }
         let version = ProjectVersion(filePath: file, fileName: file.lastPathComponent, modifiedAt: .distantPast)
         let root = file.deletingLastPathComponent().standardizedFileURL.absoluteString
         let key = Data(groupKey(for: version).utf8).base64EncodedString()
-        return "loose-project:\(root)#\(key)"
+        return "\(prefix)\(root)#\(key)"
     }
 
     static func songID(folderPath: URL, versions: [ProjectVersion]) -> String {

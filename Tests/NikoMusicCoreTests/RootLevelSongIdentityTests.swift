@@ -18,6 +18,33 @@ final class RootLevelSongIdentityTests: XCTestCase {
         XCTAssertEqual(Song(folderPath: folder, originalFolderName: "Loose Project.cpr", displayTitle: "Loose").id, folder.path)
     }
 
+    /// The migration skips every ID these two rules refuse, so they may never refuse a loose project.
+    func testTheQuickChecksRefuseNoLooseProject() throws {
+        let folders = ["/", "/Archive/", "/Archive/Song v2.cpr/", "/Archivé/夜/", "/a b/..c/"]
+        let names = ["Song", "Song v3", "Söng", "e\u{301}", "", ".", "..", "a.cpr", "\u{212A}", "x\u{301}"]
+        let endings = [
+            "", ".cpr", ".CPR", ".Als", ".als", ".cpr/", ".als//", ".cpr/.", ".cpr/..", ".cprx", ".cp", ".cpr ", ".al\u{17F}",
+            ".cpr\u{301}", "cpr", "/.cpr", ".bak.cpr", ".cpr.bak", ".wav", "/cpr",
+        ]
+        var projects = 0
+        for folder in folders {
+            for name in names {
+                for ending in endings {
+                    let path = folder + name + ending
+                    guard let id = RootLevelSongIdentity.id(forProjectFile: URL(fileURLWithPath: path)) else { continue }
+                    projects += 1
+                    XCTAssertTrue(ProjectFileFormat.mayName(path: path), path.debugDescription)
+                    XCTAssertTrue(RootLevelSongIdentity.isLooseProjectID(id), id)
+                }
+            }
+        }
+        XCTAssertGreaterThan(projects, 200)
+        for path in ["/Archive/Song", "/Archive/Song.cprx", "/Archive/cpr", "/", ""] {
+            XCTAssertFalse(ProjectFileFormat.mayName(path: path), path)
+            XCTAssertFalse(RootLevelSongIdentity.isLooseProjectID(path), path)
+        }
+    }
+
     func testMigrationPreservesEveryFieldHistoryAndRepairBackupIncludingMissingVersion() throws {
         let database = try makeDatabase()
         let store = try SQLiteSongUserMetadataStore(database: database)

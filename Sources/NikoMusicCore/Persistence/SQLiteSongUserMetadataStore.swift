@@ -127,7 +127,8 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
 
     public func migrateRootLevelSongIdentities(for songs: [Song]) throws {
         let targets = Set(songs.compactMap { song -> String? in
-            RootLevelSongIdentity.id(forProjectFile: song.folderPath) == song.id ? song.id : nil
+            RootLevelSongIdentity.isLooseProjectID(song.id)
+                && RootLevelSongIdentity.id(forProjectFile: song.folderPath) == song.id ? song.id : nil
         })
         guard !targets.isEmpty else { return }
         try database.withConnection { db in
@@ -157,7 +158,7 @@ public struct SQLiteSongUserMetadataStore: SongUserMetadataStoring, SongUserMeta
                         }
                         let oldID = String(cString: text)
                         if sqlite3_column_int(statement, 1) == 1 { metadataIDs.insert(oldID) }
-                        guard oldID.hasPrefix("/"),
+                        guard oldID.hasPrefix("/"), ProjectFileFormat.mayName(path: oldID),
                               let target = RootLevelSongIdentity.id(forProjectFile: URL(fileURLWithPath: oldID)),
                               targets.contains(target) else { continue }
                         var isDirectory: ObjCBool = false
