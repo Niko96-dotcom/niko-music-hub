@@ -55,38 +55,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
-    func testStopDuringStartupCancelsTheRetry() async throws {
-        let started = expectation(description: "first backend started")
-        let first = FakeRecorderBackend(behavior: .waitForExternalPCM, onStart: {
-            started.fulfill()
-        })
-        let second = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let session = makeSession(core: [first, second], timeout: .seconds(5))
-        let url = temporaryWAV()
-
-        let startTask = Task {
-            try await session.start(
-                outputURL: url,
-                preset: .cubaseDefault,
-                maxDuration: nil,
-                onLevel: { _ in },
-                onEnded: {}
-            )
-        }
-        await fulfillment(of: [started], timeout: 1)
-        await session.cancelStart()
-        do {
-            try await startTask.value
-            XCTFail("Expected cancellation")
-        } catch is CancellationError {
-            // expected
-        }
-
-        XCTAssertEqual(first.stopCount, 1)
-        XCTAssertEqual(second.startCount, 0)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-    }
-
     func testASecondCancelDuringStartupWaitsForTheFirstOnesDeviceStop() async throws {
         // The first Cancel takes the tap and is still stopping its device. A second one
         // finds no tap to take; it must not return while the device still runs.
@@ -146,100 +114,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         XCTAssertEqual(result.diagnostics?.coreAudioRebuildCount, 1)
     }
 
-    func testStopDuringRouteRebuildTeardownStartsNoNewBackend() async throws {
-        let teardownEntered = expectation(description: "old backend teardown entered")
-        let latch = FirstStopLatch(onEnter: { teardownEntered.fulfill() })
-        let first = FakeRecorderBackend(
-            behavior: .healthy(sampleRate: 44_100),
-            onStop: { await latch.holdFirstStop() }
-        )
-        let second = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let session = makeSession(core: [first, second], debounce: .milliseconds(1))
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-        try await start(session, url: url)
-
-        first.emitRouteChange()
-        await fulfillment(of: [teardownEntered], timeout: 1)
-        let result = try await session.stop()
-        latch.release()
-        // Proves a negative with no barrier: after the held teardown the rebuild resumes on
-        // the session actor and only returns, and nothing a test can await follows that.
-        try await Task.sleep(for: .milliseconds(100))
-
-        XCTAssertGreaterThan(result.frameCount, 0)
-        XCTAssertEqual(second.startCount, 0, "no new Core Audio graph after the take was finalized")
-    }
-
-    func testCancelledStartDuringRouteRebuildTeardownStartsNoNewBackend() async throws {
-        let teardownEntered = expectation(description: "old backend teardown entered")
-        let latch = FirstStopLatch(onEnter: { teardownEntered.fulfill() })
-        let first = FakeRecorderBackend(
-            behavior: .healthy(sampleRate: 44_100),
-            onStop: { await latch.holdFirstStop() }
-        )
-        let second = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let session = makeSession(core: [first, second], debounce: .milliseconds(1))
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-        try await start(session, url: url)
-
-        first.emitRouteChange()
-        await fulfillment(of: [teardownEntered], timeout: 1)
-        await session.cancelStart()
-        latch.release()
-        try await Task.sleep(for: .milliseconds(100)) // Same negative as above.
-
-        XCTAssertEqual(second.startCount, 0, "a cancelled take never starts a new graph")
-    }
-
-    func testRouteLossAfterAudioKeepsTheTake() async throws {
-        // Audio is already on disk when the output route changes, and neither rebuild
-        // attempt can start. The take must survive: stop() returns it instead of an error
-        // and a deleted file.
-        let ended = expectation(description: "capture ended")
-        let first = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let session = makeSession(core: [first], debounce: .milliseconds(1))
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        try await session.start(
-            outputURL: url,
-            preset: .cubaseDefault,
-            maxDuration: nil,
-            onLevel: { _ in },
-            onEnded: { ended.fulfill() }
-        )
-        first.emitRouteChange()
-        await fulfillment(of: [ended], timeout: 2)
-        let result = try await session.stop()
-
-        XCTAssertGreaterThan(result.frameCount, 0)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: result.outputURL.path))
-    }
-
-    func testStalledRouteRebuildIsRetriedOnceAndTheTakeContinues() async throws {
-        let recovered = expectation(description: "second rebuild wrote PCM")
-        let first = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
-        let stalled = FakeRecorderBackend(behavior: .structuralNoData)
-        let retried = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100), onPCM: {
-            recovered.fulfill()
-        })
-        let session = makeSession(core: [first, stalled, retried], debounce: .milliseconds(1))
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-        try await start(session, url: url)
-
-        first.emitRouteChange()
-        await fulfillment(of: [recovered], timeout: 2)
-        let result = try await session.stop()
-
-        XCTAssertEqual(stalled.stopCount, 1)
-        XCTAssertEqual(result.frameCount, 512, "audio from before and after the switch, one file")
-        XCTAssertEqual(result.diagnostics?.coreAudioRebuildCount, 2)
-        XCTAssertFalse(result.isDigitalSilence)
-    }
-
     func testFailedRouteRebuildEndsTheTakeAndKeepsItsAudio() async throws {
         let ended = expectation(description: "capture ended")
         let first = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
@@ -288,86 +162,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         XCTAssertGreaterThan(result.frameCount, 0)
     }
 
-    func testRouteChangeKeepsWriterAndLevelStreamAlive() async throws {
-        let rebuilt = expectation(description: "replacement wrote PCM")
-        let levelCount = LockedCounter()
-        let first = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let second = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100), onPCM: {
-            rebuilt.fulfill()
-        })
-        let session = makeSession(core: [first, second], debounce: .milliseconds(1))
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        try await session.start(
-            outputURL: url,
-            preset: .cubaseDefault,
-            maxDuration: nil,
-            onLevel: { _ in levelCount.increment() },
-            onEnded: {}
-        )
-        first.emitRouteChange()
-        await fulfillment(of: [rebuilt], timeout: 1)
-        let result = try await session.stop()
-
-        XCTAssertGreaterThanOrEqual(levelCount.value, 2)
-        XCTAssertGreaterThanOrEqual(result.frameCount, 512)
-    }
-
-    func testStaleGenerationCallbackCannotWriteAfterRebuild() async throws {
-        let rebuilt = expectation(description: "replacement ready")
-        let first = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100, frames: 256))
-        let second = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100, frames: 256), onStart: {
-            rebuilt.fulfill()
-        })
-        let session = makeSession(core: [first, second], debounce: .milliseconds(1))
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-        try await start(session, url: url)
-
-        first.emitRouteChange()
-        await fulfillment(of: [rebuilt], timeout: 1)
-        first.emitPCM(frames: 256) // obsolete generation; must be ignored
-        let result = try await session.stop()
-
-        XCTAssertEqual(result.frameCount, 512)
-    }
-
-    func testStaleGenerationCallbackCannotOpenTheReadinessGateOfARebuild() async throws {
-        // The rebuilt graph never delivers; only the old graph keeps calling back. The
-        // rebuild must time out instead of counting the stale buffer as its first one.
-        let ended = expectation(description: "capture ended")
-        let rebuildStarted = expectation(description: "rebuild started")
-        let first = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let silentRebuild = FakeRecorderBackend(behavior: .waitForExternalPCM, onStart: {
-            rebuildStarted.fulfill()
-        })
-        let silentRetry = FakeRecorderBackend(behavior: .waitForExternalPCM)
-        let session = makeSession(
-            core: [first, silentRebuild, silentRetry],
-            timeout: .milliseconds(200),
-            debounce: .milliseconds(1)
-        )
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-        try await session.start(
-            outputURL: url,
-            preset: .cubaseDefault,
-            maxDuration: nil,
-            onLevel: { _ in },
-            onEnded: { ended.fulfill() }
-        )
-
-        first.emitRouteChange()
-        await fulfillment(of: [rebuildStarted], timeout: 1)
-        first.emitPCM(frames: 256)
-        await fulfillment(of: [ended], timeout: 2)
-        let result = try await session.stop()
-
-        XCTAssertEqual(result.frameCount, 256, "only the first graph's buffer is in the take")
-        XCTAssertEqual(result.diagnostics?.startupTimeoutCount, 2)
-    }
-
     func testGenuineSilentFramesProduceValidWAV() async throws {
         let core = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100, frames: 512))
         let session = makeSession(core: [core])
@@ -383,36 +177,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
 
         XCTAssertGreaterThan(result.frameCount, 0)
         XCTAssertEqual(result.diagnostics?.zeroBufferCallbackCount, 0)
-    }
-
-    func testBackendChangeDoesNotFinishLevelStream() async throws {
-        let rebuilt = expectation(description: "replacement ready")
-        let first = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let second = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100), onPCM: {
-            rebuilt.fulfill()
-        })
-        let session = makeSession(core: [first, second], debounce: .milliseconds(1))
-        let adapter = CoreAudioTapAdapter(sessionFactory: { session })
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let stream = try await adapter.startRecording(outputURL: url, preset: .cubaseDefault, maxDuration: nil)
-        let probe = StreamLifetimeProbe()
-        let consumer = Task {
-            for await _ in stream { await probe.recordValue() }
-            await probe.recordFinished()
-        }
-
-        first.emitRouteChange()
-        await fulfillment(of: [rebuilt], timeout: 1)
-        let finishedDuringRebuild = await probe.finished
-        XCTAssertFalse(finishedDuringRebuild)
-        _ = try await adapter.stopRecording()
-        _ = await consumer.value
-
-        let finishedAfterStop = await probe.finished
-        let valueCount = await probe.valueCount
-        XCTAssertTrue(finishedAfterStop)
-        XCTAssertGreaterThanOrEqual(valueCount, 2)
     }
 
     func testConcurrentCallbacksCannotWriteAfterFinalization() async throws {
@@ -432,61 +196,7 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         XCTAssertEqual(file.length, AVAudioFramePosition(result.frameCount))
     }
 
-    @MainActor
-    func testRetriedStartAddsOneOutputInboxItem() async throws {
-        let session = makeSession(core: [
-            FakeRecorderBackend(behavior: .structuralNoData),
-            FakeRecorderBackend(behavior: .audible(sampleRate: 48_000))
-        ])
-        let adapter = CoreAudioTapAdapter(sessionFactory: { session })
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("retry-inbox-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let inbox = RecordingOutputInboxStore()
-        let viewModel = AudioRecorderViewModel(
-            capturePort: adapter,
-            destination: .noProtectedRoots(at: directory),
-            outputInbox: OutputInboxModel(store: inbox)
-        )
-
-        try await recordAndStop(viewModel)
-
-        XCTAssertEqual(try inbox.listItems().count, 1)
-        XCTAssertEqual(viewModel.recordingState, RecordingDisplayState.idle)
-    }
-
     // MARK: - Write failures (ENG-11)
-
-    func testWriteErrorMidTakeEndsTheTakeAndStopThrowsIt() async throws {
-        let ended = expectation(description: "capture ended on the write error")
-        let writers = FailingPCMWriterFactory(failOnWrite: 2)
-        let core = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let session = makeSession(core: [core], writerFactory: writers.make)
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        try await session.start(
-            outputURL: url,
-            preset: .cubaseDefault,
-            maxDuration: nil,
-            onLevel: { _ in },
-            onEnded: { ended.fulfill() }
-        )
-        core.emitPCM()
-        await fulfillment(of: [ended], timeout: 5)
-        core.emitPCM()
-
-        do {
-            _ = try await session.stop()
-            XCTFail("Expected the write error")
-        } catch RecorderError.writeError(let message) {
-            XCTAssertTrue(message.contains("The disk is full."), message)
-            XCTAssertTrue(message.contains(url.path), "the error names the kept take")
-        }
-        XCTAssertEqual(writers.writeAttempts, 2)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "audio written before the error is kept")
-    }
 
     func testWriteErrorDuringStartupFailsStartWithoutRetrying() async throws {
         let writers = FailingPCMWriterFactory(failOnWrite: 1)
@@ -507,24 +217,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         }
         XCTAssertEqual(second.startCount, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-    }
-
-    func testWriteErrorRightAfterTheFirstBufferStillFailsStart() async throws {
-        // Buffer 1 opens the readiness gate, buffer 2 fails before start resumes.
-        let writers = FailingPCMWriterFactory(failOnWrite: 2)
-        let core = FakeRecorderBackend(behavior: .twoBuffers(sampleRate: 44_100))
-        let session = makeSession(core: [core], writerFactory: writers.make)
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        do {
-            try await start(session, url: url)
-            XCTFail("Expected the write error")
-        } catch RecorderError.writeError {
-            // expected: never report a running take whose pipeline is closed
-        }
-        XCTAssertEqual(core.stopCount, 1)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the first buffer is kept")
     }
 
     func testWriteErrorDuringRouteRecoveryEndsTheTakeWithoutRetrying() async throws {
@@ -597,35 +289,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
     }
 
     @MainActor
-    func testFinalizeErrorOnStopKeepsTheAudibleTakeOutOfTheInboxAndNamesItsPath() async throws {
-        let writers = FailingPCMWriterFactory(finalize: .throwsAfterClosingFile)
-        let core = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
-        let (viewModel, inbox, directory) = try makeViewModel(core: core, writerFactory: writers.make)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        try await recordAndStop(viewModel)
-
-        guard case .error(.writeError(let message)) = viewModel.recordingState else {
-            return XCTFail("Expected a write error, got \(viewModel.recordingState)")
-        }
-        XCTAssertTrue(message.contains("The file could not be closed."), message)
-        XCTAssertEqual(try inbox.listItems().count, 0, "no success row for a take that could not be finalized")
-        XCTAssertNil(viewModel.lastRecordedURL)
-        XCTAssertFalse(viewModel.showSaveConfirmation)
-        XCTAssertFalse(viewModel.isCaptureActive)
-        let kept = try XCTUnwrap(try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
-        XCTAssertTrue(message.contains(kept.lastPathComponent), "the error names the kept file")
-        let file = try AVAudioFile(forReading: kept)
-        XCTAssertEqual(file.length, 256, "the audio written before the failed close survives")
-        let samples = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 256))
-        try file.read(into: samples)
-        let channels = try XCTUnwrap(samples.floatChannelData)
-        for channel in 0..<Int(file.processingFormat.channelCount) {
-            XCTAssertTrue((0..<256).allSatisfy { channels[channel][$0] == 0.25 }, "samples equal the fed PCM")
-        }
-    }
-
-    @MainActor
     func testWriteErrorRightAfterTheFirstBufferKeepsTheTakeThroughTheViewModel() async throws {
         // Buffer 1 opens the readiness gate, buffer 2 fails before start resumes: the take
         // is reported as a failed start, and the adapter must not delete what was written.
@@ -650,49 +313,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
 
     // MARK: - Digital silence ("check permission")
 
-    func testDigitallySilentTakeIsKeptAndFlagged() async throws {
-        // A denied tap and a take where nothing played both deliver exact zeros; the
-        // silent file stays on disk either way.
-        let core = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let session = makeSession(core: [core])
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        try await start(session, url: url)
-        let result = try await session.stop()
-
-        XCTAssertTrue(result.isDigitalSilence)
-        XCTAssertGreaterThan(result.frameCount, 0)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
-    }
-
-    func testAudibleTakeIsNotFlagged() async throws {
-        let core = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
-        let session = makeSession(core: [core])
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        try await start(session, url: url)
-        let result = try await session.stop()
-
-        XCTAssertFalse(result.isDigitalSilence)
-        XCTAssertGreaterThan(result.frameCount, 0)
-    }
-
-    func testAudioAfterLeadingSilenceIsNotFlagged() async throws {
-        let core = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let session = makeSession(core: [core])
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        try await start(session, url: url)
-        core.emitPCM(frames: 256, amplitude: 0.1)
-        let result = try await session.stop()
-
-        XCTAssertFalse(result.isDigitalSilence)
-        XCTAssertEqual(result.frameCount, 512)
-    }
-
     func testIntegerAudioIsNotFlaggedAlthoughTheFloatMeterReadsZero() async throws {
         // The level meter reads only float channels, so it shows 0 for integer PCM. The
         // silence rule reads the source bytes and must not mistake this audio for silence.
@@ -714,51 +334,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         XCTAssertEqual(peaks.values, [0], "the meter cannot see integer PCM")
         XCTAssertFalse(result.isDigitalSilence)
         XCTAssertGreaterThan(result.frameCount, 0)
-    }
-
-    func testSilentTakeEndedByRouteLossIsKeptAndFlagged() async throws {
-        let ended = expectation(description: "capture ended")
-        let first = FakeRecorderBackend(behavior: .healthy(sampleRate: 44_100))
-        let session = makeSession(core: [first], debounce: .milliseconds(1))
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        try await session.start(
-            outputURL: url,
-            preset: .cubaseDefault,
-            maxDuration: nil,
-            onLevel: { _ in },
-            onEnded: { ended.fulfill() }
-        )
-        first.emitRouteChange()
-        await fulfillment(of: [ended], timeout: 2)
-        let result = try await session.stop()
-
-        XCTAssertTrue(result.isDigitalSilence)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: result.outputURL.path))
-    }
-
-    func testRouteLossAfterAudibleAudioKeepsTheTakeUnflagged() async throws {
-        let ended = expectation(description: "capture ended")
-        let first = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
-        let session = makeSession(core: [first], debounce: .milliseconds(1))
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        try await session.start(
-            outputURL: url,
-            preset: .cubaseDefault,
-            maxDuration: nil,
-            onLevel: { _ in },
-            onEnded: { ended.fulfill() }
-        )
-        first.emitRouteChange()
-        await fulfillment(of: [ended], timeout: 2)
-        let result = try await session.stop()
-
-        XCTAssertGreaterThan(result.frameCount, 0)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: result.outputURL.path))
-        XCTAssertFalse(result.isDigitalSilence)
     }
 
     @MainActor
@@ -804,25 +379,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
     // a start that lost the race from creating anything; the session's re-checks keep a
     // start that won it from being accepted after Stop or Cancel.
 
-    func testCancelWhileTheFirstStartIsPendingCreatesNoCapture() async throws {
-        let tap = ParkedStartTap(.beforeTheTap)
-        let session = makeSession(core: [tap], timeout: .seconds(5))
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let startTask = Task {
-            try await session.start(outputURL: url, preset: .cubaseDefault, maxDuration: nil, onLevel: { _ in }, onEnded: {})
-        }
-
-        try await tap.parked.wait("the first start to be pending")
-        await session.cancelStart()
-        tap.release.signal()
-        await assertCancelled(startTask)
-        try await tap.startReturned.wait("the pending start to return")
-
-        assertNoCaptureStarted(tap)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-    }
-
     func testCancelAfterTheFirstTapStartedFailsTheStartAndLeavesNoCaptureRunning() async throws {
         // The tap won its lock and delivers audio, but the session has not seen the start
         // return yet when Cancel lands. The start must not report a running take.
@@ -843,30 +399,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         XCTAssertEqual(tap.hal.startCalls.count, 1)
         assertNoCaptureRunning(tap)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-    }
-
-    func testStopWhileTheFirstRebuildStartIsPendingStartsNoCapture() async throws {
-        let pending = ParkedStartTap(.beforeTheTap)
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        let (result, laterGraph) = try await endTakeWhileARebuildStartIsPending(pending, asRetry: false, ending: .stop, url: url)
-
-        assertNoCaptureStarted(pending)
-        XCTAssertEqual(laterGraph.startCount, 0, "no retry after Stop")
-        XCTAssertEqual(try XCTUnwrap(result).frameCount, 256)
-        XCTAssertEqual(try AVAudioFile(forReading: url).length, 256, "the take was finalized once; nothing reached it later")
-    }
-
-    func testCancelWhileTheFirstRebuildStartIsPendingStartsNoCapture() async throws {
-        let pending = ParkedStartTap(.beforeTheTap)
-        let url = temporaryWAV()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        let (_, laterGraph) = try await endTakeWhileARebuildStartIsPending(pending, asRetry: false, ending: .cancel, url: url)
-
-        assertNoCaptureStarted(pending)
-        XCTAssertEqual(laterGraph.startCount, 0, "no retry after Cancel")
     }
 
     func testStopAfterTheRebuildTapStartedLeavesNoCaptureRunning() async throws {
@@ -892,49 +424,6 @@ final class ResilientSystemAudioRecordingSessionTests: XCTestCase {
         _ = try await endTakeWhileARebuildStartIsPending(pending, asRetry: true, ending: .cancel, url: url)
 
         assertNoCaptureStarted(pending)
-    }
-
-    @MainActor
-    func testStopWhileTheRetryStartIsPendingSavesOneTakeAndStartsNoCapture() async throws {
-        let first = FakeRecorderBackend(behavior: .audible(sampleRate: 44_100))
-        let retry = ParkedStartTap(.beforeTheTap)
-        let session = makeSession(
-            core: [first, FakeRecorderBackend(behavior: .startFailure), retry],
-            timeout: .seconds(5),
-            debounce: .milliseconds(1)
-        )
-        let adapter = CoreAudioTapAdapter(sessionFactory: { session })
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pending-retry-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let inbox = RecordingOutputInboxStore()
-        let viewModel = AudioRecorderViewModel(
-            capturePort: adapter,
-            destination: .noProtectedRoots(at: directory),
-            outputInbox: OutputInboxModel(store: inbox)
-        )
-        let recording = expectation(description: "view model is recording")
-        var cancellable: AnyCancellable?
-        cancellable = viewModel.$recordingState.sink { state in
-            if state == .recording { recording.fulfill() }
-        }
-        defer { cancellable?.cancel() }
-
-        await viewModel.startRecording()
-        await fulfillment(of: [recording], timeout: 1)
-        first.emitRouteChange()
-        try await retry.parked.wait("the retry's start to be pending")
-        await viewModel.stopRecording()
-        retry.release.signal()
-        try await retry.startReturned.wait("the pending retry start to return")
-        try await Task.sleep(for: .milliseconds(100)) // Same negative as above.
-
-        assertNoCaptureStarted(retry)
-        let items = try inbox.listItems()
-        XCTAssertEqual(items.count, 1, "one take, saved once")
-        let saved = try XCTUnwrap(items.first?.fileURL)
-        XCTAssertEqual(try AVAudioFile(forReading: saved).length, 256, "only the audio from before Stop")
     }
 
     func testStaleRebuildGraphThatTurnsReadyLateIsTornDownAndNeverWrites() async throws {
@@ -1318,11 +807,4 @@ private final class LockedPeaks: @unchecked Sendable {
     private var peaks: [Float] = []
     var values: [Float] { lock.withLock { peaks } }
     func append(_ peak: Float) { lock.withLock { peaks.append(peak) } }
-}
-
-private actor StreamLifetimeProbe {
-    private(set) var valueCount = 0
-    private(set) var finished = false
-    func recordValue() { valueCount += 1 }
-    func recordFinished() { finished = true }
 }

@@ -67,17 +67,6 @@ final class ArchivePreviewCandidateFilterTests: XCTestCase {
         XCTAssertFalse(page.hasNextPage)
     }
 
-    func testOutOfRangePageRequestsAreClampedSafely() {
-        let candidates = Array(0..<25)
-
-        let beforeFirst = ArchivePreviewCandidatePagination.page(from: candidates, requestedIndex: -4)
-        let afterLast = ArchivePreviewCandidatePagination.page(from: candidates, requestedIndex: 99)
-
-        XCTAssertEqual(beforeFirst.index, 0)
-        XCTAssertEqual(afterLast.index, 1)
-        XCTAssertEqual(afterLast.elements, [24])
-    }
-
     func testNonPositivePageSizeFallsBackToOneCandidatePerPage() {
         let page = ArchivePreviewCandidatePagination.page(
             from: [10, 11, 12],

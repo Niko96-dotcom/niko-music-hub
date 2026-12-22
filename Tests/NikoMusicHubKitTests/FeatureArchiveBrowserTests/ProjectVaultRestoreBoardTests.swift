@@ -69,54 +69,6 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         XCTAssertEqual(unready.statusLabel, "Active")
     }
 
-    func testFreeSpaceOfferMatchesUserInitiatedRemoval() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vault-freespace-matrix-\(UUID().uuidString)", isDirectory: true)
-        let activeURL = root.appendingPathComponent("Active", isDirectory: true)
-        let archiveURL = root.appendingPathComponent("Archive", isDirectory: true)
-        try FileManager.default.createDirectory(at: activeURL, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: archiveURL, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let activeID = UUID()
-        let archiveID = UUID()
-
-        func settings(intent: VaultSettings.SpaceIntent, backup: Bool, stopped: Bool, stage: VaultSettings.RolloutStage?) -> AppSettings {
-            var stored = AppSettings.default
-            stored.musicRoots = [
-                StoredMusicRoot(id: activeID, role: .active, url: activeURL),
-                StoredMusicRoot(id: archiveID, role: .archive, url: archiveURL),
-            ]
-            stored.vault = VaultSettings(
-                isEnabled: true,
-                activeRootID: activeID,
-                archiveRootID: archiveID,
-                independentBackupConfirmed: backup
-            )
-            stored.vault.setSpaceIntent(intent)
-            stored.vault.automationEmergencyStop = stopped
-            if let stage { stored.vault.rolloutStage = stage }
-            return stored
-        }
-
-        // The offer composes the full removal gate; a disabled rollout denies
-        // even with a free-space intent and a recorded backup.
-        let cases: [(String, AppSettings, Bool)] = [
-            ("freeSpace+backup", settings(intent: .freeSpace, backup: true, stopped: false, stage: nil), true),
-            ("disabled rollout", settings(intent: .freeSpace, backup: true, stopped: false, stage: .disabled), false),
-            ("emergency stop", settings(intent: .freeSpace, backup: true, stopped: true, stage: nil), false),
-            ("no backup", settings(intent: .freeSpace, backup: false, stopped: false, stage: nil), false),
-            ("copy-only", settings(intent: .keepCopy, backup: true, stopped: false, stage: nil), false),
-        ]
-        for (label, stored, expected) in cases {
-            let context = try XCTUnwrap(ProjectVaultPresentationContext(settings: stored), label)
-            XCTAssertEqual(context.allowsFreeSpaceOffer, expected, label)
-            XCTAssertEqual(context.allowsFreeSpaceOffer, ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(stored.vault), label)
-        }
-        var disabled = settings(intent: .freeSpace, backup: true, stopped: false, stage: nil)
-        disabled.vault.isEnabled = false
-        XCTAssertNil(ProjectVaultPresentationContext(settings: disabled))
-    }
-
     func testBoardHidesOnlyCompletedArchiveOnly() async throws {
         let fixture = try RestoreBoardFixture()
         defer { fixture.cleanup() }

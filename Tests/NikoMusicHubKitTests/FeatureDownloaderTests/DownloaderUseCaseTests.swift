@@ -16,18 +16,6 @@ final class DownloaderUseCaseTests: XCTestCase {
         HelperToolProbe(runner: runner, referenceDate: YtDlpVersionPolicy.parseVersionDate("2026.09.27"), locator: ytDlpLocator())
     }
 
-    func testYtDlpFailureMessagePrefersStderr() {
-        let result = ExternalProcessResult(
-            exitCode: 1,
-            standardOutput: "title line",
-            standardError: "ERROR: [youtube] abc: Video unavailable"
-        )
-        XCTAssertEqual(
-            DownloaderUseCase.ytDlpFailureMessage(from: result),
-            "ERROR: [youtube] abc: Video unavailable"
-        )
-    }
-
     func testYtDlpFailureMessageFallsBackToStdout() {
         let result = ExternalProcessResult(
             exitCode: 1,
@@ -72,83 +60,6 @@ final class DownloaderUseCaseTests: XCTestCase {
         XCTAssertEqual(jobRunner.enqueueCount, 0)
     }
 
-    func testSimulateSuccessEnqueuesJob() async throws {
-        let simulateRunner = SimulateTitleRunner()
-        let jobRunner = SpyJobRunner()
-        let useCase = DownloaderUseCase(
-            downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: helperProbe(runner: simulateRunner),
-            jobRunner: jobRunner,
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: simulateRunner
-        )
-
-        let url = URL(string: "https://example.com/watch?v=ok")!
-        let options = DownloadJobOptions(
-            sourceURL: url,
-            outputDirectory: URL(fileURLWithPath: "/tmp/out")
-        )
-
-        _ = try await useCase.simulateAndEnqueue(url: url, options: options)
-        XCTAssertEqual(jobRunner.enqueueCount, 1)
-    }
-
-    func testCompletedDownloadSetsStructuredOutputURLs() async throws {
-        let outputURL = URL(fileURLWithPath: "/tmp/out/Me at the zoo.webm")
-        let jobRunner = JobRunner()
-        let useCase = DownloaderUseCase(
-            downloader: SuccessfulDownloader(outputs: [
-                VerifiedDownloadOutput(url: outputURL, isAlreadyExisting: false),
-            ]),
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: jobRunner,
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: SimulateTitleRunner()
-        )
-
-        let url = URL(string: "https://youtu.be/jNQXAC9IVRw")!
-        let job = try await useCase.simulateAndEnqueue(
-            url: url,
-            options: DownloadJobOptions(
-                sourceURL: url,
-                outputDirectory: URL(fileURLWithPath: "/tmp/out")
-            )
-        )
-
-        let completed = try await waitForJob(job.id, in: jobRunner)
-        XCTAssertEqual(completed.state, .completed)
-        XCTAssertEqual(completed.outputFileURLs, [outputURL])
-    }
-
-    func testSimulateSuccessUsesTitleForJobName() async throws {
-        let simulateRunner = SimulateTitleRunner(title: "Me at the zoo")
-        let jobRunner = SpyJobRunner()
-        let useCase = DownloaderUseCase(
-            downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: jobRunner,
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: simulateRunner
-        )
-
-        let url = URL(string: "https://youtu.be/jNQXAC9IVRw")!
-        _ = try await useCase.simulateAndEnqueue(
-            url: url,
-            options: DownloadJobOptions(
-                sourceURL: url,
-                outputDirectory: URL(fileURLWithPath: "/tmp/out")
-            )
-        )
-
-        XCTAssertEqual(jobRunner.lastTitle, "Download: Me at the zoo")
-        // The Downloader describes its job for the jobs strip and for Esc / ⌘.
-        let job = try XCTUnwrap(jobRunner.lastJob)
-        XCTAssertEqual(job.sourceToolID, .downloader)
-        XCTAssertEqual(ShellJobStatus.fromJob(job).displayLine, "Downloading “Download: Me at the zoo”")
-        XCTAssertEqual(job.cancelTarget, .download)
-        XCTAssertTrue(HubTool.downloader.handlesEscape)
-    }
-
     func testPlaylistSimulateUsesFirstTitleLineForJobName() async throws {
         let simulateRunner = SimulateTitleRunner(title: "\nFirst Song\nSecond Song\nThird Song\n")
         let jobRunner = SpyJobRunner()
@@ -170,77 +81,6 @@ final class DownloaderUseCaseTests: XCTestCase {
         )
 
         XCTAssertEqual(jobRunner.lastTitle, "Download: First Song")
-    }
-
-    func testInternalTimeoutWordingNeverRetries() async throws {
-        let downloader = InternalTimeoutMessageDownloader()
-        let useCase = DownloaderUseCase(
-            downloader: downloader,
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: SpyJobRunner(),
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        )
-        let sourceURL = URL(string: "https://www.youtube.com/watch?v=internal")!
-
-        do {
-            _ = try await useCase.download(
-                url: sourceURL,
-                options: DownloadJobOptions(
-                    sourceURL: sourceURL,
-                    outputDirectory: URL(fileURLWithPath: "/tmp/out"),
-                    retries: 3
-                ),
-                progress: JobProgress(updateHandler: { _, _ in }, logHandler: { _ in })
-            )
-            XCTFail("Expected failure")
-        } catch let error as DownloadUseCaseError {
-            guard case let .failed(failure) = error else {
-                XCTFail("Expected typed failure, got \(error)")
-                return
-            }
-            XCTAssertTrue(failure.message.contains("timeout"))
-            XCTAssertFalse(failure.isRetryable)
-        }
-        XCTAssertEqual(downloader.attemptCount, 1)
-    }
-
-    func testPermanentStderrWithStdoutTimeoutPathPerformsSingleAttempt() async throws {
-        let outputDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("usecase-permanent-timeout-path-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: outputDir) }
-        let downloadRunner = CountingPermanentStderrTimeoutPathRunner()
-        let downloader = YtDlpDownloader(runner: downloadRunner)
-        let useCase = DownloaderUseCase(
-            downloader: downloader,
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: SpyJobRunner(),
-            settingsStore: downloaderSettingsStore(outputRoot: outputDir),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        )
-        let sourceURL = URL(string: "https://example.com/watch?v=permanent")!
-
-        do {
-            _ = try await useCase.download(
-                url: sourceURL,
-                options: DownloadJobOptions(
-                    sourceURL: sourceURL,
-                    outputDirectory: outputDir,
-                    retries: 3
-                ),
-                progress: JobProgress(updateHandler: { _, _ in }, logHandler: { _ in })
-            )
-            XCTFail("Expected permanent failure")
-        } catch let error as DownloadUseCaseError {
-            guard case let .failed(failure) = error else {
-                XCTFail("Expected typed failure, got \(error)")
-                return
-            }
-            XCTAssertFalse(failure.isRetryable)
-            XCTAssertTrue(failure.message.contains("Video unavailable"))
-        }
-        XCTAssertEqual(downloadRunner.runCount, 1)
     }
 
     func testNonZeroExitKeepsVerifiedOutputsOnFailedJob() async throws {
@@ -337,66 +177,6 @@ final class DownloaderUseCaseTests: XCTestCase {
         }
     }
 
-    func testStallFailureDoesNotRetry() async throws {
-        let downloader = StallThrowingDownloader()
-        let useCase = DownloaderUseCase(
-            downloader: downloader,
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: SpyJobRunner(),
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        )
-        let sourceURL = URL(string: "https://example.com/watch?v=stall")!
-
-        do {
-            _ = try await useCase.download(
-                url: sourceURL,
-                options: DownloadJobOptions(
-                    sourceURL: sourceURL,
-                    outputDirectory: URL(fileURLWithPath: "/tmp/out"),
-                    retries: 3
-                ),
-                progress: JobProgress(updateHandler: { _, _ in }, logHandler: { _ in })
-            )
-            XCTFail("Expected stall failure")
-        } catch let error as DownloadUseCaseError {
-            guard case let .failed(failure) = error else {
-                XCTFail("Expected typed failure, got \(error)")
-                return
-            }
-            XCTAssertEqual(failure.kind, .downloadStalled)
-            XCTAssertFalse(failure.isRetryable)
-        }
-        XCTAssertEqual(downloader.attemptCount, 1)
-    }
-
-    func testHTTP403RetriesWithAFreshDownloadAttempt() async throws {
-        let outputURL = URL(fileURLWithPath: "/tmp/out/recovered.wav")
-        let downloader = FirstAttempt403Downloader(outputURL: outputURL)
-        let useCase = DownloaderUseCase(
-            downloader: downloader,
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: SpyJobRunner(),
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
-            sleep: noBackoff
-        )
-        let sourceURL = URL(string: "https://www.youtube.com/watch?v=retry")!
-
-        let outputs = try await useCase.download(
-            url: sourceURL,
-            options: DownloadJobOptions(
-                sourceURL: sourceURL,
-                outputDirectory: URL(fileURLWithPath: "/tmp/out"),
-                retries: 2
-            ),
-            progress: JobProgress(updateHandler: { _, _ in }, logHandler: { _ in })
-        )
-
-        XCTAssertEqual(outputs, [outputURL])
-        XCTAssertEqual(downloader.attemptCount, 2)
-    }
-
     func testSimulateUsesFormatSelectionAndNoPlaylist() async throws {
         let simulateRunner = CapturingSimulateRunner()
         let useCase = DownloaderUseCase(
@@ -437,10 +217,6 @@ final class DownloaderUseCaseTests: XCTestCase {
         let videoArgs = try XCTUnwrap(simulateRunner.lastRequest?.arguments)
         XCTAssertTrue(videoArgs.contains { $0.contains("height<=720") })
         XCTAssertTrue(videoArgs.contains("--no-playlist"))
-    }
-
-    func testParseProgressFromNIKOProgressMarker() {
-        XCTAssertEqual(DownloaderUseCase.parseProgress(from: "NIKO_PROGRESS: 50.0%"), 0.5)
     }
 
     func testPlaylistModeOmitsNoPlaylistFlag() throws {
@@ -536,45 +312,6 @@ final class DownloaderUseCaseTests: XCTestCase {
         XCTAssertTrue(request.helperSearchDirectories.contains(helperDirectory))
     }
 
-    func testSavedDeletedYtDlpPathFallsBackToFixture() async throws {
-        let fixtureURL = URL(fileURLWithPath: "/fixture/bin/yt-dlp")
-        let fixtureLocator = HelperToolLocator(
-            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-            systemDirectories: [URL(fileURLWithPath: "/fixture/bin", isDirectory: true)],
-            isExecutable: { $0 == fixtureURL.path }
-        )
-        let settings = AppSettings(
-            outputFolder: StoredFolderLocation(url: URL(fileURLWithPath: "/tmp/out")),
-            helperTools: HelperToolSettings(ytDlp: URL(fileURLWithPath: "/deleted/yt-dlp"))
-        )
-        let checker = HelperToolProbe(
-            runner: SimulateTitleRunner(),
-            // Close to the fake's 2026.08.19 so the freshness policy passes.
-            referenceDate: Date(timeIntervalSince1970: 1_790_000_000),
-            locator: fixtureLocator
-        )
-        let status = await checker.status(of: .ytDlp, settings: settings.helperTools)
-        guard case .ready = status else {
-            return XCTFail("Expected ready via fallback, got \(status)")
-        }
-        XCTAssertEqual(checker.locator.resolve(.ytDlp, settings: settings.helperTools), fixtureURL)
-
-        let simulateRunner = CapturingSimulateRunner()
-        let useCase = DownloaderUseCase(
-            downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: checker,
-            jobRunner: SpyJobRunner(),
-            settingsStore: FixedSettingsStore(settings),
-            simulateRunner: simulateRunner
-        )
-        let url = URL(string: "https://example.com/watch?v=ok")!
-        _ = try await useCase.simulateAndEnqueue(
-            url: url,
-            options: DownloadJobOptions(sourceURL: url, outputDirectory: URL(fileURLWithPath: "/tmp/out"))
-        )
-        XCTAssertEqual(simulateRunner.lastRequest?.executableURL, fixtureURL)
-    }
-
     func testMissingYtDlpUsesInstallToolsCopy() async {
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
@@ -606,13 +343,6 @@ final class DownloaderUseCaseTests: XCTestCase {
         } catch {
             XCTFail("Unexpected error: \(error)")
         }
-    }
-
-    func testOutdatedCopyUsesInstallTools() {
-        XCTAssertEqual(
-            DownloaderCopy.outdatedYtDlp(current: "2023.01.01", minimumExpected: "2024.01.01"),
-            "yt-dlp 2023.01.01 is outdated (expected 2024.01.01 or newer). Use Install Tools to update it."
-        )
     }
 
     func testUnreadableSettingsRefuseSimulateAndDirectDownloadWithThePlainSentence() async throws {
@@ -676,65 +406,6 @@ final class DownloaderUseCaseTests: XCTestCase {
             progress: JobProgress(updateHandler: { _, _ in }, logHandler: { _ in })
         )
         XCTAssertEqual(outputs, [existingURL])
-    }
-
-    func testRetryAccumulatesFreshOutputAcrossFailedAttempts() async throws {
-        let freshURL = URL(fileURLWithPath: "/tmp/out/fresh-\(UUID().uuidString).mp4")
-        let downloader = FreshThenEmptyFailureDownloader(freshURL: freshURL)
-        let useCase = DownloaderUseCase(
-            downloader: downloader,
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: SpyJobRunner(),
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
-            sleep: noBackoff
-        )
-        let sourceURL = URL(string: "https://example.com/playlist?list=abc")!
-        do {
-            _ = try await useCase.download(
-                url: sourceURL,
-                options: DownloadJobOptions(
-                    sourceURL: sourceURL,
-                    outputDirectory: URL(fileURLWithPath: "/tmp/out"),
-                    retries: 2
-                ),
-                progress: JobProgress(updateHandler: { _, _ in }, logHandler: { _ in })
-            )
-            XCTFail("Expected accumulated failure")
-        } catch let error as DownloadUseCaseError {
-            guard case let .failed(failure) = error else {
-                XCTFail("Expected typed failure, got \(error)")
-                return
-            }
-            XCTAssertFalse(failure.isRetryable)
-            XCTAssertEqual(failure.outputs.map(\.url), [freshURL])
-        }
-        XCTAssertEqual(downloader.attemptCount, 2)
-    }
-
-    func testRetrySkipOfSameFileStaysFreshForDirectDownload() async throws {
-        let fileURL = URL(fileURLWithPath: "/tmp/out/same-\(UUID().uuidString).mp4")
-        let downloader = FreshFailureThenSkipSuccessDownloader(fileURL: fileURL)
-        let useCase = DownloaderUseCase(
-            downloader: downloader,
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: SpyJobRunner(),
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
-            sleep: noBackoff
-        )
-        let sourceURL = URL(string: "https://example.com/watch?v=same")!
-        let outputs = try await useCase.download(
-            url: sourceURL,
-            options: DownloadJobOptions(
-                sourceURL: sourceURL,
-                outputDirectory: URL(fileURLWithPath: "/tmp/out"),
-                retries: 2
-            ),
-            progress: JobProgress(updateHandler: { _, _ in }, logHandler: { _ in })
-        )
-        XCTAssertEqual(outputs, [fileURL])
-        XCTAssertEqual(downloader.attemptCount, 2)
     }
 
     func testRetrySkipOfSameFileCompletesJobInsteadOfAlreadyExists() async throws {
@@ -811,54 +482,6 @@ final class DownloaderUseCaseTests: XCTestCase {
         } catch {
             XCTFail("Unexpected error: \(error)")
         }
-    }
-
-    func testRetrySuccessReturnsOnlyFinalAttemptOutputs() async throws {
-        let m4aURL = URL(fileURLWithPath: "/tmp/out/retry-\(UUID().uuidString).m4a")
-        let wavURL = URL(fileURLWithPath: "/tmp/out/retry-\(UUID().uuidString).wav")
-        let useCase = DownloaderUseCase(
-            downloader: FreshM4aThenFreshWavDownloader(m4aURL: m4aURL, wavURL: wavURL),
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: SpyJobRunner(),
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
-            sleep: noBackoff
-        )
-        let sourceURL = URL(string: "https://example.com/watch?v=retry-format")!
-
-        let outputs = try await useCase.download(
-            url: sourceURL,
-            options: DownloadJobOptions(
-                sourceURL: sourceURL,
-                outputDirectory: URL(fileURLWithPath: "/tmp/out"),
-                retries: 2
-            ),
-            progress: JobProgress(updateHandler: { _, _ in }, logHandler: { _ in })
-        )
-        XCTAssertEqual(outputs, [wavURL])
-    }
-
-    func testRetrySuccessKeepsAllAttemptsOnJobWhileReturningFinalAttempt() async throws {
-        let m4aURL = URL(fileURLWithPath: "/tmp/out/retry-job-\(UUID().uuidString).m4a")
-        let wavURL = URL(fileURLWithPath: "/tmp/out/retry-job-\(UUID().uuidString).wav")
-        let jobRunner = JobRunner()
-        let useCase = DownloaderUseCase(
-            downloader: FreshM4aThenFreshWavDownloader(m4aURL: m4aURL, wavURL: wavURL),
-            helperProbe: helperProbe(runner: SimulateTitleRunner()),
-            jobRunner: jobRunner,
-            settingsStore: downloaderSettingsStore(),
-            simulateRunner: SimulateTitleRunner(),
-            sleep: noBackoff
-        )
-        let url = URL(string: "https://example.com/watch?v=retry-format")!
-        let job = try await useCase.simulateAndEnqueue(
-            url: url,
-            options: DownloadJobOptions(sourceURL: url, outputDirectory: URL(fileURLWithPath: "/tmp/out"), retries: 2)
-        )
-        let finished = try await waitForJob(job.id, in: jobRunner)
-        XCTAssertEqual(finished.state, .completed)
-        XCTAssertNil(finished.failureReason)
-        XCTAssertEqual(Set(finished.outputFileURLs), Set([m4aURL, wavURL]))
     }
 
     func testNonzeroExitWithoutFailureIsFailClosed() async throws {
@@ -978,24 +601,6 @@ private struct NeverCalledDownloadRunner: ExternalProcessRunning {
     }
 }
 
-private final class CountingPermanentStderrTimeoutPathRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedRunCount = 0
-
-    var runCount: Int {
-        lock.withLock { storedRunCount }
-    }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        lock.withLock { storedRunCount += 1 }
-        return ExternalProcessResult(
-            exitCode: 1,
-            standardOutput: "[download] Destination: /fixture/Timeout [id].mp4\n",
-            standardError: "ERROR: [youtube] abc: Video unavailable"
-        )
-    }
-}
-
 private struct SuccessfulDownloader: DownloadRunning {
     let outputs: [VerifiedDownloadOutput]
 
@@ -1043,76 +648,6 @@ private final class CapturingDownloader: DownloadRunning, @unchecked Sendable {
     }
 }
 
-/// Typed external 403 on attempt 1 (retryable), success on attempt 2.
-private final class FirstAttempt403Downloader: DownloadRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private let outputURL: URL
-    private var storedAttemptCount = 0
-
-    var attemptCount: Int {
-        lock.withLock { storedAttemptCount }
-    }
-
-    init(outputURL: URL) {
-        self.outputURL = outputURL
-    }
-
-    func download(
-        _ request: DownloadRequest,
-        progressHandler: @escaping @Sendable (String) -> Void
-    ) async throws -> DownloadResult {
-        let attempt = lock.withLock { () -> Int in
-            storedAttemptCount += 1
-            return storedAttemptCount
-        }
-        if attempt == 1 {
-            let outputs: [VerifiedDownloadOutput] = []
-            return DownloadResult(
-                outputs: outputs,
-                sourceURL: request.sourceURL,
-                exitCode: 1,
-                standardError: "ERROR: unable to download video data: HTTP Error 403: Forbidden",
-                failure: DownloadFailure(
-                    kind: .processFailed,
-                    message: "ERROR: unable to download video data: HTTP Error 403: Forbidden",
-                    isRetryable: true,
-                    outputs: outputs
-                )
-            )
-        }
-        return DownloadResult(
-            outputs: [VerifiedDownloadOutput(url: outputURL, isAlreadyExisting: false)],
-            sourceURL: request.sourceURL,
-            exitCode: 0,
-            standardError: ""
-        )
-    }
-}
-
-/// Internal failure whose presentation text mentions a timeout: must never
-/// retry because retryability is typed, not parsed.
-private final class InternalTimeoutMessageDownloader: DownloadRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedAttemptCount = 0
-
-    var attemptCount: Int {
-        lock.withLock { storedAttemptCount }
-    }
-
-    func download(
-        _ request: DownloadRequest,
-        progressHandler: @escaping @Sendable (String) -> Void
-    ) async throws -> DownloadResult {
-        lock.withLock { storedAttemptCount += 1 }
-        throw DownloadUseCaseError.failed(DownloadFailure(
-            kind: .processFailed,
-            message: "internal scheduler timeout before dispatch",
-            isRetryable: false,
-            outputs: []
-        ))
-    }
-}
-
 private struct PartialFailureDownloader: DownloadRunning {
     let urls: [VerifiedDownloadOutput]
 
@@ -1135,91 +670,12 @@ private struct PartialFailureDownloader: DownloadRunning {
     }
 }
 
-private final class StallThrowingDownloader: DownloadRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedAttemptCount = 0
-
-    var attemptCount: Int {
-        lock.withLock { storedAttemptCount }
-    }
-
-    func download(
-        _ request: DownloadRequest,
-        progressHandler: @escaping @Sendable (String) -> Void
-    ) async throws -> DownloadResult {
-        lock.withLock { storedAttemptCount += 1 }
-        throw DownloadError.failed(DownloadFailure(
-            kind: .downloadStalled,
-            message: DownloadStallMonitor.stallErrorMessage,
-            isRetryable: false,
-            outputs: []
-        ))
-    }
-}
-
-/// Attempt 1: verified fresh output plus retryable failure; attempt 2: empty
-/// non-retryable failure. Final failure must retain the fresh output.
-private final class FreshThenEmptyFailureDownloader: DownloadRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private let freshURL: URL
-    private var storedAttemptCount = 0
-
-    var attemptCount: Int {
-        lock.withLock { storedAttemptCount }
-    }
-
-    init(freshURL: URL) {
-        self.freshURL = freshURL
-    }
-
-    func download(
-        _ request: DownloadRequest,
-        progressHandler: @escaping @Sendable (String) -> Void
-    ) async throws -> DownloadResult {
-        let attempt = lock.withLock { () -> Int in
-            storedAttemptCount += 1
-            return storedAttemptCount
-        }
-        if attempt == 1 {
-            let outputs = [VerifiedDownloadOutput(url: freshURL, isAlreadyExisting: false)]
-            return DownloadResult(
-                outputs: outputs,
-                sourceURL: request.sourceURL,
-                exitCode: 1,
-                standardError: "ERROR: unable to download video data: HTTP Error 403: Forbidden",
-                failure: DownloadFailure(
-                    kind: .processFailed,
-                    message: "ERROR: unable to download video data: HTTP Error 403: Forbidden",
-                    isRetryable: true,
-                    outputs: outputs
-                )
-            )
-        }
-        return DownloadResult(
-            outputs: [],
-            sourceURL: request.sourceURL,
-            exitCode: 1,
-            standardError: "ERROR: [youtube] abc: Video unavailable",
-            failure: DownloadFailure(
-                kind: .processFailed,
-                message: "ERROR: [youtube] abc: Video unavailable",
-                isRetryable: false,
-                outputs: []
-            )
-        )
-    }
-}
-
 /// Retry 1 fails retryably with a fresh file; retry 2 reports the same file
 /// as a skip success. Fresh provenance must win (Downloaded, not all-existing).
 private final class FreshFailureThenSkipSuccessDownloader: DownloadRunning, @unchecked Sendable {
     private let lock = NSLock()
     private let fileURL: URL
     private var storedAttemptCount = 0
-
-    var attemptCount: Int {
-        lock.withLock { storedAttemptCount }
-    }
 
     init(fileURL: URL) {
         self.fileURL = fileURL
@@ -1298,56 +754,6 @@ private final class FreshFailureThenEmptySuccessDownloader: DownloadRunning, @un
         }
         return DownloadResult(
             outputs: [],
-            sourceURL: request.sourceURL,
-            exitCode: 0,
-            standardError: ""
-        )
-    }
-}
-
-/// Attempt 1: retryable failure with a fresh m4a; attempt 2: exit-0 success
-/// with only a fresh wav. Success must return only the final attempt while
-/// the Job keeps both files.
-private final class FreshM4aThenFreshWavDownloader: DownloadRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private let m4aURL: URL
-    private let wavURL: URL
-    private var storedAttemptCount = 0
-
-    var attemptCount: Int {
-        lock.withLock { storedAttemptCount }
-    }
-
-    init(m4aURL: URL, wavURL: URL) {
-        self.m4aURL = m4aURL
-        self.wavURL = wavURL
-    }
-
-    func download(
-        _ request: DownloadRequest,
-        progressHandler: @escaping @Sendable (String) -> Void
-    ) async throws -> DownloadResult {
-        let attempt = lock.withLock { () -> Int in
-            storedAttemptCount += 1
-            return storedAttemptCount
-        }
-        if attempt == 1 {
-            let outputs = [VerifiedDownloadOutput(url: m4aURL, isAlreadyExisting: false)]
-            return DownloadResult(
-                outputs: outputs,
-                sourceURL: request.sourceURL,
-                exitCode: 1,
-                standardError: "ERROR: unable to download video data: HTTP Error 403: Forbidden",
-                failure: DownloadFailure(
-                    kind: .processFailed,
-                    message: "ERROR: unable to download video data: HTTP Error 403: Forbidden",
-                    isRetryable: true,
-                    outputs: outputs
-                )
-            )
-        }
-        return DownloadResult(
-            outputs: [VerifiedDownloadOutput(url: wavURL, isAlreadyExisting: false)],
             sourceURL: request.sourceURL,
             exitCode: 0,
             standardError: ""

@@ -58,25 +58,6 @@ final class PreviewAutoSelectionNormalizerTests: XCTestCase {
         }
     }
 
-    func testManualSnapshotIsNotReclassifiedOrReselected() {
-        var song = legacySong().song
-        song.previewSelectionMode = .manual
-
-        XCTAssertEqual(PreviewAutoSelectionNormalizer.normalized(song), song)
-    }
-
-    func testIgnoredCachedCandidateStaysHiddenFromAutomaticSelection() {
-        var song = legacySong().song
-        let demo = song.previewCandidates.first { $0.fileName.hasSuffix("day one 4).wav") }!
-        let vocals = song.previewCandidates.first { $0.fileName.contains("(Vocals)") }!
-        song.ignoredPreviewCandidateIDs = [demo.id]
-
-        let normalized = PreviewAutoSelectionNormalizer.normalized(song)
-
-        XCTAssertEqual(normalized.previewCandidates.map(\.id), [vocals.id])
-        XCTAssertEqual(normalized.mainPreviewCandidateID, vocals.id)
-    }
-
     private func legacySong() -> (song: Song, demo: PreviewCandidate, vocals: PreviewCandidate) {
         let folder = URL(fileURLWithPath: "/tmp/legacy-preview", isDirectory: true)
         let demoName = "drinking kinda situation demo v1 (day one 4).wav"

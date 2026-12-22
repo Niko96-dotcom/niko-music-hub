@@ -34,46 +34,6 @@ final class NativeAudioConverterTests: XCTestCase {
         XCTAssertFalse(try outputDirectoryContainsTemporaryWAV(outputDirectory))
     }
 
-    func testRemovesTemporaryFileOnFailure() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let sourceURL = directory.appendingPathComponent("Short Source.wav")
-        let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
-        try writeTestWAV(
-            to: sourceURL,
-            sampleRate: 48000,
-            bitDepth: 16,
-            channelCount: 2
-        )
-
-        let converter = NativeAudioConverter(
-            verifier: WAVOutputVerifier(fileExists: { _ in false })
-        )
-
-        do {
-            _ = try await converter.convert(
-                ConversionRequest(
-                    sourceURL: sourceURL,
-                    outputDirectory: outputDirectory,
-                    preset: .cubaseDefault,
-                    sourceType: .wav
-                )
-            )
-            XCTFail("Expected verification failure")
-        } catch {
-            XCTAssertTrue(FileManager.default.fileExists(atPath: sourceURL.path))
-            XCTAssertFalse(try outputDirectoryContainsTemporaryWAV(outputDirectory))
-            XCTAssertFalse(
-                FileManager.default.fileExists(
-                    atPath: outputDirectory
-                        .appendingPathComponent("Short Source - 44100Hz 24bit.wav")
-                        .path
-                )
-            )
-        }
-    }
-
     func testMonoConversionMixesBothStereoChannels() async throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

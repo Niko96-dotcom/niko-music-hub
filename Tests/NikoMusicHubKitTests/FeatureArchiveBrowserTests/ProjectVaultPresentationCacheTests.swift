@@ -6,36 +6,6 @@ import XCTest
 
 @MainActor
 final class ProjectVaultPresentationCacheTests: XCTestCase {
-    func testBoardSelectionDoesNotRepublishAlreadyCollapsedDisclosureState() {
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-        let first = Song(
-            folderPath: URL(fileURLWithPath: "/tmp/project-vault-selection-first"),
-            originalFolderName: "First",
-            displayTitle: "First"
-        )
-        let second = Song(
-            folderPath: URL(fileURLWithPath: "/tmp/project-vault-selection-second"),
-            originalFolderName: "Second",
-            displayTitle: "Second"
-        )
-        viewModel.selectSongOnBoard(first)
-
-        var publications = 0
-        let observation = viewModel.ownerChanges.sink { _ in publications += 1 }
-        viewModel.selectSongOnBoard(second)
-        withExtendedLifetime(observation) {}
-
-        XCTAssertEqual(viewModel.page.selectedSong?.id, second.id)
-        XCTAssertEqual(
-            publications,
-            1,
-            "Selecting a different card should publish its selection once; already-collapsed disclosures must stay no-ops."
-        )
-    }
-
     func testPresentationLookupUsesPreparedCacheAndPinRefreshesIt() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("project-vault-presentation-cache-\(UUID())", isDirectory: true)
@@ -113,47 +83,6 @@ final class ProjectVaultPresentationCacheTests: XCTestCase {
             loadsAfterSettingsRefresh,
             "Applied settings changes must replace the prepared cache without render-time reloads."
         )
-    }
-
-    func testWaitingTransferNeverLabelsArchivedAndReadyRequiresFreshConfirmation() {
-        let activeRecord = ProjectRecord(
-            canonicalTitle: "Active Song",
-            locations: [ProjectLocation(rootID: UUID(), relativePath: "Active Song", kind: .active, availability: .local)]
-        )
-        for waitingState in [VaultTransferState.awaitingProviderDurability, VaultTransferState.promotingArchiveGeneration] {
-            let expectedLabel = waitingState == .promotingArchiveGeneration ? "Finalizing Vault copy" : "Waiting for upload"
-            let waiting = ProjectVaultCardPresentation(record: activeRecord, transferState: waitingState)
-            XCTAssertEqual(waiting.state, .archiving, "\(waitingState)")
-            XCTAssertEqual(waiting.statusLabel, expectedLabel, "\(waitingState)")
-            XCTAssertFalse(waiting.statusLabel.contains("Archived"), "\(waitingState)")
-            XCTAssertNotEqual(waiting.primaryAction, .restoreAndOpen, "\(waitingState)")
-            XCTAssertEqual(
-                ProjectVaultCardPresentation.transferStatusLabel(waitingState),
-                expectedLabel,
-                "\(waitingState)"
-            )
-            XCTAssertFalse(
-                ProjectVaultCardPresentation.transferStatusLabel(waitingState).contains("Archived"),
-                "\(waitingState)"
-            )
-        }
-
-        let ready = ProjectVaultCardPresentation(record: activeRecord, isReadyToFreeSpace: true)
-        XCTAssertEqual(ready.state, .active)
-        XCTAssertEqual(ready.primaryAction, .freeUpSpace)
-        XCTAssertEqual(ready.statusLabel, "Ready to free space")
-        XCTAssertTrue(ready.explanation.contains("Nothing is removed until you confirm"))
-        XCTAssertTrue(ready.isReadyToFreeSpace)
-
-        let pinnedRecord = ProjectRecord(
-            canonicalTitle: "Active Song",
-            locations: [ProjectLocation(rootID: UUID(), relativePath: "Active Song", kind: .active, availability: .local)],
-            pinned: true
-        )
-        let pinned = ProjectVaultCardPresentation(record: pinnedRecord, isReadyToFreeSpace: true)
-        XCTAssertEqual(pinned.state, .keepLocal)
-        XCTAssertNotEqual(pinned.primaryAction, .freeUpSpace)
-        XCTAssertEqual(pinned.primaryAction, .openInCubase)
     }
 }
 

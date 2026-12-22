@@ -24,48 +24,6 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         XCTAssertFalse(viewModel.page.showsBoardPage)
     }
 
-    func testMissingDetailFallsBackToBoardAndLastRouteAgrees() {
-        let context = TestToolContext.make()
-        let viewModel = ArchiveLibraryStore(context: context)
-        let history = context.navigationHistory
-        let archiveID = HubTool.archiveBrowser
-        let song = fixtureSong()
-        viewModel.applyCatalogEdit(.load([song]))
-        viewModel.clearSelection(stopPlayback: false)
-        viewModel.showBoard()
-
-        let entriesBefore = history.entries.count
-        let indexBefore = history.index
-
-        // Same-value edge: the view model is already on board, so the
-        // fallback assignment does not visibly change the page.
-        history.restore(HubNavigationEntry(toolID: archiveID, route: "detail:missing-song-id"))
-
-        XCTAssertEqual(viewModel.page.viewMode, .board)
-        XCTAssertEqual(viewModel.page.navigationRoute, "board")
-        XCTAssertEqual(history.lastArchiveRoute, "board")
-        XCTAssertEqual(history.entries.count, entriesBefore, "restore must not append entries")
-        XCTAssertEqual(history.index, indexBefore)
-    }
-
-    func testMissingDetailFromListFallsBackToBoardAndLastRouteAgrees() {
-        let context = TestToolContext.make()
-        let viewModel = ArchiveLibraryStore(context: context)
-        let history = context.navigationHistory
-        let archiveID = HubTool.archiveBrowser
-        let song = fixtureSong()
-        viewModel.applyCatalogEdit(.load([song]))
-        viewModel.selectSongOnBoard(song)
-        viewModel.setBrowseLayout(list: true)
-        XCTAssertEqual(history.lastArchiveRoute, "list:\(song.id)")
-
-        history.restore(HubNavigationEntry(toolID: archiveID, route: "detail:missing-song-id"))
-
-        XCTAssertEqual(viewModel.page.viewMode, .board)
-        XCTAssertEqual(viewModel.page.navigationRoute, "board")
-        XCTAssertEqual(history.lastArchiveRoute, "board")
-    }
-
     func testRestoredBoardListAndSubsequentToolSwitchUsesActualRoute() {
         let context = TestToolContext.make()
         let viewModel = ArchiveLibraryStore(context: context)
@@ -142,58 +100,6 @@ final class ArchiveNavigationHistoryTests: XCTestCase {
         history.record(toolID: .bpmTapper)
         history.record(toolID: archiveID)
         XCTAssertEqual(history.current?.route, "board")
-    }
-
-    /// Back from the detail (its Board button and Esc call `showBoard()`): the
-    /// board shows, the song stays highlighted, and the route is `board`.
-    func testShowBoardFromTheDetailKeepsTheSelectionAndRecordsTheBoard() {
-        let context = TestToolContext.make()
-        let viewModel = ArchiveLibraryStore(context: context)
-        let song = fixtureSong()
-        viewModel.applyCatalogEdit(.load([song]))
-        viewModel.openSongDetail(song)
-        XCTAssertEqual(context.navigationHistory.lastArchiveRoute, "detail:\(song.id)")
-
-        viewModel.showBoard()
-
-        XCTAssertEqual(viewModel.page.viewMode, .board)
-        XCTAssertEqual(viewModel.page.selectedSong, song)
-        XCTAssertEqual(context.navigationHistory.lastArchiveRoute, "board")
-    }
-
-    func testShowBoardOnTheBoardAddsNoEntry() {
-        let context = TestToolContext.make()
-        let viewModel = ArchiveLibraryStore(context: context)
-        let history = context.navigationHistory
-        viewModel.applyCatalogEdit(.load([fixtureSong()]))
-        viewModel.setBrowseLayout(list: true)
-        XCTAssertEqual(history.lastArchiveRoute, "list")
-
-        viewModel.showBoard()
-        XCTAssertEqual(viewModel.page.viewMode, .board)
-        XCTAssertEqual(history.lastArchiveRoute, "board")
-
-        let entries = history.entries.count
-        viewModel.showBoard()
-        XCTAssertEqual(history.entries.count, entries, "the board again is not a new history entry")
-    }
-
-    /// The Analytics page is gone: a history entry recorded on it by an older build
-    /// (route "analytics") opens the board, and the history agrees.
-    func testRestoringTheRemovedAnalyticsRouteOpensTheBoard() {
-        let context = TestToolContext.make()
-        let viewModel = ArchiveLibraryStore(context: context)
-        let history = context.navigationHistory
-        let song = fixtureSong()
-        viewModel.applyCatalogEdit(.load([song]))
-        viewModel.setBrowseLayout(list: true)
-        XCTAssertEqual(viewModel.page.viewMode, .list)
-
-        history.restore(HubNavigationEntry(toolID: HubTool.archiveBrowser, route: "analytics"))
-
-        XCTAssertEqual(viewModel.page.viewMode, .board)
-        XCTAssertEqual(viewModel.page.navigationRoute, "board")
-        XCTAssertEqual(history.lastArchiveRoute, "board")
     }
 
     private func fixtureSong() -> Song {

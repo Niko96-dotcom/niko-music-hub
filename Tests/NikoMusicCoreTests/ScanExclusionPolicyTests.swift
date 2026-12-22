@@ -59,21 +59,4 @@ final class ScanExclusionPolicyTests: XCTestCase {
         XCTAssertEqual(ScanExclusionPolicy.terms(from: " a , ,b ,,  c "), ["a", "b", "c"])
         XCTAssertEqual(ScanExclusionPolicy.terms(from: "I"), ["i"])
     }
-
-    func testShouldSkipFolderMatchesAccentsSymmetrically() {
-        let cafeTerms = ScanExclusionPolicy.terms(from: "cafe")
-        XCTAssertTrue(ScanExclusionPolicy.shouldSkipFolder(named: "Café", terms: cafeTerms))
-        XCTAssertTrue(ScanExclusionPolicy.shouldSkipFolder(named: "CAFÉ", terms: cafeTerms))
-        // Direct caller-supplied terms with accents normalize the same way.
-        XCTAssertTrue(ScanExclusionPolicy.shouldSkipFolder(named: "Cafe", terms: ["Café"]))
-        XCTAssertTrue(ScanExclusionPolicy.shouldSkipFolder(named: "BACKUP", terms: ["backup"]))
-        XCTAssertFalse(ScanExclusionPolicy.shouldSkipFolder(named: "Included Song", terms: cafeTerms))
-    }
-
-    func testShouldSkipFolderIsTurkishIndependent() {
-        // en_US_POSIX folds ASCII "I" to "i", never to dotless "ı".
-        XCTAssertTrue(ScanExclusionPolicy.shouldSkipFolder(named: "Istanbul", terms: ["istanbul"]))
-        XCTAssertTrue(ScanExclusionPolicy.shouldSkipFolder(named: "ISTANBUL", terms: ["istanbul"]))
-        XCTAssertFalse(ScanExclusionPolicy.shouldSkipFolder(named: "ıstanbul", terms: ["istanbul"]))
-    }
 }

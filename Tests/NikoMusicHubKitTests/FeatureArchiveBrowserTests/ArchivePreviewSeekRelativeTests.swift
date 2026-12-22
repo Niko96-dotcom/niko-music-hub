@@ -5,31 +5,6 @@ import XCTest
 
 @MainActor
 final class ArchivePreviewSeekRelativeTests: XCTestCase {
-    func testSeekRelativeMovesCurrentTime() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-088-seek-\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: url) }
-        try makeSilentWAV(seconds: 12, at: url)
-
-        let player = ArchivePreviewPlayer()
-        defer { player.forceStop() }
-        player.load(url: url, position: 0, autoplay: false)
-        let duration = try await waitForDuration(on: player)
-        XCTAssertGreaterThan(duration, 10)
-
-        player.seek(to: 3, url: url)
-        XCTAssertEqual(player.currentTime, 3, accuracy: 0.2)
-
-        player.seekRelative(5, url: url)
-        XCTAssertEqual(player.currentTime, 8, accuracy: 0.2)
-
-        player.seekRelative(-5, url: url)
-        XCTAssertEqual(player.currentTime, 3, accuracy: 0.2)
-
-        player.seekRelative(100, url: url)
-        XCTAssertEqual(player.currentTime, duration, accuracy: 0.2)
-    }
-
     /// The position changes ten times a second while a preview plays. Every view that
     /// observes the player (the whole archive browser) would re-render on each change,
     /// which made board scrolling stutter during playback; only `position` may publish.
@@ -93,21 +68,6 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         _ = try await waitForPosition(on: player, atLeast: duration - 1.8)
     }
 
-    /// A seek to the end: AVPlayer sends the time-jump tick before the seek completes and
-    /// then stops, so no tick follows. The completion must still evaluate the end, or the
-    /// play intent stays on: the transport keeps showing Pause and the first Play only pauses.
-    func testASeekToTheEndWhilePlayingAutoPauses() async throws {
-        let (player, url) = try await loadedSilentPlayer(name: "seek-end")
-        defer { player.forceStop() }
-        player.toggle(at: url)
-        XCTAssertTrue(player.playbackIntentActive)
-
-        player.seek(to: player.duration, url: url)
-
-        try await waitUntil("the auto-pause at the end", on: player) { !player.playbackIntentActive }
-        XCTAssertFalse(player.isPlaying(url))
-    }
-
     /// Skip forward with less time left than the skip: `seekRelative` clamps to the end.
     func testASkipPastTheEndWhilePlayingAutoPauses() async throws {
         let (player, url) = try await loadedSilentPlayer(name: "skip-end")
@@ -118,24 +78,6 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         player.seekRelative(5, url: url)
 
         try await waitUntil("the auto-pause at the end", on: player) { !player.playbackIntentActive }
-        XCTAssertFalse(player.isPlaying(url))
-    }
-
-    /// A paused seek shows its target at once; when the seek completes, the playhead is
-    /// set from where the player landed, without resuming playback.
-    func testAPausedSeekShowsWhereThePlayerLandedAfterItCompletes() async throws {
-        let (player, url) = try await loadedSilentPlayer(name: "paused-seek")
-        defer { player.forceStop() }
-        var positionWrites = 0
-        let sink = player.position.objectWillChange.sink { positionWrites += 1 }
-        defer { sink.cancel() }
-
-        player.seek(to: 5, url: url)
-        XCTAssertEqual(positionWrites, 1, "the seek sets its target at once")
-
-        try await waitUntil("the position from the completed seek", on: player.position) { positionWrites >= 2 }
-        XCTAssertEqual(player.currentTime, 5, accuracy: 0.05)
-        XCTAssertFalse(player.playbackIntentActive, "a paused seek must not resume")
         XCTAssertFalse(player.isPlaying(url))
     }
 

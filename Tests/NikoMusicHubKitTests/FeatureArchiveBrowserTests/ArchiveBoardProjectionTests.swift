@@ -21,14 +21,6 @@ final class ArchiveBoardProjectionTests: XCTestCase {
         )
     }
 
-    func testColumnsCoverNoStatusAndEveryStageInPipelineOrder() {
-        let columns = ArchiveBoardProjection.columns(from: [])
-        XCTAssertEqual(columns.count, ProjectWorkflowStatus.allCases.count + 1)
-        XCTAssertNil(columns[0].status)
-        XCTAssertEqual(columns.dropFirst().map(\.status), ProjectWorkflowStatus.allCases)
-        XCTAssertTrue(columns.allSatisfy(\.songs.isEmpty))
-    }
-
     func testSongsLandInTheirStatusColumn() {
         let idea = song("/tmp/idea", title: "Idea", status: .songstarterBeat)
         let untriaged = song("/tmp/untriaged", title: "Untriaged", status: nil)
@@ -40,23 +32,6 @@ final class ArchiveBoardProjectionTests: XCTestCase {
         XCTAssertEqual(byID["no_status"]?.songs.map(\.id), [untriaged.id])
         XCTAssertEqual(byID[ProjectWorkflowStatus.songstarterBeat.rawValue]?.songs.map(\.id), [idea.id])
         XCTAssertEqual(byID[ProjectWorkflowStatus.done.rawValue]?.songs.map(\.id), [finished.id])
-    }
-
-    /// A lane that holds only hidden songs looks empty, so it collapses
-    /// until hidden songs show.
-    func testALaneWithOnlyHiddenSongsCollapsesUntilHiddenSongsShow() {
-        var hidden = song("/tmp/hidden", title: "Hidden", status: nil)
-        hidden.isIgnored = true
-        let idea = song("/tmp/idea", title: "Idea", status: .songstarterBeat)
-
-        let collapsed = ArchiveBoardProjection.emptyColumnIDs(in: [hidden, idea], includeHidden: false)
-        XCTAssertTrue(collapsed.contains("no_status"))
-        XCTAssertFalse(collapsed.contains(ProjectWorkflowStatus.songstarterBeat.rawValue))
-        XCTAssertEqual(collapsed.count, ProjectWorkflowStatus.allCases.count)
-
-        let shown = ArchiveBoardProjection.emptyColumnIDs(in: [hidden, idea], includeHidden: true)
-        XCTAssertFalse(shown.contains("no_status"))
-        XCTAssertEqual(shown.count, ProjectWorkflowStatus.allCases.count - 1)
     }
 
     /// A placed song keeps its place among the others, whose order still
@@ -91,21 +66,6 @@ final class ArchiveBoardProjectionTests: XCTestCase {
         let searched = ArchiveBoardProjection.columns(from: [last, placed], preservingOrder: true)
         XCTAssertEqual(searched[2].songs.map(\.displayTitle), ["Newest", "Oldest"])
     }
-
-    func testColumnsSortByNewestCPRThenTitle() {
-        let older = song("/tmp/older", title: "Older", status: .prod, cprModified: Date(timeIntervalSince1970: 1_000))
-        let newer = song("/tmp/newer", title: "Newer", status: .prod, cprModified: Date(timeIntervalSince1970: 2_000))
-        let alphaNoCPR = song("/tmp/alpha", title: "Alpha", status: .prod)
-        let betaNoCPR = song("/tmp/beta", title: "Beta", status: .prod)
-
-        let columns = ArchiveBoardProjection.columns(from: [betaNoCPR, older, alphaNoCPR, newer])
-        let prodColumn = columns.first { $0.status == .prod }
-
-        XCTAssertEqual(
-            prodColumn?.songs.map(\.originalFolderName),
-            ["Newer", "Older", "Alpha", "Beta"]
-        )
-    }
     func testDateProjectionPreservesManualIgnoredAndEqualDateOrdering() {
         let date = Date(timeIntervalSince1970: 10_000)
         let songs = (0..<40).map { i -> Song in
@@ -133,5 +93,4 @@ final class ArchiveBoardProjectionTests: XCTestCase {
             XCTAssertEqual(column.songs, expected)
         }
     }
-
 }

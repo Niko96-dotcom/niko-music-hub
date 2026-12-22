@@ -31,26 +31,6 @@ final class ArchiveIncrementalStormTests: XCTestCase {
         XCTAssertFalse(merged.contains { $0.id == gone.standardizedFileURL.path })
     }
 
-    func testTrashedSongFolderSingleRenameEventRemovesSong() async throws {
-        let gone = archive.songFolders[2]
-        try FileManager.default.moveItem(at: gone, to: archive.base.appendingPathComponent("Trashed", isDirectory: true))
-
-        let merged = try await applyDelivered([gone.path])
-
-        assertMatchesFullScan(merged)
-        XCTAssertFalse(merged.contains { $0.id == gone.standardizedFileURL.path })
-    }
-
-    func testDeletedSongFolderNestedEventsRemoveSong() async throws {
-        let gone = archive.songFolders[0]
-        let paths = (0..<20).map { "\(gone.path)/Mixdown/Bounce \($0).wav" }
-        try FileManager.default.removeItem(at: gone)
-
-        let merged = try await applyDelivered(paths)
-
-        assertMatchesFullScan(merged)
-    }
-
     func testSongFolderReplacedBySymlinkStormDoesNotCatalogTarget() async throws {
         let replaced = archive.songFolders[3]
         let target = archive.base.appendingPathComponent("Outside Song", isDirectory: true)

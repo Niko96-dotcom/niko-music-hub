@@ -42,20 +42,6 @@ final class DiagnosticsPathRedactorTests: XCTestCase {
 
     // MARK: - Song display
 
-    func testDisplayScanWarningsRedactsEmbeddedHomePaths() {
-        let song = Song(
-            folderPath: URL(fileURLWithPath: "\(home)/Music/Broken"),
-            originalFolderName: "Broken",
-            displayTitle: "Broken",
-            scanWarnings: ["Missing mixdown under \(home)/Music/Broken"]
-        )
-
-        XCTAssertEqual(
-            song.displayScanWarnings(homeDirectory: home),
-            ["Missing mixdown under ~/Music/Broken"]
-        )
-    }
-
     func testDisplayDryRunPathRedactsHomePrefix() {
         let path = "\(home)/Music/Cubase/Neon Hook/Neon Hook.cpr"
 
@@ -64,28 +50,5 @@ final class DiagnosticsPathRedactorTests: XCTestCase {
             "~/Music/Cubase/Neon Hook/Neon Hook.cpr"
         )
         XCTAssertFalse(Song.displayDryRunPath(path, homeDirectory: home).contains(home))
-    }
-
-    func testDisplaySidecarNotesReturnsNilWhenAbsent() {
-        let song = Song(
-            folderPath: URL(fileURLWithPath: "/tmp/Neon"),
-            originalFolderName: "Neon",
-            displayTitle: "Neon Hook"
-        )
-        XCTAssertNil(song.displaySidecarNotes())
-    }
-
-    func testDisplaySidecarNotesRedactsEmbeddedHomePaths() {
-        let song = Song(
-            folderPath: URL(fileURLWithPath: "\(home)/Music/Broken"),
-            originalFolderName: "Broken",
-            displayTitle: "Broken",
-            sidecarNotes: "Session notes under \(home)/Music/Broken"
-        )
-
-        XCTAssertEqual(
-            song.displaySidecarNotes(homeDirectory: home),
-            "Session notes under ~/Music/Broken"
-        )
     }
 }

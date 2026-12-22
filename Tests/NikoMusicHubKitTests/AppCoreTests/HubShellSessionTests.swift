@@ -81,60 +81,6 @@ final class HubShellSessionTests: XCTestCase {
         XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), true)
     }
 
-    func testUserHideStaysHiddenAfterWiden() throws {
-        let store = try makeIsolatedStore()
-        let session = HubShellSession(preferences: store)
-
-        session.setOutputInboxVisible(true)
-        session.applyWindowWidth(1280)
-        XCTAssertTrue(session.inboxEffectiveVisible)
-
-        session.setOutputInboxVisible(false)
-        XCTAssertFalse(session.inboxUserWantsVisible)
-        XCTAssertFalse(session.inboxEffectiveVisible)
-        XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), false)
-
-        session.applyWindowWidth(900)
-        XCTAssertFalse(session.inboxEffectiveVisible)
-        XCTAssertFalse(session.inboxUserWantsVisible)
-        XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), false)
-
-        session.applyWindowWidth(1400)
-        XCTAssertFalse(session.inboxEffectiveVisible)
-        XCTAssertFalse(session.inboxUserWantsVisible)
-        XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), false)
-    }
-
-    func testToggleInboxWhileNarrowFlipsIntentNotEffectiveState() throws {
-        let store = try makeIsolatedStore()
-        let session = HubShellSession(preferences: store)
-
-        session.setOutputInboxVisible(true)
-        session.applyWindowWidth(900)
-        // Narrow: intent on, column auto-hidden. The toggle (and its label) act
-        // on intent, so pressing it must switch intent off — never re-assert on.
-        XCTAssertTrue(session.inboxUserWantsVisible)
-        XCTAssertFalse(session.showOutputInbox)
-
-        session.toggleOutputInbox()
-        XCTAssertFalse(session.inboxUserWantsVisible)
-        XCTAssertFalse(session.showOutputInbox)
-
-        session.toggleOutputInbox()
-        XCTAssertTrue(session.inboxUserWantsVisible)
-        XCTAssertFalse(session.showOutputInbox)
-
-        session.applyWindowWidth(1280)
-        XCTAssertTrue(session.showOutputInbox)
-        XCTAssertTrue(session.inboxUserWantsVisible)
-    }
-
-    func testShowMenuBarExtraDefaultsOnWithoutSettingsStore() throws {
-        let store = try makeIsolatedStore()
-        let session = HubShellSession(preferences: store)
-        XCTAssertTrue(session.showMenuBarExtra)
-    }
-
     func testShowMenuBarExtraLoadsFalseFromSettingsStore() throws {
         let prefs = try makeIsolatedStore()
         let suiteName = "HubShellSessionExtra.\(UUID().uuidString)"

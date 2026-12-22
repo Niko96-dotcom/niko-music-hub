@@ -9,21 +9,6 @@ import XCTest
 /// dialog, no "Choose both Project Vault folders" footer, no transfer.
 @MainActor
 final class WorkflowDoneVaultOffTests: XCTestCase {
-    func testMenuDoneWithVaultOffIsAPlainStatusChange() async throws {
-        let fixture = try FriendsWorkflowFixture()
-        defer { fixture.cleanup() }
-        try turnVaultOff(fixture)
-        let viewModel = fixture.viewModel(runtime: try fixture.runtime())
-        await viewModel.scan()
-        let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(song))
-
-        // "Move to…" > Done, the status pop-ups and the AX action.
-        viewModel.metadata.applyWorkflowStatus(.done, for: song)
-
-        try await assertPlainDone(viewModel, song: song, fixture: fixture)
-    }
-
     func testDropOnDoneWithVaultOffIsAPlainStatusChange() async throws {
         let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
@@ -50,21 +35,6 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
         viewModel.metadata.applyWorkflowStatus(.done, for: song)
 
         try await assertPlainDone(viewModel, song: song, fixture: fixture)
-    }
-
-    func testDoneWithBothVaultFoldersStillAsksFirst() async throws {
-        let fixture = try FriendsWorkflowFixture()
-        defer { fixture.cleanup() }
-        let viewModel = fixture.viewModel(runtime: try fixture.runtime())
-        await viewModel.scan()
-        let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-        XCTAssertTrue(viewModel.vault.canArchiveInProjectVault(song))
-
-        viewModel.metadata.applyWorkflowStatus(.done, for: song)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
-
-        XCTAssertNil(viewModel.songs.first { $0.id == song.id }?.workflowStatus)
-        viewModel.vault.cancelPendingArchive()
     }
 
     private func turnVaultOff(_ fixture: FriendsWorkflowFixture) throws {

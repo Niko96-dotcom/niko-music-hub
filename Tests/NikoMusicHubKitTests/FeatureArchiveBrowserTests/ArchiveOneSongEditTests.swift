@@ -100,18 +100,6 @@ final class ArchiveOneSongEditTests: XCTestCase {
         XCTAssertEqual(board.columns, ArchiveBoardProjection.columns(from: model.browse.filteredSongs))
     }
 
-    /// A drop asks for its own lane only.
-    func testOneColumnIsTheSameColumnOfTheFullProjection() {
-        var random = SeededGenerator(seed: 12)
-        let songs = (0..<200).map { randomSong($0, using: &random) }
-        for preservingOrder in [false, true] {
-            for column in ArchiveBoardProjection.columns(from: songs, preservingOrder: preservingOrder) {
-                XCTAssertFalse(column.songs.isEmpty)
-                XCTAssertEqual(ArchiveBoardProjection.column(column.status, from: songs, preservingOrder: preservingOrder), column)
-            }
-        }
-    }
-
     /// Archive-only projections, doubled ids and songs the lists do not hold.
     func testCatalogReplaceMatchesTheSongBySongRule() {
         for seed in 1...200 as ClosedRange<UInt64> {

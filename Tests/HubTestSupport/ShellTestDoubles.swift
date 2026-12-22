@@ -28,10 +28,6 @@ package struct FixedSettingsStore: SettingsStore {
         return settings
     }
 
-    package func saveSettings(_ settings: AppSettings) throws {
-        if saveFails { throw Refusal.unwritable }
-    }
-
     package func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
         if saveFails { throw Refusal.unwritable }
     }
@@ -62,11 +58,6 @@ package final class InMemorySettingsStore: SettingsStore, @unchecked Sendable {
     }
 
     package func loadSettings() throws -> AppSettings { settings }
-
-    package func saveSettings(_ settings: AppSettings) throws {
-        self.settings = settings
-        if publishesChanges { subject.send(settings) }
-    }
 
     package func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
         let updated = lock.withLock { () -> AppSettings in
@@ -117,13 +108,6 @@ package final class RecordingOutputInboxStore: OutputInboxStore, @unchecked Send
         added.signal()
     }
 
-    package func updateItem(_ item: OutputInboxItem) throws {
-        lock.withLock {
-            guard let index = stored.firstIndex(where: { $0.id == item.id }) else { return }
-            stored[index] = item
-        }
-    }
-
     package func refreshAvailability() throws {}
 }
 
@@ -132,7 +116,6 @@ package struct EmptyOutputInboxStore: OutputInboxStore {
     package init() {}
     package func listItems() throws -> [OutputInboxItem] { [] }
     package func addItem(_ item: OutputInboxItem) throws {}
-    package func updateItem(_ item: OutputInboxItem) throws {}
     package func refreshAvailability() throws {}
 }
 
@@ -207,8 +190,6 @@ package final class ScriptedProcessRunner: ExternalProcessRunning, @unchecked Se
     }
 
     package var requests: [ExternalProcessRequest] { lock.withLock { recorded } }
-    package var requestedPaths: [String] { requests.map(\.executableURL.path) }
-    package var count: Int { lock.withLock { recorded.count } }
 
     package func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
         lock.withLock { recorded.append(request) }

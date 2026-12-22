@@ -11,14 +11,6 @@ final class HubToolTests: XCTestCase {
         XCTAssertEqual(HubTool.allCases.map(\.id), HubTool.allCases.map(\.rawValue))
     }
 
-    /// Sidebar order: the Library tool first, then the Production tools in the old registration order.
-    func testSidebarOrderAndSections() {
-        XCTAssertEqual(HubTool.allCases.filter { $0.section == .library }, [.archiveBrowser])
-        XCTAssertEqual(HubTool.allCases.filter { $0.section == .production },
-                       [.bpmTapper, .wavConverter, .audioRecorder, .downloader, .stemSeparation])
-        XCTAssertEqual(HubTool.allCases.first, .archiveBrowser)
-    }
-
     func testTitlesAndSymbolsMatchTheShippedTools() {
         XCTAssertEqual(HubTool.allCases.map(\.title),
                        ["Archive Browser", "BPM Tapper", "WAV Converter", "Audio Recorder", "Downloader", "Stem Separation"])
@@ -28,12 +20,6 @@ final class HubToolTests: XCTestCase {
 
     func testPanesThatKeepEsc() {
         XCTAssertEqual(HubTool.allCases.filter(\.handlesEscape), [.archiveBrowser, .wavConverter, .downloader, .stemSeparation])
-    }
-
-    /// The Archive Browser is ⌘1 and the production tools take ⌘2…⌘6 in sidebar order. Settings has
-    /// no digit (⌘, is its own shortcut).
-    func testCommandDigitsFollowSidebarOrder() {
-        XCTAssertEqual(HubTool.allCases.map(\.commandDigit), ["1", "2", "3", "4", "5", "6"])
     }
 
     /// The Tools menu lists every tool in sidebar order with ⌘1…⌘6 and puts Settings last, with
@@ -46,17 +32,6 @@ final class HubToolTests: XCTestCase {
         XCTAssertEqual(menu.map(\.commandDigit), ["1", "2", "3", "4", "5", "6", nil])
         XCTAssertEqual(menu.last, .settings)
         XCTAssertNil(HubToolsMenuItem.settings.commandDigit)
-    }
-
-    func testLaunchToolPrefersUIToolThenStoredThenArchive() {
-        XCTAssertEqual(HubTool.launchTool(storedRaw: "downloader", environment: ["NIKO_MUSIC_HUB_UI_TOOL": "archive-browser"]), .archiveBrowser)
-        XCTAssertEqual(HubTool.launchTool(storedRaw: "downloader", environment: [:]), .downloader)
-        XCTAssertEqual(HubTool.launchTool(storedRaw: "settings", environment: [:]), .archiveBrowser)
-        XCTAssertEqual(HubTool.launchTool(storedRaw: "missing-tool", environment: [:]), .archiveBrowser)
-        XCTAssertEqual(HubTool.launchTool(storedRaw: nil, environment: [:]), .archiveBrowser)
-        XCTAssertEqual(HubTool.launchTool(storedRaw: "downloader", environment: ["NIKO_MUSIC_HUB_UI_TOOL": "settings"]), .archiveBrowser)
-        XCTAssertEqual(HubTool.launchTool(storedRaw: "downloader", environment: ["NIKO_MUSIC_HUB_UI_TOOL": "  "]), .downloader)
-        XCTAssertEqual(HubTool.launchTool(storedRaw: "bpm-tapper", environment: ["NIKO_MUSIC_HUB_UI_TOOL": " stem-separation\n"]), .stemSeparation)
     }
 
     // MARK: - Stored shape

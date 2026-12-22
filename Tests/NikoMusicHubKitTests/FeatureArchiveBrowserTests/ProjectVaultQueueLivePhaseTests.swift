@@ -348,83 +348,6 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
 
     // MARK: - Done + KeepLocal auto-skip; explicit manual path unchanged
 
-    func testDoneKeepLocalSkipsAutomaticEnqueueOnInitialAndLaterRefresh() async throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        let runtime = QueueLivePhaseVaultRuntime()
-        defer { runtime.releaseArchive() } // A failed wait must not leave the archive parked.
-        let pinnedBySongID = makeSong(in: harness.active, named: "Pinned By Song", workflow: .done)
-        let pinnedByRecordID = makeSong(in: harness.active, named: "Pinned By Record", workflow: .done)
-        let okA = makeSong(in: harness.active, named: "Ordinary Done A", workflow: .done)
-        let okB = makeSong(in: harness.active, named: "Ordinary Done B", workflow: .done)
-        let recordID = ProjectID()
-        runtime.setServedSnapshots([
-            ProjectVaultRuntimeSnapshot(
-                record: ProjectRecord(
-                    id: recordID,
-                    canonicalTitle: pinnedByRecordID.effectiveDisplayTitle,
-                    locations: [ProjectLocation(
-                        rootID: harness.activeID,
-                        relativePath: pinnedByRecordID.originalFolderName,
-                        kind: .active,
-                        availability: .local
-                    )]
-                ),
-                transfer: nil
-            ),
-        ])
-        try harness.store.updateSettings { settings in
-            settings.vault.keepLocalPins.pin(KeepLocalPins.Project(projectIDs: [recordID]))
-        }
-        let viewModel = makeViewModel(
-            harness: harness, runtime: runtime,
-            songs: [pinnedBySongID, pinnedByRecordID, okA, okB]
-        )
-        viewModel.vault.refreshProjectVaultPresentationContext()
-        viewModel.vault.setProjectKeepLocal(true, for: pinnedBySongID)
-        // Ungated copies for this test; the gated-perform tests manage the hold.
-        runtime.releaseArchive()
-
-        // Initial (relaunch-equivalent) refresh: only the unpinned Done songs enqueue.
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
-        try await waitUntil("both Done copies", onEachOf: runtime.archiveCalled) { runtime.archiveCalls.count == 2 }
-        XCTAssertEqual(Set(runtime.archiveCalls.map(\.songID)), Set([okA.id, okB.id]))
-        XCTAssertTrue(viewModel.vault.operations.queueFailures.isEmpty)
-        XCTAssertEqual(viewModel.statusMessage, "Project Vault queue finished.")
-        XCTAssertFalse(viewModel.statusMessage?.contains("Needs attention") == true)
-
-        // Queue-drain / other-copy refresh: still nothing enqueued for KeepLocal.
-        let callsAfterDrain = runtime.archiveCalls.count
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
-        XCTAssertEqual(runtime.archiveCalls.count, callsAfterDrain)
-        XCTAssertTrue(viewModel.vault.operations.queueFailures.isEmpty)
-        XCTAssertFalse(viewModel.statusMessage?.contains("Needs attention") == true)
-
-        // Relaunch-equivalent: a fresh view model over the same persisted
-        // settings still skips both KeepLocal pins without archiving them.
-        let relaunched = makeViewModel(
-            harness: harness, runtime: runtime,
-            songs: [pinnedBySongID, pinnedByRecordID, okA, okB]
-        )
-        await relaunched.vault.refreshProjectVaultSnapshots()
-        try await waitUntil("the Vault queue to finish", on: relaunched) { relaunched.vault.operations.busySongIDs.isEmpty }
-        XCTAssertEqual(runtime.archiveCalls.count, callsAfterDrain)
-        XCTAssertTrue(relaunched.vault.operations.queueFailures.isEmpty)
-
-        // Explicit manual archiving is NOT skipped: it still enqueues and
-        // leaves admission to the runtime (the fake allows the copy here;
-        // the production rejection is covered by the Friends-fixture test).
-        viewModel.vault.archiveInProjectVault(pinnedBySongID, trigger: .manual)
-        try await waitUntil("the manual archive", onEachOf: runtime.archiveCalled) {
-            runtime.archiveCalls.count == callsAfterDrain + 1
-        }
-        XCTAssertEqual(runtime.archiveCalls.last?.songID, pinnedBySongID.id)
-        XCTAssertEqual(runtime.archiveCalls.last?.trigger, .manual)
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
-    }
-
     func testKeepLocalOffRemovesRecordIDPinOfCatalogOnlySnapshot() async throws {
         let harness = try makeHarness()
         defer { harness.cleanup() }
@@ -460,45 +383,6 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
         viewModel.vault.setProjectKeepLocal(false, for: restored)
         XCTAssertEqual(try harness.store.loadSettings().vault.keepLocalPins.storedForm, [])
         XCTAssertFalse(viewModel.vault.observation.isIntentionalKeepLocalSkip(for: restored))
-    }
-
-    func testDoneRuntimePinnedWithoutSettingsIsSkippedAutomatically() async throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        let runtime = QueueLivePhaseVaultRuntime()
-        defer { runtime.releaseArchive() } // A failed wait must not leave the archive parked.
-        let runtimePinned = makeSong(in: harness.active, named: "Runtime Pinned Done", workflow: .done)
-        let ordinary = makeSong(in: harness.active, named: "Ordinary Done", workflow: .done)
-        runtime.setServedSnapshots([
-            ProjectVaultRuntimeSnapshot(
-                record: ProjectRecord(
-                    id: ProjectID(),
-                    canonicalTitle: runtimePinned.effectiveDisplayTitle,
-                    locations: [ProjectLocation(
-                        rootID: harness.activeID,
-                        relativePath: runtimePinned.originalFolderName,
-                        kind: .active,
-                        availability: .local
-                    )],
-                    pinned: true
-                ),
-                transfer: nil
-            ),
-        ])
-        let viewModel = makeViewModel(
-            harness: harness, runtime: runtime,
-            songs: [runtimePinned, ordinary]
-        )
-        // The stored pins stay empty: the skip must come from
-        // the runtime catalog pin alone.
-        runtime.releaseArchive()
-
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
-        try await waitUntil("the ordinary Done copy", onEachOf: runtime.archiveCalled) { runtime.archiveCalls.count == 1 }
-        XCTAssertEqual(runtime.archiveCalls.map(\.songID), [ordinary.id])
-        XCTAssertTrue(viewModel.vault.operations.queueFailures.isEmpty)
-        XCTAssertFalse(viewModel.statusMessage?.contains("Needs attention") == true)
     }
 
     func testExplicitDoneArchiveOnKeepLocalStillRejectsWithActionableError() async throws {

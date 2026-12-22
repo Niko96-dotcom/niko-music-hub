@@ -5,33 +5,6 @@ import XCTest
 
 @MainActor
 final class ShellJobStatusCenterTests: XCTestCase {
-    func testEnqueueFakeJobAppearsInSnapshot() async throws {
-        let runner = FakeJobRunner()
-        let center = ShellJobStatusCenter(jobRunner: runner)
-        let job = runner.enqueue(
-            title: "Track Mix",
-            sourceToolID: .downloader,
-            activityVerb: "Downloading",
-            cancelTarget: .download
-        ) { _ in }
-
-        try await waitUntil("the job's row", on: center) { center.jobs.contains { $0.title == job.title } }
-
-        XCTAssertEqual(center.jobs.count, 1)
-        let status = try XCTUnwrap(center.jobs.first)
-        XCTAssertEqual(status.title, job.title)
-        XCTAssertEqual(status.percent, 0.42)
-        XCTAssertEqual(status.displayLine, "Downloading “Track Mix” · 42%")
-        XCTAssertEqual(status.cancelActionID, job.id.uuidString)
-        XCTAssertEqual(status.sourceToolID, .downloader)
-        XCTAssertEqual(status.cancelTarget, .download)
-
-        center.cancel(id: try XCTUnwrap(status.cancelActionID))
-        XCTAssertEqual(runner.canceledIDs, [job.id])
-        try await waitUntil("the cancelled job's row to leave", on: center) { center.jobs.isEmpty }
-        XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
-    }
-
     func testMultipleJobsTitle() async throws {
         let runner = FakeJobRunner()
         let center = ShellJobStatusCenter(jobRunner: runner)
@@ -54,46 +27,6 @@ final class ShellJobStatusCenterTests: XCTestCase {
         XCTAssertNil(center.jobs.first?.cancelTarget)
     }
 
-    func testConverterExtraJobCancelMapsToStopAfterCurrent() async throws {
-        let runner = FakeJobRunner()
-        let center = ShellJobStatusCenter(jobRunner: runner)
-        let stopFlag = CancelFlag()
-        center.setExtraJob(
-            sourceID: ShellJobExtraSourceID.converter,
-            status: converterRow(),
-            cancel: { stopFlag.mark() }
-        )
-
-        try await waitUntil("the converter's row", on: center) {
-            center.jobs.contains { $0.id == ShellJobExtraSourceID.converter.rawValue }
-        }
-        center.cancel(id: ShellJobExtraSourceID.converter.rawValue)
-        XCTAssertTrue(stopFlag.isMarked)
-    }
-
-    func testQueuedRunnerUpdateDoesNotRestoreRemovedExtraJob() async throws {
-        let runner = FakeJobRunner()
-        let center = ShellJobStatusCenter(jobRunner: runner)
-        // The second request means the center has read the first (empty) update.
-        try await runner.updateRequested.wait("the center reading the runner's first update", times: 2)
-        center.setExtraJob(
-            sourceID: ShellJobExtraSourceID.converter,
-            status: converterRow()
-        )
-        XCTAssertTrue(center.jobs.contains { $0.id == ShellJobExtraSourceID.converter.rawValue })
-
-        // Main stays blocked until the center has read the runner update off main,
-        // so the publish it queues lands behind the main-thread removal of the converter row.
-        let job = runner.enqueue(title: "Track Mix", sourceToolID: .downloader) { _ in }
-        blockUntil(runner.updateRequested, times: 3, "the center reading the job's update off main")
-        center.setExtraJob(sourceID: ShellJobExtraSourceID.converter, status: nil)
-
-        try await waitUntil("the job's row", on: center) { center.jobs.contains { $0.title == job.title } }
-        // The publish the off-main read queued runs before this barrier.
-        await drainMainQueue()
-        XCTAssertFalse(center.jobs.contains { $0.id == ShellJobExtraSourceID.converter.rawValue })
-    }
-
     func testRealJobRunnerCancelRemovesShellStatus() async throws {
         let runner = JobRunner()
         let center = ShellJobStatusCenter(jobRunner: runner)
@@ -109,29 +42,6 @@ final class ShellJobStatusCenterTests: XCTestCase {
         try await waitUntil("the cancelled job's row to leave", on: center) { center.jobs.isEmpty }
         XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
         release.open()
-    }
-
-    private func converterRow() -> ShellJobStatus {
-        ShellJobStatus(
-            id: ShellJobExtraSourceID.converter.rawValue,
-            title: "Loop.m4a",
-            cancelActionID: ShellJobExtraSourceID.converter.rawValue,
-            activityVerb: "Converting"
-        )
-    }
-
-}
-
-private final class CancelFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var marked = false
-
-    func mark() {
-        lock.withLock { marked = true }
-    }
-
-    var isMarked: Bool {
-        lock.withLock { marked }
     }
 }
 

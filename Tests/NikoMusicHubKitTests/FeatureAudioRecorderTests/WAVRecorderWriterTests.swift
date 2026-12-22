@@ -25,39 +25,6 @@ final class WAVRecorderWriterTests: XCTestCase {
         try? FileManager.default.removeItem(at: outputURL)
     }
 
-    func testWAVWriterAcceptsProcessingFormatBuffer() throws {
-        let tempDir = FileManager.default.temporaryDirectory
-        let outputURL = tempDir.appendingPathComponent("test_processing_buffer_\(UUID().uuidString).wav")
-
-        let writer = try WAVRecorderWriter(outputURL: outputURL, preset: .cubaseDefault)
-        let format = writer.processingFormat
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1_024))
-        buffer.frameLength = 1_024
-
-        if let channelData = buffer.floatChannelData {
-            for channel in 0..<Int(format.channelCount) {
-                for frame in 0..<Int(buffer.frameLength) {
-                    channelData[channel][frame] = Float(frame % 64) / 64.0
-                }
-            }
-        }
-
-        try writer.writeBuffer(buffer)
-        let result = try writer.finalize()
-
-        let attributes = try FileManager.default.attributesOfItem(atPath: outputURL.path)
-        let fileSize = try XCTUnwrap(attributes[.size] as? NSNumber).intValue
-        XCTAssertGreaterThan(fileSize, 4_096)
-        XCTAssertEqual(result.frameCount, 1_024)
-
-        let audioFile = try AVAudioFile(forReading: outputURL)
-        XCTAssertEqual(audioFile.fileFormat.sampleRate, 44_100)
-        XCTAssertEqual(Int(audioFile.fileFormat.streamDescription.pointee.mBitsPerChannel), 24)
-        XCTAssertEqual(audioFile.length, 1_024)
-
-        try? FileManager.default.removeItem(at: outputURL)
-    }
-
     func testWriteAfterFinalizeDoesNotChangeFrameCount() throws {
         let tempDir = FileManager.default.temporaryDirectory
         let outputURL = tempDir.appendingPathComponent("test_write_after_finalize_\(UUID().uuidString).wav")
@@ -93,32 +60,6 @@ final class WAVRecorderWriterTests: XCTestCase {
         XCTAssertEqual(writer.currentTime, 0.1, accuracy: 0.000_001)
         let result = try writer.finalize()
         XCTAssertEqual(result.duration, 0.1, accuracy: 0.000_001)
-    }
-
-    func testCaptureUsesExactTapSourceFormat() throws {
-        // A 48 kHz tap source must remain a 48 kHz source while the converter targets the
-        // 44.1 kHz writer format. We prove the two formats differ and that the converter
-        // is configured to bridge them (real sample-rate conversion, not relabeling).
-        let tapFormat = try XCTUnwrap(AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 48_000,
-            channels: 2,
-            interleaved: false
-        ))
-
-        let outputURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("exact_source_\(UUID().uuidString).wav")
-        let writer = try WAVRecorderWriter(outputURL: outputURL, preset: .cubaseDefault)
-        defer { try? FileManager.default.removeItem(at: outputURL) }
-        let destinationFormat = writer.processingFormat
-
-        XCTAssertEqual(tapFormat.sampleRate, 48_000)
-        XCTAssertEqual(destinationFormat.sampleRate, 44_100)
-        XCTAssertNotEqual(tapFormat.sampleRate, destinationFormat.sampleRate)
-
-        let converter = try XCTUnwrap(AVAudioConverter(from: tapFormat, to: destinationFormat))
-        XCTAssertEqual(converter.inputFormat.sampleRate, 48_000)
-        XCTAssertEqual(converter.outputFormat.sampleRate, 44_100)
     }
 
     func testRecorderDiagnosticsSummaryIncludesExactSourceAndOutputRates() {

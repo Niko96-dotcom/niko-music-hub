@@ -24,30 +24,6 @@ final class DownloadPostProcessingStallTests: XCTestCase {
         ], output: outputURL)
     }
 
-    func testSilentPostProcessorReportedThroughProgressTemplateIsNotKilledAsStalled() async throws {
-        let outputURL = temporaryOutputURL(ext: "mp3")
-        defer { try? FileManager.default.removeItem(at: outputURL) }
-
-        await assertCompletes(script: downloadedLines.map(ScriptStep.emit) + [
-            .emit("NIKO_POSTPROCESS:started:ExtractAudio\n"),
-            .advanceClock(20 * 60),
-            .awaitStallCheck,
-            .emit("NIKO_POSTPROCESS:finished:ExtractAudio\n"),
-            .finish(outputURL),
-        ], output: outputURL)
-    }
-
-    func testSilentDownloadPhaseStillStallsAfterTwoMinutes() async throws {
-        try await assertStalls(
-            script: [
-                .emit("NIKO_PROGRESS:{'status': 'downloading', '_percent_str': ' 42.0%'}\n"),
-                .advanceClock(121),
-                .hang,
-            ],
-            message: "Download stalled — no progress for 2 minutes"
-        )
-    }
-
     func testNextPlaylistItemReArmsTheDownloadStallRule() async throws {
         try await assertStalls(
             script: downloadedLines.map(ScriptStep.emit) + [

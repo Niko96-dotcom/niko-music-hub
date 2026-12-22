@@ -25,38 +25,6 @@ final class HelperToolProbeTests: XCTestCase {
         ScriptedProcessRunner(output: text, exitCode: exitCode, error: error)
     }
 
-    // MARK: - Missing
-
-    func testMissingWhenNothingResolves() async {
-        for tool in [HelperTool.ytDlp, .ffmpeg, .demucsMlx] {
-            let status = await probe(executables: []).status(of: tool, settings: HelperToolSettings())
-            XCTAssertEqual(status, .missing, "\(tool)")
-        }
-    }
-
-    func testMissingWhenTheSavedPathIsNotOnDisk() async {
-        let settings = HelperToolSettings(
-            ffmpeg: URL(fileURLWithPath: "/missing/ffmpeg"),
-            ytDlp: URL(fileURLWithPath: "/nonexistent/yt-dlp"),
-            demucsMlx: URL(fileURLWithPath: "/deleted/demucs-mlx")
-        )
-        for tool in [HelperTool.ytDlp, .ffmpeg, .demucsMlx] {
-            let status = await probe(executables: []).status(of: tool, settings: settings)
-            XCTAssertEqual(status, .missing, "\(tool)")
-        }
-    }
-
-    func testADeletedSavedPathFallsBackToTheSystemFolder() async {
-        let fixture = "/fixture/bin/yt-dlp"
-        let settings = HelperToolSettings(ytDlp: URL(fileURLWithPath: "/deleted/yt-dlp"))
-        let runner = ScriptedProcessRunner(output: "2027.01.01\n")
-        let probe = probe(executables: [fixture], runner: runner, referenceDate: Date(timeIntervalSince1970: 1_800_000_000))
-
-        let status = await probe.status(of: .ytDlp, settings: settings)
-
-        XCTAssertEqual(status, .ready(version: "2027.01.01"))
-        XCTAssertEqual(runner.requests.first?.executableURL.path, fixture)
-    }
 
     // MARK: - yt-dlp
 

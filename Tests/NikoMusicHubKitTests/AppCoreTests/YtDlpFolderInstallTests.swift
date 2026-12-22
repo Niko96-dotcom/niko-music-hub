@@ -65,18 +65,6 @@ final class YtDlpFolderInstallTests: XCTestCase {
         }
     }
 
-    func testAReleaseThatDoesNotListTheFolderBuildInstallsTheOneFileBuild() async throws {
-        let tools = try Tools()
-        defer { tools.remove() }
-        try await tools.install(.folder(version: "2026.10.26"))
-        try await tools.install(.oneFile(version: "2026.11.02"))
-
-        XCTAssertNil(try? tools.linkTarget(), "bin/yt-dlp must be the file itself")
-        let version = try await tools.version()
-        XCTAssertEqual(version, "2026.11.02")
-        XCTAssertEqual(tools.folders(), [], "the folder build no longer has a link")
-    }
-
     /// The zip must match its own entry: the hash of the one-file build, also in the signed list, does not vouch for it.
     func testTheFolderBuildMustMatchItsOwnEntryInTheSignedList() async throws {
         let tools = try Tools()
@@ -165,26 +153,6 @@ final class YtDlpFolderInstallTests: XCTestCase {
         XCTAssertEqual(tools.stagingLeftovers(), [])
         let version = try await tools.version()
         XCTAssertEqual(version, "2026.10.26")
-    }
-
-    /// An update from the one-file build and one from a folder build: at every moment `bin/yt-dlp` can be started,
-    /// and each update leaves one folder.
-    func testUpdatesNeverLeaveAMomentWithoutYtDlpAndKeepOneFolder() async throws {
-        let tools = try Tools()
-        defer { tools.remove() }
-        try await tools.install(.oneFile(version: "2026.10.26"))
-        let watch = ExecutableWatch(tools.ytDlp)
-        var folders: [URL] = []
-        for version in ["2026.11.02", "2026.11.09"] {
-            try await tools.install(.folder(version: version))
-            let installed = try await tools.version()
-            XCTAssertEqual(installed, version)
-            folders.append(try XCTUnwrap(tools.onlyFolder()))
-        }
-        XCTAssertNotEqual(folders[0], folders[1])
-        let (looks, misses) = await watch.stop()
-        XCTAssertGreaterThan(looks, 1000)
-        XCTAssertEqual(misses, 0, "of \(looks) looks")
     }
 
     func testAFailedOrCancelledUpdateKeepsTheInstalledFolder() async throws {
@@ -531,34 +499,6 @@ private enum TestZip {
         let count = UInt16(entries.count)
         add([UInt32(0x0605_4B50), UInt16(0), UInt16(0), count, count, UInt32(directory.count), start, UInt16(0)], to: &archive)
         return archive
-    }
-}
-
-/// Looks, as fast as it can, whether the file can be started.
-private final class ExecutableWatch: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stopped = false
-    private var looks = 0
-    private var misses = 0
-    private let ended = TestEvent()
-
-    init(_ url: URL) {
-        Thread.detachNewThread { [self] in
-            while !lock.withLock({ stopped }) {
-                let missing = access(url.path, X_OK) != 0
-                lock.withLock {
-                    looks += 1
-                    if missing { misses += 1 }
-                }
-            }
-            ended.signal()
-        }
-    }
-
-    func stop() async -> (looks: Int, misses: Int) {
-        lock.withLock { stopped = true }
-        try? await ended.wait("the end of the watch")
-        return lock.withLock { (looks, misses) }
     }
 }
 

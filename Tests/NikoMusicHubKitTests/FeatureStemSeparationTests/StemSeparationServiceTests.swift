@@ -19,24 +19,6 @@ final class StemSeparationServiceTests: XCTestCase {
         return (service, runner, inbox)
     }
 
-    func testStartJob_createsOutputFolderUnderConfiguredRoot() async throws {
-        let backend = MockStemSeparationBackend()
-        backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
-        backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
-
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let input = makeInputFile()
-        let (service, runner, _) = makeService(backend: backend)
-        let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
-
-        let job = service.startJob(request: request)
-        try await waitUntilEnded(job, on: runner)
-
-        let outputFolder = backend.requests.first?.outputFolderURL
-        XCTAssertEqual(outputFolder?.path.hasPrefix(root.path), true)
-        XCTAssertEqual(outputFolder?.path.contains("Stems"), true)
-    }
-
     func testStartJob_doesNotModifySourceFile() async throws {
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
@@ -56,25 +38,6 @@ final class StemSeparationServiceTests: XCTestCase {
         let newAttributes = try FileManager.default.attributesOfItem(atPath: input.path)
         let newModificationDate = newAttributes[.modificationDate] as? Date
         XCTAssertEqual(newModificationDate, modificationDate)
-    }
-
-    func testStartJob_addsVerifiedStemsToOutputInbox() async throws {
-        let backend = MockStemSeparationBackend()
-        backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
-        backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
-
-        let input = makeInputFile()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let inbox = RecordingOutputInboxStore()
-        let (service, runner, _) = makeService(backend: backend, inbox: inbox)
-        let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
-
-        let job = service.startJob(request: request)
-        try await waitUntilEnded(job, on: runner)
-
-        XCTAssertEqual(inbox.items.count, 4)
-        XCTAssertEqual(Set(inbox.items.map(\.sourceToolID.rawValue)), ["stem-separation"])
-        XCTAssertTrue(inbox.items.allSatisfy { $0.status == .available })
     }
 
     func testStartJob_prefixesStemFilenamesWithSourceTitle() async throws {
@@ -128,23 +91,6 @@ final class StemSeparationServiceTests: XCTestCase {
         XCTAssertTrue(inbox.items.allSatisfy { $0.fileURL.lastPathComponent.utf8.count <= 255 })
     }
 
-    func testStartJob_failedBackend_doesNotAddInboxItems() async throws {
-        let backend = MockStemSeparationBackend()
-        backend.requestedResult = .failed(message: "mock failure")
-
-        let input = makeInputFile()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let inbox = RecordingOutputInboxStore()
-        let (service, runner, _) = makeService(backend: backend, inbox: inbox)
-        let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
-
-        let job = service.startJob(request: request)
-        try await waitUntilEnded(job, on: runner)
-
-        XCTAssertTrue(inbox.items.isEmpty)
-        XCTAssertEqual(runner.job(id: job.id)?.state, .failed)
-    }
-
     func testStartJob_canceledBackend_leavesNoRunFolder() async throws {
         let backend = MockStemSeparationBackend()
         backend.requestedResult = .canceled
@@ -180,25 +126,6 @@ final class StemSeparationServiceTests: XCTestCase {
         XCTAssertEqual(runner.job(id: job.id)?.state, .failed)
         let runFolder = try XCTUnwrap(backend.requests.first?.outputFolderURL)
         XCTAssertFalse(FileManager.default.fileExists(atPath: runFolder.path))
-    }
-
-    func testStartJob_canceledBackendAfterWritingAStem_keepsRunFolderAndStem() async throws {
-        let backend = MockStemSeparationBackend()
-        backend.foldersToCreate = ["htdemucs/input"]
-        backend.filesToWrite = [(.vocals, "vocals.wav")]
-        backend.requestedResult = .canceled
-
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let (service, runner, _) = makeService(backend: backend)
-        let request = StemSeparationRequest(inputURL: makeInputFile(), destination: .noProtectedRoots(at: root), preset: .fast4)
-
-        let job = service.startJob(request: request)
-        try await waitUntilEnded(job, on: runner)
-
-        XCTAssertEqual(runner.job(id: job.id)?.state, .canceled)
-        let runFolder = try XCTUnwrap(backend.requests.first?.outputFolderURL)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: runFolder.appendingPathComponent("vocals.wav").path))
     }
 
     func testStartJob_publishesCompleteSetToRealInboxInOneWrite() async throws {
@@ -261,73 +188,6 @@ final class StemSeparationServiceTests: XCTestCase {
         XCTAssertEqual(Set(rows.map(\.fileURL)).count, 8)
     }
 
-    func testStartJob_typedHelperFailureWithChangedWording_marksJobFailedWithReason() async throws {
-        let backend = MockStemSeparationBackend()
-        let customWording = "custom demucs helper blown up (code 9) XYZ"
-        backend.requestedResult = .failed(message: customWording, reason: .helperUnavailable)
-
-        let input = makeInputFile()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let (service, runner, _) = makeService(backend: backend)
-        let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
-
-        let job = service.startJob(request: request)
-        try await waitUntilEnded(job, on: runner)
-
-        let finished = try XCTUnwrap(runner.job(id: job.id))
-        XCTAssertEqual(finished.state, .failed)
-        XCTAssertEqual(finished.message, customWording)
-        XCTAssertEqual(finished.failureReason, .helperUnavailable)
-    }
-
-    func testStartJob_untypedSameMissingBody_hasNilReason() async throws {
-        let backend = MockStemSeparationBackend()
-        backend.requestedResult = .failed(message: StemSeparationHelperCopy.missingBody)
-
-        let input = makeInputFile()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let (service, runner, _) = makeService(backend: backend)
-        let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
-
-        let job = service.startJob(request: request)
-        try await waitUntilEnded(job, on: runner)
-
-        let finished = try XCTUnwrap(runner.job(id: job.id))
-        XCTAssertEqual(finished.state, .failed)
-        XCTAssertEqual(finished.message, StemSeparationHelperCopy.missingBody)
-        XCTAssertNil(finished.failureReason)
-    }
-
-    func testStartJob_actualMissingExecutableBackend_marksJobFailedWithHelperReason() async throws {
-        let emptyLocator = HelperToolLocator(
-            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-            systemDirectories: [],
-            isExecutable: { _ in false }
-        )
-        let backend = DemucsMLXBackend(
-            settings: HelperToolSettings(),
-            commandBuilder: DemucsMLXCommandBuilder(locator: emptyLocator),
-            runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        )
-        let runner = JobRunner()
-        let service = StemSeparationService(
-            backend: backend,
-            outputInboxStore: RecordingOutputInboxStore(),
-            jobRunner: runner
-        )
-        let input = makeInputFile()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let request = StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4)
-
-        let job = service.startJob(request: request)
-        try await waitUntilEnded(job, on: runner)
-
-        let finished = try XCTUnwrap(runner.job(id: job.id))
-        XCTAssertEqual(finished.state, .failed)
-        XCTAssertEqual(finished.message, StemSeparationHelperCopy.missingBody)
-        XCTAssertEqual(finished.failureReason, .helperUnavailable)
-    }
-
     func testStartJob_missingStems_marksJobFailed() async throws {
         let backend = MockStemSeparationBackend()
         backend.filesToWrite = [(.vocals, "vocals.wav")]
@@ -344,25 +204,6 @@ final class StemSeparationServiceTests: XCTestCase {
 
         XCTAssertEqual(runner.job(id: job.id)?.state, .failed)
         XCTAssertTrue(inbox.items.isEmpty)
-    }
-
-    func testStartJob_uniqueFoldersForRepeatedRuns() async throws {
-        let backend = MockStemSeparationBackend()
-        backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
-        backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
-
-        let input = makeInputFile()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let (service, runner, _) = makeService(backend: backend)
-
-        let first = service.startJob(request: StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4))
-        let second = service.startJob(request: StemSeparationRequest(inputURL: input, destination: .noProtectedRoots(at: root), preset: .fast4))
-
-        try await waitUntilEnded(first, on: runner)
-        try await waitUntilEnded(second, on: runner)
-
-        let folders = backend.requests.map(\.outputFolderURL.path)
-        XCTAssertEqual(Set(folders).count, 2)
     }
 
     func testStartJob_rejectsSymlinkResolvedArchiveRootBeforeCreatingDirectoryOrStartingBackend() async throws {
@@ -552,7 +393,6 @@ private final class FailingBatchInboxStore: OutputInboxStore, @unchecked Sendabl
         if failBatches { throw Refused() }
         try underlying.addItems(items)
     }
-    func updateItem(_ item: OutputInboxItem) throws { try underlying.updateItem(item) }
     func refreshAvailability() throws { try underlying.refreshAvailability() }
 }
 

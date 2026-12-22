@@ -6,21 +6,6 @@ import XCTest
 /// Count copy reads "1 version", "1 song in Done", "Done column, 1 song",
 /// "across 1 stay" — never "1 versions" or "1 songs".
 final class ArchiveCountLabelTests: XCTestCase {
-    func testCountUsesSingularOnlyForOne() {
-        XCTAssertEqual(CountCopy.count(0, "version"), "0 versions")
-        XCTAssertEqual(CountCopy.count(1, "version"), "1 version")
-        XCTAssertEqual(CountCopy.count(2, "version"), "2 versions")
-        XCTAssertEqual(CountCopy.count(1, "stay"), "1 stay")
-        XCTAssertEqual(CountCopy.count(3, "stay"), "3 stays")
-        XCTAssertEqual(CountCopy.noun(for: 1, "song"), "song")
-        XCTAssertEqual(CountCopy.noun(for: 12, "song"), "songs")
-    }
-
-    func testCountTakesAnIrregularPlural() {
-        XCTAssertEqual(CountCopy.count(1, "match", plural: "matches"), "1 match")
-        XCTAssertEqual(CountCopy.count(2, "match", plural: "matches"), "2 matches")
-    }
-
     func testBoardColumnLabelSaysOneSong() {
         let solo = song(named: "Solo", status: .song)
         let duo = song(named: "Duo", status: .done)

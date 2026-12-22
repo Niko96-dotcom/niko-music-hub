@@ -3115,8 +3115,6 @@ private final class VaultRestoreWorkspaceSpy: WorkspaceOpening, @unchecked Senda
         events.append("open")
         return true
     }
-
-    func revealInFinder(_ url: URL) {}
 }
 
 private final class VaultRestorePersistCheckingOpener: VaultProjectOpening, @unchecked Sendable {

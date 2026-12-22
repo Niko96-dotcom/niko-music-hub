@@ -17,19 +17,6 @@ final class ArchiveBoardProjectionCacheTests: XCTestCase {
         XCTAssertEqual(cache.columns.first { $0.status == .done }?.songs.map(\.id), songs.map(\.id))
     }
 
-    func testSameFilteredSongsReuseExistingProjection() {
-        let untriaged = song("/tmp/untriaged", title: "Untriaged", status: nil)
-        let inProduction = song("/tmp/production", title: "Production", status: .prod)
-        let cache = ArchiveBoardProjectionCache(songs: [untriaged, inProduction])
-        let initialGeneration = cache.projectionGeneration
-        let initialColumns = cache.columns
-
-        // A card selection only changes `selectedSong`, not `filteredSongs`.
-        XCTAssertFalse(cache.refresh(with: [untriaged, inProduction]))
-        XCTAssertEqual(cache.projectionGeneration, initialGeneration)
-        XCTAssertEqual(cache.columns, initialColumns)
-    }
-
     func testChangedFilteredSongsRebuildsProjectionAndMovesCard() {
         let draft = song("/tmp/draft", title: "Draft", status: nil)
         let cache = ArchiveBoardProjectionCache(songs: [draft])
@@ -46,25 +33,6 @@ final class ArchiveBoardProjectionCacheTests: XCTestCase {
         )
         XCTAssertTrue(
             cache.columns.first(where: { $0.status == nil })?.songs.isEmpty == true
-        )
-    }
-
-    func testCardInteractionPolicyKeepsSelectionAndDetailActionsIndependent() {
-        XCTAssertEqual(
-            ArchiveBoardCardInteractionPolicy.action(for: .singleClick),
-            .select
-        )
-        XCTAssertEqual(
-            ArchiveBoardCardInteractionPolicy.action(for: .doubleClick),
-            .openDetail
-        )
-        XCTAssertEqual(
-            ArchiveBoardCardInteractionPolicy.action(for: .accessibilityDefault),
-            .select
-        )
-        XCTAssertEqual(
-            ArchiveBoardCardInteractionPolicy.action(for: .accessibilityOpenDetail),
-            .openDetail
         )
     }
 

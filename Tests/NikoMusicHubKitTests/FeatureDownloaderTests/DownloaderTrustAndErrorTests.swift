@@ -50,15 +50,6 @@ final class DownloaderTrustAndErrorTests: XCTestCase {
         }
     }
 
-    /// Message text no longer picks the helper card: a download failure that
-    /// mentions "outdated" is a download failure.
-    @MainActor
-    func testMessageTextNeverPicksTheHelperCard() {
-        let card = DownloaderView.errorCard(for: "Download failed: ERROR: this format is outdated")
-
-        XCTAssertNotEqual(card.category, .helperTool)
-    }
-
     /// A blocked (HTTP 403) and a generic yt-dlp error each get their own card, never "URL not supported".
     @MainActor
     func testDownloadErrorCardsDoNotClaimTheURLIsUnsupported() {

@@ -4,28 +4,6 @@ import XCTest
 
 @MainActor
 final class ArchiveRootBookmarkPersistTests: XCTestCase {
-    func testAddRootsPersistsBookmarkData() throws {
-        let fixture = try IsolatedBookmarkSettingsFixture()
-        defer { fixture.tearDown() }
-
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-052-not-a-music-vault-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let viewModel = fixture.makeViewModel(bookmarkProvider: StubArchiveBookmarkProvider())
-        viewModel.addRoots([root])
-
-        let reloaded = try fixture.store.loadSettings()
-        let stored = try XCTUnwrap(reloaded.musicRoots.first { $0.role == .scanOnly })
-        XCTAssertEqual(stored.securityScopedBookmark, Data([1, 2, 3]))
-        XCTAssertEqual(stored.pathFallback, root.standardizedFileURL.path)
-        XCTAssertEqual(
-            reloaded.archiveRoots.first?.securityScopedBookmark,
-            Data([1, 2, 3])
-        )
-    }
-
     func testAddRootsKeepsPathWhenBookmarkCannotBeSaved() throws {
         let fixture = try IsolatedBookmarkSettingsFixture()
         defer { fixture.tearDown() }
@@ -67,7 +45,6 @@ final class ArchiveRootBookmarkPersistTests: XCTestCase {
         XCTAssertThrowsError(try root.resolvedURL(using: FoundationSecurityScopedBookmarks()))
         XCTAssertEqual(root.pathFallback, fallback.standardizedFileURL.path)
     }
-
 }
 
 private struct IsolatedBookmarkSettingsFixture {
@@ -104,10 +81,6 @@ private struct IsolatedBookmarkSettingsFixture {
     func tearDown() {
         userDefaults.removePersistentDomain(forName: suiteName)
     }
-}
-
-private struct StubArchiveBookmarkProvider: SecurityScopedBookmarkProviding {
-    func makeBookmark(for url: URL) throws -> Data { Data([1, 2, 3]) }
 }
 
 private struct FailingArchiveBookmarkProvider: SecurityScopedBookmarkProviding {

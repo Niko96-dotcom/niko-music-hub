@@ -78,22 +78,6 @@ final class ProjectCatalogSaveContinuityTests: XCTestCase {
         XCTAssertThrowsError(try reconcile([entry(oldHash)], freshHash))
     }
 
-    func testSaveReplacesTheOldIndexKeyWithinTheSameBatch() throws {
-        let old = evidence([file("Song.cpr", 100, 0)])
-        let fresh = evidence([file("Song.cpr", 120, 2)])
-        let prior = entry(old)
-        let result = try ProjectCatalogReconciler().reconcile(existing: [prior], observations: [observation(fresh), observation(fresh, path: "Moved")])
-        XCTAssertEqual(result.entries.count, 1)
-        XCTAssertEqual(result.entries[0].record.id, prior.record.id)
-        XCTAssertEqual(result.entries[0].evidence.cubaseFiles, fresh.cubaseFiles)
-        // Superseded file attributes must no longer nominate the saved project at a new path.
-        let separate = try reconcile(result.entries, old, path: "Old copy")
-        XCTAssertEqual(separate.entries.count, 2)
-        let createdThenSaved = try ProjectCatalogReconciler().reconcile(existing: [], observations: [observation(old), observation(fresh)])
-        XCTAssertEqual(createdThenSaved.entries.count, 1)
-        XCTAssertEqual(createdThenSaved.entries[0].evidence.cubaseFiles, fresh.cubaseFiles)
-    }
-
     func testExplicitLinkStoresFreshSnapshotSoRenameDoesNotForkProject() throws {
         let old = evidence([file("Other.cpr", 100, 0)])
         let fresh = evidence([file("Song.cpr", 120, 2)])

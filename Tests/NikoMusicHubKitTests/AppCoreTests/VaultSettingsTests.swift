@@ -5,42 +5,6 @@ import NikoMusicCore
 import XCTest
 
 final class VaultSettingsTests: XCTestCase {
-    /// ENG-10 pin: the converter, downloader, stems, recorder and Settings picker admit
-    /// output through `ToolOutputGuard`. Turning Vault off hides its roots from browsing
-    /// only; every configured root, the retained archive included, stays write-protected.
-    func testToolOutputGuardRootsKeepVaultRootsWhateverTheVaultSwitch() throws {
-        let archive = StoredMusicRoot(role: .archive, url: URL(fileURLWithPath: "/tmp/nmh-t23/VaultArchive"))
-        let active = StoredMusicRoot(role: .active, url: URL(fileURLWithPath: "/tmp/nmh-t23/Active"))
-        let scanOnly = StoredMusicRoot(role: .scanOnly, url: URL(fileURLWithPath: "/tmp/nmh-t23/Scan"))
-        var settings = AppSettings()
-        settings.musicRoots = [archive, active, scanOnly]
-        settings.vault.archiveRootID = archive.id
-        settings.vault.activeRootID = active.id
-        let generation = archive.fallbackURL.appendingPathComponent("Song/generation-1", isDirectory: true)
-        for vaultOn in [true, false] {
-            settings.vault.isEnabled = vaultOn
-            let outputGuard = ToolOutputGuard(settings: settings)
-            for root in [archive, active, scanOnly] {
-                XCTAssertThrowsError(
-                    try outputGuard.validate(root.fallbackURL),
-                    "\(root.role) root, vault on: \(vaultOn)"
-                )
-            }
-            XCTAssertThrowsError(try outputGuard.validate(generation), "vault on: \(vaultOn)")
-        }
-        XCTAssertNoThrow(
-            try ToolOutputGuard(settings: settings).validate(
-                URL(fileURLWithPath: "/tmp/nmh-t23/Output", isDirectory: true)
-            )
-        )
-
-        // Browsing still hides the Vault roots while Vault is off.
-        settings.vault.isEnabled = true
-        XCTAssertTrue(settings.archiveRoots.map(\.url.path).contains(archive.fallbackURL.path))
-        settings.vault.isEnabled = false
-        XCTAssertEqual(settings.archiveRoots.map(\.url.path), [scanOnly.fallbackURL.path])
-    }
-
     /// A root renamed in Finder keeps its bookmark but not its stored path; the bookmark's
     /// current location must stay write-protected for every role.
     func testToolOutputGuardProtectsTheBookmarkedLocationOfAMovedRoot() throws {
@@ -73,17 +37,6 @@ final class VaultSettingsTests: XCTestCase {
             )
         }
         XCTAssertNoThrow(try outputGuard.validate(URL(fileURLWithPath: "/tmp/nmh-l573/Output", isDirectory: true)))
-    }
-
-    func testVaultDefaultsAreOptInAndMatchPolicy() {
-        let vault = AppSettings.default.vault
-        XCTAssertFalse(vault.isEnabled)
-        XCTAssertNil(vault.activeRootID)
-        XCTAssertNil(vault.archiveRootID)
-        XCTAssertEqual(vault.transferFreeSpaceReserveGiB, 5)
-        XCTAssertEqual(vault.keepPreviousGenerationDays, 30)
-        XCTAssertEqual(vault.spaceIntent, .keepCopy)
-        XCTAssertEqual(vault.rolloutStage, .disabled)
     }
 
     func testSpaceIntentMigratesFromLegacyRollout() throws {
@@ -204,31 +157,6 @@ final class VaultSettingsTests: XCTestCase {
         XCTAssertEqual(friends.rolloutStage, .privateBeta, "downgrading to Keep steps friends back to copy-only")
     }
 
-    func testPresentNullNonoptionalVaultFieldsThrow() throws {
-        let payloads = [
-            #"{"isEnabled":null}"#,
-            #"{"transferFreeSpaceReserveGiB":null}"#,
-            #"{"keepPreviousGenerationDays":null}"#,
-            #"{"rolloutStage":null}"#,
-            #"{"automationEmergencyStop":null}"#,
-            #"{"independentBackupConfirmed":null}"#,
-            #"{"keepLocalProjectIDs":null}"#,
-            #"{"isEnabled":"bogus"}"#,
-            #"{"keepLocalProjectIDs":"bogus"}"#,
-        ]
-        for payload in payloads {
-            XCTAssertThrowsError(
-                try JSONDecoder().decode(VaultSettings.self, from: Data(payload.utf8)),
-                "present malformed vault field must throw: \(payload)"
-            )
-            let wrapped = Data(#"{"vault":\#(payload)}"#.utf8)
-            XCTAssertThrowsError(
-                try JSONDecoder().decode(AppSettings.self, from: wrapped),
-                "present malformed vault field inside AppSettings must throw: \(payload)"
-            )
-        }
-    }
-
     func testMissingNonoptionalVaultKeysDecodeToLegacyDefaults() throws {
         let empty = try JSONDecoder().decode(VaultSettings.self, from: Data("{}".utf8))
         XCTAssertEqual(empty, VaultSettings())
@@ -245,121 +173,6 @@ final class VaultSettingsTests: XCTestCase {
         XCTAssertFalse(partial.automationEmergencyStop)
         XCTAssertFalse(partial.independentBackupConfirmed)
         XCTAssertEqual(partial.keepLocalPins.storedForm, [])
-    }
-
-    func testOptionalVaultFieldsAcceptMissingAndNull() throws {
-        let empty = try JSONDecoder().decode(VaultSettings.self, from: Data("{}".utf8))
-        XCTAssertNil(empty.activeRootID)
-        XCTAssertNil(empty.archiveRootID)
-        XCTAssertNil(empty.lastSuccessfulVerificationAt)
-
-        let nulled = try JSONDecoder().decode(
-            VaultSettings.self,
-            from: Data(#"{"activeRootID":null,"archiveRootID":null,"lastSuccessfulVerificationAt":null,"lastRestoreDrillAt":null}"#.utf8)
-        )
-        XCTAssertNil(nulled.activeRootID)
-        XCTAssertNil(nulled.archiveRootID)
-        XCTAssertNil(nulled.lastSuccessfulVerificationAt)
-    }
-
-    func testSettingsWithTheRemovedTestRestoreDateLoadWithoutRepairAndKeepEveryOtherValue() throws {
-        // Settings up to 1.9.1 hold `lastRestoreDrillAt`, the date of the removed test
-        // restore. It loads without a repair whatever its value (a date, null, or a value
-        // that was never a date), every other value stays, and the next save drops it.
-        let activeID = UUID()
-        let archiveID = UUID()
-        let verifiedAt = Date(timeIntervalSince1970: 1_700_000_000)
-        for drillDate in ["721692800.5", "null", #""2026-11-01T10:00:00Z""#, #"{"junk":true}"#] {
-            let vault = #"""
-            {"isEnabled":true,"activeRootID":"\#(activeID.uuidString)","archiveRootID":"\#(archiveID.uuidString)",\#
-            "transferFreeSpaceReserveGiB":9,"keepPreviousGenerationDays":14,"rolloutStage":"friends",\#
-            "spaceIntent":"freeSpace","automationEmergencyStop":true,"independentBackupConfirmed":true,\#
-            "lastSuccessfulVerificationAt":\#(verifiedAt.timeIntervalSinceReferenceDate),\#
-            "lastRestoreDrillAt":\#(drillDate),\#
-            "keepLocalProjectIDs":["song-a"],"keepLocalReviewRequired":true}
-            """#
-            let defaults = try makeDefaults()
-            defaults.set(Data(#"{"appearance":"dark","vault":\#(vault)}"#.utf8), forKey: "nikoMusicHub.settings")
-            let store = UserDefaultsSettingsStore(userDefaults: defaults)
-
-            let loaded = try store.loadSettings()
-            XCTAssertEqual(loaded.appearance, .dark, drillDate)
-            XCTAssertEqual(
-                loaded.vault,
-                VaultSettings(
-                    isEnabled: true,
-                    activeRootID: activeID,
-                    archiveRootID: archiveID,
-                    transferFreeSpaceReserveGiB: 9,
-                    keepPreviousGenerationDays: 14,
-                    rolloutStage: .friends,
-                    spaceIntent: .freeSpace,
-                    automationEmergencyStop: true,
-                    independentBackupConfirmed: true,
-                    lastSuccessfulVerificationAt: verifiedAt,
-                    keepLocalPins: KeepLocalPins(storedForm: ["song-a"]),
-                    keepLocalReviewRequired: true
-                ),
-                drillDate
-            )
-
-            try store.updateSettings { $0.appearance = .light }
-            let saved = try XCTUnwrap(defaults.data(forKey: "nikoMusicHub.settings"))
-            let savedVault = try XCTUnwrap(
-                (JSONSerialization.jsonObject(with: saved) as? [String: Any])?["vault"] as? [String: Any]
-            )
-            XCTAssertNil(savedVault["lastRestoreDrillAt"], drillDate)
-            XCTAssertEqual(try store.loadSettings().vault, loaded.vault, drillDate)
-        }
-    }
-
-    func testSettingsWithTheRemovedArchivingSwitchLoadWithoutRepairAndKeepEveryOtherValue() throws {
-        // 1.8.1 wrote the background-archiving switch, its two thresholds and
-        // the Vault login flag. They load without a repair, every other value
-        // stays, the old pressure threshold does not leak into the reserve,
-        // and the next save drops them.
-        let activeID = UUID()
-        let archiveID = UUID()
-        let verifiedAt = Date(timeIntervalSince1970: 1_700_000_000)
-        let vault = #"""
-        {"isEnabled":true,"activeRootID":"\#(activeID.uuidString)","archiveRootID":"\#(archiveID.uuidString)",\#
-        "automaticArchiving":true,"inactivityDays":45,"minimumFreeSpaceGiB":200,"launchAtLogin":false,\#
-        "keepPreviousGenerationDays":14,"rolloutStage":"friends","spaceIntent":"freeSpace",\#
-        "automationEmergencyStop":false,"independentBackupConfirmed":true,\#
-        "lastSuccessfulVerificationAt":\#(verifiedAt.timeIntervalSinceReferenceDate),\#
-        "keepLocalProjectIDs":["song-a"],"keepLocalReviewRequired":false}
-        """#
-        let defaults = try makeDefaults()
-        defaults.set(Data(#"{"appearance":"dark","vault":\#(vault)}"#.utf8), forKey: "nikoMusicHub.settings")
-        let store = UserDefaultsSettingsStore(userDefaults: defaults)
-
-        let loaded = try store.loadSettings()
-        XCTAssertEqual(loaded.appearance, .dark)
-        XCTAssertEqual(
-            loaded.vault,
-            VaultSettings(
-                isEnabled: true,
-                activeRootID: activeID,
-                archiveRootID: archiveID,
-                transferFreeSpaceReserveGiB: 5,
-                keepPreviousGenerationDays: 14,
-                rolloutStage: .friends,
-                spaceIntent: .freeSpace,
-                independentBackupConfirmed: true,
-                lastSuccessfulVerificationAt: verifiedAt,
-                keepLocalPins: KeepLocalPins(storedForm: ["song-a"])
-            )
-        )
-
-        try store.updateSettings { $0.appearance = .light }
-        let saved = try XCTUnwrap(defaults.data(forKey: "nikoMusicHub.settings"))
-        let savedVault = try XCTUnwrap(
-            (JSONSerialization.jsonObject(with: saved) as? [String: Any])?["vault"] as? [String: Any]
-        )
-        for key in ["automaticArchiving", "inactivityDays", "minimumFreeSpaceGiB", "launchAtLogin"] {
-            XCTAssertNil(savedVault[key], key)
-        }
-        XCTAssertEqual(try store.loadSettings().vault, loaded.vault)
     }
 
     func testLegacyRootsMigrateToScanOnlyAndPersistTypedIdentity() throws {

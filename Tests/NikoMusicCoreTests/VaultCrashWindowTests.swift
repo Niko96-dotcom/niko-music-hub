@@ -1400,8 +1400,6 @@ private final class RestoreWorkspaceLog: WorkspaceOpening, @unchecked Sendable {
         lock.withLock { storedOpened.append(url) }
         return true
     }
-
-    func revealInFinder(_ url: URL) {}
 }
 
 private enum VaultCrashSnapshot {

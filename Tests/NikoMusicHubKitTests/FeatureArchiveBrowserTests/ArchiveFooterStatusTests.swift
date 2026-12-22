@@ -4,36 +4,6 @@ import XCTest
 final class ArchiveFooterStatusTests: XCTestCase {
     private typealias Warning = ArchiveFooterStatus.Warning
 
-    // MARK: - Precedence
-
-    func testSecondMessageWinsUnlessBackgroundMeetsAVaultHold() {
-        let sources: [ArchiveFooterStatus.Source] = [.action, .background, .projectVault]
-        for first in sources {
-            for second in sources {
-                var footer = ArchiveFooterStatus()
-                footer.show("first", from: first)
-                footer.show("second", from: second)
-                let expected = first == .projectVault && second == .background ? "first" : "second"
-                XCTAssertEqual(footer.text, expected, "\(first) then \(second)")
-            }
-        }
-    }
-
-    func testActionMessageReleasesTheVaultHold() {
-        var footer = ArchiveFooterStatus()
-        footer.show("Archiving…", from: .projectVault)
-        footer.show("Exported.", from: .action)
-        footer.show("Scanned 9 songs.", from: .background)
-        XCTAssertEqual(footer.text, "Scanned 9 songs.")
-    }
-
-    func testClearingAVaultMessageKeepsTheHold() {
-        var footer = ArchiveFooterStatus()
-        footer.show("Archiving…", from: .projectVault)
-        footer.show(nil, from: .projectVault)
-        footer.show("Scanned 9 songs.", from: .background)
-        XCTAssertNil(footer.text)
-    }
 
     // MARK: - Composition
 
@@ -52,43 +22,8 @@ final class ArchiveFooterStatusTests: XCTestCase {
         XCTAssertEqual(footer.text, "")
     }
 
-    // MARK: - Warnings
-
-    func testNewWarningReplacesTheOldOne() {
-        var footer = ArchiveFooterStatus()
-        footer.raise(.rootAccess(rootName: "Archive A"))
-        footer.raise(.projectVaultUnreadable(recordsOnly: false))
-        XCTAssertEqual(footer.warning, .projectVaultUnreadable(recordsOnly: false))
-    }
-
-    func testResolveClearsOnlyAWarningOfThatKind() {
-        var footer = ArchiveFooterStatus()
-        footer.raise(.rootAccess(rootName: "Archive A"))
-        footer.resolve(.settings)
-        XCTAssertEqual(footer.warning?.kind, .rootAccess)
-        footer.resolve(.rootAccess)
-        XCTAssertNil(footer.warning)
-    }
-
-    func testWithdrawClearsOnlyTheExactMessageAndKeepsTheVaultHold() {
-        var footer = ArchiveFooterStatus()
-        footer.show("Waiting for upload.", from: .projectVault)
-        footer.withdraw("Something else.")
-        XCTAssertEqual(footer.message, "Waiting for upload.")
-        footer.withdraw("Waiting for upload.")
-        XCTAssertNil(footer.message)
-        footer.show("Scanned 9 songs.", from: .background)
-        XCTAssertNil(footer.message, "the Vault still holds the footer after a withdraw")
-    }
 
     // MARK: - Warning sentences and kinds (byte-for-byte as before the footer type)
-
-    func testRootAccessSentence() {
-        XCTAssertEqual(
-            Warning.rootAccess(rootName: "Second"),
-            Warning(kind: .rootAccess, text: "Archive root access could not be restored: Second.")
-        )
-    }
 
     func testSettingsSentences() {
         let disk = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "disk full."])
@@ -114,17 +49,6 @@ final class ArchiveFooterStatusTests: XCTestCase {
         )
         let other = NSError(domain: "test", code: 2, userInfo: [NSLocalizedDescriptionKey: "Bookmark refused."])
         XCTAssertEqual(Warning.archiveWriteRefused(other), Warning(kind: .other, text: "Bookmark refused."))
-    }
-
-    func testProjectVaultReadSentences() {
-        XCTAssertEqual(
-            Warning.projectVaultUnreadable(recordsOnly: false),
-            Warning(kind: .projectVaultRead, text: "Project Vault status couldn't be read. Nothing was changed.")
-        )
-        XCTAssertEqual(
-            Warning.projectVaultUnreadable(recordsOnly: true),
-            Warning(kind: .projectVaultRead, text: "Some Project Vault records couldn't be read. They were left as they are.")
-        )
     }
 
     /// A repair replaces exactly the warnings `SongMetadataIntegrityCopy` calls

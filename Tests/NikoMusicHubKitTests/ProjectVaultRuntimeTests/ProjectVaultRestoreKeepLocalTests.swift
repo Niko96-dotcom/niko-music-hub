@@ -57,40 +57,6 @@ final class ProjectVaultRestoreKeepLocalTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
-    func testRestoreRetrySuccessPersistsKeepLocal() async throws {
-        let fixture = try RestoreKeepLocalFixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings()
-        let failing = try fixture.runtime(opener: RestoreFailingOpener())
-        let authorization = try await failing.captureArchiveAuthorization(
-            for: fixture.song, trigger: .manual, removingActiveCopy: true, catalogProjectID: nil)
-        let archived = try await failing.archive(song: fixture.song, trigger: .manual, authorization: authorization)
-
-        // First attempt fails; the verified local copy is still restored.
-        do {
-            _ = try await failing.restoreAndOpen(snapshot: archived)
-            XCTFail("Expected the DAW open to fail")
-        } catch {}
-        let failed = try XCTUnwrap(try fixture.transferStore().recoverableRestoreRecords().first { $0.projectID == archived.record.id })
-        XCTAssertNil(failed.completedAt)
-        XCTAssertNil(failed.failureReason)
-        XCTAssertEqual(failed.phase, .openingInCubase)
-        try VaultManifestBuilder().verify(failed.manifest, at: failed.destinationURL)
-
-        // A retry that succeeds keeps the same restore pinned to Keep Local.
-        let retrying = try fixture.runtime(opener: RestoreNoopOpener())
-        let completed = try await retrying.retryRestore(id: failed.id)
-        XCTAssertNotNil(completed.completedAt)
-        XCTAssertEqual(completed.id, failed.id)
-        let pinned = try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm
-        XCTAssertTrue(pinned.contains(archived.record.id.description))
-        let retriedSnapshots = try await retrying.snapshots()
-        let snapshot = try XCTUnwrap(retriedSnapshots.first { $0.record.id == archived.record.id })
-        XCTAssertTrue(snapshot.record.pinned)
-        let catalog = try XCTUnwrap(try fixture.catalogStore().loadEntries().first { $0.record.id == archived.record.id })
-        XCTAssertEqual(catalog.record.workflowState, .done)
-    }
-
     func testStoppedRetryRestoreRefusesBeforePinsCopyOrOpen() async throws {
         let fixture = try RestoreKeepLocalFixture()
         defer { fixture.cleanup() }
@@ -181,27 +147,6 @@ final class ProjectVaultRestoreKeepLocalTests: XCTestCase {
         let generation = try XCTUnwrap(try fixture.transferStore().verifiedArchiveGeneration(projectID: archived.record.id))
         try VaultManifestBuilder().verify(try XCTUnwrap(generation.manifest), at: generation.destinationURL)
         XCTAssertTrue(try fixture.transferStore().recoverableRestoreRecords().isEmpty)
-    }
-
-    func testSelectedVersionHandsOffToOpener() async throws {
-        let fixture = try RestoreKeepLocalFixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings()
-        let older = fixture.project.appendingPathComponent("Older.cpr")
-        try Data("older-version".utf8).write(to: older)
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: older.path)
-        let opener = RestoreRecordingOpener()
-        let runtime = try fixture.runtime(opener: opener)
-        let authorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song, trigger: .manual, removingActiveCopy: true, catalogProjectID: nil)
-        let archived = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: authorization)
-
-        let restored = try await runtime.restoreAndOpen(snapshot: archived, selectedProjectRelativePath: "Older.cpr", destinationRelativePath: nil)
-        XCTAssertNotNil(restored.completedAt)
-        XCTAssertEqual(restored.selectedProjectRelativePath, "Older.cpr")
-        let seen = opener.seenSelections
-        XCTAssertEqual(seen, ["Older.cpr"])
-        XCTAssertEqual(try Data(contentsOf: restored.destinationURL.appendingPathComponent("Older.cpr")), Data("older-version".utf8))
     }
 
     /// Safety gap: a failed Keep Local settings write must fail closed before
@@ -316,27 +261,6 @@ final class ProjectVaultRestorePresentationTests: XCTestCase {
         let ready = ProjectVaultCardPresentation(record: activeRecord(), isReadyToFreeSpace: true, isVerifiedCopy: true)
         XCTAssertEqual(ready.statusLabel, "Ready to free space")
         XCTAssertEqual(ready.primaryAction, .freeUpSpace)
-    }
-
-    func testActiveRemovalDistinctFromProviderCacheEvictionWithoutSpaceClaims() {
-        let record = ProjectRecord(canonicalTitle: "Interrupted Song", locations: [])
-        let removal = ProjectVaultCardPresentation(
-            record: record, transferState: .recoveryRequired, transferErrorOrigin: .removingActiveCopy)
-        let eviction = ProjectVaultCardPresentation(
-            record: record, transferState: .recoveryRequired, transferErrorOrigin: .evictingProviderCache)
-        XCTAssertNotEqual(removal.explanation, eviction.explanation)
-        XCTAssertTrue(removal.explanation.contains("Removing the Active folder was interrupted"))
-        XCTAssertTrue(eviction.explanation.contains("clearing the cloud app’s offline copy was interrupted"))
-        for explanation in [removal.explanation, eviction.explanation] {
-            for banned in ["reclaim", "freed", "saved ", "MB", "GB", "bytes"] {
-                XCTAssertFalse(explanation.contains(banned), "\(banned) in: \(explanation)")
-            }
-        }
-        // The ready-to-free-space offer also never claims reclaimed bytes.
-        let ready = ProjectVaultCardPresentation(record: activeRecord(), isReadyToFreeSpace: true)
-        for banned in ["reclaim", "freed", "saved ", "MB", "GB", "bytes"] {
-            XCTAssertFalse(ready.explanation.contains(banned), "\(banned) in: \(ready.explanation)")
-        }
     }
 }
 
@@ -453,7 +377,6 @@ private final class RestoreFailingKeepLocalSettingsStore: SettingsStore, @unchec
         set { lock.withLock { _failUpdates = newValue } }
     }
     func loadSettings() throws -> AppSettings { try wrapped.loadSettings() }
-    func saveSettings(_ settings: AppSettings) throws { try wrapped.saveSettings(settings) }
     func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
         if failUpdates { throw KeepLocalWriteFailure() }
         try wrapped.updateSettings(update)

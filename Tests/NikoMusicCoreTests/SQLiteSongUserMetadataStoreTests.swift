@@ -3,34 +3,6 @@ import SQLite3
 import XCTest
 
 final class SQLiteSongUserMetadataStoreTests: XCTestCase {
-    func testRoundtripMetadata() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("song-metadata-\(UUID().uuidString).sqlite")
-        let store = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-
-        let metadata = SongUserMetadata(
-            songID: "/tmp/example",
-            virtualTitle: "Virtual",
-            aliases: ["alias-a"],
-            appNote: "remember this",
-            previewSelectionMode: .manual,
-            manualMainPreviewID: "preview-1",
-            ignoredPreviewCandidateIDs: ["ignored-1"],
-            workflowStatus: .prod
-        )
-        try store.upsert(metadata)
-
-        let loaded = try XCTUnwrap(try store.loadAll()["/tmp/example"])
-        XCTAssertEqual(loaded.virtualTitle, "Virtual")
-        XCTAssertEqual(loaded.aliases, ["alias-a"])
-        XCTAssertEqual(loaded.appNote, "remember this")
-        XCTAssertEqual(loaded.previewSelectionMode, .manual)
-        XCTAssertEqual(loaded.manualMainPreviewID, "preview-1")
-        XCTAssertEqual(loaded.ignoredPreviewCandidateIDs, ["ignored-1"])
-        XCTAssertEqual(loaded.workflowStatus, .prod)
-    }
-
     func testLegacyDatabaseMigratesWorkflowStatusColumn() throws {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("song-metadata-legacy-\(UUID().uuidString).sqlite")
@@ -144,22 +116,6 @@ final class SQLiteSongUserMetadataStoreTests: XCTestCase {
         XCTAssertTrue(try store.statusHistory(forSongID: "/tmp/no-status").isEmpty)
     }
 
-    func testLoadAllStatusHistorySpansSongs() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("song-metadata-history-\(UUID().uuidString).sqlite")
-        let store = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-
-        try store.upsertAll([
-            SongUserMetadata(songID: "/tmp/a", workflowStatus: .song, updatedAt: Date(timeIntervalSince1970: 1_000)),
-            SongUserMetadata(songID: "/tmp/b", workflowStatus: .done, updatedAt: Date(timeIntervalSince1970: 2_000)),
-        ])
-
-        let history = try store.loadAllStatusHistory()
-        XCTAssertEqual(history.map(\.songID), ["/tmp/a", "/tmp/b"])
-        XCTAssertEqual(history.map(\.toStatus), [.song, .done])
-    }
-
     func testCorruptRowIsSkippedWithoutHidingGoodRows() throws {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("song-metadata-\(UUID().uuidString).sqlite")
@@ -253,31 +209,6 @@ final class SQLiteSongUserMetadataStoreTests: XCTestCase {
         case open
         case exec
     }
-
-    func testMetadataRoundtripExtendedFields() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("meta-ext-\(UUID().uuidString).sqlite")
-        let store = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-
-        let metadata = SongUserMetadata(
-            songID: "/tmp/song",
-            collaboratorIDs: ["c1"],
-            workflowStatus: .sessionProd,
-            isIgnored: true,
-            cprSelectionMode: .manual,
-            manualMainCPRID: "cpr-1",
-            ignoredCPRVersionIDs: ["cpr-2"]
-        )
-        try store.upsert(metadata)
-        let loaded = try XCTUnwrap(try store.loadAll()["/tmp/song"])
-        XCTAssertEqual(loaded.collaboratorIDs, ["c1"])
-        XCTAssertEqual(loaded.workflowStatus, .sessionProd)
-        XCTAssertTrue(loaded.isIgnored)
-        XCTAssertEqual(loaded.cprSelectionMode, .manual)
-        XCTAssertEqual(loaded.manualMainCPRID, "cpr-1")
-        XCTAssertEqual(loaded.ignoredCPRVersionIDs, ["cpr-2"])
-    }
 }
 
 /// Per-row integrity: one bad row cannot hide good rows, corrupt rows are
@@ -310,67 +241,6 @@ final class SQLiteSongUserMetadataLoadReportTests: XCTestCase {
             Set(report.corruptSongIDs),
             ["/tmp/bad-aliases", "/tmp/bad-ignored", "/tmp/bad-collaborators", "/tmp/bad-cpr"]
         )
-    }
-
-    func testLoadsNeverModifyStoredRows() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("song-metadata-report-\(UUID().uuidString).sqlite")
-        let store = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-
-        try store.upsert(SongUserMetadata(songID: "/tmp/a", virtualTitle: "A", appNote: "note-a", workflowStatus: .prod))
-        try store.upsert(SongUserMetadata(songID: "/tmp/b", virtualTitle: "B"))
-        try executeSQL("UPDATE song_metadata SET aliases_json = '{bad}' WHERE song_id = '/tmp/b';", databaseURL: databaseURL)
-
-        let before = try dumpRows(databaseURL: databaseURL)
-        _ = try store.loadAll()
-        _ = try store.loadAllWithReport()
-        XCTAssertEqual(try dumpRows(databaseURL: databaseURL), before, "reads must leave every stored row byte-identical")
-    }
-
-    func testSQLiteStepErrorsStillThrow() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("song-metadata-report-\(UUID().uuidString).sqlite")
-        let store = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        try store.upsert(SongUserMetadata(songID: "/tmp/a"))
-        try executeSQL("DROP TABLE song_metadata;", databaseURL: databaseURL)
-
-        XCTAssertThrowsError(try store.loadAll())
-        XCTAssertThrowsError(try store.loadAllWithReport())
-    }
-
-    private func dumpRows(databaseURL: URL) throws -> String {
-        var db: OpaquePointer?
-        guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
-            throw SQLiteReportTestError.open
-        }
-        defer { sqlite3_close(db) }
-        let sql = """
-        SELECT song_id, ifnull(virtual_title, ''), aliases_json, ifnull(app_note, ''),
-               preview_selection_mode, ifnull(manual_main_preview_id, ''), ignored_preview_ids_json,
-               updated_at, collaborator_ids_json, is_ignored, cpr_selection_mode,
-               ifnull(manual_main_cpr_id, ''), ignored_cpr_ids_json, ifnull(workflow_status, '')
-        FROM song_metadata ORDER BY song_id;
-        """
-        var statement: OpaquePointer?
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw SQLiteReportTestError.exec
-        }
-        var rows: [String] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            var columns: [String] = []
-            for index in 0 ..< 14 {
-                if let cString = sqlite3_column_text(statement, Int32(index)) {
-                    columns.append(String(cString: cString))
-                } else {
-                    columns.append("<null>")
-                }
-            }
-            rows.append(columns.joined(separator: "\u{1F}"))
-        }
-        return rows.joined(separator: "\n")
     }
 
     private func executeSQL(_ sql: String, databaseURL: URL) throws {

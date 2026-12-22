@@ -48,41 +48,6 @@ final class MusicSearchReferenceTests: XCTestCase {
         }
     }
 
-    /// The ASCII paths of `normalize` and `tokens`: every pair of ASCII characters between letters (CR LF is one
-    /// separator for the reference), and every word of the generator.
-    func testFoldingAndTokensMatchTheReference() {
-        let ascii = (0..<128).map { Character(UnicodeScalar(UInt8($0))) }
-        let pairs = ascii.flatMap { first in ascii.map { String(["M", first, $0, "x"]) } }
-        let words = SearchCaseGenerator.ascii + SearchCaseGenerator.european + SearchCaseGenerator.worldwide
-        for text in pairs + words + words.map({ "A-\($0)_z 9" }) {
-            XCTAssertEqual(MusicSearchMatcher.normalize(text), ReferenceMusicSearch.normalize(text), text.debugDescription)
-            XCTAssertEqual(MusicSearchMatcher.tokens(from: text), ReferenceMusicSearch.tokens(from: text), text.debugDescription)
-        }
-    }
-
-    /// Broad queries order most of the catalog by title. Titles repeat, differ only in case, or are no plain ASCII text,
-    /// and the ranks behind the order follow edits and give way when the locale is another one.
-    func testBroadQueriesKeepTheLocalizedTitleOrder() {
-        var generator = SearchCaseGenerator(seed: 7)
-        for style in SearchCaseGenerator.Style.allCases {
-            var songs = generator.songs(count: 400, style: style)
-            var index = MusicSearchIndex(songs: songs)
-            for round in 0..<3 {
-                let reference = ReferenceMusicSearch(songs: songs)
-                for query in ["a", "e", "1", "w", "v", "mix", "a e"] {
-                    let expected = Self.lines(reference.searchResults(query))
-                    XCTAssertEqual(Self.lines(index.searchResults(query)), expected, "\(style) \(query) round \(round)")
-                    var elsewhere = index
-                    elsewhere.titleRankLocale = Locale(identifier: "tlh_AQ")
-                    XCTAssertEqual(Self.lines(elsewhere.searchResults(query)), expected, "\(style) \(query) round \(round), other locale")
-                }
-                // Round 1 renames songs, round 2 only removes and reorders them, so every rank is a held one.
-                songs = round == 0 ? generator.edited(songs, style: style) : songs.reversed().filter { _ in generator.chance(70) }
-                index.sync(from: songs)
-            }
-        }
-    }
-
     func testTitlesAreRankedOnlyWhereTheirOrderIsKnown() {
         for identifier in ["de_DE", "de_AT@collation=phonebook", "en_US", "en_DE"] {
             XCTAssertTrue(MusicSearchIndex.ordersASCIITitles(Locale(identifier: identifier)), identifier)

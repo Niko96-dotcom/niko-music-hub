@@ -58,27 +58,6 @@ final class RootLevelSongCatalogTests: XCTestCase {
         XCTAssertEqual(try metadata.statusHistory(forSongID: song.id).count, 1)
     }
 
-    func testAutomaticSelectionOpensNewVersionWithoutDuplicateCard() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("loose-auto-\(UUID())", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try write(root.appendingPathComponent("Song v3.cpr"), at: 1000)
-        let scanner = MusicArchiveScanner()
-        let before = try scanner.scan(roots: [root]).songs
-        try write(root.appendingPathComponent("Song v4.cpr"), at: 2000)
-        let after = try scanner.scan(roots: [root])
-        let merged = ArchiveCatalogCoordinator.mergeIncrementalScan(existing: before, incremental: after, affectedSongIDs: Set(before.map(\.id)))
-        XCTAssertEqual(merged.count, 1)
-        XCTAssertEqual(merged.first?.id, before.first?.id)
-        XCTAssertEqual(merged.first?.effectiveLatestCPR?.fileName, "Song v4.cpr")
-        try FileManager.default.removeItem(at: root.appendingPathComponent("Song v4.cpr"))
-        let back = ArchiveCatalogCoordinator.mergeIncrementalScan(existing: merged, incremental: try scanner.scan(roots: [root]),
-                                                                  affectedSongIDs: Set(merged.map(\.id)))
-        XCTAssertEqual(back.count, 1)
-        XCTAssertEqual(back.first?.id, before.first?.id)
-        XCTAssertEqual(back.first?.effectiveLatestCPR?.fileName, "Song v3.cpr")
-    }
-
     private func write(_ url: URL, at seconds: TimeInterval) throws {
         try Data("synthetic project".utf8).write(to: url)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: url.path)

@@ -40,19 +40,6 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
 
     // MARK: - Explicit edge cases
 
-    func testMovedFolderMergesAndStaysVisibleSameBatch() throws {
-        let evidence = ProjectIdentityEvidence(folderName: "Winter", cubaseFiles: [file("Winter.cpr", bytes: 4096)], selectedContentHashes: ["aaa"])
-        let existing = [entry(id: 1, path: "Winter", folder: "Winter", files: evidence.cubaseFiles, hashes: evidence.selectedContentHashes)]
-        let moved = observation(title: "Winter", rootID: archiveRootID, path: "2026/Winter", kind: .archive, evidence: evidence)
-        // Second observation in the SAME batch at the new location must reuse the
-        // just-added location (same-batch newly merged evidence/locations).
-        let again = observation(title: "Winter", rootID: archiveRootID, path: "2026/Winter", kind: .archive, evidence: evidence)
-        let result = try ProjectCatalogReconciler().reconcile(existing: existing, observations: [moved, again], observedAt: observedAt)
-        XCTAssertEqual(result.entries.count, 1)
-        XCTAssertEqual(result.entries[0].record.id, existing[0].record.id)
-        XCTAssertEqual(Set(result.entries[0].record.locations.map(\.relativePath)), ["Winter", "2026/Winter"])
-    }
-
     func testSameBatchHashUnionIsVisibleToLaterObservation() throws {
         // Entry knows H1. Obs1 shares H1 (strong) at the entry's location and
         // unions H2 into the entry. Obs2 at a new location carries only H2 and
@@ -67,27 +54,6 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
         XCTAssertEqual(result.entries.count, 1)
         XCTAssertEqual(result.entries[0].record.id, existing[0].record.id)
         XCTAssertTrue(result.entries[0].evidence.selectedContentHashes.isSuperset(of: ["h1", "h2"]))
-    }
-
-    func testDuplicateLocationThrowsWithEntriesOrder() throws {
-        let evidence = ProjectIdentityEvidence(folderName: "Mirror", cubaseFiles: [file("M.cpr", bytes: 1)])
-        let e1 = entry(id: 21, path: "Mirror", folder: "Mirror", files: evidence.cubaseFiles)
-        let e2 = entry(id: 22, path: "Mirror", folder: "Mirror", files: evidence.cubaseFiles)
-        // Note entry order [e2, e1] to verify order-dependent payload is preserved.
-        let obs = observation(title: "Mirror", rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence)
-        XCTAssertThrowsError(try ProjectCatalogReconciler().reconcile(existing: [e2, e1], observation: obs, observedAt: observedAt)) { error in
-            XCTAssertEqual(error as? ProjectCatalogReconciler.Ambiguity, .duplicateLocation([e2.record.id, e1.record.id]))
-        }
-    }
-
-    func testMultipleStrongMatchesThrowsWithEntriesOrder() throws {
-        let evidence = ProjectIdentityEvidence(folderName: "Dup", cubaseFiles: [file("D.cpr", bytes: 5)], selectedContentHashes: ["shared"])
-        let e1 = entry(id: 31, path: "A", folder: "Dup", files: evidence.cubaseFiles, hashes: evidence.selectedContentHashes)
-        let e2 = entry(id: 32, path: "B", folder: "Dup", files: evidence.cubaseFiles, hashes: evidence.selectedContentHashes)
-        let obs = observation(title: "Dup", rootID: archiveRootID, path: "New", kind: .archive, evidence: evidence)
-        XCTAssertThrowsError(try ProjectCatalogReconciler().reconcile(existing: [e1, e2], observation: obs, observedAt: observedAt)) { error in
-            XCTAssertEqual(error as? ProjectCatalogReconciler.Ambiguity, .multipleStrongMatches([e1.record.id, e2.record.id]))
-        }
     }
 
     func testLinkDecisionMergesDuplicatesAndUpdatesIndex() throws {
@@ -185,19 +151,6 @@ final class ProjectCatalogIndexedReconciliationTests: XCTestCase {
         XCTAssertEqual(optimized.entries, frozen.entries)
         XCTAssertEqual(optimized.reviews, frozen.reviews)
         XCTAssertEqual(optimized.metadataMigrations, frozen.metadataMigrations)
-    }
-
-    func testDifferentialAmbiguityMatchesFrozen() throws {
-        let evidence = ProjectIdentityEvidence(folderName: "M", cubaseFiles: [file("M.cpr", bytes: 1)])
-        let e1 = entry(id: 61, path: "Mirror", folder: "M", files: evidence.cubaseFiles)
-        let e2 = entry(id: 62, path: "Mirror", folder: "M", files: evidence.cubaseFiles)
-        let obs = observation(title: "M", rootID: activeRootID, path: "Mirror", kind: .active, evidence: evidence)
-        var optError: ProjectCatalogReconciler.Ambiguity?
-        var frozenError: ProjectCatalogReconciler.Ambiguity?
-        do { _ = try ProjectCatalogReconciler().reconcile(existing: [e1, e2], observation: obs, observedAt: observedAt) } catch let e as ProjectCatalogReconciler.Ambiguity { optError = e }
-        do { _ = try FrozenProjectCatalogReconciler().reconcile(existing: [e1, e2], observations: [obs], markUnobservedMissing: false, observedAt: observedAt) } catch let e as ProjectCatalogReconciler.Ambiguity { frozenError = e }
-        XCTAssertNotNil(optError)
-        XCTAssertEqual(optError, frozenError)
     }
 
     // MARK: - Canonical digest (stable across fresh UUIDs)

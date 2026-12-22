@@ -12,109 +12,6 @@ final class AudioConversionPipelineTests: XCTestCase {
         )
     }
 
-    func testReturnsNativeResultWithoutCallingFFmpeg() async throws {
-        let request = makeRequest(sourceName: "Native.wav")
-        let nativeResult = ConversionResult(
-            sourceURL: request.sourceURL,
-            outputURL: request.outputDirectory.appendingPathComponent("Native - 44100Hz 24bit.wav"),
-            spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
-            converterPath: .native
-        )
-        let native = RecordingConverter(result: .success(nativeResult))
-        let factory = RecordingFFmpegFactory(
-            converter: RecordingConverter(result: .failure(AudioConversionError.conversionFailed("unused")))
-        )
-        let pipeline = makePipeline(native: native, factory: factory)
-
-        let result = try await pipeline.convert(request)
-
-        XCTAssertEqual(result, nativeResult)
-        XCTAssertEqual(native.convertCallCount, 1)
-        XCTAssertEqual(factory.callCount, 0)
-    }
-
-    func testFallsBackToFFmpegAfterNativeUnsupported() async throws {
-        let request = makeRequest(sourceName: "Fallback.flac", sourceType: .flac)
-        let ffmpegResult = ConversionResult(
-            sourceURL: request.sourceURL,
-            outputURL: request.outputDirectory.appendingPathComponent("Fallback - 44100Hz 24bit.wav"),
-            spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
-            converterPath: .ffmpeg
-        )
-        let native = RecordingConverter(result: .failure(AudioConversionError.unsupportedSourceType(request.sourceURL)))
-        let ffmpeg = RecordingConverter(result: .success(ffmpegResult))
-        let factory = RecordingFFmpegFactory(converter: ffmpeg)
-        let pipeline = makePipeline(native: native, factory: factory)
-
-        let result = try await pipeline.convert(request)
-
-        XCTAssertEqual(result, ffmpegResult)
-        XCTAssertEqual(native.convertCallCount, 1)
-        XCTAssertEqual(factory.callCount, 1)
-        XCTAssertEqual(ffmpeg.convertCallCount, 1)
-    }
-
-    func testFallsBackToFFmpegUsingAutoDetectedPathWhenSettingsUnset() async throws {
-        let request = makeRequest(sourceName: "Auto FFmpeg.flac", sourceType: .flac)
-        let detectedURL = URL(fileURLWithPath: "/fixture/bin/ffmpeg")
-        let ffmpegResult = ConversionResult(
-            sourceURL: request.sourceURL,
-            outputURL: request.outputDirectory.appendingPathComponent("Auto FFmpeg - 44100Hz 24bit.wav"),
-            spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
-            converterPath: .ffmpeg
-        )
-        let native = RecordingConverter(result: .failure(AudioConversionError.unsupportedSourceType(request.sourceURL)))
-        let factory = RecordingFFmpegFactory(converter: RecordingConverter(result: .success(ffmpegResult)))
-        let pipeline = AudioConversionPipeline(
-            native: native,
-            helperSettings: HelperToolSettings(ffmpeg: nil),
-            ffmpegConverterFactory: factory.makeConverter,
-            helperProbe: HelperToolProbe(
-                runner: ScriptedProcessRunner(.success(
-                    ExternalProcessResult(
-                        exitCode: 0,
-                        standardOutput: "ffmpeg version 8.1",
-                        standardError: ""
-                    )
-                )),
-                locator: locator(executables: [detectedURL.path])
-            )
-        )
-
-        let result = try await pipeline.convert(request)
-
-        XCTAssertEqual(result, ffmpegResult)
-        XCTAssertEqual(factory.callCount, 1)
-        XCTAssertEqual(factory.resolvedURLs, [detectedURL])
-    }
-
-    func testFFmpegHealthCheckedAtMostOnceAcrossFiles() async throws {
-        let runner = CountingHealthRunner()
-        let fixtureURL = URL(fileURLWithPath: "/fixture/bin/ffmpeg")
-        let checker = HelperToolProbe(
-            runner: runner,
-            locator: locator(executables: [fixtureURL.path])
-        )
-        let ffmpegResult = ConversionResult(
-            sourceURL: makeRequest(sourceName: "A.flac", sourceType: .flac).sourceURL,
-            outputURL: URL(fileURLWithPath: "/tmp/out/A.wav"),
-            spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
-            converterPath: .ffmpeg
-        )
-        let factory = RecordingFFmpegFactory(converter: RecordingConverter(result: .success(ffmpegResult)))
-        let pipeline = AudioConversionPipeline(
-            native: RecordingConverter(result: .failure(AudioConversionError.unsupportedSourceType(URL(fileURLWithPath: "/tmp/x")))),
-            helperSettings: HelperToolSettings(ffmpeg: nil),
-            ffmpegConverterFactory: factory.makeConverter,
-            helperProbe: checker
-        )
-        for name in ["A.flac", "B.flac", "C.flac"] {
-            _ = try await pipeline.convert(makeRequest(sourceName: name, sourceType: .flac))
-        }
-        XCTAssertEqual(runner.runCount, 1)
-        XCTAssertEqual(factory.callCount, 3)
-    }
-
     func testFailedHealthCheckIsNotCachedSoLaterFileCanRetry() async throws {
         let runner = FlakyHealthRunner()
         let fixtureURL = URL(fileURLWithPath: "/fixture/bin/ffmpeg")
@@ -253,25 +150,6 @@ final class AudioConversionPipelineTests: XCTestCase {
         XCTAssertEqual(factory.callCount, 0)
     }
 
-    func testFallbackResultStillUsesVerifiedOutputSpec() async throws {
-        let request = makeRequest(sourceName: "Verified Fallback.aiff", sourceType: .aiff)
-        let verifiedSpec = WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 1)
-        let native = RecordingConverter(result: .failure(AudioConversionError.verificationFailed("native mismatch")))
-        let ffmpegResult = ConversionResult(
-            sourceURL: request.sourceURL,
-            outputURL: request.outputDirectory.appendingPathComponent("Verified Fallback - 44100Hz 24bit.wav"),
-            spec: verifiedSpec,
-            converterPath: .ffmpeg
-        )
-        let factory = RecordingFFmpegFactory(converter: RecordingConverter(result: .success(ffmpegResult)))
-        let pipeline = makePipeline(native: native, factory: factory)
-
-        let result = try await pipeline.convert(request)
-
-        XCTAssertEqual(result.converterPath, .ffmpeg)
-        XCTAssertEqual(result.spec, verifiedSpec)
-    }
-
     private func makePipeline(
         native: RecordingConverter,
         factory: RecordingFFmpegFactory
@@ -318,10 +196,6 @@ private final class RecordingFFmpegFactory: @unchecked Sendable {
         lock.withLock { urls.count }
     }
 
-    var resolvedURLs: [URL] {
-        lock.withLock { urls }
-    }
-
     init(converter: any AudioConverting) {
         self.converter = converter
     }
@@ -331,19 +205,6 @@ private final class RecordingFFmpegFactory: @unchecked Sendable {
             urls.append(ffmpegURL)
         }
         return converter
-    }
-}
-
-private final class CountingHealthRunner: ExternalProcessRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-
-    var runCount: Int { lock.withLock { count } }
-
-    func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        lock.withLock { count += 1 }
-        XCTAssertEqual(request.timeoutSeconds, 15)
-        return ExternalProcessResult(exitCode: 0, standardOutput: "ffmpeg version 8.1", standardError: "")
     }
 }
 

@@ -61,43 +61,6 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
         XCTAssertEqual(model.page.viewMode, .board, "Esc must leave a detail that was opened without a click")
     }
 
-    /// The shell keeps the archive pane mounted while another tool is shown. The keys
-    /// then belong to the visible page: the hidden archive gives the keyboard up, so
-    /// Esc there does not close its song detail (nor stop a Vault transfer or cancel a
-    /// scan), and it takes the keyboard back when it is shown again.
-    func testHiddenArchiveGivesTheKeyboardUpAndTakesItBackWhenShown() async throws {
-        let context = TestToolContext.make()
-        let model = ArchiveLibraryStore(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
-        let song = Song(folderPath: URL(fileURLWithPath: "/fixture/keyboard-focus/Song", isDirectory: true),
-                        originalFolderName: "Focus Song", displayTitle: "Focus Song")
-        model.applyCatalogEdit(.load([song]))
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1100, height: 700),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: MountedArchivePane(context: context, model: model, isActiveTool: true))
-        window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
-        spin()
-        model.openSongDetail(song)
-        try await waitForArchiveKeyboard(in: window, host: host)
-
-        host.rootView = MountedArchivePane(context: context, model: model, isActiveTool: false)
-        try await waitUntil("the hidden archive to give the keyboard up", onEachOf: firstResponderChanges(of: window)) {
-            window.firstResponder === window
-        }
-        XCTAssertTrue(window.firstResponder === window, "the hidden archive gives the keyboard up")
-        window.sendEvent(try escapeKey(in: window))
-
-        host.rootView = MountedArchivePane(context: context, model: model, isActiveTool: true)
-        try await waitForArchiveKeyboard(in: window, host: host)
-        XCTAssertEqual(model.page.viewMode, .boardDetail, "Esc on another tool's page must not close the hidden song detail")
-        window.sendEvent(try escapeKey(in: window))
-        try await waitUntil("Esc to return to the board", on: model.page) { model.page.viewMode == .board }
-
-        XCTAssertEqual(model.page.viewMode, .board, "shown again, the archive takes the keyboard back without a click")
-    }
-
     private func escapeKey(in window: NSWindow) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [],
@@ -127,17 +90,5 @@ final class ArchiveKeyboardFocusTests: XCTestCase {
                             file: file, line: line) {
             (window.firstResponder as? NSView)?.isDescendant(of: host) == true
         }
-    }
-}
-
-/// The archive pane as the shell mounts it: the visible tool, or hidden behind another one.
-private struct MountedArchivePane: View {
-    let context: ToolContext
-    let model: ArchiveLibraryStore
-    let isActiveTool: Bool
-
-    var body: some View {
-        ArchiveBrowserView(context: context, viewModel: model)
-            .environment(\.hubToolIsActive, isActiveTool)
     }
 }

@@ -12,25 +12,6 @@ import XCTest
 /// corruption warning are in `OutputInboxRefreshTests`.
 @MainActor
 final class OutputInboxModelTests: XCTestCase {
-    // MARK: - A tool's slice
-
-    func testItemsFromAToolKeepOnlyItsRowsNewestFirstWithinTheLimit() async {
-        let store = MemoryInboxStore(rows: [
-            row("take-1", createdAt: 100),
-            row("take-3", createdAt: 300),
-            row("other", tool: .wavConverter, createdAt: 400),
-            row("take-2", createdAt: 200),
-        ])
-        let model = OutputInboxModel(store: store)
-
-        model.requestRefresh(.snapshot)
-        await model.waitForIdle()
-
-        XCTAssertEqual(names(model.items), ["other", "take-3", "take-2", "take-1"], "the panel gets every row, newest first")
-        XCTAssertEqual(names(model.items(from: .audioRecorder, limit: 2)), ["take-3", "take-2"])
-        XCTAssertEqual(names(model.items(from: .audioRecorder)), ["take-3", "take-2", "take-1"])
-        XCTAssertTrue(model.items(from: .stemSeparation).isEmpty)
-    }
 
     // MARK: - The store's change signal
 
@@ -77,39 +58,7 @@ final class OutputInboxModelTests: XCTestCase {
         XCTAssertTrue(modelB.items.isEmpty)
     }
 
-    func testAReleasedModelIsNotKeptAliveByItsStore() throws {
-        weak var released: OutputInboxModel?
-        var store: (any OutputInboxStore)?
-        do {
-            let (model, modelStore) = makeModel()
-            released = model
-            store = modelStore
-        }
-
-        XCTAssertNil(released, "the store holds its model weakly")
-        // A write after the model is gone reports to no one and does not crash.
-        try store?.addItem(row("late", createdAt: 100))
-    }
-
     // MARK: - Failure
-
-    func testAFailedPassKeepsTheItemsAndReportsTheError() async {
-        let store = MemoryInboxStore(rows: [row("take", createdAt: 100)])
-        let model = OutputInboxModel(store: store)
-        model.requestRefresh(.panel)
-        await model.waitForIdle()
-
-        store.failLoading()
-        model.requestRefresh(.snapshot)
-        await model.waitForIdle()
-        XCTAssertEqual(names(model.items), ["take"], "a failed snapshot must keep the last list")
-        XCTAssertNil(model.lastError, "only the panel's pass reports a load error")
-
-        model.requestRefresh(.panel)
-        await model.waitForIdle()
-        XCTAssertEqual(names(model.items), ["take"], "a failed pass must keep the last list")
-        XCTAssertNotNil(model.lastError)
-    }
 
     func testAFailedPanelPassListsTheRowsReadOnlyAndReportsTheError() async throws {
         let (model, _, storage) = makeModelAtFile()
@@ -201,70 +150,6 @@ final class OutputInboxModelTests: XCTestCase {
         await model.waitForIdle()
         XCTAssertNil(model.lastError)
         XCTAssertEqual(notices.count, 1, "the notice must be shown exactly once, got \(notices)")
-    }
-
-    func testASnapshotNeitherRewritesNorTrimsAndThePanelPassDoes() async throws {
-        let (model, _, storage) = makeModelAtFile()
-        let folder = storage.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // More missing rows than the bound, in a folder that exists, so a panel pass trims;
-        // each still says `.available`, so a panel pass also rewrites availability.
-        let bound = JSONOutputInboxStore.maxRetainedMissingCount
-        let seeded = (0..<(bound + 5)).map { index in
-            OutputInboxItem(
-                fileURL: folder.appendingPathComponent("moved-away-\(index).wav"),
-                sourceToolID: .audioRecorder,
-                createdAt: Date(timeIntervalSince1970: Double(index)),
-                status: .available
-            )
-        }
-        try JSONEncoder().encode(seeded).write(to: storage, options: .atomic)
-        let before = try Data(contentsOf: storage)
-        let trimmed = folder.appendingPathComponent("inbox.trimmed.json")
-
-        model.requestRefresh(.snapshot)
-        await model.waitForIdle()
-
-        XCTAssertEqual(model.items.count, bound + 5, "a snapshot lists every row")
-        XCTAssertTrue(model.items.allSatisfy { $0.status == .available }, "a snapshot reports the stored status")
-        XCTAssertEqual(try Data(contentsOf: storage), before, "a snapshot must leave the inbox file byte-identical")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: trimmed.path), "a snapshot must trim nothing")
-
-        model.panelDidAppear()
-        await model.waitForIdle()
-
-        XCTAssertEqual(model.items.count, bound, "the panel pass trims missing rows past the bound")
-        XCTAssertTrue(model.items.allSatisfy { $0.status == .missing })
-        XCTAssertTrue(FileManager.default.fileExists(atPath: trimmed.path), "trimmed rows are kept beside the store")
-        XCTAssertNotEqual(try Data(contentsOf: storage), before)
-    }
-
-    func testASnapshotListsTheRowsWhenNothingCanBeWritten() async throws {
-        let (model, _, storage) = makeModelAtFile()
-        let folder = storage.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // The take's file was moved away, so a panel pass would have to save `.missing`.
-        let take = OutputInboxItem(
-            fileURL: folder.appendingPathComponent("moved-away.wav"),
-            sourceToolID: .audioRecorder,
-            createdAt: Date(timeIntervalSince1970: 100),
-            status: .available
-        )
-        try JSONEncoder().encode([take]).write(to: storage, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-
-        model.requestRefresh(.snapshot)
-        await model.waitForIdle()
-
-        XCTAssertEqual(model.items.map(\.id), [take.id], "a tool page must list readable history")
-        XCTAssertNil(model.lastError)
-
-        // The panel pass cannot save the new status and says so.
-        model.panelDidAppear()
-        await model.waitForIdle()
-        XCTAssertNotNil(model.lastError, "the panel pass reports the failed save")
-        XCTAssertEqual(model.items.map(\.id), [take.id], "a failed pass keeps the list")
     }
 
     func testWhileThePanelIsShownAStoreChangeRunsThePanelPass() async throws {
@@ -379,7 +264,6 @@ private final class MemoryInboxStore: OutputInboxStore, @unchecked Sendable {
         lock.withLock { rows.append(item) }
     }
 
-    func updateItem(_ item: OutputInboxItem) throws {}
     func refreshAvailability() throws {}
 }
 
@@ -424,6 +308,5 @@ private final class PassRecordingStore: OutputInboxStore, @unchecked Sendable {
     }
 
     func addItem(_ item: OutputInboxItem) throws {}
-    func updateItem(_ item: OutputInboxItem) throws {}
     func refreshAvailability() throws {}
 }

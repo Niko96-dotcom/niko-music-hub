@@ -14,10 +14,6 @@ package final class TestArchiveRootWatcher: ArchiveRootWatching, @unchecked Send
         return true
     }
 
-    package func stop() {
-        lock.withLock { onChange = nil }
-    }
-
     package func simulateFilesystemChange(paths: [URL]) {
         guard let onChange = lock.withLock({ onChange }) else { return }
         Task { @MainActor in

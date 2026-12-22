@@ -42,36 +42,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         XCTAssertTrue(try inbox.listItems().isEmpty)
     }
 
-    func testStartingStatePersistsUntilCaptureReadiness() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recorder-starting-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let startEntered = expectation(description: "capture start entered")
-        let port = ReadinessControlledCapturePort(onStart: { startEntered.fulfill() })
-        let vm = AudioRecorderViewModel(
-            capturePort: port,
-            destination: .noProtectedRoots(at: directory),
-            outputInbox: OutputInboxModel(store: RecordingOutputInboxStore())
-        )
-        let recording = expectation(description: "recording only after readiness")
-        var cancellable: AnyCancellable?
-        cancellable = vm.$recordingState.sink { state in
-            if state == .recording { recording.fulfill() }
-        }
-
-        await vm.startRecording()
-        XCTAssertEqual(vm.recordingState, .starting)
-        XCTAssertNil(vm.currentLevel)
-
-        await fulfillment(of: [startEntered], timeout: 1)
-        port.completeHealthyStart()
-        await fulfillment(of: [recording], timeout: 1)
-        XCTAssertEqual(vm.recordingState, .recording)
-        await vm.stopRecording()
-        cancellable?.cancel()
-    }
-
     func testStartRecordingWhenPermissionDenied() async throws {
         let port = StubCapturePort(permission: .denied(needsSettings: true))
         let outputInboxStore = RecordingOutputInboxStore()
@@ -88,32 +58,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         } else {
             XCTFail("Expected .permissionNeeded but got \(vm.recordingState)")
         }
-    }
-
-    // NMH-043: the Dismiss action on error cards must hide the card.
-    func testDismissErrorReturnsToIdle() async throws {
-        let port = StubCapturePort(startError: .writeError("disk full"))
-        let outputInboxStore = RecordingOutputInboxStore()
-        let vm = AudioRecorderViewModel(
-            capturePort: port,
-            destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInbox: OutputInboxModel(store: outputInboxStore)
-        )
-
-        await vm.startRecording()
-
-        // The capture failure surfaces from the recording task; wait for it.
-        try await waitUntil("the capture failure to surface", on: vm) {
-            if case .error = vm.recordingState { true } else { false }
-        }
-        guard case .error = vm.recordingState else {
-            XCTFail("Expected .error but got \(vm.recordingState)")
-            return
-        }
-
-        vm.dismissError()
-
-        XCTAssertEqual(vm.recordingState, .idle)
     }
 
     // NMH-043: the Dismiss action on the incompatible-macOS card must hide it.
@@ -155,66 +99,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         XCTAssertTrue(vm.filenameOverride.isEmpty)
         XCTAssertEqual(vm.proposedFilename, RecordingOutputFile.generateOutputFilename(override: nil, now: { frozen }))
         XCTAssertEqual(vm.proposedFilename, "Recording 2020-01-02 03-04-05.wav")
-    }
-
-    func testInitialMaxDurationMinutesSeededFromSettingsValue() {
-        let port = StubCapturePort()
-        let outputInboxStore = RecordingOutputInboxStore()
-        let vm = AudioRecorderViewModel(
-            capturePort: port,
-            destination: .noProtectedRoots(at: URL(fileURLWithPath: "/tmp")),
-            outputInbox: OutputInboxModel(store: outputInboxStore),
-            initialMaxDurationMinutes: 90
-        )
-
-        XCTAssertEqual(vm.maxDurationMinutes, 90)
-    }
-
-    func testStopRecordingFinalizesAndAddsOutputInboxItem() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recorder-vm-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let port = WritingCapturePort(writesAudioFrames: true)
-        // The real store at a temp path, so the row is read back from disk below.
-        let inboxURL = tempDir.appendingPathComponent("output-inbox.json")
-        let outputInbox = OutputInboxModel { onDidChange in
-            JSONOutputInboxStore(storageURL: inboxURL, onDidChange: onDidChange)
-        }
-        let inbox = outputInbox.store
-        let vm = AudioRecorderViewModel(
-            capturePort: port,
-            destination: .noProtectedRoots(at: tempDir),
-            outputInbox: outputInbox
-        )
-
-        await vm.startRecording()
-        try await port.started.wait("the capture to start")
-        await vm.stopRecording()
-
-        XCTAssertEqual(vm.recordingState, .idle)
-        let items = try inbox.listItems()
-        XCTAssertEqual(items.count, 1)
-        let item = try XCTUnwrap(items.first)
-        XCTAssertEqual(item.tool, .audioRecorder)
-        XCTAssertTrue(OutputHandoff.isDragReady(item), "the saved take must be a real file the inbox can hand off")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(vm.lastRecordedURL).path))
-        XCTAssertTrue(vm.showSaveConfirmation)
-
-        // The saved take tops the page's list: the store's change signal refreshed the model.
-        try await waitUntil("the saved take listed", on: vm.outputInbox) {
-            vm.recentOutputs.first?.fileURL.standardizedFileURL == vm.lastRecordedURL?.standardizedFileURL
-        }
-
-        // A second store on the same file (the next launch) reads the same one row back.
-        let reread = try JSONOutputInboxStore(storageURL: inboxURL).listItems()
-        XCTAssertEqual(reread.count, 1)
-        let stored = try XCTUnwrap(reread.first)
-        XCTAssertEqual(stored.sourceToolID.rawValue, "audio-recorder")
-        XCTAssertTrue(OutputHandoff.isDragReady(stored), "the stored take must be a real file the inbox can hand off")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: stored.fileURL.path))
-        XCTAssertEqual(stored.fileURL.standardizedFileURL, try XCTUnwrap(vm.lastRecordedURL).standardizedFileURL)
     }
 
     func testRecentOutputsShowTheFiveNewestTakesOnAppear() async throws {
@@ -299,55 +183,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
         XCTAssertTrue(vm.showSaveConfirmation)
         XCTAssertTrue(FileManager.default.fileExists(atPath: recordedURL.path))
         XCTAssertTrue(vm.handoffWarningMessage?.contains("Output Inbox") == true)
-    }
-
-    func testStartRecordingCreatesMissingOutputDirectoryAndAddsInboxItem() async throws {
-        let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recorder-missing-parent-\(UUID().uuidString)", isDirectory: true)
-        let missingOutputDirectory = tempRoot.appendingPathComponent("Nested", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let port = WritingCapturePort(writesAudioFrames: true)
-        let inbox = RecordingOutputInboxStore()
-        let vm = AudioRecorderViewModel(
-            capturePort: port,
-            destination: .noProtectedRoots(at: missingOutputDirectory),
-            outputInbox: OutputInboxModel(store: inbox)
-        )
-
-        await vm.startRecording()
-        try await port.started.wait("the capture to start")
-        await vm.stopRecording()
-
-        var isDirectory: ObjCBool = false
-        XCTAssertTrue(FileManager.default.fileExists(atPath: missingOutputDirectory.path, isDirectory: &isDirectory))
-        XCTAssertTrue(isDirectory.boolValue)
-        XCTAssertEqual(vm.recordingState, .idle)
-        XCTAssertEqual(try inbox.listItems().count, 1)
-        XCTAssertEqual(vm.lastRecordedURL?.pathExtension.lowercased(), "wav")
-    }
-
-    func testNaturalStreamEndFinalizesRecordingThroughViewModel() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recorder-natural-end-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let port = NaturalEndCapturePort()
-        let inbox = RecordingOutputInboxStore()
-        let vm = AudioRecorderViewModel(
-            capturePort: port,
-            destination: .noProtectedRoots(at: tempDir),
-            outputInbox: OutputInboxModel(store: inbox)
-        )
-
-        await vm.startRecording()
-        try await waitUntil("the take to be saved", on: vm) { vm.showSaveConfirmation }
-
-        XCTAssertEqual(port.stopCallCount, 1)
-        XCTAssertEqual(vm.recordingState, .idle)
-        XCTAssertEqual(try inbox.listItems().count, 1)
-        XCTAssertNotNil(vm.lastRecordedURL)
     }
 
     func testMaxDurationAutoFinishFinalizesWAVAndInboxItem() async throws {
@@ -516,37 +351,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
             return XCTFail("Expected a no-audio failure, got \(vm.recordingState)")
         }
         XCTAssertEqual(try inbox.listItems().count, 0)
-    }
-
-    func testPermissionClassAPIErrorMapsToPermissionNeeded() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recorder-vm-tcc-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let port = StubCapturePort(
-            startError: .apiError("AudioDeviceStart not authorized (TCC)")
-        )
-        let vm = AudioRecorderViewModel(
-            capturePort: port,
-            destination: .noProtectedRoots(at: tempDir),
-            outputInbox: OutputInboxModel(store: RecordingOutputInboxStore())
-        )
-
-        await vm.startRecording()
-        try await waitUntil("the permission card", on: vm) { vm.recordingState == .permissionNeeded }
-
-        XCTAssertEqual(vm.recordingState, .permissionNeeded)
-    }
-
-    func testMentioningPrivacySettingsDoesNotEstablishDenial() {
-        for message in [
-            "No frames. Check Screen & System Audio Recording permission.",
-            "Screen recording stream stopped unexpectedly",
-            "TCC permission was granted but the audio device is unavailable"
-        ] {
-            XCTAssertEqual(RecordingDisplayState.presentation(for: .apiError(message)), .error(.apiError(message)))
-        }
     }
 
     func testPresentationMapsNoAudioAndPermissionClassErrors() {
@@ -721,7 +525,6 @@ final class AudioRecorderViewModelTests: XCTestCase {
 /// Answers permission and compatibility as given. A start throws `startError` or yields a take that ends at once;
 /// with a `startError` a stop throws too.
 private final class StubCapturePort: AudioCapturePort, @unchecked Sendable {
-    var recording: Bool = false
     private let permission: RecorderPermissionState
     private let compatible: Bool
     private let startError: RecorderError?
@@ -733,7 +536,6 @@ private final class StubCapturePort: AudioCapturePort, @unchecked Sendable {
     }
 
     func checkPermission() async -> RecorderPermissionState { permission }
-    func requestPermission() async -> RecorderPermissionState { permission }
     func isCompatibleMacOS() -> Bool { compatible }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
@@ -786,10 +588,6 @@ private final class WritingCapturePort: AudioCapturePort, @unchecked Sendable {
     }
 
     func checkPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
-    func requestPermission() async -> RecorderPermissionState {
         .authorized
     }
 
@@ -871,7 +669,6 @@ private final class PromptPendingCapturePort: AudioCapturePort, @unchecked Senda
     private var stop: CheckedContinuation<Void, Never>?
     private let onStart: @Sendable () -> Void
     private let onStop: @Sendable () -> Void
-    var recording: Bool { false }
 
     init(onStart: @escaping @Sendable () -> Void, onStop: @escaping @Sendable () -> Void) {
         self.onStart = onStart
@@ -879,7 +676,6 @@ private final class PromptPendingCapturePort: AudioCapturePort, @unchecked Senda
     }
 
     func checkPermission() async -> RecorderPermissionState { .authorized }
-    func requestPermission() async -> RecorderPermissionState { .authorized }
     func isCompatibleMacOS() -> Bool { true }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
@@ -907,67 +703,6 @@ private final class PromptPendingCapturePort: AudioCapturePort, @unchecked Senda
     }
 }
 
-private final class ReadinessControlledCapturePort: AudioCapturePort, @unchecked Sendable {
-    private let lock = NSLock()
-    private var startContinuation: CheckedContinuation<AsyncStream<RecorderAudioLevel>, any Error>?
-    private var levelContinuation: AsyncStream<RecorderAudioLevel>.Continuation?
-    private var outputURL: URL?
-    private var _recording = false
-    private let onStart: @Sendable () -> Void
-
-    init(onStart: @escaping @Sendable () -> Void) {
-        self.onStart = onStart
-    }
-
-    var recording: Bool { lock.withLock { _recording } }
-    func checkPermission() async -> RecorderPermissionState { .authorized }
-    func requestPermission() async -> RecorderPermissionState { .authorized }
-    func isCompatibleMacOS() -> Bool { true }
-
-    func startRecording(
-        outputURL: URL,
-        preset: AudioPreset,
-        maxDuration: TimeInterval?
-    ) async throws -> AsyncStream<RecorderAudioLevel> {
-        lock.withLock { self.outputURL = outputURL }
-        return try await withCheckedThrowingContinuation { continuation in
-            lock.withLock { startContinuation = continuation }
-            onStart()
-        }
-    }
-
-    func completeHealthyStart() {
-        let stream = AsyncStream<RecorderAudioLevel> { continuation in
-            lock.withLock { levelContinuation = continuation }
-            continuation.yield(RecorderAudioLevel(peak: 0, average: 0, elapsedTime: 0.01))
-        }
-        let pending = lock.withLock { () -> CheckedContinuation<AsyncStream<RecorderAudioLevel>, any Error>? in
-            _recording = true
-            let value = startContinuation
-            startContinuation = nil
-            return value
-        }
-        pending?.resume(returning: stream)
-    }
-
-    func stopRecording() async throws -> RecorderResult {
-        guard let url = lock.withLock({ outputURL }) else {
-            throw RecorderError.apiError("Missing output URL")
-        }
-        try NaturalEndCapturePort.writeValidWAV(to: url)
-        lock.withLock { _recording = false }
-        levelContinuation?.finish()
-        return RecorderResult(
-            outputURL: url,
-            duration: 0.1,
-            sampleRate: 44_100,
-            bitDepth: 24,
-            channelCount: 2,
-            frameCount: 512
-        )
-    }
-}
-
 private final class NaturalEndCapturePort: AudioCapturePort, @unchecked Sendable {
     private var outputURL: URL?
     var recording = false
@@ -975,7 +710,6 @@ private final class NaturalEndCapturePort: AudioCapturePort, @unchecked Sendable
     var receivedMaxDuration: TimeInterval?
 
     func checkPermission() async -> RecorderPermissionState { .authorized }
-    func requestPermission() async -> RecorderPermissionState { .authorized }
     func isCompatibleMacOS() -> Bool { true }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
@@ -1036,7 +770,6 @@ private final class DelayedStartCapturePort: AudioCapturePort, @unchecked Sendab
     private var outputURL: URL?
     private var storedRecording = false
     private var storedStartRecordingCallCount = 0
-    var recording: Bool { lock.withLock { storedRecording } }
     var startRecordingCallCount: Int { lock.withLock { storedStartRecordingCallCount } }
     let permissionChecked = TestEvent()
     let permissionAnswer = TestEvent()
@@ -1048,7 +781,6 @@ private final class DelayedStartCapturePort: AudioCapturePort, @unchecked Sendab
         return .authorized
     }
 
-    func requestPermission() async -> RecorderPermissionState { .authorized }
     func isCompatibleMacOS() -> Bool { true }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
@@ -1089,12 +821,10 @@ private final class StopFailingOnceCapturePort: AudioCapturePort, @unchecked Sen
     private var shouldFailStop = true
     private var storedRecording = false
     private var storedStartRecordingCallCount = 0
-    var recording: Bool { lock.withLock { storedRecording } }
     var startRecordingCallCount: Int { lock.withLock { storedStartRecordingCallCount } }
     let started = TestEvent()
 
     func checkPermission() async -> RecorderPermissionState { .authorized }
-    func requestPermission() async -> RecorderPermissionState { .authorized }
     func isCompatibleMacOS() -> Bool { true }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {

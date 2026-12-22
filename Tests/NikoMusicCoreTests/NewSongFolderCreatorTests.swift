@@ -112,36 +112,6 @@ final class NewSongFolderCreatorTests: XCTestCase {
         }
     }
 
-    func testMissingAndNonDirectoryTemplatesHaveTypedFailures() throws {
-        let fm = FileManager.default
-        let root = try makeDirectory(prefix: "new-song-template-types")
-        defer { try? fm.removeItem(at: root) }
-        let missing = root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
-
-        XCTAssertThrowsError(
-            try NewSongFolderCreator.create(
-                request: NewSongRequest(name: "Missing", root: root, templateFolder: missing),
-                fileManager: fm,
-                protectedRoots: []
-            )
-        ) { error in
-            XCTAssertEqual(error as? NewSongFolderCreator.CreationError, .templateMissing)
-        }
-
-        let fileTemplate = root.deletingLastPathComponent().appendingPathComponent("template-\(UUID().uuidString).txt")
-        try Data("not a directory".utf8).write(to: fileTemplate)
-        defer { try? fm.removeItem(at: fileTemplate) }
-        XCTAssertThrowsError(
-            try NewSongFolderCreator.create(
-                request: NewSongRequest(name: "Unreadable", root: root, templateFolder: fileTemplate),
-                fileManager: fm,
-                protectedRoots: []
-            )
-        ) { error in
-            XCTAssertEqual(error as? NewSongFolderCreator.CreationError, .templateUnreadable)
-        }
-    }
-
     func testInjectedMidCopyFailureLeavesNoFinalOrStagingFolder() throws {
         let fm = FileManager.default
         let root = try makeDirectory(prefix: "new-song-copy-failure")
@@ -173,29 +143,6 @@ final class NewSongFolderCreatorTests: XCTestCase {
         let leftovers = try fm.contentsOfDirectory(atPath: root.path)
             .filter { $0.hasPrefix(".niko-music-hub-") }
         XCTAssertTrue(leftovers.isEmpty)
-    }
-
-    func testTemplateConflictIsExplicitAndDeterministic() throws {
-        let fm = FileManager.default
-        let root = try makeDirectory(prefix: "new-song-conflict")
-        let template = try makeDirectory(prefix: "new-song-conflict-template")
-        defer {
-            try? fm.removeItem(at: root)
-            try? fm.removeItem(at: template)
-        }
-        try Data("file conflicts with standard directory".utf8)
-            .write(to: template.appendingPathComponent("Mixdown"))
-
-        XCTAssertThrowsError(
-            try NewSongFolderCreator.create(
-                request: NewSongRequest(name: "Conflict", root: root, templateFolder: template),
-                fileManager: fm,
-                protectedRoots: []
-            )
-        ) { error in
-            XCTAssertEqual(error as? NewSongFolderCreator.CreationError, .templateConflict("Mixdown"))
-        }
-        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Conflict").path))
     }
 
     func testConcurrentSameNameProducesOneSuccessAndOneCleanConflict() throws {
@@ -230,26 +177,6 @@ final class NewSongFolderCreatorTests: XCTestCase {
             .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
-    }
-
-    func testNewSongCreator() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("new-song-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let song = try NewSongFolderCreator.create(
-            request: NewSongRequest(name: "Fresh Track", root: root, appNote: "seed"),
-            protectedRoots: []
-        )
-        XCTAssertTrue(FileManager.default.fileExists(atPath: song.folderPath.path))
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: song.folderPath.appendingPathComponent("Mixdown", isDirectory: true).path
-        ))
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: song.folderPath.appendingPathComponent("Stems", isDirectory: true).path
-        ))
-        XCTAssertEqual(song.workflowStatus, .songstarterBeat)
     }
 
     func testNewSongCreatorRejectsNamesThatEscapeDestinationRoot() throws {

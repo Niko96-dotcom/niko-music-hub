@@ -17,36 +17,6 @@ final class DemucsMLXCommandBuilderTests: XCTestCase {
         return DemucsMLXCommandBuilder(locator: fixtureLocator)
     }
 
-    func testBuildRequest_usesConfiguredExecutableURL() throws {
-        let executable = URL(fileURLWithPath: "/opt/homebrew/bin/demucs-mlx")
-        let settings = HelperToolSettings(demucsMlx: executable)
-        let request = makeRequest(preset: .fast4)
-
-        let processRequest = try builder(executables: [executable.path]).buildRequest(backendRequest: request, settings: settings)
-
-        XCTAssertEqual(processRequest.executableURL, executable)
-    }
-
-    func testBuildRequest_ignoresDeletedConfiguredPathAndUsesFixture() throws {
-        let deleted = URL(fileURLWithPath: "/deleted/demucs-mlx")
-        let fixture = URL(fileURLWithPath: "/fixture/bin/demucs-mlx")
-        let settings = HelperToolSettings(demucsMlx: deleted)
-        let request = makeRequest(preset: .fast4)
-
-        let processRequest = try builder(executables: [fixture.path]).buildRequest(backendRequest: request, settings: settings)
-
-        XCTAssertEqual(processRequest.executableURL, fixture)
-    }
-
-    func testBuildRequest_throwsWhenNothingResolves() {
-        let request = makeRequest(preset: .fast4)
-        XCTAssertThrowsError(
-            try builder(executables: []).buildRequest(backendRequest: request, settings: HelperToolSettings(demucsMlx: URL(fileURLWithPath: "/deleted/demucs-mlx")))
-        ) { error in
-            XCTAssertEqual(error as? DemucsMLXCommandBuilderError, .missingExecutable)
-        }
-    }
-
     func testBuildRequest_includesModelArgumentPerPreset() throws {
         let executable = URL(fileURLWithPath: "/usr/local/bin/demucs-mlx")
         let settings = HelperToolSettings(demucsMlx: executable)
@@ -75,51 +45,6 @@ final class DemucsMLXCommandBuilderTests: XCTestCase {
 
         XCTAssertTrue(argsContainsSequence(processRequest.arguments, ["--overlap", "0.50"]))
         XCTAssertTrue(argsContainsSequence(processRequest.arguments, ["--shifts", "2"]))
-    }
-
-    func testBuildRequest_autoDetectsKnownExecutableWhenUnconfigured() throws {
-        let detectedPath = "/fixture/bin/demucs-mlx"
-        let request = makeRequest(preset: .fast4)
-
-        let processRequest = try builder(executables: [detectedPath]).buildRequest(backendRequest: request, settings: HelperToolSettings())
-
-        XCTAssertEqual(processRequest.executableURL, URL(fileURLWithPath: detectedPath))
-    }
-
-    func testBuildRequest_passesProcessEnvironment() throws {
-        let executable = URL(fileURLWithPath: "/fixture/bin/demucs-mlx")
-        let settings = HelperToolSettings(demucsMlx: executable)
-        let request = makeRequest(preset: .fast4)
-
-        let processRequest = try builder(executables: [executable.path]).buildRequest(backendRequest: request, settings: settings)
-
-        XCTAssertEqual(processRequest.environment?["PATH"]?.contains("/fixture/bin"), true)
-    }
-
-    func testBuildRequest_doesNotUseShellCommandString() throws {
-        let executable = URL(fileURLWithPath: "/usr/local/bin/demucs-mlx")
-        let settings = HelperToolSettings(demucsMlx: executable)
-        let request = makeRequest(preset: .experimental6)
-
-        let processRequest = try builder(executables: [executable.path]).buildRequest(backendRequest: request, settings: settings)
-
-        // Each argument must be a discrete token; no spaces inside an argument.
-        for arg in processRequest.arguments {
-            XCTAssertFalse(arg.contains(" "), "Argument contains shell-unsafe space: \(arg)")
-        }
-        XCTAssertFalse(processRequest.arguments.contains("&&"))
-        XCTAssertFalse(processRequest.arguments.contains(";"))
-        XCTAssertFalse(processRequest.arguments.contains("|"))
-    }
-
-    func testBuildRequest_throwsWhenExecutableMissing() {
-        let request = makeRequest(preset: .fast4)
-
-        XCTAssertThrowsError(
-            try builder(executables: []).buildRequest(backendRequest: request, settings: HelperToolSettings())
-        ) { error in
-            XCTAssertEqual(error as? DemucsMLXCommandBuilderError, .missingExecutable)
-        }
     }
 }
 

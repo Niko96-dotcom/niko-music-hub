@@ -9,35 +9,6 @@ import XCTest
 /// Music files must never change (mtime assertions).
 @MainActor
 final class SongMetadataDraftAutosaveTests: XCTestCase {
-    func testFlushOnSongChangePersistsNote() async throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        await harness.viewModel.scan()
-        let songA = try XCTUnwrap(
-            harness.viewModel.songs.first { $0.originalFolderName == "Alpha Song" }
-        )
-        let songB = try XCTUnwrap(
-            harness.viewModel.songs.first { $0.originalFolderName == "Beta Song" }
-        )
-        let mtimeBefore = try XCTUnwrap(mtime(of: harness.cprA))
-
-        // Simulate the detail view: note typed for A, then selection moves to
-        // B (view flushes A's drafts) and back to A.
-        harness.viewModel.metadata.flushMetadataDrafts(
-            songID: songA.id,
-            virtualTitle: "",
-            aliases: "",
-            appNote: "Demo hook"
-        )
-        harness.viewModel.selectSong(songB)
-        harness.viewModel.selectSong(songA)
-
-        let reloaded = try XCTUnwrap(harness.viewModel.songs.first { $0.id == songA.id })
-        XCTAssertEqual(reloaded.appNote, "Demo hook")
-        XCTAssertEqual(try harness.store.loadAll()[songA.id]?.appNote, "Demo hook")
-        XCTAssertEqual(try XCTUnwrap(mtime(of: harness.cprA)), mtimeBefore)
-    }
-
     func testUndoRestoresPreviousNote() async throws {
         let harness = try makeHarness()
         defer { harness.cleanup() }
@@ -242,11 +213,9 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
 
         func loadAll() throws -> [String: SongUserMetadata] { try base.loadAll() }
         func loadAllWithReport() throws -> SongUserMetadataLoadReport { try base.loadAllWithReport() }
-        func loadAllStatusHistory() throws -> [WorkflowStatusChange] { try base.loadAllStatusHistory() }
         func statusHistory(forSongID songID: String) throws -> [WorkflowStatusChange] {
             try base.statusHistory(forSongID: songID)
         }
-        func upsert(_ metadata: SongUserMetadata) throws { try base.upsert(metadata) }
         func upsertAll(_ metadata: [SongUserMetadata]) throws {
             lock.withLock { count += 1 }
             try base.upsertAll(metadata)

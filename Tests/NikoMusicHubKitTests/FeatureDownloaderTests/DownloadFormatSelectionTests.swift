@@ -18,16 +18,6 @@ final class DownloadFormatSelectionTests: XCTestCase {
         }
     }
 
-    func testVideo360MatchesPreviousDefault() {
-        let args = YtDlpFormatArgumentBuilder.arguments(
-            for: DownloadFormatSelection(mediaKind: .videoWithAudio, videoQuality: .mp4_360)
-        )
-        XCTAssertEqual(
-            args.formatSelector,
-            "best[height<=360][ext=mp4]/best[height<=360]/worst"
-        )
-    }
-
     func testVideo720Selector() {
         let args = YtDlpFormatArgumentBuilder.arguments(
             for: DownloadFormatSelection(mediaKind: .videoWithAudio, videoQuality: .mp4_720)

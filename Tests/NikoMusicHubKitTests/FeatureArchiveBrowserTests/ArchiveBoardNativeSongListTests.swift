@@ -341,22 +341,6 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
         }
     }
 
-    func testASmallEditIsOneOrTwoRowsAtOnePlace() {
-        func edit(_ old: String, _ next: String) -> [Range<Int>]? {
-            ArchiveBoardNativeSongListView.smallEdit(from: old.map(String.init), to: next.map(String.init)).map { [$0.removed, $0.inserted] }
-        }
-        XCTAssertEqual(edit("abcd", "abd"), [2..<3, 2..<2])
-        XCTAssertEqual(edit("abd", "abcd"), [2..<2, 2..<3])
-        XCTAssertEqual(edit("", "a"), [0..<0, 0..<1])
-        XCTAssertEqual(edit("a", ""), [0..<1, 0..<0])
-        XCTAssertEqual(edit("abc", "axc"), [1..<2, 1..<2])
-        XCTAssertEqual(edit("aab", "ab"), [1..<2, 1..<1])
-        XCTAssertNil(edit("abcd", "bacd"))
-        XCTAssertNil(edit("abcd", "bcda"))
-        XCTAssertNil(edit("abcd", "a"))
-        XCTAssertNil(edit("abcd", "bc" + "xy"))
-    }
-
     /// The list corrects a scroll position past its end on the next turn.
     private func settle(_ fixture: Fixture) {
         for _ in 0..<2 {

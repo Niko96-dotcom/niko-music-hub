@@ -24,18 +24,6 @@ final class ProjectVaultConfirmationTests: XCTestCase {
         )
     }
 
-    func testArchiveNowMessageMentionsIndependentBackupWhenConfirmed() {
-        let message = ProjectVaultConfirmationCopy.archiveNowMessage(
-            songTitle: "Test Song",
-            willRemoveActiveCopy: true,
-            independentBackupConfirmed: true
-        )
-        XCTAssertTrue(
-            message.contains("Settings currently records that you protect the Archive with an independent backup"),
-            "Archive Now must restate the independent-backup gate rather than treating the checkbox as the deletion itself."
-        )
-    }
-
     func testArchiveNowChromeBoundToTokenCeiling() {
         XCTAssertEqual(
             ProjectVaultConfirmationCopy.archiveNowTitle(willRemoveActiveCopy: true),

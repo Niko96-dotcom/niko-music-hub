@@ -3,17 +3,6 @@ import XCTest
 @testable import NikoMusicHubKit
 
 final class ArchiveSongSelectionNavigatorTests: XCTestCase {
-    func testArrowDownMovesToNextFilteredSong() {
-        let songs = fixtureSongs(count: 10)
-        let next = ArchiveSongSelectionNavigator.move(
-            direction: .down,
-            songs: songs,
-            selectedID: songs[0].id
-        )
-        XCTAssertEqual(next?.id, songs[1].id)
-        XCTAssertEqual(next?.originalFolderName, "Song 02")
-    }
-
     func testBoardRightArrowMovesToNextColumnFirstSong() {
         let noStatusFirst = fixtureSong("no-status-a", title: "No Status A", status: nil)
         let noStatusSecond = fixtureSong("no-status-b", title: "No Status B", status: nil)
@@ -59,16 +48,6 @@ final class ArchiveSongSelectionNavigatorTests: XCTestCase {
 
         XCTAssertEqual(viewModel.page.viewMode, .boardDetail)
         XCTAssertEqual(viewModel.page.selectedSong?.id, song.id)
-    }
-
-    private func fixtureSongs(count: Int) -> [Song] {
-        (1...count).map { index in
-            fixtureSong(
-                "song-\(index)",
-                title: String(format: "Song %02d", index),
-                status: nil
-            )
-        }
     }
 
     private func fixtureSong(_ folder: String, title: String, status: ProjectWorkflowStatus?) -> Song {

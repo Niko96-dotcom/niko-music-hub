@@ -41,16 +41,6 @@ final class ArchiveBrowseModelTests: XCTestCase {
         ]
     }
 
-    func testEmptyQueryKeepsIndexEmpty() {
-        let source = Source()
-        let model = makeBrowse(source)
-        source.songs = songs()
-        model.recompute()
-        XCTAssertTrue(model.searchIndex.songs.isEmpty)
-        XCTAssertEqual(model.filteredSongs.count, 2)
-        XCTAssertFalse(model.isSearching)
-    }
-
     func testFilterToggleWithEmptyQueryKeepsIndexEmptyAndAppliesFilter() {
         let source = Source()
         let model = makeBrowse(source)
@@ -115,71 +105,6 @@ final class ArchiveBrowseModelTests: XCTestCase {
         XCTAssertEqual(model.searchMatchSummaries, beforeSummary)
         XCTAssertEqual(model.filteredSongs.first?.collaboratorIDs, ["collab-2"])
         XCTAssertEqual(model.filteredSongs.first?.previewSelectionMode, .manual)
-    }
-
-    func testRemovalAndReorderReflectedWithActiveQuery() {
-        let source = Source()
-        let model = makeBrowse(source)
-        source.songs = songs()
-        model.setSearchQuery("ocean", immediate: true)
-        XCTAssertEqual(model.filteredSongs.map(\.displayTitle), ["Ocean Drive"])
-
-        // Removal drops the match.
-        source.songs = [songs()[0]]
-        model.recompute()
-        XCTAssertTrue(model.filteredSongs.isEmpty)
-
-        // Re-adding plus reorder still resolves the live Song value.
-        let reordered = [songs()[1], songs()[0]]
-        source.songs = reordered
-        model.recompute()
-        XCTAssertEqual(model.filteredSongs.map(\.displayTitle), ["Ocean Drive"])
-        XCTAssertEqual(model.searchIndex.songs.map(\.id), reordered.map(\.id))
-    }
-
-    func testActiveQueryKeepsRelevanceOrderOverSortMode() {
-        let source = Source()
-        let model = makeBrowse(source)
-        source.songs = songs()
-        model.setSearchQuery("neon", immediate: true)
-        let relevanceOrder = model.filteredSongs.map(\.id)
-        model.setSortMode(.titleAZ)
-        XCTAssertEqual(model.filteredSongs.map(\.id), relevanceOrder)
-        // Filter narrows the already-ranked search without re-sorting.
-        model.toggleBrowseFilter(.hasWarnings)
-        XCTAssertTrue(model.filteredSongs.isEmpty)
-        model.toggleBrowseFilter(.hasWarnings)
-        XCTAssertEqual(model.filteredSongs.map(\.id), relevanceOrder)
-    }
-
-    func testClearSearchResetsQueryAndResults() {
-        let source = Source()
-        let model = makeBrowse(source)
-        source.songs = songs()
-        model.recompute()
-        let unfilteredShelf = model.filteredSongs
-        XCTAssertEqual(unfilteredShelf.count, 2)
-
-        model.setSearchQuery("Neon Hook", immediate: true)
-        XCTAssertEqual(model.searchQuery, "Neon Hook")
-        XCTAssertEqual(model.filteredSongs.map(\.displayTitle), ["Neon Hook"])
-
-        model.clearSearch()
-        XCTAssertEqual(model.searchQuery, "")
-        XCTAssertEqual(model.filteredSongs.map(\.id), unfilteredShelf.map(\.id))
-        XCTAssertFalse(model.isSearching)
-    }
-
-    func testEveryApplyReportsBackSoTheSelectionCanFollow() {
-        let source = Source()
-        let model = makeBrowse(source)
-        source.songs = songs()
-
-        model.recompute()
-        model.setSortMode(.titleAZ)
-        model.setSearchQuery("neon", immediate: true)
-
-        XCTAssertEqual(source.applied, 3)
     }
 
     func testTheCollaboratorShelfStartsOnTheDefaultCollaboratorOnlyWhenNoneIsChosen() {

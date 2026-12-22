@@ -153,10 +153,6 @@ final class ProjectVaultRecoveryLifecycleTests: XCTestCase {
             lock.withLock { stored }
         }
 
-        func saveSettings(_ settings: AppSettings) throws {
-            lock.withLock { stored = settings }
-        }
-
         func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
             lock.withLock { update(&stored) }
         }
@@ -172,8 +168,6 @@ final class ProjectVaultRecoveryLifecycleTests: XCTestCase {
             lock.withLock { storedOpened.append(url) }
             return true
         }
-
-        func revealInFinder(_ url: URL) {}
     }
 
     /// Tracks fixture suites for cleanup without capturing the test case in

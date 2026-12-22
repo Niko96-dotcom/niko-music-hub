@@ -244,7 +244,6 @@ final class SongMetadataRepairTests: XCTestCase {
         }
 
         func loadAll() throws -> [String: SongUserMetadata] { try loadAllWithReport().metadata }
-        func upsert(_ metadata: SongUserMetadata) throws { try base.upsert(metadata) }
         func upsertAll(_ metadata: [SongUserMetadata]) throws { try base.upsertAll(metadata) }
     }
 }

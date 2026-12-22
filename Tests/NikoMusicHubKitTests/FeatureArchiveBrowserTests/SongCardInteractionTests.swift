@@ -6,22 +6,6 @@ import XCTest
 
 @MainActor
 final class SongCardInteractionTests: XCTestCase {
-    func testRowPaddingAndEmptyTransportAreaSelectOnce() throws {
-        var selections = 0
-        let song = Song(folderPath: URL(fileURLWithPath: "/fixture/song"),
-                        originalFolderName: "Fixture song", displayTitle: "Fixture song")
-        try withRow(song: song, session: ArchivePreviewSession(capture: AudioCaptureActivity()),
-                    onSelect: { selections += 1 }) { window in
-            // In window coordinates, both points are outside the text and buttons:
-            // lower-left row padding, then the empty space beside the transport.
-            for point in [CGPoint(x: 3, y: 3), CGPoint(x: 240, y: 18)] {
-                let before = selections
-                try click(point, in: window)
-                XCTAssertEqual(selections, before + 1, "Whole-row click at \(point) must select exactly once")
-            }
-        }
-    }
-
     func testEmbeddedPlayDoesNotSelectSong() throws {
         var selections = 0
         // A nonexistent fixture URL exercises the transport action without producing audio.

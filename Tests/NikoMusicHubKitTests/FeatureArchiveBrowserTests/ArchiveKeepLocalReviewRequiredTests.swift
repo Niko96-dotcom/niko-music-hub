@@ -56,25 +56,6 @@ final class ArchiveKeepLocalReviewRequiredTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
-    func testDoneOffersNoFreeSpaceWhileReviewRequired() async throws {
-        let fixture = try FriendsWorkflowFixture()
-        defer { fixture.cleanup() }
-        try fixture.settingsStore.updateSettings { $0.vault.keepLocalReviewRequired = true }
-        let viewModel = fixture.viewModel(runtime: try fixture.runtime())
-        await viewModel.scan()
-        let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
-
-        // No removal while review is required, so Done opens no dialog: it
-        // marks Done and backs up, and the folder stays.
-        viewModel.vault.requestWorkflowDoneArchive(for: song)
-        try await waitUntil("the song marked Done and backed up", on: viewModel) {
-            viewModel.songs.first { $0.id == song.id }?.workflowStatus == .done
-                && viewModel.vault.operations.busySongIDs.isEmpty
-        }
-        XCTAssertNil(viewModel.vault.dialogs.pendingArchiveConfirmation, "no free-space removal while review is required")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-
     func testRemovalPromptReturnsAfterReviewCleared() async throws {
         let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }

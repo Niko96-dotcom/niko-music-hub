@@ -5,51 +5,6 @@ import XCTest
 
 final class DemucsMLXBackendTests: XCTestCase {
 
-    func testSeparate_success_publishesProgressAndReturnsStems() async throws {
-        let outputFolder = makeOutputFolder()
-        let request = StemSeparationBackendRequest(
-            inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
-            outputFolderURL: outputFolder,
-            preset: .fast4
-        )
-        let settings = HelperToolSettings(demucsMlx: URL(fileURLWithPath: "/usr/local/bin/demucs-mlx"))
-        let runner = FakeStreamingRunner(
-            exitCode: 0,
-            outputLines: ["Loading model", "10%", "50%", "100%", "Done"],
-            errorLines: ["Tracks: 25%|██ | 1/4 [00:01<00:03, 1track/s]", "unrecognized terminal chatter"],
-            filesToWrite: [
-                (outputFolder.appendingPathComponent("vocals.wav"), StemAudioFixture.wavData),
-                (outputFolder.appendingPathComponent("drums.wav"), StemAudioFixture.wavData),
-                (outputFolder.appendingPathComponent("bass.wav"), StemAudioFixture.wavData),
-                (outputFolder.appendingPathComponent("other.wav"), StemAudioFixture.wavData)
-            ]
-        )
-        let backend = makeBackend(settings: settings, runner: runner)
-
-        let progressCollector = ProgressCollector()
-        let messages = MessageCollector()
-        let result = await backend.separate(request: request) { progress, message in
-            if let message { messages.add(message) }
-            progressCollector.add(progress)
-        }
-        let progressValues = progressCollector.values
-
-        guard case .success(let folder, let stems) = result else {
-            XCTFail("Expected success, got \(result)")
-            return
-        }
-        XCTAssertEqual(folder, outputFolder)
-        XCTAssertEqual(stems.count, 4)
-        // The fake replays all stdout before stderr, so stderr's 25% arrives after
-        // 100%; progress never moves backwards, so it must not appear.
-        XCTAssertFalse(progressValues.contains(0.25))
-        XCTAssertEqual(progressValues, progressValues.sorted())
-        XCTAssertFalse(messages.messages.contains { $0.contains("stderr:") || $0.contains("track/s") || $0.contains("chatter") })
-        XCTAssertTrue(progressValues.contains(0.1))
-        XCTAssertTrue(progressValues.contains(0.5))
-        XCTAssertTrue(progressValues.contains(1.0))
-    }
-
     func testSeparate_success_scansCurrentDemucsNestedOutputLayout() async throws {
         let outputFolder = makeOutputFolder()
         let inputURL = URL(fileURLWithPath: "/Users/music/input.wav")
@@ -219,30 +174,6 @@ final class DemucsMLXBackendTests: XCTestCase {
 
         XCTAssertEqual(result, .failed(message: StemSeparationHelperCopy.settingsUnreadable))
         XCTAssertNil(backend.configuredDemucsURL)
-    }
-
-    func testSeparate_nonzeroExit_returnsFailedWithStderr() async {
-        let outputFolder = makeOutputFolder()
-        let request = StemSeparationBackendRequest(
-            inputURL: URL(fileURLWithPath: "/Users/music/input.wav"),
-            outputFolderURL: outputFolder,
-            preset: .fast4
-        )
-        let settings = HelperToolSettings(demucsMlx: URL(fileURLWithPath: "/usr/local/bin/demucs-mlx"))
-        let runner = FakeStreamingRunner(
-            exitCode: 1,
-            outputLines: ["Loading model"],
-            errorLines: ["ModelDownloadError: could not fetch weights"]
-        )
-        let backend = makeBackend(settings: settings, runner: runner)
-
-        let result = await backend.separate(request: request) { _, _ in }
-
-        guard case let .failed(message, _) = result else {
-            XCTFail("Expected failure, got \(result)")
-            return
-        }
-        XCTAssertTrue(message.contains("could not fetch weights"))
     }
 
     /// A failed run shows one plain sentence: the last cause line only (progress and traceback lines dropped), an

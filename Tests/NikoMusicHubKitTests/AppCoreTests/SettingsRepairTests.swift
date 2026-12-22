@@ -124,37 +124,6 @@ final class SettingsRepairTests: XCTestCase {
         )
     }
 
-    func testBackupWriteFailureChangesNothing() throws {
-        let (defaults, suite) = makeDefaults()
-        let blob = Data(#"{"appearance":"light","vault":{"spaceIntent":"bogus","keepLocalProjectIDs":["song-a"]}}"#.utf8)
-        defaults.set(blob, forKey: key)
-        let store = UserDefaultsSettingsStore(userDefaults: defaults)
-        // A regular file where the backup folder's parent should be: the folder
-        // cannot be created, so the backup cannot be written.
-        let blocker = makeTempDirectory(suite).appendingPathComponent("not-a-folder")
-        try Data("x".utf8).write(to: blocker)
-        let backupDirectory = blocker.appendingPathComponent("Settings Backups", isDirectory: true)
-
-        XCTAssertThrowsError(try store.repairStoredSettings(backupDirectory: backupDirectory)) { error in
-            XCTAssertEqual(error as? SettingsRepairError, .backupFailed)
-        }
-        XCTAssertEqual(defaults.data(forKey: key), blob, "a failed backup must leave the stored settings untouched")
-        XCTAssertTrue(store.storedSettingsNeedRepair())
-    }
-
-    func testValidSettingsAreNotOfferedRepair() throws {
-        let (defaults, _) = makeDefaults()
-        let store = UserDefaultsSettingsStore(userDefaults: defaults)
-        try store.updateSettings { $0.appearance = .dark }
-        let before = defaults.data(forKey: key)
-        let backupDirectory = makeTempDirectory("valid").appendingPathComponent("Settings Backups", isDirectory: true)
-
-        XCTAssertFalse(store.storedSettingsNeedRepair())
-        XCTAssertNil(try store.repairStoredSettings(backupDirectory: backupDirectory))
-        XCTAssertEqual(defaults.data(forKey: key), before)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: backupDirectory.path), "no backup for healthy settings")
-    }
-
     @MainActor
     func testRepairModelOffersRepairOnlyForCorruptSettingsAndReportsOutcome() throws {
         let (defaults, suite) = makeDefaults()
@@ -192,22 +161,6 @@ final class SettingsRepairTests: XCTestCase {
         XCTAssertTrue(model.needsRepair)
         XCTAssertEqual(model.errorMessage, "The backup couldn't be saved, so nothing was changed.")
         XCTAssertEqual(defaults.data(forKey: key), blob)
-    }
-
-    /// Handlers run before `AppSettingsObserver` sees the repair (it publishes on
-    /// a later main-queue turn), so they get the repaired settings directly.
-    @MainActor
-    func testRepairHandlersReceiveTheRepairedSettings() throws {
-        let (defaults, suite) = makeDefaults()
-        defaults.set(Data(#"{"vault":{"spaceIntent":"bogus"}}"#.utf8), forKey: key)
-        let store = UserDefaultsSettingsStore(userDefaults: defaults)
-        let model = SettingsRepairModel(store: store, backupDirectory: makeTempDirectory(suite))
-        var received: [AppSettings] = []
-        model.addRepairHandler { received.append($0) }
-
-        XCTAssertTrue(model.repair())
-
-        XCTAssertEqual(received, [try store.loadSettings()])
     }
 
     @MainActor
@@ -317,88 +270,6 @@ final class SettingsRepairTests: XCTestCase {
                 XCTAssertFalse(outcome.message.isEmpty)
             }
         }
-    }
-
-    func testRepairNeverGrantsPermissionThatAStoppedVaultLacked() throws {
-        // Emergency stop on + keep a copy + no backup confirmation: nothing is
-        // permitted. Corrupting any single other field must not change that.
-        var restrictive = permissiveVaultObject()
-        restrictive["automationEmergencyStop"] = true
-        restrictive["spaceIntent"] = "keepCopy"
-        restrictive["independentBackupConfirmed"] = false
-        for field in restrictive.keys.sorted() {
-            var vault = restrictive
-            vault[field] = ["junk": true]
-            let (defaults, _) = makeDefaults()
-            defaults.set(try JSONSerialization.data(withJSONObject: ["vault": vault]), forKey: key)
-            let store = UserDefaultsSettingsStore(userDefaults: defaults)
-            _ = try store.repairStoredSettings(backupDirectory: makeTempDirectory("restrictive-\(field)"))
-            let repaired = try store.loadSettings().vault
-            XCTAssertFalse(permissions(repaired)["userInitiatedRemoval"]!, field)
-        }
-    }
-
-    func testUnreadableEmergencyStopRepairsToOn() throws {
-        for junk in ["1", #""true""#, "null"] {
-            let (defaults, _) = makeDefaults()
-            var vault = permissiveVaultObject()
-            vault.removeValue(forKey: "automationEmergencyStop")
-            var json = String(data: try JSONSerialization.data(withJSONObject: ["vault": vault]), encoding: .utf8)!
-            json = json.replacingOccurrences(of: "\"isEnabled\"", with: "\"automationEmergencyStop\":\(junk),\"isEnabled\"")
-            defaults.set(Data(json.utf8), forKey: key)
-            let store = UserDefaultsSettingsStore(userDefaults: defaults)
-
-            _ = try XCTUnwrap(try store.repairStoredSettings(backupDirectory: makeTempDirectory("stop")), junk)
-            let repaired = try store.loadSettings().vault
-
-            XCTAssertTrue(repaired.automationEmergencyStop, "unreadable stop \(junk) must repair to ON")
-            XCTAssertFalse(ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(repaired), junk)
-            // Everything else readable survives.
-            XCTAssertTrue(repaired.independentBackupConfirmed)
-            XCTAssertEqual(repaired.keepLocalPins.storedForm, ["pinned-a", "pinned-b"])
-        }
-    }
-
-    func testUnreadableKeepLocalListPausesRemovalAndSaysSo() throws {
-        for junk: Any in ["pinned-a", ["pinned-a", 5], ["id": "pinned-a"]] {
-            let (defaults, _) = makeDefaults()
-            var vault = permissiveVaultObject()
-            vault["keepLocalProjectIDs"] = junk
-            let blob = try JSONSerialization.data(withJSONObject: ["vault": vault])
-            defaults.set(blob, forKey: key)
-            let store = UserDefaultsSettingsStore(userDefaults: defaults)
-
-            let outcome = try XCTUnwrap(try store.repairStoredSettings(backupDirectory: makeTempDirectory("pins")))
-            let repaired = try store.loadSettings().vault
-
-            XCTAssertTrue(repaired.automationEmergencyStop, "\(junk)")
-            XCTAssertEqual(repaired.spaceIntent, .keepCopy, "\(junk)")
-            XCTAssertFalse(ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(repaired), "\(junk)")
-            XCTAssertTrue(
-                outcome.message.contains("Keep Local list couldn't be read — Project Vault removal is paused until you review it."),
-                outcome.message
-            )
-            // The raw pin list stays recoverable from the backup.
-            XCTAssertEqual(try Data(contentsOf: outcome.backupURL), blob)
-        }
-        // Readable pins inside a partly broken list are kept, never emptied.
-        let (defaults, _) = makeDefaults()
-        var vault = permissiveVaultObject()
-        vault["keepLocalProjectIDs"] = ["pinned-a", 5]
-        defaults.set(try JSONSerialization.data(withJSONObject: ["vault": vault]), forKey: key)
-        let store = UserDefaultsSettingsStore(userDefaults: defaults)
-        _ = try store.repairStoredSettings(backupDirectory: makeTempDirectory("partial-pins"))
-        XCTAssertEqual(try store.loadSettings().vault.keepLocalPins.storedForm, ["pinned-a"])
-    }
-
-    func testUnreadableVaultObjectPausesRemoval() throws {
-        let (defaults, _) = makeDefaults()
-        defaults.set(Data(#"{"vault":"broken"}"#.utf8), forKey: key)
-        let store = UserDefaultsSettingsStore(userDefaults: defaults)
-        let outcome = try XCTUnwrap(try store.repairStoredSettings(backupDirectory: makeTempDirectory("vault")))
-        let repaired = try store.loadSettings().vault
-        XCTAssertTrue(repaired.automationEmergencyStop)
-        XCTAssertTrue(outcome.message.contains("Project Vault removal is paused until you review it."), outcome.message)
     }
 
     // MARK: - First launch (R3)

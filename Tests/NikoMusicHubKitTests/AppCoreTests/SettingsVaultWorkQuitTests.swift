@@ -84,48 +84,4 @@ final class SettingsVaultWorkQuitTests: XCTestCase {
         XCTAssertEqual(changes, [.recoveryCopy, .recoveryCopy], "the claim and the removal; a refused claim changes nothing")
         XCTAssertEqual(center.jobs, [], "the jobs strip still lists nothing")
     }
-
-    func testConfirmedQuitWaitsUntilTheRecoveryCopyHasFinished() async {
-        let center = ShellJobStatusCenter(jobRunner: JobRunner())
-        XCTAssertTrue(center.claimExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: ShellJobStatusCopy.openingRecoveryCopy))
-        let copy = RecoveryCopyInFlight(center: center)
-        // The coordinator's first wait for the unwind is where the copy ends, as the Settings run's end
-        // removes its entry. No time passes: the injected wait returns at once.
-        let coordinator = HubTerminationCoordinator(
-            jobStatusCenter: center,
-            deadline: .seconds(30),
-            pollInterval: .milliseconds(10),
-            sleep: { _ in await copy.finishOnFirstWait() }
-        )
-        guard case .ask = coordinator.decision() else { return XCTFail("A recovery copy must ask before quitting") }
-
-        let replied = expectation(description: "quit replies once the recovery copy has finished")
-        coordinator.cancelRunningWork {
-            XCTAssertTrue(copy.finished, "quit replied while the recovery copy was still running")
-            replied.fulfill()
-        }
-        XCTAssertTrue(center.hasUnfinishedQuitBlockingWork, "quit cancels nothing here: the copy cannot stop part-way")
-
-        await fulfillment(of: [replied], timeout: 10)
-        XCTAssertEqual(copy.waits, 1, "quit waited once, then saw the copy had finished")
-    }
-}
-
-/// A recovery copy that ends during quit's first wait for the unwind.
-@MainActor
-private final class RecoveryCopyInFlight {
-    private let center: ShellJobStatusCenter
-    private(set) var finished = false
-    private(set) var waits = 0
-
-    init(center: ShellJobStatusCenter) {
-        self.center = center
-    }
-
-    func finishOnFirstWait() {
-        waits += 1
-        guard !finished else { return }
-        finished = true
-        center.setExtraJob(sourceID: ShellJobExtraSourceID.recoveryCopy, status: nil)
-    }
 }

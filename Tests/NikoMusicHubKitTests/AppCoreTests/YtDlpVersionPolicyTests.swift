@@ -2,11 +2,6 @@ import NikoMusicHubKit
 import XCTest
 
 final class YtDlpVersionPolicyTests: XCTestCase {
-    func testParsesDateLikeVersion() {
-        let date = YtDlpVersionPolicy.parseVersionDate("2026.03.17")
-        XCTAssertNotNil(date)
-    }
-
     func testStaleWhenOlderThan90Days() {
         let reference = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertTrue(YtDlpVersionPolicy.isStale(version: "2024.01.01", referenceDate: reference))

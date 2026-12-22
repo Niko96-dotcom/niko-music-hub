@@ -64,11 +64,6 @@ final class TestMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
         return SongUserMetadataLoadReport(metadata: metadata, corruptSongIDs: corruptSongIDs)
     }
 
-    func upsert(_ metadata: SongUserMetadata) throws {
-        lock.withLock { upserts += 1 }
-        try save([metadata])
-    }
-
     func upsertAll(_ metadata: [SongUserMetadata]) throws {
         lock.withLock { bulkUpserts += 1 }
         try save(metadata)

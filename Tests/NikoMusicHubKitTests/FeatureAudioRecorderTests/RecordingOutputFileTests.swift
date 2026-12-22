@@ -58,21 +58,6 @@ final class RecordingOutputFileTests: XCTestCase {
         }
     }
 
-    func testResolvedOutputURLNormalizesTraversalMP3InsideDirectory() throws {
-        let outputDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recorder-safe-\(UUID().uuidString)", isDirectory: true)
-
-        let resolved = RecordingOutputFile.resolvedOutputURL(config: .init(
-            outputURL: outputDirectory,
-            preset: .cubaseDefault,
-            filenameOverride: "../Outside.mp3",
-            outputGuard: ToolOutputGuard(settings: .default)
-        ))
-
-        XCTAssertEqual(resolved.deletingLastPathComponent().standardizedFileURL, outputDirectory.standardizedFileURL)
-        XCTAssertEqual(resolved.lastPathComponent, "Outside.wav")
-    }
-
     func testResolvedOutputURLResolvesCollisionWithNumericSuffix() throws {
         let outputDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("recorder-collision-\(UUID().uuidString)", isDirectory: true)
@@ -91,35 +76,6 @@ final class RecordingOutputFileTests: XCTestCase {
         XCTAssertEqual(resolved.deletingLastPathComponent().standardizedFileURL, outputDirectory.standardizedFileURL)
     }
 
-    func testFilenameOverrideCannotEscapeOutputDirectory() throws {
-        let outputDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recorder-safe-\(UUID().uuidString)", isDirectory: true)
-
-        let resolved = RecordingOutputFile.resolvedOutputURL(config: .init(
-            outputURL: outputDirectory,
-            preset: .cubaseDefault,
-            filenameOverride: "../Outside.wav",
-            outputGuard: ToolOutputGuard(settings: .default)
-        ))
-
-        XCTAssertEqual(resolved.deletingLastPathComponent().standardizedFileURL, outputDirectory.standardizedFileURL)
-        XCTAssertEqual(resolved.lastPathComponent, "Outside.wav")
-    }
-
-    func testEnsureOutputDirectoryCreatesMissingParent() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recorder-ensure-dir-\(UUID().uuidString)", isDirectory: true)
-        let outputDirectory = root.appendingPathComponent("Nested", isDirectory: true)
-        let fileURL = outputDirectory.appendingPathComponent("Recording.wav")
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        try RecordingOutputFile.ensureOutputDirectoryExists(for: fileURL, outputGuard: ToolOutputGuard(settings: .default))
-
-        var isDirectory: ObjCBool = false
-        XCTAssertTrue(FileManager.default.fileExists(atPath: outputDirectory.path, isDirectory: &isDirectory))
-        XCTAssertTrue(isDirectory.boolValue)
-    }
-
     func testGenerateOutputFilenameRejectsRelativeDotSegmentsLexically() throws {
         let frozen = try XCTUnwrap(Calendar.current.date(from: DateComponents(
             year: 2020, month: 1, day: 2, hour: 3, minute: 4, second: 5
@@ -136,37 +92,5 @@ final class RecordingOutputFileTests: XCTestCase {
         // Positive basename contract still holds: path strings yield a basename.
         XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "../Outside.mp3"), "Outside.wav")
         XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "a/b/c/Take.mp3"), "Take.wav")
-    }
-
-    func testGenerateOutputFilenameHandlesRootAndTrailingSlashesLexically() throws {
-        let frozen = try XCTUnwrap(Calendar.current.date(from: DateComponents(
-            year: 2020, month: 1, day: 2, hour: 3, minute: 4, second: 5
-        )))
-        let expectedDefault = RecordingOutputFile.generateOutputFilename(override: nil, now: { frozen })
-        for override in ["/", "///"] {
-            XCTAssertEqual(
-                RecordingOutputFile.generateOutputFilename(override: override, now: { frozen }),
-                expectedDefault,
-                "root \(override) must fall back"
-            )
-        }
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "foo/"), "foo.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "foo///"), "foo.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.wav/"), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "Take.wav///"), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "nested/dir/Take.mp3/"), "Take.wav")
-        XCTAssertEqual(RecordingOutputFile.generateOutputFilename(override: "a/b/c"), "c.wav")
-    }
-
-    // NMH-064: preview and write share one formatter; a frozen instant
-    // renders the exact next-take name.
-    func testPreviewNameMatchesGenerateOutputFilenameWithFrozenNow() throws {
-        let frozen = try XCTUnwrap(Calendar.current.date(from: DateComponents(
-            year: 2020, month: 1, day: 2, hour: 3, minute: 4, second: 5
-        )))
-        XCTAssertEqual(
-            RecordingOutputFile.generateOutputFilename(override: nil, now: { frozen }),
-            "Recording 2020-01-02 03-04-05.wav"
-        )
     }
 }

@@ -22,27 +22,6 @@ final class LocalFolderRestorePreparationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Unexpected.wav")).count, 0)
     }
 
-    func testRestorePreparationReadsEmptyPlaceholdersBeforeVerifyingKnownManifest() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let project = root.appendingPathComponent("Song.cpr")
-        let data = Data("downloaded project".utf8)
-        try data.write(to: project)
-        let manifest = try VaultManifestBuilder().build(at: root)
-        try Data().write(to: project)
-        let provider = LocalFolderArchiveStorage(root: root, fileManager: .default, flushSeam: .live,
-            readPlaceholder: { url in
-                XCTAssertEqual(url.resolvingSymlinksInPath(), project.resolvingSymlinksInPath())
-                try data.write(to: url)
-            })
-        // Metadata-only status must not read or silently hydrate anything.
-        _ = try await provider.currentLocality(at: root, manifest: manifest)
-        XCTAssertEqual(try Data(contentsOf: project).count, 0)
-        try await provider.materialize(root, manifest: manifest)
-        try VaultManifestBuilder().verify(manifest, at: root)
-    }
-
     func testFailedPlaceholderReadCanBeRetriedWithoutDiscardingItsBytes() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

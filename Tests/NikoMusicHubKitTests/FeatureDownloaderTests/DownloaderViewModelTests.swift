@@ -1547,7 +1547,6 @@ private final class GatedDownloaderUseCase: DownloaderUseCaseRunning, @unchecked
         self.failure = failure
     }
 
-    var callCount: Int { calls.count }
     var sawCancellation: Bool { cancellations.hasHappened }
 
     func release() {
@@ -1697,7 +1696,6 @@ private final class MutableFolderSettingsStore: SettingsStore, @unchecked Sendab
         )
     }
 
-    func saveSettings(_ settings: AppSettings) throws {}
     func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
         var current = try loadSettings()
         update(&current)

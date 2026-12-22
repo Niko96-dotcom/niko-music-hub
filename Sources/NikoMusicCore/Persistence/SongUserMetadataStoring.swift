@@ -2,7 +2,6 @@ import Foundation
 
 public protocol SongUserMetadataStoring: Sendable {
     func loadAll() throws -> [String: SongUserMetadata]
-    func upsert(_ metadata: SongUserMetadata) throws
     func upsertAll(_ metadata: [SongUserMetadata]) throws
     /// Per-row integrity: stores that decode rows independently report corrupt
     /// rows instead of failing the whole load on one. The default wraps

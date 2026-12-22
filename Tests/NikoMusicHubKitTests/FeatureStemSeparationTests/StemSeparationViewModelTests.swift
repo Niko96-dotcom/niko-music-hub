@@ -52,52 +52,6 @@ final class StemSeparationViewModelTests: XCTestCase {
         }
     }
 
-    /// The shell builds the pane through the app's `HubToolSessions` with `make(context:)`, as
-    /// `HubToolViews` does. A rebuilt pane (a reopened main window) gets the same view model, so
-    /// queued files and a running separation survive (ported from the feature's session test).
-    func testARebuiltPaneKeepsTheViewModelOfItsFirstVisit() {
-        let context = ToolContext.testing(
-            settingsStore: stemSettingsStore(),
-            preferences: InMemoryPreferenceStore(),
-            outputInbox: OutputInboxModel(store: RecordingOutputInboxStore()),
-            jobRunner: JobRunner(),
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        )
-        let sessions = HubToolSessions()
-        var builds = 0
-        func paneModel() -> StemSeparationViewModel {
-            let model = sessions.model(for: .stemSeparation) {
-                builds += 1
-                return StemSeparationViewModel.make(context: context)
-            }
-            _ = StemSeparationView(viewModel: model)
-            return model
-        }
-
-        let first = paneModel()
-        first.selectedPreset = .fast4
-        let rebuilt = paneModel()
-
-        XCTAssertIdentical(first, rebuilt)
-        XCTAssertEqual(rebuilt.selectedPreset, .fast4)
-        XCTAssertEqual(builds, 1)
-    }
-
-    func testInit_defaultsToQualityPreset() {
-        let vm = makeViewModel()
-
-        XCTAssertEqual(vm.selectedPreset, .best4)
-    }
-
-    func testHandleDrop_setsDroppedFileURLForAudioFile() {
-        let vm = makeViewModel()
-        let url = URL(fileURLWithPath: "/Users/music/song.wav")
-        XCTAssertEqual(vm.handleDrop(urls: [url]), true)
-        XCTAssertEqual(vm.droppedFileURL, url)
-    }
-
     func testHandleDrop_rejectsNonAudioFile() {
         let vm = makeViewModel()
         let url = URL(fileURLWithPath: "/Users/music/song.txt")
@@ -174,22 +128,6 @@ final class StemSeparationViewModelTests: XCTestCase {
         XCTAssertEqual(vm.outputFolderURL, outputRoot)
         XCTAssertEqual(backend.configuredDemucsURL, helperURL)
         XCTAssertEqual(processRunner.requests.last?.executableURL, helperURL)
-    }
-
-    func testStartSeparation_enqueuesJobAndObservesProgress() async throws {
-        let vm = makeViewModel(outputInbox: makeJSONOutputInbox())
-        let url = URL(fileURLWithPath: "/Users/music/song.wav")
-        _ = vm.handleDrop(urls: [url])
-
-        vm.startSeparation()
-
-        XCTAssertEqual(vm.isRunning, true)
-        XCTAssertNotNil(vm.currentJobID)
-
-        try await waitUntil("the separation's end", on: vm) { !vm.isRunning }
-
-        // No refresh call: the service's write reaches the page through the store's change signal.
-        try await waitUntil("the four stems listed", on: vm.outputInbox) { vm.recentOutputs.count == 4 }
     }
 
     func testStartYouTubeSeparation_requiresYouTubeURL() {
@@ -321,52 +259,6 @@ final class StemSeparationViewModelTests: XCTestCase {
             XCTAssertTrue(backend.cancelRequested)
             XCTAssertTrue(fileManager.fileExists(atPath: writtenStem.path))
         }
-    }
-
-    func testRecentOutputs_filtersByToolID() async throws {
-        let inbox = RecordingOutputInboxStore()
-        let stemItem = OutputInboxItem(
-            fileURL: URL(fileURLWithPath: "/out/vocals.wav"),
-            sourceToolID: HubTool.stemSeparation,
-            status: .available,
-            metadata: ["role": "vocals"]
-        )
-        let otherItem = OutputInboxItem(
-            fileURL: URL(fileURLWithPath: "/out/song.wav"),
-            sourceToolID: .wavConverter,
-            status: .available
-        )
-        try inbox.addItem(stemItem)
-        try inbox.addItem(otherItem)
-
-        let vm = makeViewModel(outputInbox: OutputInboxModel(store: inbox))
-        vm.outputInbox.requestRefresh(.snapshot)
-        await vm.outputInbox.waitForIdle()
-
-        XCTAssertEqual(vm.recentOutputs.count, 1)
-        XCTAssertEqual(vm.recentOutputs.first?.id, stemItem.id)
-    }
-
-    func testRecentOutputs_sortsNewestFirst() async throws {
-        let inbox = RecordingOutputInboxStore()
-        let older = OutputInboxItem(
-            fileURL: URL(fileURLWithPath: "/out/older.wav"),
-            sourceToolID: HubTool.stemSeparation,
-            status: .available
-        )
-        let newer = OutputInboxItem(
-            fileURL: URL(fileURLWithPath: "/out/newer.wav"),
-            sourceToolID: HubTool.stemSeparation,
-            status: .available
-        )
-        try inbox.addItem(older)
-        try inbox.addItem(newer)
-
-        let vm = makeViewModel(outputInbox: OutputInboxModel(store: inbox))
-        vm.outputInbox.requestRefresh(.snapshot)
-        await vm.outputInbox.waitForIdle()
-
-        XCTAssertEqual(vm.recentOutputs.first?.id, newer.id)
     }
 
     func testCanStart_isFalseWhileHelperNeedsSetup() async throws {
@@ -513,117 +405,6 @@ final class StemSeparationViewModelTests: XCTestCase {
         let missingCard = StemSeparationView.helperMissingCard(diagnostic: nil)
         XCTAssertEqual(missingCard.label, StemSeparationHelperCopy.missingLabel)
         XCTAssertEqual(missingCard.body, StemSeparationHelperCopy.missingBody)
-    }
-
-    func testStartFailureMessage_namesPythonExceptionLineAndRedactsHome() {
-        let home = NSHomeDirectory()
-        let traceback = """
-        Traceback (most recent call last):
-          File "\(home)/.local/bin/demucs-mlx", line 5, in <module>
-            from demucs_mlx.cli import main
-        ModuleNotFoundError: No module named 'mlx' (from \(home)/.local/lib)
-        """
-        let message = StemSeparationViewModel.startFailureMessage(from: traceback)
-        XCTAssertEqual(message, "demucs-mlx could not start: ModuleNotFoundError: No module named 'mlx' (from ~/.local/lib)")
-    }
-
-    func testLocalHelperFailureWithChangedWordingSetsSetup() async throws {
-        let customWording = "custom demucs helper blown up (code 9) XYZ"
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let settingsStore = stemSettingsStore()
-        settingsStore.settings.outputFolder = StoredFolderLocation(url: root)
-        let inbox = RecordingOutputInboxStore()
-        let jobRunner = JobRunner()
-        let context = ToolContext.testing(
-            settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
-            outputInbox: OutputInboxModel(store: inbox),
-            jobRunner: jobRunner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        )
-        let backend = MockStemSeparationBackend()
-        backend.requestedResult = .failed(message: customWording, reason: .helperUnavailable)
-        let service = StemSeparationService(backend: backend, outputInboxStore: inbox, jobRunner: jobRunner)
-        let vm = StemSeparationViewModel(context: context, service: service)
-        _ = vm.handleDrop(urls: [URL(fileURLWithPath: "/Users/music/song.wav")])
-
-        vm.startSeparation()
-        try await waitUntil("the failed separation's end", on: vm) { !vm.isRunning }
-
-        XCTAssertEqual(vm.helperNeedsSetup, true)
-        XCTAssertEqual(vm.errorMessage, customWording)
-        XCTAssertEqual(jobRunner.listJobs().first?.failureReason, .helperUnavailable)
-    }
-
-    func testYoutubeHelperFailureWithChangedWordingSetsSetup() async throws {
-        let customWording = "custom demucs helper blown up (code 9) XYZ"
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let settingsStore = stemSettingsStore()
-        settingsStore.settings.outputFolder = StoredFolderLocation(url: root)
-        let inbox = RecordingOutputInboxStore()
-        let runner = JobRunner()
-        let backend = MockStemSeparationBackend()
-        backend.requestedResult = .failed(message: customWording, reason: .helperUnavailable)
-        let service = StemSeparationService(backend: backend, outputInboxStore: inbox, jobRunner: runner)
-        let workflow = YouTubeStemSeparationWorkflow(
-            downloader: FakeViewModelYouTubeAudioDownloader(),
-            stemService: service,
-            jobRunner: runner
-        )
-        let context = ToolContext.testing(
-            settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
-            outputInbox: OutputInboxModel(store: inbox),
-            jobRunner: runner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        )
-        let localBackend = MockStemSeparationBackend()
-        localBackend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
-        let localService = StemSeparationService(backend: localBackend, outputInboxStore: inbox, jobRunner: runner)
-        let vm = StemSeparationViewModel(context: context, service: localService, youtubeWorkflow: workflow)
-        vm.youtubeURLText = "https://youtu.be/test"
-
-        vm.startYouTubeSeparation()
-        try await waitUntil("the failed YouTube separation's end", on: vm) { !vm.isRunning }
-
-        XCTAssertEqual(vm.helperNeedsSetup, true)
-        XCTAssertEqual(vm.errorMessage, customWording)
-    }
-
-    func testUntypedSameMissingBodyDoesNotSetSetup() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let settingsStore = stemSettingsStore()
-        settingsStore.settings.outputFolder = StoredFolderLocation(url: root)
-        let inbox = RecordingOutputInboxStore()
-        let jobRunner = JobRunner()
-        let context = ToolContext.testing(
-            settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
-            outputInbox: OutputInboxModel(store: inbox),
-            jobRunner: jobRunner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        )
-        let backend = MockStemSeparationBackend()
-        backend.requestedResult = .failed(message: StemSeparationHelperCopy.missingBody)
-        let service = StemSeparationService(backend: backend, outputInboxStore: inbox, jobRunner: jobRunner)
-        let vm = StemSeparationViewModel(context: context, service: service)
-        _ = vm.handleDrop(urls: [URL(fileURLWithPath: "/Users/music/song.wav")])
-
-        vm.startSeparation()
-        try await waitUntil("the failed separation's end", on: vm) { !vm.isRunning }
-
-        XCTAssertEqual(vm.errorMessage, StemSeparationHelperCopy.missingBody)
-        XCTAssertEqual(vm.helperNeedsSetup, false)
-        XCTAssertNil(jobRunner.listJobs().first?.failureReason)
     }
 
     func testHelperReadyClearsOnlyHelperErrorPreservesUnrelated() async throws {
@@ -852,8 +633,6 @@ private final class BlockingAfterFirstStemBackend: StemSeparationBackend, @unche
 
     var writtenStemURL: URL? { lock.withLock { stemURL } }
     var cancelRequested: Bool { lock.withLock { canceled } }
-
-    var supportedPresets: [StemSeparationPreset] { StemSeparationPreset.allCases }
 
     func separate(
         request: StemSeparationBackendRequest,

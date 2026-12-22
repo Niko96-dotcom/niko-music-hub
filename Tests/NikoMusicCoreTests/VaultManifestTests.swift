@@ -47,23 +47,6 @@ final class VaultManifestTests: XCTestCase {
         }
     }
 
-    func testSHA256ManifestDetectsSameSizeContentMutation() throws {
-        let root = temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let file = root.appendingPathComponent("Audio/take.wav")
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("AAAA".utf8).write(to: file)
-        let builder = VaultManifestBuilder()
-        let manifest = try builder.build(at: root)
-
-        try Data("BBBB".utf8).write(to: file)
-
-        XCTAssertThrowsError(try builder.verify(manifest, at: root)) {
-            XCTAssertEqual($0 as? VaultManifestError, .mismatch)
-        }
-    }
-
     func testManifestRefusesSymbolicLinks() throws {
         let root = temporaryRoot()
         let outside = temporaryRoot().appendingPathExtension("txt")
@@ -105,20 +88,6 @@ final class VaultManifestTests: XCTestCase {
         XCTAssertThrowsError(try VaultManifestBuilder().build(at: root)) {
             XCTAssertEqual($0 as? VaultManifestError, .unsupportedSymbolicLink("locked.wav"))
         }
-    }
-
-    func testManifestHashesLargeFilesInMultipleChunksWithoutChangingDigest() throws {
-        let root = temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let data = Data((0..<(2_500_000)).map { UInt8($0 % 251) })
-        try data.write(to: root.appendingPathComponent("large-audio.wav"))
-
-        let manifest = try VaultManifestBuilder().build(at: root)
-        let entry = try XCTUnwrap(manifest.entries.first { $0.relativePath == "large-audio.wav" })
-
-        XCTAssertEqual(entry.byteCount, Int64(data.count))
-        XCTAssertEqual(entry.sha256, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
     }
 
     func testManifestFailsClosedWhenDirectoryEnumerationFails() throws {

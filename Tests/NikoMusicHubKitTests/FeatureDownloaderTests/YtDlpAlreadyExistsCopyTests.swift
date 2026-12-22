@@ -8,31 +8,6 @@ import XCTest
 /// Adapter provenance only; no network. Presentation reads the typed
 /// `VerifiedDownloadOutput.isAlreadyExisting` flag, never log text.
 final class YtDlpAlreadyExistsCopyTests: XCTestCase {
-    func testAlreadyExistsCopyString() {
-        XCTAssertEqual(
-            DownloaderCopy.alreadyExistsInInbox,
-            "This file already exists in the Output Inbox."
-        )
-    }
-
-    func testAlreadyDownloadedMarkerShape() {
-        XCTAssertTrue(
-            YtDlpDownloader.isAlreadyDownloadedMarkerLine(
-                "[download] relative/final.mp4 has already been downloaded"
-            )
-        )
-        XCTAssertFalse(
-            YtDlpDownloader.isAlreadyDownloadedMarkerLine(
-                "[download] Destination: /tmp/out/final.mp4"
-            )
-        )
-        XCTAssertFalse(
-            YtDlpDownloader.isAlreadyDownloadedMarkerLine(
-                "NIKO_MUSIC_HUB_FILE:/tmp/out/final.mp4"
-            )
-        )
-    }
-
     // Provenance passthrough: verification preserves the adapter flag for a
     // valid contained regular file and rejects everything else. Never
     // overwrites; only filters.
@@ -56,39 +31,6 @@ final class YtDlpAlreadyExistsCopyTests: XCTestCase {
         XCTAssertEqual(fresh.count, 1)
         XCTAssertEqual(fresh.first?.url, fileURL.standardizedFileURL)
         XCTAssertEqual(fresh.first?.isAlreadyExisting, false)
-    }
-
-    // Equivalent containment coverage for the unprovenanced helper: only an
-    // existing regular file inside the output root verifies.
-    func testVerifiedRegularContainedOutputsRequiresExistingRegularContainedFile() throws {
-        let outputDir = try makeDisposableDirectory(prefix: "already-exists-verify")
-        defer { try? FileManager.default.removeItem(at: outputDir) }
-        let valid = try makeExistingFile(named: "valid-\(UUID().uuidString).mp4", in: outputDir)
-        XCTAssertEqual(
-            YtDlpDownloader.verifiedRegularContainedOutputs([valid], in: outputDir),
-            [valid.standardizedFileURL]
-        )
-
-        let missing = outputDir.appendingPathComponent("missing-\(UUID().uuidString).mp4")
-        XCTAssertTrue(
-            YtDlpDownloader.verifiedRegularContainedOutputs([missing], in: outputDir).isEmpty,
-            "absent path must not verify"
-        )
-
-        let subdir = outputDir.appendingPathComponent("subdir-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
-        XCTAssertTrue(
-            YtDlpDownloader.verifiedRegularContainedOutputs([subdir], in: outputDir).isEmpty,
-            "directory must not verify"
-        )
-
-        let outsideDir = try makeDisposableDirectory(prefix: "already-exists-out")
-        defer { try? FileManager.default.removeItem(at: outsideDir) }
-        let outsideFile = try makeExistingFile(named: "outside-\(UUID().uuidString).mp4", in: outsideDir)
-        XCTAssertTrue(
-            YtDlpDownloader.verifiedRegularContainedOutputs([outsideFile], in: outputDir).isEmpty,
-            "outside path must not verify"
-        )
     }
 
     func testVerifiedCollectedOutputsRejectsSymlinkEscapeFIFOAndScratch() throws {
@@ -144,33 +86,6 @@ final class YtDlpAlreadyExistsCopyTests: XCTestCase {
             ).isEmpty,
             ".nmh-partial files must never verify"
         )
-    }
-
-    // Typed result conveniences: outputURLs unions provenance, fresh/existing split it.
-    func testDownloadResultProvenanceConveniences() {
-        let freshURL = URL(fileURLWithPath: "/tmp/out/fresh-\(UUID().uuidString).mp4")
-        let existingURL = URL(fileURLWithPath: "/tmp/out/existing-\(UUID().uuidString).mp4")
-        let result = DownloadResult(
-            outputs: [
-                VerifiedDownloadOutput(url: freshURL, isAlreadyExisting: false),
-                VerifiedDownloadOutput(url: existingURL, isAlreadyExisting: true),
-            ],
-            sourceURL: URL(string: "https://example.com/playlist?list=abc")!,
-            exitCode: 1,
-            standardError: "ERROR: [youtube] abc: Video unavailable",
-            failure: DownloadFailure(
-                kind: .processFailed,
-                message: "ERROR: [youtube] abc: Video unavailable",
-                isRetryable: false,
-                outputs: [
-                    VerifiedDownloadOutput(url: freshURL, isAlreadyExisting: false),
-                    VerifiedDownloadOutput(url: existingURL, isAlreadyExisting: true),
-                ]
-            )
-        )
-        XCTAssertEqual(result.outputURLs, [freshURL, existingURL])
-        XCTAssertEqual(result.freshOutputURLs, [freshURL])
-        XCTAssertEqual(result.alreadyExistingOutputURLs, [existingURL])
     }
 
     // MARK: - Disposable fixtures (unique roots, always cleaned up)

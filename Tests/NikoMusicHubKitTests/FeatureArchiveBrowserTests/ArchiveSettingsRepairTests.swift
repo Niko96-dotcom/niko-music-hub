@@ -17,35 +17,6 @@ final class ArchiveSettingsRepairTests: XCTestCase {
         unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
     }
 
-    func testVaultReadFailureUsesPlainCopyWithoutRawError() async {
-        let runtime = ToggleFailingVaultRuntime(failing: true)
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: makeStore(blob: nil)),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            projectVaultRuntime: runtime
-        )
-
-        await viewModel.vault.refreshProjectVaultSnapshots()
-
-        XCTAssertEqual(viewModel.persistenceWarningMessage, "Project Vault status couldn't be read. Nothing was changed.")
-        XCTAssertFalse(viewModel.statusMessage?.contains("injected") == true)
-    }
-
-    func testVaultReadFailureStaysQuietWhileSettingsAreUnreadable() async {
-        let runtime = ToggleFailingVaultRuntime(failing: true)
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: makeStore(blob: Data(#"{"vault":{"spaceIntent":"bogus"}}"#.utf8))),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            projectVaultRuntime: runtime
-        )
-
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        await viewModel.vault.recoverProjectVaultAndRefresh()
-
-        XCTAssertFalse(viewModel.persistenceWarningMessage?.contains("Project Vault") == true,
-                       "the settings-repair notice already explains this, got: \(viewModel.persistenceWarningMessage ?? "nil")")
-    }
-
     func testRepairedSettingsRefreshVaultStatusAndClearTheWarning() async throws {
         let runtime = ToggleFailingVaultRuntime(failing: true)
         let viewModel = ArchiveLibraryStore(

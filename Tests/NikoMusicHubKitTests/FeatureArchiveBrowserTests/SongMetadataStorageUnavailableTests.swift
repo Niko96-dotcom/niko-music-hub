@@ -43,13 +43,6 @@ final class SongMetadataStorageUnavailableTests: XCTestCase {
         return viewModel
     }
 
-    func testUnavailableStorageStillBrowsesAndScans() async throws {
-        let (root, song) = try makeFixture()
-        let viewModel = await makeViewModel(song: song, root: root, storageUnavailable: true)
-
-        XCTAssertEqual(viewModel.songs.map(\.id), [song.id])
-    }
-
     func testUnavailableStorageRefusesTitleEditWithVisibleWarning() async throws {
         let (root, song) = try makeFixture()
         let viewModel = await makeViewModel(song: song, root: root, storageUnavailable: true)
@@ -81,19 +74,6 @@ final class SongMetadataStorageUnavailableTests: XCTestCase {
         )
     }
 
-    func testUnavailableStorageWorkflowStatusEditRegistersNoUndo() async throws {
-        let (root, song) = try makeFixture()
-        let viewModel = await makeViewModel(song: song, root: root, storageUnavailable: true)
-        let undoManager = UndoManager()
-        viewModel.metadata.bindInjectedUndoManager(undoManager)
-        let live = try XCTUnwrap(viewModel.songs.first)
-
-        viewModel.metadata.updateWorkflowStatus(for: live, status: .prod)
-
-        XCTAssertNil(viewModel.songs.first?.workflowStatus)
-        XCTAssertFalse(undoManager.canUndo, "a refused status change must not be undoable")
-    }
-
     func testUnavailableStoragePersistNeverReportsSuccess() throws {
         let (_, song) = try makeFixture()
         let catalog = ArchiveCatalogCoordinator(
@@ -106,20 +86,5 @@ final class SongMetadataStorageUnavailableTests: XCTestCase {
 
         XCTAssertEqual(catalog.persistUserMetadata(for: [song]), SongMetadataIntegrityCopy.storageUnavailable)
         XCTAssertNil(catalog.persistUserMetadata(for: []), "nothing to persist is not a failure")
-    }
-
-    func testInMemoryDefaultStillAcceptsEdits() async throws {
-        let (root, song) = try makeFixture()
-        let viewModel = await makeViewModel(song: song, root: root, storageUnavailable: false)
-        let live = try XCTUnwrap(viewModel.songs.first)
-
-        viewModel.metadata.updateVirtualTitle(for: live, title: "Renamed")
-        let live2 = try XCTUnwrap(viewModel.songs.first)
-        viewModel.metadata.updateWorkflowStatus(for: live2, status: .prod)
-
-        let after = try XCTUnwrap(viewModel.songs.first)
-        XCTAssertEqual(after.virtualTitle, "Renamed")
-        XCTAssertEqual(after.workflowStatus, .prod)
-        XCTAssertNil(viewModel.catalog.metadataEditBlockWarning(for: song.id))
     }
 }

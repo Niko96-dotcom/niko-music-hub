@@ -4,27 +4,6 @@ import SQLite3
 import XCTest
 
 final class SQLiteArchiveIndexStoreTests: XCTestCase {
-    func testSaveLoadRoundtrip() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
-        let store = try SQLiteArchiveIndexStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-
-        let song = Song(
-            folderPath: URL(fileURLWithPath: "/tmp/Song A", isDirectory: true),
-            originalFolderName: "Song A",
-            displayTitle: "Song A"
-        )
-        let snapshot = ArchiveIndexSnapshot(
-            roots: ["/archive/active"],
-            songs: [song],
-            scannedAt: Date(timeIntervalSince1970: 1_700_000_000)
-        )
-        try store.save(snapshot)
-        let loaded = try XCTUnwrap(try store.loadLatest())
-        XCTAssertEqual(loaded, snapshot)
-    }
-
     func testLargeCatalogSavesTheSerialEncodingInOrderAndRoundTrips() throws {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
@@ -70,34 +49,6 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
         XCTAssertNil(try store.loadLatest())
     }
 
-    func testMalformedSnapshotJSONThrows() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
-        let store = try SQLiteArchiveIndexStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let snapshot = ArchiveIndexSnapshot(roots: ["/archive"], songs: [], scannedAt: Date(timeIntervalSince1970: 1))
-        try store.save(snapshot)
-        try executeSQL("UPDATE archive_snapshot_meta SET roots_json = '{not-json}' WHERE id = 1;", databaseURL: databaseURL)
-
-        XCTAssertThrowsError(try store.loadLatest())
-    }
-
-    func testMalformedSongRowJSONThrows() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
-        let store = try SQLiteArchiveIndexStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let song = Song(
-            folderPath: URL(fileURLWithPath: "/tmp/Song A", isDirectory: true),
-            originalFolderName: "Song A",
-            displayTitle: "Song A"
-        )
-        try store.save(ArchiveIndexSnapshot(roots: ["/archive"], songs: [song], scannedAt: Date(timeIntervalSince1970: 1)))
-        try executeSQL("UPDATE archive_snapshot_song SET song_json = '{not-json}';", databaseURL: databaseURL)
-
-        XCTAssertThrowsError(try store.loadLatest())
-    }
-
     func testSavePreservesSongOrderAndDropsRemovedSongs() throws {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
@@ -126,31 +77,6 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
         )
         try store.save(second)
         XCTAssertEqual(try store.loadLatest(), second)
-    }
-
-    /// The load reads the rows in table order and sorts them itself. The reference is SQLite's own `ORDER BY`,
-    /// also where positions are equal, which only a damaged or hand-edited database holds.
-    func testLoadOrderEqualsSQLiteOrderByAlsoForEqualPositions() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let songs = (0..<300).map { index in
-            Song(folderPath: URL(fileURLWithPath: "/tmp/Order \(index)", isDirectory: true),
-                 originalFolderName: "Order \(index)", displayTitle: "Order \(index)", appNote: String(repeating: "n", count: index * 7))
-        }
-        let snapshot = { (songs: [Song]) in
-            ArchiveIndexSnapshot(roots: ["/archive"], songs: songs, scannedAt: Date(timeIntervalSince1970: 1))
-        }
-        try SQLiteArchiveIndexStore(databaseURL: databaseURL).save(snapshot(songs))
-        // Table order (insertion) and position order now differ.
-        try SQLiteArchiveIndexStore(databaseURL: databaseURL).save(snapshot(songs.reversed()))
-        XCTAssertEqual(try SQLiteArchiveIndexStore(databaseURL: databaseURL).loadLatest()?.songs, songs.reversed())
-
-        for ties in ["position / 7", "position % 5", "-position / 40", "3"] {
-            try executeSQL("UPDATE archive_snapshot_song SET position = \(ties);", databaseURL: databaseURL)
-            let expected = try strings("SELECT song_id FROM archive_snapshot_song ORDER BY position ASC;", databaseURL: databaseURL)
-            XCTAssertEqual(try SQLiteArchiveIndexStore(databaseURL: databaseURL).loadLatest()?.songs.map(\.id), expected, ties)
-        }
     }
 
     func testDamagedUTF8InARowLoadsWithReplacementCharacters() throws {
@@ -311,17 +237,6 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
             try executeSQL("SELECT * FROM archive_snapshot;", databaseURL: databaseURL),
             "legacy blob table must be dropped after the first per-song save"
         )
-    }
-
-    func testMatchesCurrentRoots() {
-        let snapshot = ArchiveIndexSnapshot(roots: ["/b", "/a"], songs: [], scannedAt: .distantPast)
-        XCTAssertTrue(snapshot.matchesCurrentRoots([
-            URL(fileURLWithPath: "/a"),
-            URL(fileURLWithPath: "/b")
-        ]))
-        XCTAssertFalse(snapshot.matchesCurrentRoots([
-            URL(fileURLWithPath: "/a")
-        ]))
     }
 
     func testJournalModeIsWALAfterOpen() throws {

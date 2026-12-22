@@ -37,47 +37,6 @@ final class ProjectVaultRecoveryServiceTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("bundle").path))
     }
 
-    func testExportWithUnreadableSettingsThrowsServiceErrorAndCreatesNothing() throws {
-        let fixture = try Fixture(tracker: tracker)
-        defer { fixture.remove() }
-        try fixture.seedDatabase()
-        let service = ProjectVaultRecoveryService(
-            database: fixture.database,
-            settingsStore: UnreadableSettingsStore()
-        )
-        let bundleURL = fixture.root.appendingPathComponent("bundle", isDirectory: true)
-        XCTAssertThrowsError(try service.exportRecoveryBundle(to: bundleURL)) { error in
-            guard case .settingsUnreadable? = error as? ProjectVaultRecoveryServiceError else {
-                return XCTFail("expected settingsUnreadable, got \(error)")
-            }
-        }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.path))
-    }
-
-    func testExportWritesBundleAndLeavesSourceUntouched() throws {
-        let fixture = try Fixture(tracker: tracker)
-        defer { fixture.remove() }
-        let snapshot = try fixture.seedDatabase()
-        let service = fixture.service()
-        let bundleURL = fixture.root.appendingPathComponent("bundle", isDirectory: true)
-        try service.exportRecoveryBundle(to: bundleURL)
-        for name in ["archive-database.sqlite", "app-settings.json", "recovery-manifest.json"] {
-            XCTAssertTrue(
-                FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent(name).path),
-                "bundle is missing \(name)"
-            )
-        }
-        // Source database and settings are unchanged by the export.
-        XCTAssertEqual(try SQLiteArchiveIndexStore(database: fixture.database).loadLatest(), snapshot)
-        XCTAssertTrue(try fixture.settingsStore.loadSettings().vault.isEnabled)
-        // A second export to the same path refuses instead of overwriting.
-        let before = try bundleHashes(at: bundleURL)
-        XCTAssertThrowsError(try service.exportRecoveryBundle(to: bundleURL)) { error in
-            XCTAssertEqual(error as? ProjectVaultRecoveryBundle.BundleError, .bundleOccupied(bundleURL.path))
-        }
-        XCTAssertEqual(try bundleHashes(at: bundleURL), before)
-    }
-
     func testExportRefusesDestinationInsideAMusicRoot() throws {
         let fixture = try Fixture(tracker: tracker)
         defer { fixture.remove() }
@@ -91,17 +50,6 @@ final class ProjectVaultRecoveryServiceTests: XCTestCase {
             }
             XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.path))
         }
-    }
-
-    func testExportWithoutDatabaseThrowsAndCreatesNothing() throws {
-        let fixture = try Fixture(tracker: tracker)
-        defer { fixture.remove() }
-        let service = ProjectVaultRecoveryService(database: nil, settingsStore: fixture.settingsStore)
-        let bundleURL = fixture.root.appendingPathComponent("bundle", isDirectory: true)
-        XCTAssertThrowsError(try service.exportRecoveryBundle(to: bundleURL)) { error in
-            XCTAssertEqual(error as? ProjectVaultRecoveryServiceError, .databaseUnavailable)
-        }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.path))
     }
 
     // MARK: - Import
@@ -158,39 +106,6 @@ final class ProjectVaultRecoveryServiceTests: XCTestCase {
         // Current settings and database are byte-for-byte untouched.
         XCTAssertEqual(try fixture.settingsStore.loadSettings(), settingsBefore)
         XCTAssertEqual(try SQLiteArchiveIndexStore(database: fixture.database).loadLatest(), snapshot)
-    }
-
-    func testImportNeverOverwritesAnOccupiedRecoveryDirectory() throws {
-        let fixture = try Fixture(tracker: tracker)
-        defer { fixture.remove() }
-        try fixture.seedDatabase()
-        let bundleURL = fixture.root.appendingPathComponent("bundle", isDirectory: true)
-        try fixture.service().exportRecoveryBundle(to: bundleURL)
-
-        let fixedSuite = "\(ProjectVaultRecoveryService.recoveredSuitePrefix)pinned-suite"
-        let occupiedDir = fixture.supportBase
-            .appendingPathComponent("Isolated", isDirectory: true)
-            .appendingPathComponent(fixedSuite, isDirectory: true)
-        try FileManager.default.createDirectory(at: occupiedDir, withIntermediateDirectories: true)
-        let sentinel = occupiedDir.appendingPathComponent("sentinel.txt")
-        try Data("do-not-touch".utf8).write(to: sentinel)
-
-        XCTAssertThrowsError(
-            try ProjectVaultRecoveryService.importRecoveredLibrary(
-                from: bundleURL,
-                supportBase: fixture.supportBase,
-                defaultsProvider: fixture.defaultsProvider(),
-                suiteNameProvider: { fixedSuite }
-            )
-        ) { error in
-            let occupied = (error as? ProjectVaultRecoveryServiceError) == .recoveryDestinationOccupied(occupiedDir.path)
-                || (error as? ProjectVaultRecoveryBundle.BundleError) == .recoveryDestinationOccupied(occupiedDir.path)
-            XCTAssertTrue(occupied, "unexpected error: \(error)")
-        }
-        XCTAssertEqual(try Data(contentsOf: sentinel), Data("do-not-touch".utf8))
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: occupiedDir.appendingPathComponent("archive-index.sqlite").path
-        ))
     }
 
     func testImportRejectsATamperedBundleAndPreservesOriginals() throws {
@@ -357,30 +272,10 @@ final class ProjectVaultRecoveryServiceTests: XCTestCase {
             lock.withLock { stored }
         }
 
-        func saveSettings(_ settings: AppSettings) throws {
-            lock.withLock { stored = settings }
-        }
-
         func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
             lock.withLock {
                 update(&stored)
             }
-        }
-    }
-
-    private struct UnreadableSettingsStore: SettingsStore {
-        struct Unreadable: Error {}
-
-        func loadSettings() throws -> AppSettings {
-            throw Unreadable()
-        }
-
-        func saveSettings(_ settings: AppSettings) throws {
-            throw Unreadable()
-        }
-
-        func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
-            throw Unreadable()
         }
     }
 

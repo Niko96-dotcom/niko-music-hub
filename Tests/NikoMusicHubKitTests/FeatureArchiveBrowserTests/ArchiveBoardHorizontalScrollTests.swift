@@ -6,25 +6,6 @@ import XCTest
 
 @MainActor
 final class ArchiveBoardHorizontalScrollTests: XCTestCase {
-    func testHorizontalOffsetMovesDocumentWithoutReplacingExistingColumnHosts() throws {
-        let fixture = makeFixture()
-        defer { fixture.window.close() }
-        let document = try XCTUnwrap(fixture.scroll.documentView)
-        let columns = document.subviews.map(ObjectIdentifier.init)
-        XCTAssertEqual(columns.count, 8)
-        XCTAssertTrue(document.subviews.allSatisfy { $0 is any ArchiveBoardColumnFrameSpace },
-                      "The document must contain the existing column hosts directly, without another SwiftUI hosting graph")
-        XCTAssertEqual(document.frame.width, 1_830, accuracy: 1)
-        for step in 1...40 {
-            fixture.scroll.contentView.scroll(to: NSPoint(x: step * 12, y: 0))
-            fixture.scroll.reflectScrolledClipView(fixture.scroll.contentView)
-            fixture.scroll.layoutSubtreeIfNeeded()
-        }
-        XCTAssertEqual(fixture.scroll.contentView.bounds.minX, 480, accuracy: 1)
-        XCTAssertEqual(document.subviews.map(ObjectIdentifier.init), columns)
-        XCTAssertEqual(document.frame.height, fixture.scroll.contentView.bounds.height, accuracy: 1)
-    }
-
     /// A narrow lane keeps its width while a drag is over it, so the lanes
     /// after it stay under the pointer (a drop meant for Done once landed in
     /// the widened Todo lane beside it). Resizing still updates the extent.

@@ -83,9 +83,7 @@ final class AudioCaptureActivityWiringTests: XCTestCase {
 /// Grants permission and records until stopped; writes no file. Stopping ends the
 /// take as cancelled, so the recorder returns to idle and saves nothing.
 private final class TakeUntilStoppedCapturePort: AudioCapturePort, @unchecked Sendable {
-    var recording: Bool { false }
     func checkPermission() async -> RecorderPermissionState { .authorized }
-    func requestPermission() async -> RecorderPermissionState { .authorized }
     func isCompatibleMacOS() -> Bool { true }
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
         AsyncStream { _ in }

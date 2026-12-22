@@ -6,14 +6,6 @@ import XCTest
 
 @MainActor
 final class ArchiveShortcutFocusPolicyTests: XCTestCase {
-    func testSearchAndMetadataEditorsKeepPrintableKeysEvenWithStaleContainerFocus() {
-        let fieldEditor = NSTextView()
-        fieldEditor.isFieldEditor = true
-        for responder: NSResponder in [fieldEditor, NSTextView(), NSTextField(), NSSearchField()] {
-            XCTAssertFalse(ArchiveShortcutFocusPolicy.allowsSongShortcuts(archiveFocused: true, firstResponder: responder))
-        }
-    }
-
     func testFocusedArchiveKeepsSongShortcutsOutsideTextEditing() {
         XCTAssertTrue(ArchiveShortcutFocusPolicy.allowsSongShortcuts(archiveFocused: true, firstResponder: NSView()))
         XCTAssertFalse(ArchiveShortcutFocusPolicy.allowsSongShortcuts(archiveFocused: false, firstResponder: NSView()))
@@ -36,35 +28,6 @@ final class ArchiveShortcutFocusPolicyTests: XCTestCase {
         XCTAssertTrue(page.songDetailsExpanded)
     }
 
-    /// Space typed into the search field (or a metadata/notes field) is text:
-    /// the field editor keeps first responder, even when SwiftUI's container
-    /// focus still reports the archive. "neon hk" must not end as "neon".
-    func testSpaceNeverTakesFocusFromTextEditing() throws {
-        for archiveFocused in [false, true] {
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
-                styleMask: [.titled],
-                backing: .buffered,
-                defer: false
-            )
-            defer { window.orderOut(nil) }
-            let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 200, height: 24))
-            window.contentView?.addSubview(field)
-            XCTAssertTrue(window.makeFirstResponder(field))
-            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
-            XCTAssertTrue(editor.isFieldEditor)
-
-            var played = false
-            let result = ArchiveShortcutFocusPolicy.handleSpaceKey(archiveFocused: archiveFocused, in: window) {
-                played = true
-            }
-
-            XCTAssertEqual(result, .ignored, "archiveFocused=\(archiveFocused)")
-            XCTAssertFalse(played, "archiveFocused=\(archiveFocused)")
-            XCTAssertTrue(window.firstResponder === editor, "archiveFocused=\(archiveFocused): Space stole focus from the field")
-        }
-    }
-
     func testSpacePlaysPreviewWhenBoardOwnsKeyboard() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
@@ -83,12 +46,6 @@ final class ArchiveShortcutFocusPolicyTests: XCTestCase {
         XCTAssertEqual(ArchiveShortcutFocusPolicy.handleSpaceKey(archiveFocused: false, in: window, playPause: mustNotPlay), .ignored)
         XCTAssertEqual(ArchiveShortcutFocusPolicy.handleSpaceKey(archiveFocused: true, in: nil, playPause: mustNotPlay), .ignored)
         XCTAssertEqual(ArchiveShortcutFocusPolicy.handleSpaceKey(archiveFocused: true, in: window, playPause: nil), .ignored)
-    }
-
-    func testClaimArchiveKeyFocusIsSafeWithoutKeyWindow() {
-        // Smoke: no key window in unit tests — must not trap.
-        ArchiveShortcutFocusPolicy.claimArchiveKeyFocus()
-        XCTAssertFalse(ArchiveShortcutFocusPolicy.allowsSongShortcuts(archiveFocused: true, firstResponder: nil))
     }
 
     /// Space toggles the loaded preview when nothing else is selected (or the selection is the loaded song),

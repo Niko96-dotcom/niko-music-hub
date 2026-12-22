@@ -17,25 +17,6 @@ final class HubMainWindowTests: XCTestCase {
         XCTAssertEqual(HubShellLayout.trafficAxisX, 31)
     }
 
-    func testWithNoWindowOpenTheToolsCommandsOpenTheMainWindow() {
-        let reveal = HubMainWindowReveal()
-        var opened: [String] = []
-        reveal.keep(opener: { opened.append($0) }, from: .toolsCommands)
-
-        XCTAssertEqual(reveal.openMainWindow(), [.toolsCommands])
-        XCTAssertEqual(opened, [HubMainWindowIdentity.sceneID])
-    }
-
-    /// The main window closed and only Help open, before the Tools commands handed their action: Help's opens it.
-    func testWithOnlyTheHelpWindowOpenItsActionOpensTheMainWindow() {
-        let reveal = HubMainWindowReveal()
-        var opened: [String] = []
-        reveal.keep(opener: { opened.append("help → \($0)") }, from: .helpWindow)
-
-        XCTAssertEqual(reveal.openMainWindow(), [.helpWindow])
-        XCTAssertEqual(opened, ["help → \(HubMainWindowIdentity.sceneID)"])
-    }
-
     func testEveryHeldActionIsAskedAndAClosedWindowIsNot() {
         let reveal = HubMainWindowReveal()
         var opened: [HubMainWindowReveal.Source] = []

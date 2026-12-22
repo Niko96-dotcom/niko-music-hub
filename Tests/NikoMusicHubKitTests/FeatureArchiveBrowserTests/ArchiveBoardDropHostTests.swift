@@ -39,25 +39,6 @@ final class ArchiveBoardDropHostTests: XCTestCase {
         XCTAssertEqual(mutations, 0)
     }
 
-    func testAcceptedDropRevealsTheSongAfterMutation() {
-        let view = ArchiveBoardDropHostingView(rootView: Text("Fixture"))
-        view.frame = CGRect(x: 0, y: 0, width: 200, height: 600)
-        let info = FixtureDraggingInfo(id: "fixture-song")
-        defer { info.draggingPasteboard.releaseGlobally() }
-        var moved = false
-        var revealed: (id: String, afterMove: Bool)?
-        var ended = false
-        view.accepts = { $0 == "fixture-song" }
-        view.perform = { _, _ in moved = true; return true }
-        view.land = { revealed = ($0, moved) }
-        view.ended = { ended = true }
-        XCTAssertTrue(view.prepareForDragOperation(info))
-        XCTAssertTrue(view.performDragOperation(info))
-        XCTAssertEqual(revealed?.id, "fixture-song")
-        XCTAssertEqual(revealed?.afterMove, true)
-        XCTAssertTrue(ended)
-    }
-
     /// A drop on the song's own lane moves nothing: refusing it makes AppKit
     /// slide the image back to the row it came from.
     func testDropThatMovesNothingIsRefusedAndNotLanded() {

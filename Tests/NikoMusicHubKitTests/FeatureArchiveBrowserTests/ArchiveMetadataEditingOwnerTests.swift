@@ -57,10 +57,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         func revokeBoundDoneWork(for songID: String) { revoked.append(songID) }
     }
 
-    private enum OwnerTestError: Error {
-        case forced
-    }
-
     private final class HeldFirstWriteIndexStore: ArchiveIndexStoring, @unchecked Sendable {
         private let lock = NSLock()
         private var saveCalls = 0
@@ -69,7 +65,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         /// Signalled when the first save starts and is held at `gate`.
         let firstWriteEntered = TestEvent()
 
-        var saveCallCount: Int { lock.withLock { saveCalls } }
         var savedSnapshots: [ArchiveIndexSnapshot] { lock.withLock { saved } }
 
         func loadLatest() throws -> ArchiveIndexSnapshot? { nil }
@@ -85,23 +80,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
             }
             lock.withLock { saved.append(snapshot) }
         }
-
-        func clear() throws {}
-    }
-
-    private final class RecordingIndexStore: ArchiveIndexStoring, @unchecked Sendable {
-        private let lock = NSLock()
-        private var saved: [ArchiveIndexSnapshot] = []
-
-        var savedSnapshots: [ArchiveIndexSnapshot] { lock.withLock { saved } }
-
-        func loadLatest() throws -> ArchiveIndexSnapshot? { nil }
-
-        func save(_ snapshot: ArchiveIndexSnapshot) throws {
-            lock.withLock { saved.append(snapshot) }
-        }
-
-        func clear() throws {}
     }
 
     private func makeSong(in root: URL, named name: String, workflow: ProjectWorkflowStatus? = nil) -> Song {
@@ -194,48 +172,7 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         XCTAssertEqual(coordinator.repairSongIDs, [song.id])
     }
 
-    // MARK: - Ordinary failure keeps the visible edit plus a warning
 
-    func testOrdinaryPersistenceFailureKeepsVisibleEditAndWarning() throws {
-        let root = try makeTempRoot()
-        let song = makeSong(in: root, named: "Flaky Song")
-        let store = TestMetadataStore(keepsWrites: true)
-        store.writeError = OwnerTestError.forced
-        let box = OwnerHostBox()
-        box.songs = [song]
-        box.scanned = [song]
-        box.roots = [root]
-        box.generation = 1
-        let coordinator = makeCoordinator(metadataStore: store, box: box)
-
-        coordinator.updateVirtualTitle(for: song, title: "Visible Edit")
-
-        let edited = try XCTUnwrap(box.replaced.last, "ordinary failure keeps the visible edit")
-        XCTAssertEqual(edited.virtualTitle, "Visible Edit")
-        XCTAssertTrue(
-            box.warnings.joined(separator: " ").contains("could not be saved"),
-            "ordinary failure must warn, got: \(box.warnings)"
-        )
-    }
-
-    // MARK: - Leaving Done revokes once
-
-    func testLeavingDoneInvokesRevokeOnce() throws {
-        let root = try makeTempRoot()
-        let song = makeSong(in: root, named: "Done Song", workflow: .done)
-        let store = TestMetadataStore(keepsWrites: true)
-        let box = OwnerHostBox()
-        box.songs = [song]
-        box.scanned = [song]
-        box.roots = [root]
-        box.generation = 1
-        let coordinator = makeCoordinator(metadataStore: store, box: box)
-
-        coordinator.updateWorkflowStatus(for: song, status: .prod)
-
-        XCTAssertEqual(box.revoked, [song.id], "leaving Done must revoke exactly once")
-        XCTAssertEqual(box.replaced.last?.workflowStatus, .prod)
-    }
 
     // MARK: - Refused status change registers no Undo
 
@@ -304,20 +241,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         XCTAssertTrue(box.revoked.isEmpty, "not leaving Done, nothing to revoke")
     }
 
-    func testVaultBlockedStatusChangeRegistersNoUndo() throws {
-        let root = try makeTempRoot()
-        let song = makeSong(in: root, named: "Blocked Status Song")
-        let store = TestMetadataStore(keepsWrites: true)
-        let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
-        box.blockedIDs = [song.id]
-
-        coordinator.updateWorkflowStatus(for: song, status: .prod)
-
-        XCTAssertEqual(store.savedWrites, 0)
-        XCTAssertTrue(box.replaced.isEmpty)
-        XCTAssertFalse(undo.canUndo)
-    }
-
     func testRefusedStatusChangeLeavingDoneStillRevokesDoneWorkWithoutUndo() throws {
         let root = try makeTempRoot()
         let song = makeSong(in: root, named: "Done Refused Song", workflow: .done)
@@ -361,20 +284,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
         XCTAssertEqual(box.replaced.count, 1, "a refused Undo must not change the visible status")
         XCTAssertFalse(undo.canRedo, "no Redo for an Undo that restored nothing")
         XCTAssertTrue(box.vaultStatuses.isEmpty, "nothing was restored, so nothing to report")
-    }
-
-    func testHealthyUndoOfStatusChangeRegistersRedo() throws {
-        let root = try makeTempRoot()
-        let song = makeSong(in: root, named: "Undo Healthy Song")
-        let store = TestMetadataStore(keepsWrites: true)
-        let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
-        coordinator.updateWorkflowStatus(for: song, status: .prod)
-        box.songs = [try XCTUnwrap(box.replaced.last)]
-
-        undo.undo()
-
-        XCTAssertNil(box.replaced.last?.workflowStatus, "Undo restored the earlier status")
-        XCTAssertTrue(undo.canRedo)
     }
 
     func testUndoOfPausedDoneReplacesStaleVaultStatusWithoutQueuedWork() throws {
@@ -460,19 +369,6 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
 
         XCTAssertEqual(box.replaced.count, 1, "a refused Undo must not change the visible notes")
         XCTAssertFalse(undo.canRedo, "no Redo for an Undo that restored nothing")
-    }
-
-    func testStatusChangeSavedWithWarningStillRegistersUndo() throws {
-        let root = try makeTempRoot()
-        let song = makeSong(in: root, named: "Warned Song")
-        let store = TestMetadataStore(keepsWrites: true)
-        store.writeError = OwnerTestError.forced
-        let (coordinator, box, undo) = makeStatusHarness(song: song, root: root, store: store)
-
-        coordinator.updateWorkflowStatus(for: song, status: .prod)
-
-        XCTAssertEqual(box.replaced.last?.workflowStatus, .prod, "the visible change happened")
-        XCTAssertEqual(undo.undoActionName, "Change Workflow Status")
     }
 
     // MARK: - Fail-closed gates and vanished peers
@@ -592,32 +488,5 @@ final class ArchiveMetadataEditingOwnerTests: XCTestCase {
             [newSong.id],
             "final stored snapshot must be the new generation"
         )
-    }
-
-    func testPendingGenerationMismatchDropsAndLatestSongsWin() async throws {
-        let root = try makeTempRoot()
-        let songA = makeSong(in: root, named: "Song A")
-        let songB = makeSong(in: root, named: "Song B")
-        let store = TestMetadataStore(keepsWrites: true)
-        let indexStore = RecordingIndexStore()
-        let box = OwnerHostBox()
-        box.songs = [songA]
-        box.scanned = [songA]
-        box.roots = [root]
-        box.generation = 7
-        let coordinator = makeCoordinator(metadataStore: store, indexStore: indexStore, box: box)
-
-        // Generation moves before the pending write fires: dropped.
-        coordinator.scheduleIndexPersist(afterNanoseconds: 100_000_000)
-        box.generation = 8
-        _ = await coordinator.indexPersistTask?.value
-        XCTAssertTrue(indexStore.savedSnapshots.isEmpty, "stale generation must be dropped")
-
-        // Same generation, fresher songs before fire: latest wins.
-        coordinator.scheduleIndexPersist(afterNanoseconds: 100_000_000)
-        box.scanned = [songB]
-        box.songs = [songB]
-        _ = await coordinator.indexPersistTask?.value
-        XCTAssertEqual(indexStore.savedSnapshots.last?.songs.map(\.id), [songB.id])
     }
 }

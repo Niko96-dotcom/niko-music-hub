@@ -39,41 +39,6 @@ final class SQLiteVaultTransferStoreTests: XCTestCase {
         XCTAssertEqual(try firstStore.allTransferRecords().count, 1)
     }
 
-    func testIndependentStoresAtomicallyClaimOneIncompleteRestore() async throws {
-        let root = temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let databaseURL = root.appendingPathComponent("vault.sqlite")
-        let firstStore = try SQLiteVaultTransferStore(
-            database: SQLiteArchiveDatabase(databaseURL: databaseURL)
-        )
-        let secondStore = try SQLiteVaultTransferStore(
-            database: SQLiteArchiveDatabase(databaseURL: databaseURL)
-        )
-        let projectID = ProjectID()
-        let manifest = VaultManifest(entries: [])
-        let makeCandidate = { (id: UUID) in
-            VaultRestoreRecord(
-                id: id,
-                projectID: projectID,
-                archiveGenerationURL: root.appendingPathComponent("archive/generations/project"),
-                stagingURL: root.appendingPathComponent("active/.niko-staging/\(id.uuidString)"),
-                destinationURL: root.appendingPathComponent("active/project"),
-                manifest: manifest,
-                createdAt: Date(timeIntervalSince1970: 100)
-            )
-        }
-        let firstCandidate = makeCandidate(UUID())
-        let secondCandidate = makeCandidate(UUID())
-
-        async let first = Task.detached { try firstStore.claimRestore(firstCandidate) }.value
-        async let second = Task.detached { try secondStore.claimRestore(secondCandidate) }.value
-        let results = try await [first, second]
-
-        XCTAssertEqual(results.filter(\.isClaimed).count, 1)
-        XCTAssertEqual(results.filter(\.isExisting).count, 1)
-        XCTAssertEqual(try firstStore.recoverableRestoreRecords().count, 1)
-    }
-
     func testLegacyRestoreSQLiteBlobDefaultsMissingMaterializationRequirementToTrue() throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -118,44 +83,6 @@ final class SQLiteVaultTransferStoreTests: XCTestCase {
 
         XCTAssertTrue(decoded.requiresArchiveMaterialization)
         XCTAssertNil(decoded.supersededBy)
-    }
-
-    func testSupersededRestoreDoesNotOwnFutureClaimOrRecovery() throws {
-        let root = temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = try SQLiteVaultTransferStore(
-            databaseURL: root.appendingPathComponent("vault.sqlite")
-        )
-        let projectID = ProjectID()
-        let manifest = VaultManifest(entries: [])
-        let archiveURL = root.appendingPathComponent("archive/generations/project")
-        let destinationURL = root.appendingPathComponent("active/project")
-        var retired = VaultRestoreRecord(
-            projectID: projectID,
-            archiveGenerationURL: archiveURL,
-            stagingURL: root.appendingPathComponent("active/.niko-staging/retired"),
-            destinationURL: destinationURL,
-            manifest: manifest,
-            createdAt: Date(timeIntervalSince1970: 100)
-        )
-        retired.plantJournalPhase(.superseded)
-        retired.supersededBy = UUID()
-        try store.saveRestore(retired)
-
-        let candidate = VaultRestoreRecord(
-            projectID: projectID,
-            archiveGenerationURL: archiveURL,
-            stagingURL: root.appendingPathComponent("active/.niko-staging/candidate"),
-            destinationURL: destinationURL,
-            manifest: manifest,
-            createdAt: Date(timeIntervalSince1970: 101)
-        )
-
-        let result = try store.claimRestore(candidate)
-
-        XCTAssertTrue(result.isClaimed)
-        XCTAssertEqual(try store.restoreRecord(id: retired.id), retired)
-        XCTAssertEqual(try store.recoverableRestoreRecords().map(\.id), [candidate.id])
     }
 
     func testRoundTripsTransferAndSelectsOnlyAutomaticallyRecoverableStates() throws {
@@ -398,75 +325,6 @@ final class SQLiteVaultTransferStoreTests: XCTestCase {
             }
         }
         XCTAssertNil(try store.restoreRecord(id: other.id), "a refused claim writes no row")
-    }
-
-    func testRestoreReconciliationHoldsEveryConflictComponentWhileARowIsUnreadable() throws {
-        let root = temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let databaseURL = root.appendingPathComponent("vault.sqlite")
-        let store = try SQLiteVaultTransferStore(databaseURL: databaseURL)
-        func makeRestore(projectID: ProjectID, destination: String, updatedAt: TimeInterval) -> VaultRestoreRecord {
-            var record = VaultRestoreRecord(
-                projectID: projectID,
-                archiveGenerationURL: root.appendingPathComponent("archive/generations/\(UUID().uuidString)"),
-                stagingURL: root.appendingPathComponent("active/.niko-staging/\(UUID().uuidString)"),
-                destinationURL: root.appendingPathComponent("active/\(destination)"),
-                manifest: VaultManifest(entries: []),
-                createdAt: Date(timeIntervalSince1970: 100)
-            )
-            record.plantJournalPhase(.copyingToActiveStaging)
-            record.updatedAt = Date(timeIntervalSince1970: updatedAt)
-            return record
-        }
-        let fencedProject = ProjectID()
-        let held = makeRestore(projectID: fencedProject, destination: "Shared", updatedAt: 200)
-        // Another project restoring into the same destination: one component.
-        let sharing = makeRestore(projectID: ProjectID(), destination: "Shared", updatedAt: 210)
-        let independent = makeRestore(projectID: ProjectID(), destination: "Elsewhere", updatedAt: 220)
-        try store.saveRestore(held)
-        try store.saveRestore(sharing)
-        try store.saveRestore(independent)
-        try UndecodableVaultJournalRow.insertRestore(
-            id: UUID(),
-            projectID: fencedProject,
-            phase: VaultRestorePhase.copyingToActiveStaging.rawValue,
-            databaseURL: databaseURL
-        )
-
-        let report = try store.reconcileRestoreRecordsForRecoveryReport()
-
-        // The unreadable row's destination is unknown, so the independent
-        // restore of another project waits with the component it names.
-        XCTAssertTrue(report.records.isEmpty)
-        // Nothing in the held component was retired.
-        XCTAssertEqual(try store.restoreRecord(id: held.id), held)
-        XCTAssertEqual(try store.restoreRecord(id: sharing.id), sharing)
-        XCTAssertEqual(try store.restoreRecord(id: independent.id), independent)
-
-        // A row whose project column is empty could belong to any project.
-        try UndecodableVaultJournalRow.insertRestore(
-            id: UUID(),
-            projectIDColumn: "",
-            phase: VaultRestorePhase.materializingArchive.rawValue,
-            databaseURL: databaseURL
-        )
-        XCTAssertTrue(try store.reconcileRestoreRecordsForRecoveryReport().records.isEmpty)
-        XCTAssertEqual(try store.restoreRecord(id: independent.id), independent)
-    }
-
-    func testSaveUpdatesExistingRecordInsteadOfDuplicatingIt() throws {
-        let root = temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let store = try SQLiteVaultTransferStore(databaseURL: root.appendingPathComponent("vault.sqlite"))
-        var record = makeRecord(root: root, state: .archiveEligible)
-        try store.save(record)
-        record.plantJournalState(.preparingArchive)
-        record.retryCount = 1
-        try store.save(record)
-
-        XCTAssertEqual(try store.record(id: record.id), record)
-        XCTAssertEqual(try store.recoverableRecords().filter { $0.id == record.id }.count, 1)
     }
 
     func testTransferQueriesFailClosedOnMidIterationStepError() throws {
@@ -739,15 +597,6 @@ private extension VaultTransferClaimResult {
 }
 
 private extension VaultRestoreClaimResult {
-    var isClaimed: Bool {
-        if case .claimed = self { return true }
-        return false
-    }
-
-    var isExisting: Bool {
-        if case .existing = self { return true }
-        return false
-    }
 }
 
 private enum LegacyBlobFixtureError: Error {

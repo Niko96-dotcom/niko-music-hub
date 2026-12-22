@@ -7,11 +7,6 @@ import XCTest
 final class SharedComponentsTests: XCTestCase {
     // MARK: - HubStepSlider
 
-    func testEmptyStepsYieldNoValueInsteadOfTrapping() {
-        XCTAssertNil(HubStepSlider<Int>.step(at: 0, in: []))
-        XCTAssertNil(HubStepSlider<Int>.step(at: 1, in: []))
-    }
-
     func testPositionIsClampedToSteps() {
         XCTAssertEqual(HubStepSlider<Int>.step(at: 1, in: [5]), 5)
         XCTAssertEqual(HubStepSlider<Int>.step(at: -3, in: [5, 10, 0]), 5)

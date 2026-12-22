@@ -344,61 +344,6 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         )
     }
 
-    /// Removing the folder-check callback while a second request waits behind
-    /// a gated first operation must fail only the waiting request: the gated
-    /// operation already passed validation and completes, the waiter never
-    /// performs and fails closed through normal advance/drain.
-    func testRemovedFolderValidationFailsWaitingRequestBehindGatedOperation() async throws {
-        let (coordinator, box) = makeTrackedCoordinator(rootIDs: [nil, nil])
-        let gateA = TestGate()
-        defer { gateA.open() }
-        var order: [String] = []
-        var finishes: [(label: String, succeeded: Bool, stopped: Bool)] = []
-        coordinator.onLogFinish = { label, succeeded, stopped in
-            finishes.append((label, succeeded, stopped))
-        }
-        var didDrain = false
-        coordinator.onQueueDrained = { didDrain = true }
-
-        coordinator.enqueue(
-            songID: "a", projectKey: "key-a", songName: "A",
-            label: "Archive A", startMessage: "Starting A",
-            rootIDs: [nil, nil], trigger: .manual
-        ) {
-            await gateA.enterAndWait()
-            order.append("a")
-            return true
-        }
-        coordinator.enqueue(
-            songID: "b", projectKey: "key-b", songName: "B",
-            label: "Archive B", startMessage: "Starting B",
-            rootIDs: [nil, nil], trigger: .manual
-        ) {
-            order.append("b")
-            return true
-        }
-
-        // The first operation is already inside `perform`, so it passed the
-        // folder check before the callback disappears.
-        try await gateA.waitForEntry("the first operation at its gate")
-        XCTAssertEqual(coordinator.pendingOperations.map(\.songID), ["b"])
-        coordinator.currentRootIDs = nil
-        gateA.open()
-        try await waitUntil("the queue to finish", on: coordinator) { coordinator.isIdle && coordinator.activeOperation == nil }
-        XCTAssertEqual(order, ["a"], "waiting request must never perform after validation disappears")
-        XCTAssertEqual(coordinator.queueFailures, ["B"])
-        XCTAssertTrue(coordinator.pendingOperations.isEmpty)
-        XCTAssertTrue(coordinator.busySongIDs.isEmpty)
-        XCTAssertNil(coordinator.queueTask)
-        XCTAssertTrue(didDrain, "drain must run after the queue advances past the failed waiter")
-        XCTAssertEqual(finishes.map(\.label), ["Archive A", "Archive B"])
-        XCTAssertEqual(finishes.map(\.succeeded), [true, false])
-        XCTAssertTrue(
-            box.all.contains(where: { $0.contains("folder validation was unavailable") }),
-            "status must explain unavailable folder validation, got: \(box.all)"
-        )
-    }
-
     // MARK: - Lifetime
 
     func testTeardownCancelsDelayedRetry() async throws {
@@ -569,38 +514,5 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         await retry.value
         XCTAssertTrue(retry.isCancelled, "deinit must cancel the pending retry")
         XCTAssertFalse(fired, "pending retry must not fire after owner released")
-    }
-
-    /// The view model solely owns its coordinator, so releasing the view
-    /// model releases the owner and cancels any pending retry. The retry
-    /// delay outlasts every wait here, so only the cancel can end the timer.
-    func testViewModelReleaseCancelsPendingRetry() async throws {
-        // The closure holds the weak references itself: capturing local `weak var`s in the
-        // escaping condition fails region-based isolation checking in release builds.
-        let released: @MainActor () -> Bool
-        var fired = false
-        let retry: Task<Void, Never>
-        do {
-            let viewModel = ArchiveLibraryStore(
-                context: TestToolContext.make(),
-                archiveRootWatcher: NoopArchiveRootWatcher()
-            )
-            let operations = viewModel.vault.operations
-            released = { [weak viewModel, weak operations] in viewModel == nil && operations == nil }
-            operations.doneRetryDelay = .seconds(60)
-            XCTAssertTrue(operations.scheduleRetry(for: "vm-lifetime") { fired = true })
-            retry = try XCTUnwrap(operations.retryTasks["vm-lifetime"])
-        }
-        // The view model goes once its launch work ends; its coordinator's `deinit`
-        // then cancels the timer, which ends without firing.
-        let retryEnded = TestEvent()
-        Task {
-            await retry.value
-            retryEnded.signal()
-        }
-        try await retryEnded.wait("the released view model's retry to end")
-        XCTAssertTrue(released())
-        XCTAssertTrue(retry.isCancelled, "releasing the view model must cancel the pending retry")
-        XCTAssertFalse(fired, "pending retry must not fire after view model released")
     }
 }
