@@ -52,7 +52,8 @@ run_isolated() {
   if [[ "$DEV_KEEP_SUITE" == false ]]; then
     seed_isolated_output_folder
   fi
-  NIKO_MUSIC_HUB_SETTINGS_SUITE="$DEV_SUITE" "$NMH_ISOLATED_APP_BINARY" &
+  # The app logs through OSLog; this variable makes the system copy each line to stderr, so it shows here.
+  OS_ACTIVITY_DT_MODE=YES NIKO_MUSIC_HUB_SETTINGS_SUITE="$DEV_SUITE" "$NMH_ISOLATED_APP_BINARY" &
   DEV_PID=$!
   echo "Running $NMH_ISOLATED_APP_BUNDLE (pid $DEV_PID, settings suite $DEV_SUITE). Ctrl-C quits it."
   wait "$DEV_PID"

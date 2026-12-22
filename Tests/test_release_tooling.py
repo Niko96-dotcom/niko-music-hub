@@ -1174,7 +1174,7 @@ nmh_prepare_isolated_app() {
   NMH_ISOLATED_APP_BUNDLE="$ROOT_DIR/dist/isolated-apps/copy/NikoMusicHub.app"
   NMH_ISOLATED_APP_BINARY="$NMH_ISOLATED_APP_BUNDLE/Contents/MacOS/NikoMusicHub"
   mkdir -p "$(dirname "$NMH_ISOLATED_APP_BINARY")"
-  printf '#!/usr/bin/env bash\necho "launch suite=$NIKO_MUSIC_HUB_SETTINGS_SUITE" >>"$NMHT_EVENTS"\nfind "$HOME" -type d >"$NMHT_SANDBOX/dirs-at-launch"\n' >"$NMH_ISOLATED_APP_BINARY"
+  printf '#!/usr/bin/env bash\necho "launch suite=$NIKO_MUSIC_HUB_SETTINGS_SUITE logs=${OS_ACTIVITY_DT_MODE:-off}" >>"$NMHT_EVENTS"\nfind "$HOME" -type d >"$NMHT_SANDBOX/dirs-at-launch"\n' >"$NMH_ISOLATED_APP_BINARY"
   chmod +x "$NMH_ISOLATED_APP_BINARY"
   event prepare
 }
@@ -1249,7 +1249,7 @@ class DevShTests(SandboxTestCase):
         self.assert_ok(self.dev("run"))
         self.assertEqual(self.event_lines(),
                          ["stop", "build ", "prepare", "defaults write NikoMusicHubDev.ID nikoMusicHub.settings",
-                          "launch suite=NikoMusicHubDev.ID", "stop-isolated", "forget"])
+                          "launch suite=NikoMusicHubDev.ID logs=YES", "stop-isolated", "forget"])
         self.assertFalse((self.repo / "dist/isolated-apps/copy").exists(), "dev.sh run must remove its isolated copy")
         self.assert_ok(self.dev("run", "--real-defaults"))
         self.assertEqual(self.event_lines(), ["stop", "build ", f"open -n {self.repo}/dist/NikoMusicHub.app"])
@@ -1302,7 +1302,7 @@ class DevShTests(SandboxTestCase):
             with self.subTest(suite=suite):
                 self.calls.write_text("", encoding="utf-8")
                 self.assert_ok(self.dev("run", NIKO_MUSIC_HUB_SETTINGS_SUITE=suite))
-                self.assertEqual(self.event_lines(), ["stop", "build ", "prepare", f"launch suite={suite}", "stop-isolated"],
+                self.assertEqual(self.event_lines(), ["stop", "build ", "prepare", f"launch suite={suite} logs=YES", "stop-isolated"],
                                  "a named suite gets no defaults call at all and is not forgotten")
                 self.assertEqual(self.call_lines("write ") + self.call_lines("read "), [])
                 self.assertFalse(isolated.exists(), "a named-suite run creates no isolated data folder")
