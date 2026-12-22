@@ -64,9 +64,9 @@ final class ArchiveBoardNativeColumn {
             land: { [weak self] in self?.revealDrop(songID: $0) },
             refreshedContent: { [weak self] in
                 guard let self else { return content }
-                let column = ArchiveBoardProjection.columns(from: self.input.viewModel.browse.filteredSongs,
-                                                             preservingOrder: self.input.viewModel.browse.isSearching)
-                    .first { $0.id == self.input.column.id } ?? self.input.column
+                let browse = self.input.viewModel.browse
+                let column = ArchiveBoardProjection.column(self.input.column.status, from: browse.filteredSongs,
+                                                           preservingOrder: browse.isSearching)
                 return Self.content(input: self.input, column: column,
                                     state: ArchiveBoardLaneState(viewModel: self.input.viewModel),
                                     targeted: self.isTargeted, layout: self.dropLayout)

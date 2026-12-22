@@ -38,22 +38,27 @@ struct ArchiveBoardColumn: Equatable, Identifiable {
 enum ArchiveBoardProjection {
     static func columns(from songs: [Song], preservingOrder: Bool = false) -> [ArchiveBoardColumn] {
         let statuses: [ProjectWorkflowStatus?] = [nil] + ProjectWorkflowStatus.allCases
-        return statuses.map { status in
-            let matching = songs.filter { $0.workflowStatus == status }
-            if preservingOrder {
-                return ArchiveBoardColumn(status: status, songs: matching)
-            }
-            // CPR selection walks version/ignore lists. Derive the key once per member
-            // instead of repeating that walk in every comparison, and sort (index, key)
-            // pairs: moving `(Song, Double)` tuples copied and retained every song's arrays.
-            let keyed = matching.enumerated().map { (index: $0.offset, key: sortKey(for: $0.element)) }
-            let members = keyed
-                .sorted { lhs, rhs in
-                    laneOrder(matching[lhs.index], lhs.key, matching[rhs.index], rhs.key) == .orderedAscending
-                }
-                .map { matching[$0.index] }
-            return ArchiveBoardColumn(status: status, songs: members)
+        return statuses.map { column($0, from: songs, preservingOrder: preservingOrder) }
+    }
+
+    /// One of the `columns(from:)`, without the work for the others.
+    static func column(
+        _ status: ProjectWorkflowStatus?, from songs: [Song], preservingOrder: Bool = false
+    ) -> ArchiveBoardColumn {
+        let matching = songs.filter { $0.workflowStatus == status }
+        if preservingOrder {
+            return ArchiveBoardColumn(status: status, songs: matching)
         }
+        // CPR selection walks version/ignore lists. Derive the key once per member
+        // instead of repeating that walk in every comparison, and sort (index, key)
+        // pairs: moving `(Song, Double)` tuples copied and retained every song's arrays.
+        let keyed = matching.enumerated().map { (index: $0.offset, key: sortKey(for: $0.element)) }
+        let members = keyed
+            .sorted { lhs, rhs in
+                laneOrder(matching[lhs.index], lhs.key, matching[rhs.index], rhs.key) == .orderedAscending
+            }
+            .map { matching[$0.index] }
+        return ArchiveBoardColumn(status: status, songs: members)
     }
 
     /// By key, then by title. `.orderedSame`: the browse list's order decides.
