@@ -37,6 +37,7 @@
 - Install the yt-dlp build that starts in about half a second instead of about six (measured on a Mac Studio), so checks and downloads begin sooner. The next install or update in Set Up Niko Music Hub brings it; until then the installed yt-dlp keeps working.
 - Convert audio about a quarter faster in the WAV Converter, and find a song's key about eight times as fast.
 - Read the plug-in list of a Cubase project about three times as fast.
+- Record system audio in one way, without a permission test before each take: when the output device changes during a take, the recorder starts the capture again on the new device and tries a second time if that fails, instead of falling back to screen capture. A take that is completely silent is saved, and a Recording Is Silent card asks you to check the system-audio permission.
 
 ## 1.9.1 - 2026-10-28
 
