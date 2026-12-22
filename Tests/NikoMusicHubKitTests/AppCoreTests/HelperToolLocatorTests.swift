@@ -75,6 +75,16 @@ final class HelperToolLocatorTests: XCTestCase {
         XCTAssertEqual(locator.resolve(.ffmpeg, settings: HelperToolSettings())?.path, system.path)
     }
 
+    func testIgnoreSystemHelpersEnvironmentEmptiesSystemDirectories() {
+        let home = URL(fileURLWithPath: "/Users/tester", isDirectory: true)
+        let locator = HelperToolLocator(
+            runtime: MusicHubRuntimeEnvironment(environment: [MusicHubRuntimeEnvironment.ignoreSystemHelpersKey: "1"]),
+            homeDirectory: home
+        )
+
+        XCTAssertTrue(locator.systemDirectories.isEmpty)
+    }
+
     func testProcessEnvironmentPutsManagedBinFirstWithoutDuplicates() throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(at: root) }

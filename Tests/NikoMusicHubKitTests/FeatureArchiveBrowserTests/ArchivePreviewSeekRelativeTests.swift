@@ -81,6 +81,24 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         XCTAssertFalse(player.isPlaying(url))
     }
 
+    /// A paused seek shows its target at once; when the seek completes, the playhead is
+    /// set from where the player landed, without resuming playback.
+    func testAPausedSeekShowsWhereThePlayerLandedAfterItCompletes() async throws {
+        let (player, url) = try await loadedSilentPlayer(name: "paused-seek")
+        defer { player.forceStop() }
+        var positionWrites = 0
+        let sink = player.position.objectWillChange.sink { positionWrites += 1 }
+        defer { sink.cancel() }
+
+        player.seek(to: 5, url: url)
+        XCTAssertEqual(positionWrites, 1, "the seek sets its target at once")
+
+        try await waitUntil("the position from the completed seek", on: player.position) { positionWrites >= 2 }
+        XCTAssertEqual(player.currentTime, 5, accuracy: 0.05)
+        XCTAssertFalse(player.playbackIntentActive, "a paused seek must not resume")
+        XCTAssertFalse(player.isPlaying(url))
+    }
+
     func testSeekWhileLoadingRetargetsStartAndFinishesLoading() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-120-seek-\(UUID().uuidString).wav")
