@@ -88,6 +88,25 @@ final class VaultContentHashPassTests: XCTestCase {
         XCTAssertNotEqual(expected, "no error")
     }
 
+    /// More passes than Swift concurrency has threads, each on a file larger than the buffer limit:
+    /// every reader waits for the hashing, which must still get threads.
+    func testMorePassesAtOnceThanConcurrencyThreadsFinish() throws {
+        let long = try write(100, seed: 7, to: "long.wav")
+        XCTAssertEqual(truncate(long.path, off_t(200 * 1_048_576)), 0)
+        let expected = try sequentialHash(long).sha256
+        let passes = ProcessInfo.processInfo.activeProcessorCount + 4
+        let finished = expectation(description: "every pass finishes")
+        finished.expectedFulfillmentCount = passes
+        for _ in 0..<passes {
+            Task.detached { [root = root!] in
+                let manifest = try? VaultManifestBuilder().build(at: root)
+                XCTAssertEqual(manifest?.entries.first?.sha256, expected)
+                finished.fulfill()
+            }
+        }
+        wait(for: [finished], timeout: 120)
+    }
+
     // MARK: - Support
 
     private func outcome(_ body: () throws -> Void) -> String {

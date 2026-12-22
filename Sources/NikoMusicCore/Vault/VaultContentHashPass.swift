@@ -39,8 +39,8 @@ struct VaultContentHashPass {
 
     private let chunks = ChunkPool()
     /// Hashing runs at the reader's own priority.
-    private let hashingQueue = DispatchQueue.global(
-        qos: DispatchQoS.QoSClass(rawValue: qos_class_self()) ?? .default
+    private let hashingQoS = DispatchQoS(
+        qosClass: DispatchQoS.QoSClass(rawValue: qos_class_self()) ?? .default, relativePriority: 0
     )
 
     /// Each chunk checks for cancellation, so a stopped transfer does not read
@@ -50,7 +50,7 @@ struct VaultContentHashPass {
         let descriptor = try VaultManifestBuilder.openForReading(url)
         defer { Darwin.close(descriptor) }
 
-        let digest = FileDigest(hashingQueue: hashingQueue)
+        let digest = FileDigest(hashingQoS: hashingQoS)
         var byteCount: Int64 = 0
         while true {
             try Task.checkCancellation()
@@ -83,24 +83,26 @@ private final class FileDigest: @unchecked Sendable {
     /// Handing a chunk to another core costs more than hashing one this small.
     private static let inlineByteCount = 65_536
 
-    private let hashingQueue: DispatchQueue?
+    private let hashingQoS: DispatchQoS
     private var queue: DispatchQueue?
     private var hasher = SHA256()
     private let lock = NSLock()
     private var value: String?
 
-    init(hashingQueue: DispatchQueue) {
-        self.hashingQueue = hashingQueue
+    init(hashingQoS: DispatchQoS) {
+        self.hashingQoS = hashingQoS
     }
 
     init(value: String) {
-        self.hashingQueue = nil
+        self.hashingQoS = .unspecified
         self.value = value
     }
 
     func append(_ chunk: Chunk, byteCount: Int, returningTo chunks: ChunkPool) {
         if queue == nil, byteCount > Self.inlineByteCount {
-            queue = DispatchQueue(label: "com.nikomusichub.vault-content-hash", target: hashingQueue)
+            // Not on a global queue: that one starts no thread while every Swift concurrency thread is
+            // blocked, and readers block those threads until this queue gives their chunks back.
+            queue = DispatchQueue(label: "com.nikomusichub.vault-content-hash", qos: hashingQoS)
         }
         onQueueIfAny {
             self.hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: chunk.bytes[..<byteCount]))
@@ -141,7 +143,7 @@ private final class ChunkPool: @unchecked Sendable {
     private var allocated = 0
 
     /// Waits while every chunk is in use. The hashing blocks that give them
-    /// back never wait for anything themselves.
+    /// back never wait for anything themselves, and their queues always get a thread.
     func take() -> Chunk {
         condition.withLock {
             while free.isEmpty, allocated == Self.limit { condition.wait() }
