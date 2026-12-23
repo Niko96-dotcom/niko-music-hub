@@ -61,8 +61,9 @@ final class ArchiveRescanApplyTests: XCTestCase {
         let model = makeModel(songs)
         let changedKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: songs[7]))
         let untouchedKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: songs[8]))
-        model.songAnalysis.storeMixdownEstimates(cacheKey: changedKey, bpm: MixdownBPMEstimate(bpm: 120, confidence: "high"), key: nil)
-        model.songAnalysis.storeMixdownEstimates(cacheKey: untouchedKey, bpm: MixdownBPMEstimate(bpm: 90, confidence: "high"), key: nil)
+        for key in [changedKey, untouchedKey] {
+            model.songAnalysis.storeMixdownAnalysis(MixdownAnalysis(tempo: .init(120, isConfirmedByProject: false), key: nil), cacheKey: key)
+        }
 
         var next = songs
         next[7] = makeSong(7, mainPreview: "master")
@@ -70,8 +71,8 @@ final class ArchiveRescanApplyTests: XCTestCase {
 
         XCTAssertEqual(model.songs[7].mainPreviewCandidateID, next[7].mainPreviewCandidateID)
         XCTAssertEqual(model.browse.filteredSongs.count, 50)
-        XCTAssertNil(model.songAnalysis.mixdownBPMBySongID[changedKey], "the song's main preview changed")
-        XCTAssertNotNil(model.songAnalysis.mixdownBPMBySongID[untouchedKey], "an unchanged song keeps its analysis")
+        XCTAssertNil(model.songAnalysis.mixdownAnalysisByCacheKey[changedKey], "the song's main preview changed")
+        XCTAssertNotNil(model.songAnalysis.mixdownAnalysisByCacheKey[untouchedKey], "an unchanged song keeps its analysis")
     }
 
     func testChangedProjectInvalidatesItsPluginSummaryOnly() {

@@ -104,7 +104,7 @@ final class AbletonProjectSupportTests: XCTestCase {
         let fixture = try ProjectFixture()
         defer { fixture.remove() }
         let url = fixture.root.appendingPathComponent("Plugins.als")
-        try fixture.writeGzip(Self.pluginXML, to: url)
+        try writeGzip(Self.pluginXML, to: url)
         let summary = await CPRPluginSummaryService.loadPlugins(cprURL: url, subprocessRunner: { _ in
             XCTFail("Ableton must not use the Cubase subprocess")
             return ["Wrong plugin"]
@@ -117,15 +117,15 @@ final class AbletonProjectSupportTests: XCTestCase {
         let fixture = try ProjectFixture()
         defer { fixture.remove() }
         let url = fixture.root.appendingPathComponent("Damaged.als")
-        try fixture.writeGzip(Self.pluginXML, to: url)
+        try writeGzip(Self.pluginXML, to: url)
         XCTAssertNil(AbletonPluginSummaryReader.pluginNames(at: url, maximumBytes: 20))
         var compressed = try Data(contentsOf: url)
         compressed.removeLast(8)
         try compressed.write(to: url)
         XCTAssertNil(AbletonPluginSummaryReader.pluginNames(at: url))
-        try fixture.writeGzip("<Ableton><LiveSet>", to: url)
+        try writeGzip("<Ableton><LiveSet>", to: url)
         XCTAssertNil(AbletonPluginSummaryReader.pluginNames(at: url))
-        try fixture.writeGzip("<!DOCTYPE Ableton [<!ENTITY a 'unsafe'>]><Ableton/>", to: url)
+        try writeGzip("<!DOCTYPE Ableton [<!ENTITY a 'unsafe'>]><Ableton/>", to: url)
         XCTAssertNil(AbletonPluginSummaryReader.pluginNames(at: url))
     }
 
@@ -170,12 +170,14 @@ private struct ProjectFixture {
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: date)], ofItemAtPath: url.path)
         return url
     }
-    func writeGzip(_ text: String, to url: URL) throws {
-        let file = try XCTUnwrap(gzopen(url.path, "wb"))
-        let data = Data(text.utf8)
-        let written = data.withUnsafeBytes { gzwrite(file, $0.baseAddress, UInt32($0.count)) }
-        XCTAssertEqual(Int(written), data.count)
-        XCTAssertEqual(gzclose(file), Z_OK)
-    }
     func remove() { try? FileManager.default.removeItem(at: root) }
+}
+
+/// Writes `text` the way Live saves a set.
+func writeGzip(_ text: String, to url: URL) throws {
+    let file = try XCTUnwrap(gzopen(url.path, "wb"))
+    let data = Data(text.utf8)
+    let written = data.withUnsafeBytes { gzwrite(file, $0.baseAddress, UInt32($0.count)) }
+    XCTAssertEqual(Int(written), data.count)
+    XCTAssertEqual(gzclose(file), Z_OK)
 }

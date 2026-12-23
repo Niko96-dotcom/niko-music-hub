@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Show a tempo and key you can trust on the song page. The app now listens to the whole bounce instead of its first seconds, and checks the result against the tempo and scale set in the project. In a test with 84 real bounces, 97 % of the tempos it heard were right; before it was 9 %. When it is not sure, it shows no line: expect a tempo for most songs and a key for about one in four. A value the project does not support is marked "(estimated)".
+- Analyze BPM in the Output Inbox uses the same method, and says "No tempo" when it is not sure.
+
 ## 1.10.0 - 2026-12-22
 
 - Place songs by hand on the board: drag a song up or down in its lane, or to a spot in another lane. A thin line shows where it will land, and a move inside a lane is one Undo step. A lane lists recent work first until you place songs. A status change from a menu, the keyboard or the song detail puts the song back in that order.

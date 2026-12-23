@@ -313,6 +313,7 @@ struct OutputInboxInspectorView: View {
             Text("No tempo")
                 .font(HubDesignSystem.Typography.micro())
                 .foregroundStyle(HubDesignSystem.Palette.textTertiary)
+                .help("The tempo of this file is not clear enough to show.")
         } else if bpmNotSavedItemIDs.contains(item.id) {
             Text("Not saved")
                 .font(HubDesignSystem.Typography.micro())
@@ -399,11 +400,11 @@ struct OutputInboxInspectorView: View {
         // estimate: the blocking analysis never blocks the main thread, and the
         // detached child is the only hop — no nested re-dispatch is needed.
         Task { @MainActor in
-            let estimate = await Task.detached(priority: .utility) {
-                MixdownBPMEstimator.estimate(url: fileURL)
+            let tempo = await Task.detached(priority: .utility) {
+                MixdownAnalysis(mixdown: fileURL)?.tempo
             }.value
             analyzingItemIDs.remove(itemID)
-            guard let estimate else {
+            guard let tempo else {
                 // Say so instead of letting "Analyzing…" just vanish.
                 noTempoItemIDs.insert(itemID)
                 return
@@ -414,8 +415,8 @@ struct OutputInboxInspectorView: View {
             // row under its lock and skips when it is gone, unavailable, or
             // pointing at a different file; only the BPM keys are merged.
             let bpmMetadata = [
-                "bpm": String(format: "%.1f", estimate.bpm),
-                "bpmConfidence": estimate.confidence,
+                "bpm": String(format: "%.1f", tempo.value),
+                "bpmConfidence": "estimated",
             ]
             do {
                 // A merged patch refreshes `outputInbox` through the store's

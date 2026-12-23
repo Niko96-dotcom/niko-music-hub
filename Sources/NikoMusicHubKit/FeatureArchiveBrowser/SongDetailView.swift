@@ -378,21 +378,9 @@ struct SongDetailView: View {
 
     private var essentialInfo: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let estimate = viewModel.songAnalysis.bpmEstimate(for: liveSong) {
-                infoLine(
-                    label: "Mixdown BPM",
-                    value: "\(String(format: "%.1f", estimate.bpm)) (\(estimate.confidence))"
-                )
-            }
-
-            if let key = viewModel.songAnalysis.keyEstimate(for: liveSong) {
-                infoLine(
-                    label: "Key",
-                    value: "\(key.key) (\(key.confidence))"
-                )
-            } else {
-                infoLine(label: "Key", value: "Not analyzed")
-            }
+            let analysis = viewModel.songAnalysis.mixdownAnalysis(for: liveSong)
+            if let tempo = analysis?.tempoLabel { infoLine(label: "Tempo", value: tempo) }
+            if let key = analysis?.keyLabel { infoLine(label: "Key", value: key) }
             infoLine(label: "Stems", value: liveSong.hasStems ? "Detected" : "Not detected")
             infoLine(label: "Project files", value: CountCopy.count(liveSong.visibleProjectVersions.count, "version"))
 

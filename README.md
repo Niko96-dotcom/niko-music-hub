@@ -36,7 +36,7 @@ That idea from last month. The mix you sent for feedback. The project called “
 
 ## Hear where you left off
 
-Audition a bounce before opening a session. The persistent player follows you between pages. Compare two previews at the same elapsed position, choose a main preview, and keep project versions together. The song page estimates tempo and key from the bounce.
+Audition a bounce before opening a session. The persistent player follows you between pages. Compare two previews at the same elapsed position, choose a main preview, and keep project versions together. The song page shows the tempo and key it hears in the bounce, checks them against the project, and shows nothing when it is not sure.
 
 ![Song detail with its main Cubase project, version history, notes, and estimated tempo and key](docs/assets/song-detail.png)
 

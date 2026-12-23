@@ -8,14 +8,19 @@ import XCTest
 /// caches follow a catalog change through the changed and removed songs.
 @MainActor
 final class ArchiveSongAnalysisModelTests: XCTestCase {
-    private func makeSong(_ name: String, preview: String = "mix", previewModifiedAt: TimeInterval = 1_000) -> Song {
+    private nonisolated static let sure = MixdownAnalysis(
+        tempo: .init(120, isConfirmedByProject: true), key: .init(MusicalKey(tonic: 0, mode: .major), isConfirmedByProject: false))
+    private nonisolated static let unsure = MixdownAnalysis(tempo: nil, key: nil)
+
+    private func makeSong(_ name: String, preview: String = "mix", previewModifiedAt: TimeInterval = 1_000,
+                          projectModifiedAt: TimeInterval = 1_000) -> Song {
         let folder = URL(fileURLWithPath: "/tmp/song-analysis/\(name)", isDirectory: true)
         let candidate = PreviewCandidate(
             filePath: folder.appendingPathComponent("Mixdown/\(preview).wav"), fileName: "\(preview).wav",
             folderRole: .mixdown, modifiedAt: Date(timeIntervalSince1970: previewModifiedAt), detectedRole: .mainMix)
         let version = ProjectVersion(
             filePath: folder.appendingPathComponent("\(name).cpr"), fileName: "\(name).cpr",
-            modifiedAt: Date(timeIntervalSince1970: 1_000))
+            modifiedAt: Date(timeIntervalSince1970: projectModifiedAt))
         return Song(folderPath: folder, originalFolderName: name, displayTitle: name,
                     projectVersions: [version], previewCandidates: [candidate],
                     mainPreviewCandidateID: candidate.id, latestCPR: version)
@@ -23,39 +28,61 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
 
     private func makeModel(
         selected: @escaping @MainActor () -> Song?,
-        bpm: @escaping ArchiveSongAnalysisModel.BPMEstimator = { _ in MixdownBPMEstimate(bpm: 120, confidence: "test") }
+        analyzer: @escaping ArchiveSongAnalysisModel.MixdownAnalyzer = { _, _ in sure }
     ) -> ArchiveSongAnalysisModel {
         ArchiveSongAnalysisModel(
             processRunner: TestToolContext.make().processRunner,
-            bpmEstimator: bpm,
-            keyEstimator: { _ in MixdownKeyEstimate(key: "C major", confidence: "test") },
+            mixdownAnalyzer: analyzer,
             selectedSong: selected
         )
     }
 
     func testAResultLandsForTheSelectedSongAndPublishes() async throws {
         let song = makeSong("Selected")
-        let model = makeModel(selected: { song })
+        let model = makeModel(selected: { song }, analyzer: { mixdown, project in
+            mixdown.lastPathComponent == "mix.wav" && project?.lastPathComponent == "Selected.cpr" ? Self.sure : nil
+        })
         var publishes = 0
         let subscription = model.objectWillChange.sink { publishes += 1 }
         defer { subscription.cancel() }
 
         model.refreshMixdown(for: song)
-        try await waitUntil("the selected song's BPM", on: model) { model.bpmEstimate(for: song) != nil }
+        try await waitUntil("the selected song's tempo and key", on: model) { model.mixdownAnalysis(for: song) != nil }
 
-        XCTAssertEqual(model.bpmEstimate(for: song)?.bpm, 120)
-        XCTAssertEqual(model.keyEstimate(for: song)?.key, "C major")
+        XCTAssertEqual(model.mixdownAnalysis(for: song), Self.sure)
         XCTAssertGreaterThan(publishes, 0, "the view model forwards these publishes to the views")
     }
 
-    func testFollowDropsAChangedPreviewAndPrunesRemovedSongsOnly() throws {
+    func testAnUnsureResultIsKeptAndShowsNoLine() async throws {
+        let song = makeSong("Unsure")
+        let runs = TestEvent()
+        let model = makeModel(selected: { song }, analyzer: { _, _ in runs.signal(); return Self.unsure })
+
+        model.refreshMixdown(for: song)
+        try await waitUntil("the unsure result", on: model) { model.mixdownAnalysis(for: song) != nil }
+        model.refreshMixdown(for: song)
+
+        XCTAssertNil(model.mixdownTask, "the same file is not analyzed again")
+        XCTAssertNil(model.mixdownAnalysis(for: song)?.tempoLabel)
+        XCTAssertNil(model.mixdownAnalysis(for: song)?.keyLabel)
+    }
+
+    func testTheLabelsSayWhatIsAnEstimate() {
+        XCTAssertEqual(Self.sure.tempoLabel, "120 BPM")
+        XCTAssertEqual(Self.sure.keyLabel, "C major (estimated)")
+        XCTAssertEqual(MixdownAnalysis(tempo: .init(142.98, isConfirmedByProject: false), key: nil).tempoLabel, "143 BPM (estimated)")
+        XCTAssertEqual(MixdownAnalysis(tempo: .init(92.5, isConfirmedByProject: true), key: nil).tempoLabel, "92.5 BPM")
+    }
+
+    func testFollowDropsAChangedPreviewOrProjectAndPrunesRemovedSongsOnly() throws {
         let changed = makeSong("Changed")
+        let savedAgain = makeSong("Saved Again")
         let kept = makeSong("Kept")
         let removed = makeSong("Removed")
         let model = makeModel(selected: { nil })
-        for song in [changed, kept, removed] {
+        for song in [changed, savedAgain, kept, removed] {
             let key = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: song))
-            model.storeMixdownEstimates(cacheKey: key, bpm: MixdownBPMEstimate(bpm: 100, confidence: "test"), key: nil)
+            model.storeMixdownAnalysis(Self.sure, cacheKey: key)
             let path = try XCTUnwrap(song.effectiveLatestCPR).filePath.standardizedFileURL.path
             model.storePluginSummary(CPRPluginSummary(pluginNames: ["EQ"], source: "fixture"), forCPRPath: path)
         }
@@ -64,55 +91,54 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
         model.follow(
             SongCatalogChange(
                 scannedChanged: true, visibleChanged: true,
-                changed: [.init(before: changed, after: after)], removed: [removed]
+                changed: [.init(before: changed, after: after),
+                          .init(before: savedAgain, after: makeSong("Saved Again", projectModifiedAt: 2_000))],
+                removed: [removed]
             ),
-            remainingSongIDs: { [changed.id, kept.id] },
+            remainingSongIDs: { [changed.id, savedAgain.id, kept.id] },
             pluginsSectionExpanded: false
         )
 
-        XCTAssertNil(model.bpmEstimate(for: changed), "a changed main preview drops its BPM")
-        XCTAssertNotNil(model.bpmEstimate(for: kept))
-        XCTAssertNil(model.bpmEstimate(for: removed), "a removed song leaves the cache")
+        XCTAssertNil(model.mixdownAnalysis(for: changed), "a changed main preview drops its tempo and key")
+        XCTAssertNil(model.mixdownAnalysis(for: savedAgain), "the project is a witness for tempo and key")
+        XCTAssertNotNil(model.mixdownAnalysis(for: kept))
+        XCTAssertNil(model.mixdownAnalysis(for: removed), "a removed song leaves the cache")
         XCTAssertNotNil(model.pluginSummary(for: changed), "the project did not change")
         XCTAssertNotNil(model.pluginSummary(for: kept))
         XCTAssertNil(model.pluginSummary(for: removed))
     }
 
-    func testCancelPropagatesIntoStructuredEstimatorAndPreventsApply() async throws {
-        let probe = CancelableEstimatorProbe()
+    func testCancelPropagatesIntoTheAnalyzerAndPreventsApply() async throws {
+        let probe = CancelableAnalyzerProbe()
         let song = makeSong("Cancelable")
-        let model = makeModel(selected: { song }, bpm: { _ in await probe.run() })
-        let cacheKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: song))
-        model.storeMixdownEstimates(cacheKey: cacheKey, bpm: nil, key: MixdownKeyEstimate(key: "C major", confidence: "cached"))
+        let model = makeModel(selected: { song }, analyzer: { _, _ in await probe.run() })
 
         model.refreshMixdown(for: song)
         let analysis = try XCTUnwrap(model.mixdownTask)
-        try await probe.started.wait("the estimator to start")
+        try await probe.started.wait("the analyzer to start")
         model.clearForRootChange()
-        try await probe.canceled.wait("the estimator to see the cancel")
-        // The estimator still answers with a valid BPM after it saw the cancel; the song stays selected, so
+        try await probe.canceled.wait("the analyzer to see the cancel")
+        // The analyzer still answers with a valid result after it saw the cancel; the song stays selected, so
         // only the cancellation guard keeps the cancelled load's result out of the cache.
         await analysis.value
 
-        XCTAssertNil(model.bpmEstimate(for: song), "a cancelled load's result is never published or cached")
-        XCTAssertTrue(model.mixdownBPMBySongID.isEmpty, "a cancelled load's result is never published or cached")
-        XCTAssertEqual(model.keyEstimate(for: song)?.confidence, "cached", "only the missing BPM was loaded")
+        XCTAssertTrue(model.mixdownAnalysisByCacheKey.isEmpty, "a cancelled load's result is never published or cached")
     }
 }
 
-/// An estimator that runs until its task is cancelled, signals both ends, and then still returns a valid
-/// estimate, as an estimator that ignores cancellation would.
-private final class CancelableEstimatorProbe: Sendable {
+/// An analyzer that runs until its task is cancelled, signals both ends, and then still returns a valid
+/// result, as one that ignores cancellation would.
+private final class CancelableAnalyzerProbe: Sendable {
     let started = TestEvent()
     let canceled = TestEvent()
 
-    func run() async -> MixdownBPMEstimate? {
+    func run() async -> MixdownAnalysis? {
         started.signal()
         do {
             try await runUntilCancelled()
         } catch {
             canceled.signal()
         }
-        return MixdownBPMEstimate(bpm: 77, confidence: "after-cancel")
+        return MixdownAnalysis(tempo: .init(77, isConfirmedByProject: false), key: nil)
     }
 }
