@@ -735,10 +735,6 @@ public struct AudioConverterRow: Identifiable, Equatable, Sendable {
         sourceType != nil && state != .unsupported
     }
 
-    public func isDragReady(fileManager: FileManager = .default) -> Bool {
-        verifiedOutputURLForDrag(fileManager: fileManager) != nil
-    }
-
     public func verifiedOutputURLForDrag(fileManager: FileManager = .default) -> URL? {
         guard state == .verified,
               let outputURL else {

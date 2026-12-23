@@ -55,14 +55,12 @@ private final class LevelFeedCapturePort: AudioCapturePort, @unchecked Sendable 
     private var outputURL: URL?
     private let stream: AsyncStream<RecorderAudioLevel>
     let levels: AsyncStream<RecorderAudioLevel>.Continuation
-    var recording: Bool { outputURL != nil }
 
     init() {
         (stream, levels) = AsyncStream.makeStream()
     }
 
     func checkPermission() async -> RecorderPermissionState { .authorized }
-    func requestPermission() async -> RecorderPermissionState { .authorized }
     func isCompatibleMacOS() -> Bool { true }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {

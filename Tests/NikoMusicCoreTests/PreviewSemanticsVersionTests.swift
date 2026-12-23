@@ -73,30 +73,6 @@ final class PreviewSemanticsVersionTests: XCTestCase {
         )
     }
 
-    func testLaunchLoadEqualsAFullRefresh() throws {
-        let scanned = try scannedFixtureSongs()
-        // User metadata as the launch merge applies it: hidden previews on some songs, a manual pick on one.
-        var metadata: [String: SongUserMetadata] = [:]
-        for (index, song) in scanned.enumerated() where song.previewCandidates.count > 1 {
-            if index % 2 == 0 {
-                metadata[song.id] = SongUserMetadata(songID: song.id, ignoredPreviewCandidateIDs: [song.previewCandidates[0].id])
-            } else {
-                metadata[song.id] = SongUserMetadata(
-                    songID: song.id, previewSelectionMode: .manual, manualMainPreviewID: song.previewCandidates.last?.id
-                )
-            }
-        }
-        XCTAssertTrue(metadata.values.contains { !$0.ignoredPreviewCandidateIDs.isEmpty }, "fixture needs hidden previews")
-        let merged = ArchiveMetadataMerger.merge(scanned: scanned, metadataByID: metadata)
-        let full = PreviewAutoSelectionNormalizer.normalized(merged)
-        let current = PreviewAutoSelectionNormalizer.normalizedForLaunch(
-            merged, snapshotVersion: PreviewAutoSelectionNormalizer.currentVersion
-        )
-        XCTAssertEqual(current, full)
-        XCTAssertEqual(PreviewAutoSelectionNormalizer.normalizedForLaunch(merged, snapshotVersion: nil), full)
-        XCTAssertEqual(PreviewAutoSelectionNormalizer.normalizedForLaunch(scanned, snapshotVersion: 0), PreviewAutoSelectionNormalizer.normalized(scanned))
-    }
-
     func testOldDatabasesGainTheColumnAndRoundTripTheVersion() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("NMH-SemanticsVersion-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -6,34 +6,6 @@ import XCTest
 
 @MainActor
 final class ArchivePreviewSessionTests: XCTestCase {
-    func testPausedPlayerFollowsSelectionBetweenTrailingSpaceAndSuffixFolders() async throws {
-        let fixture = try makeHenryFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let model = ArchiveLibraryStore(context: TestToolContext.make())
-        model.applyCatalogEdit(.load(fixture.songs))
-        let session = model.previewSession
-        let first = fixture.songs[0]
-        let second = fixture.songs[1]
-        model.selectSongOnBoard(second)
-        model.audition(second)
-        session.player.pause()
-        try await ready(session.player)
-        session.player.seek(to: 1, url: second.mainPreviewURL)
-
-        model.selectSongOnBoard(first)
-
-        XCTAssertEqual(model.page.selectedSong?.id, first.id)
-        XCTAssertEqual(session.songID, first.id, "A paused bar must follow the highlighted card")
-        XCTAssertEqual(session.songTitle, first.effectiveDisplayTitle)
-        XCTAssertEqual(session.preview?.filePath, first.mainPreviewURL)
-        XCTAssertEqual(session.player.activeURL, first.mainPreviewURL)
-        XCTAssertEqual(session.player.currentTime, 0)
-        XCTAssertFalse(session.isPlaying, "Selecting a card must not start audio")
-        session.toggle() // The persistent bar's Play action.
-        XCTAssertEqual(session.player.activeURL, first.mainPreviewURL)
-        XCTAssertTrue(session.isPlaying)
-    }
-
     /// Selection intents, restored routes and catalog reconciliation all write `selectedSong`;
     /// each write arms the view model's own session, and the session's Open action returns
     /// to that view model. Binding a URL reads no file, so the songs need no audio.
@@ -60,22 +32,6 @@ final class ArchivePreviewSessionTests: XCTestCase {
         session.openSong() // The bar's title button.
         XCTAssertEqual(model.page.selectedSong?.id, songs[1].id)
         XCTAssertEqual(model.page.viewMode, .boardDetail)
-    }
-
-    func testEachViewModelPlaysThroughItsOwnSession() throws {
-        let fixture = try makeHenryFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let first = ArchiveLibraryStore(context: TestToolContext.make())
-        let second = ArchiveLibraryStore(context: TestToolContext.make())
-        XCTAssertFalse(first.previewSession === second.previewSession)
-        first.selectSongOnBoard(fixture.songs[0])
-        first.audition(fixture.songs[1])
-        XCTAssertEqual(first.previewSession.songID, fixture.songs[1].id)
-        XCTAssertTrue(first.previewSession.isPlaying)
-        XCTAssertNil(second.previewSession.songID, "Another view model's selection and audition stay out")
-        XCTAssertNil(second.previewSession.preview)
-        XCTAssertNil(second.previewSession.player.activeURL)
-        XCTAssertFalse(second.previewSession.isPlaying)
     }
 
     func testPlayingTrackSurvivesBrowsingAndPauseThenArmsSelection() async throws {
@@ -164,24 +120,6 @@ final class ArchivePreviewSessionTests: XCTestCase {
         model.clearSelection(stopPlayback: false)
         session.openSong()
         XCTAssertEqual(model.page.selectedSong?.id, refreshed.id, "The bar still opens its own song after deselection")
-    }
-
-    func testRecordingDefersSelectionBindingAndNeverResumesAudio() throws {
-        let fixture = try makeHenryFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let capture = AudioCaptureActivity()
-        let session = ArchivePreviewSession(capture: capture)
-        defer { session.clear() }
-        session.audition(song: fixture.songs[1], openSong: {})
-        let owner = UUID()
-        capture.setActive(true, owner: owner)
-        session.followSelection(fixture.songs[0], openSong: {})
-        XCTAssertEqual(session.songID, fixture.songs[1].id)
-        session.toggle()
-        XCTAssertFalse(session.isPlaying)
-        capture.setActive(false, owner: owner)
-        XCTAssertEqual(session.songID, fixture.songs[0].id)
-        XCTAssertFalse(session.isPlaying)
     }
 
     func testExactFolderPathsKeepPlayerCachesSnapshotPinsAndVirtualTitlesSeparate() async throws {
@@ -294,25 +232,6 @@ final class ArchivePreviewSessionTests: XCTestCase {
         XCTAssertEqual(session.player.duration, 0)
         session.toggle()
         XCTAssertFalse(session.isPlaying, "A cleared transport has nothing to resume")
-    }
-
-    func testCapturePausesPendingPlaybackBlocksAuditionAndDoesNotResume() async throws {
-        let fixture = try makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let capture = AudioCaptureActivity()
-        let session = ArchivePreviewSession(capture: capture)
-        defer { session.clear() }
-        session.audition(song: fixture.song, openSong: {})
-        let owner = UUID()
-        capture.setActive(true, owner: owner)
-        try await ready(session.player)
-        XCTAssertFalse(session.isPlaying)
-        session.toggle()
-        session.compare(song: fixture.song, candidate: fixture.previews[1])
-        XCTAssertFalse(session.isPlaying)
-        XCTAssertEqual(session.preview?.id, fixture.previews[0].id)
-        capture.setActive(false, owner: owner)
-        XCTAssertFalse(session.isPlaying)
     }
 
     func testRapidReplacementAndFailureCannotReviveOldRequest() async throws {

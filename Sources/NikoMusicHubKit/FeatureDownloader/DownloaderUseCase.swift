@@ -4,26 +4,10 @@ import NikoMusicCore
 public struct DownloadJobOptions: Sendable {
     public var sourceURL: URL
     public var outputDirectory: URL
-    public var fileNameTemplate: String
-    public var formatSelection: DownloadFormatSelection
-    public var retries: Int
-    public var playlistMode: DownloadPlaylistMode
-
-    public init(
-        sourceURL: URL,
-        outputDirectory: URL,
-        fileNameTemplate: String = DownloadRequest.defaultOutputTemplate,
-        formatSelection: DownloadFormatSelection = .default,
-        retries: Int = 3,
-        playlistMode: DownloadPlaylistMode = .single
-    ) {
-        self.sourceURL = sourceURL
-        self.outputDirectory = outputDirectory
-        self.fileNameTemplate = fileNameTemplate
-        self.formatSelection = formatSelection
-        self.retries = retries
-        self.playlistMode = playlistMode
-    }
+    public var fileNameTemplate: String = DownloadRequest.defaultOutputTemplate
+    public var formatSelection: DownloadFormatSelection = .default
+    public var retries: Int = 3
+    public var playlistMode: DownloadPlaylistMode = .single
 }
 
 enum DownloadUseCaseError: LocalizedError, Sendable, Equatable {

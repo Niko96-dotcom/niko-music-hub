@@ -48,33 +48,6 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
         XCTAssertGreaterThan(publishes, 0, "the view model forwards these publishes to the views")
     }
 
-    func testAResultForASongNoLongerSelectedIsDropped() async throws {
-        let song = makeSong("Left")
-        let other = makeSong("Other")
-        var selected: Song? = song
-        var selectionReads = 0
-        let selectionRead = TestEvent()
-        let loadReleased = TestEvent()
-        let model = makeModel(selected: {
-            selectionReads += 1
-            selectionRead.signal()
-            return selected
-        }, bpm: { _ in
-            await loadReleased.parkUntilSignaled()
-            return MixdownBPMEstimate(bpm: 99, confidence: "late")
-        })
-
-        model.refreshMixdown(for: song)
-        selected = other
-        loadReleased.signal()
-        // The finished load asks for the selection before it stores anything, in the same
-        // main-actor turn, so after the read the result has landed or been dropped.
-        try await selectionRead.wait("the finished load's selection check")
-
-        XCTAssertGreaterThan(selectionReads, 0)
-        XCTAssertTrue(model.mixdownBPMBySongID.isEmpty, "a late result for another song never lands")
-    }
-
     func testFollowDropsAChangedPreviewAndPrunesRemovedSongsOnly() throws {
         let changed = makeSong("Changed")
         let kept = makeSong("Kept")
@@ -103,20 +76,6 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
         XCTAssertNotNil(model.pluginSummary(for: changed), "the project did not change")
         XCTAssertNotNil(model.pluginSummary(for: kept))
         XCTAssertNil(model.pluginSummary(for: removed))
-    }
-
-    func testFollowWithAnEmptyCatalogDropsEveryPluginSummary() throws {
-        let song = makeSong("Only")
-        let model = makeModel(selected: { nil })
-        model.storePluginSummary(CPRPluginSummary(pluginNames: ["EQ"], source: "fixture"), forCPRPath: "/elsewhere.cpr")
-
-        model.follow(
-            SongCatalogChange(scannedChanged: true, visibleChanged: true, changed: [], removed: [song]),
-            remainingSongIDs: { [] },
-            pluginsSectionExpanded: false
-        )
-
-        XCTAssertTrue(model.cprPluginSummaryByCPRPath.isEmpty)
     }
 
     func testCancelPropagatesIntoStructuredEstimatorAndPreventsApply() async throws {

@@ -65,5 +65,4 @@ private final class CachedArchiveIndexStore: ArchiveIndexStoring, @unchecked Sen
 
     func loadLatest() throws -> ArchiveIndexSnapshot? { snapshot }
     func save(_ snapshot: ArchiveIndexSnapshot) throws {}
-    func clear() throws {}
 }

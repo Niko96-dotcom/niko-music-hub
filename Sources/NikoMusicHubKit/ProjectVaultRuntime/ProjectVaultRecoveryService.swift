@@ -142,18 +142,6 @@ public struct ProjectVaultRecoveryService: Sendable {
 
     // MARK: - Import
 
-    /// Validates `bundleURL` through the backend and stages a NEW isolated
-    /// library. Never touches the current settings/database and never depends
-    /// on a healthy current database.
-    public func importRecoveredLibrary(from bundleURL: URL) throws -> ProjectVaultRecoveredLibrary {
-        try Self.importRecoveredLibrary(
-            from: bundleURL,
-            supportBase: supportBase(),
-            defaultsProvider: defaultsProvider,
-            suiteNameProvider: suiteNameProvider
-        )
-    }
-
     /// Standalone import that works even when the current database is damaged:
     /// it reads only the bundle and writes only fresh isolated state.
     public static func importRecoveredLibrary(

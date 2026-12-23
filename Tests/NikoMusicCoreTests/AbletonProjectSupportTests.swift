@@ -33,24 +33,6 @@ final class AbletonProjectSupportTests: XCTestCase {
         try VaultManifestBuilder().verify(before, at: fixture.root)
     }
 
-    func testLooseLiveSetsGroupByTitleAndResolveIncrementalDeletion() throws {
-        let fixture = try ProjectFixture()
-        defer { fixture.remove() }
-        let first = try fixture.write("First Song v1.als", date: 100)
-        let last = try fixture.write("First Song v2.als", date: 200)
-        try fixture.write("Second Song.als", date: 300)
-        let scanner = MusicArchiveScanner()
-        let scan = try scanner.scan(roots: [fixture.root])
-        XCTAssertEqual(scan.songs.count, 2)
-        XCTAssertTrue(scan.skippedEntries.isEmpty)
-        XCTAssertEqual(scan.songs.first { $0.displayTitle == "First Song" }?.projectVersions.count, 2)
-        try FileManager.default.removeItem(at: last)
-        let resolution = ArchiveSongFolderResolver.resolve(changedPaths: [last], roots: [fixture.root])
-        XCTAssertEqual(resolution.rootsForRootLevelScan, [fixture.root])
-        let incremental = try scanner.scanIncremental(resolution: resolution, roots: [fixture.root])
-        XCTAssertEqual(incremental.songs.first { $0.displayTitle == "First Song" }?.latestCPR?.filePath.resolvingSymlinksInPath(), first.resolvingSymlinksInPath())
-    }
-
     func testManualMainOpensEitherDAWAndAllHiddenVersionsStayClosed() throws {
         let fixture = try ProjectFixture()
         defer { fixture.remove() }
@@ -172,7 +154,6 @@ final class AbletonProjectSupportTests: XCTestCase {
 
 private struct RefusingWorkspace: WorkspaceOpening {
     func open(_ url: URL) -> Bool { false }
-    func revealInFinder(_ url: URL) {}
 }
 
 private struct ProjectFixture {

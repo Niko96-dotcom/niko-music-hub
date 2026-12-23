@@ -33,11 +33,6 @@ public protocol ProjectVaultCapacityProbing: Sendable {
 public struct ProjectVaultWriteCapacitySnapshot: Equatable, Sendable {
     public let availableCapacityBytes: Int64
     public let projectedCopyBytes: Int64
-
-    public init(availableCapacityBytes: Int64, projectedCopyBytes: Int64) {
-        self.availableCapacityBytes = availableCapacityBytes
-        self.projectedCopyBytes = projectedCopyBytes
-    }
 }
 
 public extension ProjectVaultCapacityProbing {

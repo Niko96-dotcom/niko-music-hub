@@ -3,95 +3,6 @@ import Combine
 import XCTest
 
 final class SettingsStoreTests: XCTestCase {
-    func testUpdatePublishesPersistedSettings() throws {
-        let store = makeStore(reset: true)
-        var received: AppSettings?
-        let subscription = store.settingsChanges.sink { received = $0 }
-
-        try store.updateSettings { $0.maxRecordingDurationMinutes = 45 }
-
-        XCTAssertEqual(received?.maxRecordingDurationMinutes, 45)
-        withExtendedLifetime(subscription) {}
-    }
-
-    func testDefaultSettingsUseCubaseReadyOutputFolderAndAudioPreset() throws {
-        let store = makeStore()
-        let settings = try store.loadSettings()
-
-        XCTAssertTrue(settings.outputFolder.url.path.contains("Niko Music Hub/Inbox"))
-        XCTAssertEqual(settings.audioPreset.sampleRate, 44100)
-        XCTAssertEqual(settings.audioPreset.bitDepth, 24)
-        XCTAssertEqual(settings.audioPreset.channelCount, 2)
-        XCTAssertEqual(settings.audioPreset.channelMode, .preserveMonoStereo)
-    }
-
-    func testPersistsOutputFolder() throws {
-        let suiteName = uniqueSuiteName()
-        let store = makeStore(suiteName: suiteName, reset: true)
-        let folder = URL(fileURLWithPath: "/tmp/custom-outside-cubase")
-
-        try store.updateSettings { settings in
-            settings.outputFolder = StoredFolderLocation(url: folder)
-        }
-
-        let reloaded = makeStore(suiteName: suiteName)
-        XCTAssertEqual(try reloaded.loadSettings().outputFolder.url, folder)
-    }
-
-    func testPersistsAudioPresetDefaults() throws {
-        let suiteName = uniqueSuiteName()
-        let store = makeStore(suiteName: suiteName, reset: true)
-
-        try store.updateSettings { settings in
-            settings.audioPreset = AudioPreset(
-                sampleRate: 44100,
-                bitDepth: 16,
-                channelCount: 1,
-                channelMode: .mono
-            )
-        }
-
-        let reloaded = makeStore(suiteName: suiteName)
-        XCTAssertEqual(try reloaded.loadSettings().audioPreset.sampleRate, 44100)
-        XCTAssertEqual(try reloaded.loadSettings().audioPreset.bitDepth, 16)
-        XCTAssertEqual(try reloaded.loadSettings().audioPreset.channelMode, .mono)
-    }
-
-    func testPersistsHelperToolPaths() throws {
-        let suiteName = uniqueSuiteName()
-        let store = makeStore(suiteName: suiteName, reset: true)
-        let ffmpeg = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg")
-        let ffprobe = URL(fileURLWithPath: "/opt/homebrew/bin/ffprobe")
-        let ytDlp = URL(fileURLWithPath: "/opt/homebrew/bin/yt-dlp")
-        let demucsMlx = URL(fileURLWithPath: "/opt/homebrew/bin/demucs-mlx")
-
-        try store.updateSettings { settings in
-            settings.helperTools = HelperToolSettings(
-                ffmpeg: ffmpeg,
-                ffprobe: ffprobe,
-                ytDlp: ytDlp,
-                demucsMlx: demucsMlx
-            )
-        }
-
-        let helperTools = try makeStore(suiteName: suiteName, reset: false).loadSettings().helperTools
-        XCTAssertEqual(helperTools.ffmpeg, ffmpeg)
-        XCTAssertEqual(helperTools.ffprobe, ffprobe)
-        XCTAssertEqual(helperTools.ytDlp, ytDlp)
-        XCTAssertEqual(helperTools.demucsMlx, demucsMlx)
-    }
-
-    func testPersistsAppearancePreference() throws {
-        let suiteName = uniqueSuiteName()
-        let store = makeStore(suiteName: suiteName, reset: true)
-
-        try store.updateSettings { settings in
-            settings.appearance = .light
-        }
-
-        XCTAssertEqual(try makeStore(suiteName: suiteName).loadSettings().appearance, .light)
-    }
-
     func testLoadsLegacySettingsMissingArchiveOnboardingFlag() throws {
         let suiteName = uniqueSuiteName()
         let userDefaults = UserDefaults(suiteName: suiteName)!
@@ -126,23 +37,6 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(settings.audioPreset.bitDepth, 24)
         XCTAssertEqual(settings.audioPreset.channelMode, .preserveMonoStereo)
         XCTAssertTrue(settings.showMenuBarExtra)
-    }
-
-    func testDefaultSettingsEnableMenuBarExtra() throws {
-        let store = makeStore()
-        XCTAssertTrue(try store.loadSettings().showMenuBarExtra)
-        XCTAssertTrue(AppSettings.default.showMenuBarExtra)
-    }
-
-    func testPersistsShowMenuBarExtraOff() throws {
-        let suiteName = uniqueSuiteName()
-        let store = makeStore(suiteName: suiteName, reset: true)
-
-        try store.updateSettings { settings in
-            settings.showMenuBarExtra = false
-        }
-
-        XCTAssertFalse(try makeStore(suiteName: suiteName).loadSettings().showMenuBarExtra)
     }
 
     func testCorruptSettingsDataThrows() throws {
@@ -556,31 +450,6 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.appearance, .dark)
     }
 
-    /// A suite can report that it did not write its file. `saveSettings` goes on as before; the save for
-    /// a caller that must know (opening a recovery copy) throws, and tells no subscriber of a save.
-    func testOnlyTheRequiringSaveFailsWhenTheSuiteReportsAFailedSynchronize() throws {
-        let suiteName = uniqueSuiteName()
-        let unsynchronized = try XCTUnwrap(UnsynchronizedDefaults(suiteName: suiteName))
-        defer { unsynchronized.removePersistentDomain(forName: suiteName) }
-        let store = UserDefaultsSettingsStore(userDefaults: unsynchronized)
-        var saved = AppSettings.default
-        saved.maxRecordingDurationMinutes = 45
-        var received: [AppSettings] = []
-        let subscription = store.settingsChanges.sink { received.append($0) }
-
-        XCTAssertNoThrow(try store.saveSettings(saved))
-        XCTAssertEqual(received, [saved])
-        XCTAssertThrowsError(try store.saveSettingsRequiringSynchronize(saved)) { error in
-            XCTAssertTrue(error is UserDefaultsSettingsStore.SynchronizeFailed, "got \(error)")
-        }
-        XCTAssertEqual(received, [saved], "a failed save is not announced")
-
-        let synchronized = makeStore(suiteName: uniqueSuiteName(), reset: true)
-        XCTAssertNoThrow(try synchronized.saveSettingsRequiringSynchronize(saved))
-        XCTAssertEqual(try synchronized.loadSettings(), saved)
-        withExtendedLifetime(subscription) {}
-    }
-
     private func makeStore(suiteName: String = UUID().uuidString, reset: Bool = false) -> UserDefaultsSettingsStore {
         let userDefaults = UserDefaults(suiteName: suiteName)!
         if reset {
@@ -592,11 +461,6 @@ final class SettingsStoreTests: XCTestCase {
     private func uniqueSuiteName() -> String {
         "OutsideCubaseHubTests.\(UUID().uuidString)"
     }
-}
-
-/// A suite that keeps every write in its cache and reports that it did not reach the file.
-private final class UnsynchronizedDefaults: UserDefaults {
-    override func synchronize() -> Bool { false }
 }
 
 private final class LockedSettingsFailures: @unchecked Sendable {

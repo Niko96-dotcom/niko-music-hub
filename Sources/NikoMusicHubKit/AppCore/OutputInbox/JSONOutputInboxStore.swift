@@ -68,7 +68,7 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     /// Single-pass equivalent of `refreshAvailability()` + `listItems()`.
     ///
     /// Blocking I/O: one JSON load, one availability scan, at most one save,
-    /// one sort — all under a single lock hold so an `addItem`/`updateItem`
+    /// one sort — all under a single lock hold so an `addItem`
     /// racing this call is serialized before or after it, never overwritten.
     /// Must be called off the main actor (see `OutputInboxModel`).
     ///
@@ -125,20 +125,6 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
             item.fileURL = item.fileURL.standardizedFileURL
             items.append(item)
         }
-    }
-
-    public func updateItem(_ item: OutputInboxItem) throws {
-        try lock.withLock {
-            let (loaded, _) = try loadItemsOrRecover()
-            var items = loaded
-            if let index = items.firstIndex(where: { $0.id == item.id }) {
-                items[index] = item
-            } else {
-                items.append(item)
-            }
-            try save(items)
-        }
-        onDidChange()
     }
 
     /// Locked load-check-patch-save for an async BPM estimate.
@@ -399,4 +385,3 @@ private final class RecoveryBox: @unchecked Sendable {
     var pendingWarning: String?
     var lastQuarantineURL: URL?
 }
-

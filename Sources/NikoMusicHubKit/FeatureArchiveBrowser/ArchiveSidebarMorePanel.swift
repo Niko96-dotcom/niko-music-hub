@@ -1,4 +1,3 @@
-import NikoMusicCore
 import SwiftUI
 
 /// Project Vault status and collaborators tucked under a collapsible Library section.

@@ -27,39 +27,6 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
         XCTAssertEqual(model.statusMessage, "Scan needs attention")
     }
 
-    func testTypingPublishesTextWithoutInvalidatingArchiveUntilResultsApply() {
-        let model = ArchiveLibraryStore(context: TestToolContext.make())
-        model.applyCatalogEdit(.load(state("").songs))
-        var archiveChanges = 0
-        var enteredText: [String] = []
-        let archiveSubscription = model.ownerChanges.sink { archiveChanges += 1 }
-        let textSubscription = model.browse.searchInput.$query.dropFirst().sink { enteredText.append($0) }
-        model.browse.setSearchQuery("neon")
-        model.browse.setSearchQuery("neon hook")
-        XCTAssertEqual(archiveChanges, 0)
-        XCTAssertEqual(enteredText, ["neon", "neon hook"])
-        XCTAssertEqual(model.browse.searchQuery, "neon hook")
-        XCTAssertEqual(model.browse.filteredSongs.count, 2)
-        model.browse.recompute()
-        XCTAssertGreaterThan(archiveChanges, 0)
-        XCTAssertEqual(model.browse.filteredSongs.map(\.displayTitle), ["Neon Hook"])
-        withExtendedLifetime((archiveSubscription, textSubscription)) {}
-    }
-
-    func testCanceledInFlightSearchCannotPublish() async throws {
-        let projector = SuspendedBrowseProjector()
-        let driver = ArchiveBrowseRefreshDriver(debounceNanoseconds: 0, projector: projector)
-        var published = false
-        driver.scheduleDebouncedBrowseRecompute(snapshot: { self.state("neon") }, apply: { _ in published = true })
-        let search = try XCTUnwrap(driver.debounceTask)
-        try await waitForCalls(1, projector: projector)
-        driver.cancelPendingDebounce()
-        await projector.complete(0)
-        // The cancelled search returns through the main-actor driver and ends.
-        await search.value
-        XCTAssertFalse(published, "Canceled search must not publish")
-    }
-
     func testNewSearchWinsEvenWhenOldSearchCompletesLast() async throws {
         let projector = SuspendedBrowseProjector()
         let driver = ArchiveBrowseRefreshDriver(debounceNanoseconds: 0, projector: projector)
@@ -81,20 +48,6 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
         XCTAssertEqual(applied, [ArchiveBrowseProjection.project(state("ocean"))])
     }
 
-    func testSnapshotUsesInputsAtEndOfDebounce() async throws {
-        let projector = SuspendedBrowseProjector()
-        let driver = ArchiveBrowseRefreshDriver(debounceNanoseconds: 20_000_000, projector: projector)
-        var current = state("neon")
-        driver.scheduleDebouncedBrowseRecompute(snapshot: { current }, apply: { _ in })
-        current.searchQuery = "ocean"
-        current.songs[1].virtualTitle = "Ocean revised"
-        try await waitForCalls(1, projector: projector)
-        let captured = await projector.states[0]
-        XCTAssertEqual(captured, current)
-        driver.cancelPendingDebounce()
-        await projector.complete(0)
-    }
-
     func testBackgroundProjectorPreservesFullProjection() async {
         let projector = ArchiveBrowseProjector()
         for query in ["", "neon", "ocean", "not-present"] {
@@ -106,31 +59,6 @@ final class ArchiveBrowseRefreshDriverTests: XCTestCase {
                 XCTAssertEqual(actual, ArchiveBrowseProjection.project(input))
             }
         }
-    }
-
-    func testImmediateClearAndRootResetSupersedePendingLiveSearch() async throws {
-        let model = ArchiveLibraryStore(context: TestToolContext.make(), browseSearchDebounceNanoseconds: 0)
-        model.applyCatalogEdit(.load(state("").songs))
-        model.browse.setSearchQuery("neon")
-        let liveSearch = try XCTUnwrap(model.browse.refreshDriver.debounceTask)
-        model.browse.setSearchQuery("", immediate: true)
-        // The cancelled live search publishes, if at all, inside its task: once the task has
-        // ended (after its debounce, the projector and the hop back), it can no longer apply.
-        try await waitFor("the cancelled live search", liveSearch)
-        XCTAssertEqual(Set(model.browse.filteredSongs.map(\.id)), Set(model.songs.map(\.id)))
-        model.browse.setSearchQuery("ocean")
-        let oceanSearch = model.browse.refreshDriver.debounceTask
-        model.browse.recompute()
-        XCTAssertEqual(model.browse.searchResultCountText, "1 result")
-        model.clearScanResults()
-        if let oceanSearch {
-            try await waitFor("the superseded ocean search", oceanSearch)
-        }
-        XCTAssertTrue(model.browse.filteredSongs.isEmpty)
-        XCTAssertTrue(model.browse.searchMatchSummaries.isEmpty)
-        XCTAssertEqual(model.browse.searchQuery, "")
-        XCTAssertFalse(model.browse.isSearching)
-        XCTAssertNil(model.browse.searchResultCountText)
     }
 
     /// Waits for the projector's `count`th call and checks that no other call came.

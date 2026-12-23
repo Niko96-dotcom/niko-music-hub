@@ -10,7 +10,6 @@ final class AppBuildIdentityTests: XCTestCase {
         ])
 
         XCTAssertEqual(identity.compactLabel, "v1.4.1+abcdef123456")
-        XCTAssertEqual(identity.shortSourceCommit, "abcdef123456")
     }
 
     func testFallsBackToMarketingVersionForUnstampedBundles() {
@@ -20,6 +19,5 @@ final class AppBuildIdentityTests: XCTestCase {
 
         XCTAssertEqual(identity.compactLabel, "v1.4.1")
         XCTAssertNil(identity.buildID)
-        XCTAssertNil(identity.shortSourceCommit)
     }
 }

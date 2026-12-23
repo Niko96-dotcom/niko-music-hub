@@ -39,10 +39,6 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
         try self.init(database: SQLiteArchiveDatabase(databaseURL: databaseURL, fileManager: fileManager))
     }
 
-    public static func defaultStoreURL(fileManager: FileManager = .default) -> URL {
-        SQLiteArchiveDatabase.defaultDatabaseURL(fileManager: fileManager)
-    }
-
     public func loadLatest() throws -> ArchiveIndexSnapshot? {
         // All stores share one serial connection. Only the row reads hold it; the song JSON decodes
         // after it is released, so a main-actor read at launch does not wait for tens of MB of JSON.
@@ -494,7 +490,6 @@ public struct SQLiteArchiveIndexStore: ArchiveIndexStoring, Sendable {
 public protocol ArchiveIndexStoring: Sendable {
     func loadLatest() throws -> ArchiveIndexSnapshot?
     func save(_ snapshot: ArchiveIndexSnapshot) throws
-    func clear() throws
 }
 
 /// Persisted archive scan snapshot for fast relaunch (read-only toward music roots).

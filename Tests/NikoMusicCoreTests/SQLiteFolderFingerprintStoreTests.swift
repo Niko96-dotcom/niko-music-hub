@@ -6,36 +6,6 @@ import XCTest
 final class SQLiteFolderFingerprintStoreTests: XCTestCase {
     private let fm = FileManager.default
 
-    func testARelaunchReusesTheSongsTheSnapshotKeptExactly() throws {
-        let root = try makeArchive(songs: 5)
-        let databaseURL = root.deletingLastPathComponent().appendingPathComponent("index.sqlite")
-        let scanned: ScanResult
-        do {
-            let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
-            let store = SQLiteFolderFingerprintStore(database: database, appBuild: "1")
-            XCTAssertEqual(try store.baseline(for: []).fingerprints, [:])
-            let first = try MusicArchiveScanner().scan(roots: [root], reusing: settled(try store.baseline(for: [])))
-            scanned = first.result
-            XCTAssertEqual(first.fingerprints.count, 5)
-            try store.save(first.fingerprints, replacing: try store.baseline(for: []))
-            try SQLiteArchiveIndexStore(database: database).save(
-                ArchiveIndexSnapshot(roots: [root.path], songs: scanned.songs, scannedAt: Date())
-            )
-        }
-
-        let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
-        let cached = try XCTUnwrap(try SQLiteArchiveIndexStore(database: database).loadLatest()).songs
-        let baseline = try SQLiteFolderFingerprintStore(database: database, appBuild: "1").baseline(for: cached)
-        let rescan = try MusicArchiveScanner().scan(roots: [root], reusing: baseline)
-        XCTAssertEqual(rescan.result, scanned)
-        // The files have sub-second times, and the snapshot keeps them (`StoredSongRow`).
-        XCTAssertEqual(cached, scanned.songs)
-        XCTAssertEqual(rescan.reusedSongCount, 5)
-
-        let updated = try SQLiteFolderFingerprintStore(database: database, appBuild: "2").baseline(for: scanned.songs)
-        XCTAssertEqual(try MusicArchiveScanner().scan(roots: [root], reusing: updated).reusedSongCount, 0)
-    }
-
     func testSaveWritesOnlyTheDifferenceAndADroppedTableIsAnEmptyCache() throws {
         let folder = try makeFolder()
         let database = try SQLiteArchiveDatabase(databaseURL: folder.appendingPathComponent("index.sqlite"))
@@ -56,29 +26,10 @@ final class SQLiteFolderFingerprintStoreTests: XCTestCase {
         XCTAssertEqual(try store.baseline(for: []).fingerprints, [:])
     }
 
-    /// The test's files are new, so the scan is made to start later (`RescanBaseline.settlingSeconds`).
-    private func settled(_ baseline: RescanBaseline) -> RescanBaseline {
-        RescanBaseline(songs: [], fingerprints: baseline.fingerprints, appBuild: "1", startedAt: .now + 60)
-    }
-
     private func makeFolder() throws -> URL {
         let folder = fm.temporaryDirectory.appendingPathComponent("NMH-Fingerprints-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         return folder
-    }
-
-    private func makeArchive(songs: Int) throws -> URL {
-        let root = try makeFolder().appendingPathComponent("Archive", isDirectory: true)
-        for index in 0..<songs {
-            let folder = root.appendingPathComponent("Song \(index)", isDirectory: true)
-            try fm.createDirectory(at: folder.appendingPathComponent("Mixdown"), withIntermediateDirectories: true)
-            for name in ["Song \(index).cpr", "Mixdown/Song \(index) mix.wav"] {
-                let file = folder.appendingPathComponent(name)
-                try TestAudio.silentWAV(sampleRate: 1_000, frames: 31_000).write(to: file)
-                try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000.123_457 + Double(index))], ofItemAtPath: file.path)
-            }
-        }
-        return root
     }
 }

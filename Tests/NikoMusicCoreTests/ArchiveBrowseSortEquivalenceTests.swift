@@ -25,21 +25,6 @@ final class ArchiveBrowseSortEquivalenceTests: XCTestCase {
         }
     }
 
-    func testRecentShelvesMatchTheTupleSort() {
-        let songs = makeSongs(count: 600)
-        let cprReference = songs
-            .compactMap { song -> (Song, Date)? in ArchiveShelfRanker.latestCPRActivity(for: song).map { (song, $0) } }
-            .sorted { $0.1 > $1.1 }
-            .map(\.0)
-        let bounceReference = songs
-            .compactMap { song -> (Song, Date)? in ArchiveShelfRanker.latestMixdownActivity(for: song).map { (song, $0) } }
-            .sorted { $0.1 > $1.1 }
-            .map(\.0)
-        XCTAssertEqual(ArchiveShelfRanker.recentCPRActivity(songs).map(\.id), cprReference.map(\.id))
-        XCTAssertEqual(ArchiveShelfRanker.recentlyBounced(songs).map(\.id), bounceReference.map(\.id))
-        XCTAssertEqual(ArchiveBrowseSortMode.sort(songs, mode: .recentCPR).count, songs.count)
-    }
-
     func testQuietSongsMatchTheTupleSort() {
         var songs = makeSongs(count: 600)
         let statuses: [ProjectWorkflowStatus?] = [nil, .done] + ProjectWorkflowStatus.allCases.filter { $0 != .done }.map { Optional($0) }

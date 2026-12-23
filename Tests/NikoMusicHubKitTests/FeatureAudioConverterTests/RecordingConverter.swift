@@ -18,7 +18,6 @@ final class RecordingConverter: AudioConverting, @unchecked Sendable {
     }
 
     var requests: [ConversionRequest] { lock.withLock { storedRequests } }
-    var convertCallCount: Int { requests.count }
 
     func convert(_ request: ConversionRequest) async throws -> ConversionResult {
         lock.withLock { storedRequests.append(request) }

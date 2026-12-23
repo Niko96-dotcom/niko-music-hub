@@ -21,13 +21,6 @@ enum TestAudio {
         wavHeader(sampleRate: sampleRate, frames: frames) + Data(count: frames * 2)
     }
 
-    /// A complete mono 16-bit WAV holding `samples`.
-    static func wav(sampleRate: UInt32, samples: [Int16]) -> Data {
-        samples.reduce(into: wavHeader(sampleRate: sampleRate, frames: samples.count)) { data, sample in
-            withUnsafeBytes(of: UInt16(bitPattern: sample).littleEndian) { data.append(contentsOf: $0) }
-        }
-    }
-
     /// The `AVAudioFile` settings of a mono 16-bit integer PCM file.
     static func pcm16Settings(sampleRate: Double) -> [String: Any] {
         [

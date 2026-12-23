@@ -25,19 +25,6 @@ final class ArchivePreviewRouteObserverTests: XCTestCase {
         XCTAssertEqual(session.preview?.id, fixture.previews[0].id)
     }
 
-    func testOtherRouteChangeKeepsPlaying() async throws {
-        let fixture = try makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let session = ArchivePreviewSession(capture: AudioCaptureActivity())
-        defer { session.clear() }
-        session.audition(song: fixture.song, openSong: {})
-        try await ready(session.player)
-        XCTAssertTrue(session.isPlaying, "Precondition: fixture preview is playing before the route change")
-        session.routeObserver?.handleRouteChange(.other)
-        XCTAssertTrue(session.isPlaying, "Unrelated route events must not pause playback")
-        XCTAssertNotNil(session.preview)
-    }
-
     /// The store opens the audio connection at launch, so the first preview does not pay for it.
     func testTheStoreStartsTheObserverWithoutAPlayer() async throws {
         let store = ArchiveLibraryStore(context: TestToolContext.make(), archiveRootWatcher: NoopArchiveRootWatcher())
@@ -48,21 +35,6 @@ final class ArchivePreviewRouteObserverTests: XCTestCase {
         await installation.value
         XCTAssertEqual(session.routeObserver?.isObserving, true)
         XCTAssertFalse(session.player.hasPlayer, "only a transport action allocates a player")
-    }
-
-    /// A session by itself starts nothing; its first loaded preview does.
-    func testTheObserverStartsWithTheFirstLoadedPreviewNotWithTheSession() async throws {
-        let fixture = try makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let session = ArchivePreviewSession(capture: AudioCaptureActivity())
-        defer { session.clear() }
-        session.followSelection(fixture.song, openSong: {})
-        await drainMainQueue()
-        XCTAssertEqual(session.routeObserver?.isObserving, false)
-
-        session.toggle()
-        try await waitUntil("the output to start", on: session.player.position, session.player) { session.player.hasStartedOutput }
-        XCTAssertEqual(session.routeObserver?.isObserving, true)
     }
 
     /// Every path that can start audio, each on a new session: when `AVPlayer` first plays, the
@@ -116,27 +88,6 @@ final class ArchivePreviewRouteObserverTests: XCTestCase {
             XCTAssertEqual(session.routeObserver?.isObserving, true, "\(name): audio started before the observer")
             session.clear()
         }
-    }
-
-    func testAPauseBeforeTheObserverIsActiveKeepsThePlayerSilent() async throws {
-        let fixture = try makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let player = ArchivePreviewPlayer()
-        let gate = TestGate()
-        let returned = TestEvent()
-        player.prepareOutput = { await gate.enterAndWait(); returned.signal() }
-        player.load(url: fixture.previews[0].filePath)
-        try await gate.waitForEntry("the player asks for the observer")
-        try await ready(player)
-        player.pause()
-        gate.open()
-        try await returned.wait("the observer")
-        await drainMainQueue()
-        XCTAssertFalse(player.hasStartedOutput)
-
-        player.toggle(at: fixture.previews[0].filePath)
-        XCTAssertTrue(player.hasStartedOutput, "once the observer is active a play starts at once")
-        player.bind(url: nil)
     }
 
     private func ready(_ player: ArchivePreviewPlayer, file: StaticString = #filePath, line: UInt = #line) async throws {

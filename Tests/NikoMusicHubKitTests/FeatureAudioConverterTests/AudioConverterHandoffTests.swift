@@ -16,7 +16,6 @@ final class AudioConverterHandoffTests: XCTestCase {
                 : temporaryDirectory().appendingPathComponent(testCase.file)
             let row = makeRow(state: testCase.state, outputURL: outputURL)
 
-            XCTAssertEqual(row.isDragReady(), testCase.ready, testCase.name)
             XCTAssertEqual(row.verifiedOutputURLForDrag(), testCase.ready ? outputURL : nil, testCase.name)
         }
     }

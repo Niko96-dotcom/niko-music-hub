@@ -6,16 +6,6 @@ public enum SkippedEntrySearchMatchKind: String, Sendable, Equatable {
     case reasonContains
     case fuzzyLabel
     case fuzzyReason
-
-    public var label: String {
-        switch self {
-        case .labelPrefix: "skipped label start"
-        case .labelContains: "skipped label"
-        case .reasonContains: "skipped reason"
-        case .fuzzyLabel: "fuzzy skipped label"
-        case .fuzzyReason: "fuzzy skipped reason"
-        }
-    }
 }
 
 public struct SkippedEntrySearchMatchDetail: Sendable, Equatable {
@@ -39,12 +29,6 @@ public struct SkippedEntrySearchResult: Sendable, Equatable {
         self.entry = entry
         self.score = score
         self.details = details
-    }
-
-    public var matchSummary: String {
-        details
-            .map { "\($0.queryToken) → \($0.kind.label)" }
-            .joined(separator: "; ")
     }
 }
 

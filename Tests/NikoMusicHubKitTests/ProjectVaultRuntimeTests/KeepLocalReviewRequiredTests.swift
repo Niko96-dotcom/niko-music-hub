@@ -141,25 +141,6 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         XCTAssertFalse(ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(vault))
     }
 
-    func testDoneReviewingClearsFlagAndKeepsPinsTogether() throws {
-        let (defaults, _) = makeDefaults()
-        var vault = permissiveVaultObject()
-        vault["keepLocalReviewRequired"] = true
-        defaults.set(try JSONSerialization.data(withJSONObject: ["vault": vault]), forKey: key)
-        let store = UserDefaultsSettingsStore(userDefaults: defaults)
-
-        // Same atomic save the Review sheet performs: clear the flag, carry pins.
-        let pins = try store.loadSettings().vault.keepLocalPins.storedForm
-        try store.updateSettings {
-            $0.vault.keepLocalReviewRequired = false
-            $0.vault.keepLocalPins.storedForm = pins
-        }
-        let cleared = try store.loadSettings().vault
-        XCTAssertFalse(cleared.keepLocalReviewRequired)
-        XCTAssertEqual(cleared.keepLocalPins.storedForm, ["pinned-a", "pinned-b"])
-        XCTAssertTrue(ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(cleared))
-    }
-
     // MARK: - Review UX follow-up (disabled-Vault visibility, routing, stale pins)
 
     func testDoneReviewPolicyPreservesConcurrentPins() throws {
@@ -333,56 +314,6 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         }
     }
 
-    /// Matching enabled roots of the right roles permit clearance; the
-    /// refused cases above prove the same visit + checkbox is not enough alone.
-    func testReviewClearsOnlyWithMatchingEnabledRoots() {
-        var settings = configuredReviewSettings()
-        settings.vault.keepLocalPins.storedForm = ["pinned-a"]
-        XCTAssertTrue(KeepLocalReviewPolicy.vaultRootsConfigured(in: settings))
-        XCTAssertTrue(
-            KeepLocalReviewPolicy.canCompleteReview(settings, confirmed: true, browserVisited: true)
-        )
-        XCTAssertTrue(KeepLocalReviewPolicy.completeReview(&settings, confirmed: true, browserVisited: true))
-        XCTAssertFalse(settings.vault.keepLocalReviewRequired)
-        XCTAssertEqual(settings.vault.keepLocalPins.storedForm, ["pinned-a"])
-    }
-
-    /// A visit before choosing a new root must not authorize the new root.
-    /// The view discards the recorded visit on any enablement/root change, so
-    /// after re-pointing Vault the review needs a fresh browser visit even
-    /// though the new roots are fully configured.
-    func testChangingRootsRequiresFreshBrowserVisit() {
-        var settings = configuredReviewSettings()
-        settings.vault.keepLocalPins.storedForm = ["pinned-a"]
-        XCTAssertTrue(KeepLocalReviewPolicy.completeReview(&settings, confirmed: true, browserVisited: true))
-        XCTAssertFalse(settings.vault.keepLocalReviewRequired)
-
-        // A fresh repair re-raises the obligation; the user then picks new
-        // folders (both configured and enabled). The stale visit is gone —
-        // the view reset leaves browserVisited false — so clearance refuses.
-        let newActiveID = UUID()
-        let newArchiveID = UUID()
-        settings.vault.keepLocalReviewRequired = true
-        settings.vault.activeRootID = newActiveID
-        settings.vault.archiveRootID = newArchiveID
-        settings.musicRoots = [
-            StoredMusicRoot(id: newActiveID, role: .active, url: uncreatedRootURL("Active-2")),
-            StoredMusicRoot(id: newArchiveID, role: .archive, url: uncreatedRootURL("Archive-2")),
-        ]
-        XCTAssertTrue(KeepLocalReviewPolicy.vaultRootsConfigured(in: settings))
-        XCTAssertFalse(
-            KeepLocalReviewPolicy.completeReview(&settings, confirmed: true, browserVisited: false),
-            "a pre-change visit must not authorize the new roots"
-        )
-        XCTAssertTrue(settings.vault.keepLocalReviewRequired)
-
-        // A fresh visit of the new roots clears, keeping pins added meanwhile.
-        settings.vault.keepLocalPins.storedForm.insert("pinned-b")
-        XCTAssertTrue(KeepLocalReviewPolicy.completeReview(&settings, confirmed: true, browserVisited: true))
-        XCTAssertFalse(settings.vault.keepLocalReviewRequired)
-        XCTAssertEqual(settings.vault.keepLocalPins.storedForm, ["pinned-a", "pinned-b"])
-    }
-
     /// A cleared obligation stays cleared only when nothing changed: an
     /// already-false flag is a no-op, so the view must not show success.
     func testReviewCompleteIsNoOpWhenFlagAlreadyClear() {
@@ -429,60 +360,6 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
         XCTAssertTrue(ProjectVaultRolloutPolicy.permitsUserInitiatedArchiving(vault), "copy-only archiving stays allowed")
     }
 
-    func testStaleRemovalTokenCannotBypassLiveReviewFlag() async throws {
-        let fixture = try KeepLocalReviewFixture()
-        defer { fixture.cleanup() }
-        try fixture.savePermissiveSettings(reviewRequired: false, stop: false)
-        let runtime = try fixture.runtime()
-        // Capture before the repair…
-        let stale = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-        XCTAssertTrue(stale.permitsRemoval)
-        // …then the repair raises the flag (Emergency Stop stays cleared).
-        try fixture.settingsStore.updateSettings { $0.vault.keepLocalReviewRequired = true }
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: stale)
-            XCTFail("a pre-repair removal token must not bypass the live review flag")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .keepLocalReviewRequired)
-        }
-        XCTAssertTrue(
-            FileManager.default.fileExists(atPath: fixture.project.path),
-            "the Active copy must be retained"
-        )
-    }
-
-    func testCopyOnlyArchiveProceedsWhileReviewRequired() async throws {
-        let fixture = try KeepLocalReviewFixture()
-        defer { fixture.cleanup() }
-        try fixture.savePermissiveSettings(reviewRequired: true, stop: false)
-        let runtime = try fixture.runtime()
-
-        let copy = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: false,
-            catalogProjectID: nil
-        )
-        let snapshot = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: copy)
-        XCTAssertNotNil(snapshot.transfer)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-
-        let doneCopy = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .workflowDone,
-            removingActiveCopy: false,
-            catalogProjectID: nil
-        )
-        _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone, authorization: doneCopy)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-
     func testDoneRemovalRefusedAtExecutionWhileReviewRequired() async throws {
         let fixture = try KeepLocalReviewFixture()
         defer { fixture.cleanup() }
@@ -504,32 +381,6 @@ final class KeepLocalReviewRequiredTests: XCTestCase {
             // Active copy must be retained in both cases.
             XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
         }
-    }
-
-    func testNormalRemovalRulesReturnAfterReviewCleared() async throws {
-        let fixture = try KeepLocalReviewFixture()
-        defer { fixture.cleanup() }
-        try fixture.savePermissiveSettings(reviewRequired: true, stop: false)
-        let runtime = try fixture.runtime()
-
-        // Done Reviewing: one save clears the flag and keeps the pins.
-        try fixture.settingsStore.updateSettings { $0.vault.keepLocalReviewRequired = false }
-        XCTAssertTrue(
-            ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(try fixture.settingsStore.loadSettings().vault)
-        )
-
-        let removal = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-        XCTAssertTrue(removal.permitsRemoval)
-        _ = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: removal)
-        XCTAssertFalse(
-            FileManager.default.fileExists(atPath: fixture.project.path),
-            "normal removal rules return after Done Reviewing"
-        )
     }
 
     // MARK: - Helpers

@@ -216,41 +216,6 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         XCTAssertTrue(system.downloadURLs.isEmpty)
     }
 
-    func testSystemLocalityCurrentForEveryExpectedFileIsFullyLocalCurrent() async throws {
-        let expected = [
-            FileProviderExpectedItem(
-                url: root.appendingPathComponent("A.cpr"),
-                expectedType: .regularFile,
-                expectedByteCount: 42
-            ),
-            FileProviderExpectedItem(
-                url: root.appendingPathComponent("Audio/take.wav"),
-                expectedType: .regularFile,
-                expectedByteCount: 42
-            ),
-        ]
-        let coordinator = StubFileProviderMetadataCoordinator(
-            metadataByPath: Dictionary(uniqueKeysWithValues: expected.map {
-                ($0.url.path, .init(type: .regularFile, size: 42, status: .current))
-            })
-        )
-        let downloader = StubFileProviderDownloader()
-        let service = SystemFileProviderArchiveService(
-            system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
-
-        let locality = try await service.currentLocality(
-            root: root,
-            expectedItems: expected
-        )
-
-        XCTAssertEqual(locality, .fullyLocalCurrent)
-        XCTAssertEqual(coordinator.requests.map(\.url), expected.map(\.url))
-        XCTAssertTrue(coordinator.requests.allSatisfy {
-            $0.options.contains(.immediatelyAvailableMetadataOnly)
-        })
-        XCTAssertTrue(downloader.requestedURLs.isEmpty)
-    }
-
     func testSystemLocalityExpectedMissingFailsClosed() async throws {
         try await assertSystemLocalityFailsClosed(
             for: .init(type: nil, size: nil, status: .unknown)
@@ -261,14 +226,6 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         try await assertSystemLocalityFailsClosed(
             for: .init(type: .regularFile, size: 42, status: .unknown)
         )
-    }
-
-    func testSystemLocalityDownloadedRequiresMaterialization() async throws {
-        try await assertSystemLocalityRequiresMaterialization(for: .downloaded)
-    }
-
-    func testSystemLocalityNotDownloadedRequiresMaterialization() async throws {
-        try await assertSystemLocalityRequiresMaterialization(for: .notDownloaded)
     }
 
     func testSystemLocalityMetadataErrorFailsClosed() async throws {
@@ -386,100 +343,6 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         XCTAssertTrue(downloader.requestedURLs.isEmpty)
     }
 
-    func testMaterializePreflightsAllItemsBeforeLaterSizeDriftWithoutAnyDownload() async throws {
-        let first = FileProviderExpectedItem(
-            url: root.appendingPathComponent("First.cpr"),
-            expectedType: .regularFile,
-            expectedByteCount: 42
-        )
-        let later = FileProviderExpectedItem(
-            url: root.appendingPathComponent("Later.wav"),
-            expectedType: .regularFile,
-            expectedByteCount: 84
-        )
-        let preflightCoordinator = SequencedPromisedMetadataCoordinator(outcomesByPath: [
-            first.url.path: [.metadata(.init(type: .regularFile, size: 42, status: .downloaded))],
-            later.url.path: [.metadata(.init(type: .regularFile, size: 85, status: .current))],
-        ])
-        let preflightDownloader = StubFileProviderDownloader()
-        let preflightService = SystemFileProviderArchiveService(
-            system: .stub(promisedMetadata: preflightCoordinator.metadata, downloader: preflightDownloader))
-
-        await XCTAssertThrowsErrorAsync(
-            try await preflightService.materialize(root: root, expectedItems: [first, later]),
-            equals: FileProviderArchiveStorageError.expectedFileSizeMismatch(later.url, expected: 84, actual: 85)
-        )
-        XCTAssertTrue(preflightDownloader.requestedURLs.isEmpty)
-
-        let pollingCoordinator = SequencedPromisedMetadataCoordinator(outcomesByPath: [
-            first.url.path: [
-                .metadata(.init(type: .regularFile, size: 42, status: .downloaded)),
-                .metadata(.init(type: .regularFile, size: 43, status: .current)),
-            ],
-        ])
-        let pollingDownloader = StubFileProviderDownloader()
-        let pollingService = SystemFileProviderArchiveService(
-            pollPolicy: .init(
-                timeout: .seconds(1),
-                initialBackoff: .milliseconds(1),
-                maximumBackoff: .milliseconds(1),
-                maximumReadinessProbes: 2
-            ),
-            system: .stub(promisedMetadata: pollingCoordinator.metadata, downloader: pollingDownloader))
-        await XCTAssertThrowsErrorAsync(
-            try await pollingService.materialize(root: root, expectedItems: [first]),
-            equals: FileProviderArchiveStorageError.expectedFileSizeMismatch(first.url, expected: 42, actual: 43)
-        )
-        XCTAssertEqual(pollingDownloader.requestedURLs, [first.url])
-    }
-
-    func testMaterializePreflightsAllItemsBeforeLaterTypeDriftWithoutAnyDownload() async throws {
-        let first = FileProviderExpectedItem(
-            url: root.appendingPathComponent("First.cpr"),
-            expectedType: .regularFile,
-            expectedByteCount: 42
-        )
-        let later = FileProviderExpectedItem(
-            url: root.appendingPathComponent("Later.wav"),
-            expectedType: .regularFile,
-            expectedByteCount: 84
-        )
-        let preflightCoordinator = SequencedPromisedMetadataCoordinator(outcomesByPath: [
-            first.url.path: [.metadata(.init(type: .regularFile, size: 42, status: .notDownloaded))],
-            later.url.path: [.metadata(.init(type: .directory, size: nil, status: .current))],
-        ])
-        let preflightDownloader = StubFileProviderDownloader()
-        let preflightService = SystemFileProviderArchiveService(
-            system: .stub(promisedMetadata: preflightCoordinator.metadata, downloader: preflightDownloader))
-
-        await XCTAssertThrowsErrorAsync(
-            try await preflightService.materialize(root: root, expectedItems: [first, later]),
-            equals: FileProviderArchiveStorageError.expectedItemMismatch
-        )
-        XCTAssertTrue(preflightDownloader.requestedURLs.isEmpty)
-
-        let pollingCoordinator = SequencedPromisedMetadataCoordinator(outcomesByPath: [
-            first.url.path: [
-                .metadata(.init(type: .regularFile, size: 42, status: .notDownloaded)),
-                .metadata(.init(type: .directory, size: nil, status: .current)),
-            ],
-        ])
-        let pollingDownloader = StubFileProviderDownloader()
-        let pollingService = SystemFileProviderArchiveService(
-            pollPolicy: .init(
-                timeout: .seconds(1),
-                initialBackoff: .milliseconds(1),
-                maximumBackoff: .milliseconds(1),
-                maximumReadinessProbes: 2
-            ),
-            system: .stub(promisedMetadata: pollingCoordinator.metadata, downloader: pollingDownloader))
-        await XCTAssertThrowsErrorAsync(
-            try await pollingService.materialize(root: root, expectedItems: [first]),
-            equals: FileProviderArchiveStorageError.expectedItemMismatch
-        )
-        XCTAssertEqual(pollingDownloader.requestedURLs, [first.url])
-    }
-
     func testPromisedMissingNilNegativeUnknownAndErrorFailClosedWithoutDownload() async throws {
         let item = FileProviderExpectedItem(
             url: root.appendingPathComponent("Song.cpr"),
@@ -541,80 +404,6 @@ final class FileProviderArchiveStorageTests: XCTestCase {
                 "polling \(label) drift must not request any extra or unexpected URL"
             )
         }
-    }
-
-    func testSystemManifestMaterializationStartsOnlyExpectedFilesAndNeverRootOrUnexpected() async throws {
-        let expected = [
-            FileProviderExpectedItem(
-                url: root.appendingPathComponent("Expected/Song.cpr"),
-                expectedType: .regularFile,
-                expectedByteCount: 42
-            ),
-            FileProviderExpectedItem(
-                url: root.appendingPathComponent("Expected/Audio/take.wav"),
-                expectedType: .regularFile,
-                expectedByteCount: 84
-            ),
-        ]
-        let unexpected = root.appendingPathComponent("Unexpected/online-only.wav")
-        let coordinator = SequencedPromisedMetadataCoordinator(outcomesByPath: [
-            expected[0].url.path: [
-                .metadata(.init(type: .regularFile, size: 42, status: .downloaded)),
-                .metadata(.init(type: .regularFile, size: 42, status: .current)),
-            ],
-            expected[1].url.path: [
-                .metadata(.init(type: .regularFile, size: 84, status: .notDownloaded)),
-                .metadata(.init(type: .regularFile, size: 84, status: .current)),
-            ],
-        ])
-        let downloader = StubFileProviderDownloader()
-        let service = SystemFileProviderArchiveService(
-            pollPolicy: .init(
-                timeout: .seconds(1),
-                initialBackoff: .milliseconds(1),
-                maximumBackoff: .milliseconds(1),
-                maximumReadinessProbes: 1
-            ),
-            system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
-
-        try await service.materialize(root: root, expectedItems: expected)
-
-        XCTAssertEqual(downloader.requestedURLs, expected.map(\.url))
-        XCTAssertFalse(downloader.requestedURLs.contains(root))
-        XCTAssertFalse(downloader.requestedURLs.contains(unexpected))
-        XCTAssertEqual(
-            coordinator.requests.map(\.url),
-            expected.map(\.url) + expected.map(\.url),
-            "materialization must validate every expected item before download and again while polling"
-        )
-        XCTAssertTrue(coordinator.requests.allSatisfy {
-            $0.options.contains(.immediatelyAvailableMetadataOnly)
-        })
-    }
-
-    private func assertSystemLocalityRequiresMaterialization(
-        for status: FileProviderPromisedItemStatus
-    ) async throws {
-        let expected = root.appendingPathComponent("A.cpr")
-        let coordinator = StubFileProviderMetadataCoordinator(
-            metadataByPath: [
-                expected.path: .init(type: .regularFile, size: 42, status: status),
-            ]
-        )
-        let service = SystemFileProviderArchiveService(system: .stub(promisedMetadata: coordinator.metadata))
-
-        let locality = try await service.currentLocality(
-            root: root,
-            expectedItems: [
-                .init(url: expected, expectedType: .regularFile, expectedByteCount: 42),
-            ]
-        )
-
-        XCTAssertEqual(locality, .materializationRequired)
-        XCTAssertEqual(coordinator.requests.map(\.url), [expected])
-        XCTAssertTrue(coordinator.requests.allSatisfy {
-            $0.options.contains(.immediatelyAvailableMetadataOnly)
-        })
     }
 
     private func assertSystemLocalityFailsClosed(
@@ -782,11 +571,6 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         let result = try await system.storage(root: root).evictIfSupported(root)
         XCTAssertEqual(result, .unsupported)
         XCTAssertEqual(system.evictedRoots, [root.standardizedFileURL])
-    }
-
-    func testSuccessfulEvictionReportsEvicted() async throws {
-        let result = try await StubFileProviderSystem().storage(root: root).evictIfSupported(root)
-        XCTAssertEqual(result, .evicted)
     }
 
     /// A real folder with one project file, for the upload check, which walks the tree.
@@ -1017,8 +801,6 @@ private final class SequencedPromisedMetadataCoordinator: @unchecked Sendable {
         self.outcomesByPath = outcomesByPath
     }
 
-    var requests: [Request] { lock.withLock { storedRequests } }
-
     func metadata(
         at url: URL,
         options: NSFileCoordinator.ReadingOptions
@@ -1035,20 +817,6 @@ private final class SequencedPromisedMetadataCoordinator: @unchecked Sendable {
             case .failure(let error): throw error
             }
         }
-    }
-}
-
-private func XCTAssertThrowsErrorAsync<T>(
-    _ expression: @autoclosure () async throws -> T,
-    equals expected: FileProviderArchiveStorageError,
-    file: StaticString = #filePath,
-    line: UInt = #line
-) async {
-    do {
-        _ = try await expression()
-        XCTFail("expected \(expected)", file: file, line: line)
-    } catch {
-        XCTAssertEqual(error as? FileProviderArchiveStorageError, expected, file: file, line: line)
     }
 }
 

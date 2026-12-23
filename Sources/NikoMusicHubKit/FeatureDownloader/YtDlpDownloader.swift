@@ -8,31 +8,11 @@ public struct DownloadRequest: Equatable, Sendable {
     public var ytDlpURL: URL
     public var sourceURL: URL
     public var outputDirectory: URL
-    public var outputTemplate: String
-    public var formatSelection: DownloadFormatSelection
-    public var ffmpegLocationURL: URL?
-    public var helperSearchDirectories: [URL]
-    public var playlistMode: DownloadPlaylistMode
-
-    public init(
-        ytDlpURL: URL,
-        sourceURL: URL,
-        outputDirectory: URL,
-        outputTemplate: String = Self.defaultOutputTemplate,
-        formatSelection: DownloadFormatSelection = .default,
-        ffmpegLocationURL: URL? = nil,
-        helperSearchDirectories: [URL] = [],
-        playlistMode: DownloadPlaylistMode = .single
-    ) {
-        self.ytDlpURL = ytDlpURL
-        self.sourceURL = sourceURL
-        self.outputDirectory = outputDirectory
-        self.outputTemplate = outputTemplate
-        self.formatSelection = formatSelection
-        self.ffmpegLocationURL = ffmpegLocationURL
-        self.helperSearchDirectories = helperSearchDirectories
-        self.playlistMode = playlistMode
-    }
+    public var outputTemplate: String = Self.defaultOutputTemplate
+    public var formatSelection: DownloadFormatSelection = .default
+    public var ffmpegLocationURL: URL? = nil
+    public var helperSearchDirectories: [URL] = []
+    public var playlistMode: DownloadPlaylistMode = .single
 }
 
 /// Provenance of one verified download output. Fresh files were written by
@@ -42,11 +22,6 @@ public struct DownloadRequest: Equatable, Sendable {
 struct VerifiedDownloadOutput: Equatable, Sendable {
     var url: URL
     var isAlreadyExisting: Bool
-
-    init(url: URL, isAlreadyExisting: Bool) {
-        self.url = url
-        self.isAlreadyExisting = isAlreadyExisting
-    }
 }
 
 /// External failure classification. Built only at the adapter boundary from
@@ -68,13 +43,6 @@ struct DownloadFailure: Equatable, Sendable {
     var message: String
     var isRetryable: Bool
     var outputs: [VerifiedDownloadOutput]
-
-    init(kind: DownloadFailureKind, message: String, isRetryable: Bool, outputs: [VerifiedDownloadOutput]) {
-        self.kind = kind
-        self.message = message
-        self.isRetryable = isRetryable
-        self.outputs = outputs
-    }
 }
 
 struct DownloadResult: Equatable, Sendable {
@@ -296,10 +264,6 @@ struct YtDlpDownloader: DownloadRunning {
             }
         }
         throw CancellationError()
-    }
-
-    static func parseProgressPercentage(from line: String) -> Double? {
-        DownloaderProgressParsing.parseProgressPercentage(from: line)
     }
 
     static func outputPathCandidates(from line: String) -> [String] {

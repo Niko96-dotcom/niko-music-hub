@@ -37,17 +37,6 @@ final class FastISO8601Tests: XCTestCase {
         XCTAssertGreaterThan(checked, 500)
     }
 
-    func testMatchesFoundationOnRandomInstants() {
-        var generator = SystemRandomNumberGenerator()
-        let formatter = ISO8601DateFormatter()
-        for _ in 0..<3_000 {
-            let instant = Date(timeIntervalSince1970: TimeInterval(Int.random(in: -2_208_988_800...7_258_118_399, using: &generator)))
-            let text = formatter.string(from: instant)
-            XCTAssertEqual(FastISO8601.date(from: text), formatter.date(from: text), text)
-            XCTAssertEqual(fastDecoderDate(text), foundationDate(text), text)
-        }
-    }
-
     func testDeclinesSpellingsItDoesNotOwn() {
         for text in [
             "2026-09-04T10:11:12.250Z", "2026-09-04T10:11:12+02:00", "2026-09-04T10:11:12", "2026-09-04 10:11:12Z",

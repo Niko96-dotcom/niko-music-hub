@@ -47,12 +47,6 @@ public struct RecorderAudioLevel: Sendable {
     public let peak: Float
     public let average: Float
     public let elapsedTime: TimeInterval
-
-    public init(peak: Float, average: Float, elapsedTime: TimeInterval) {
-        self.peak = peak
-        self.average = average
-        self.elapsedTime = elapsedTime
-    }
 }
 
 public struct RecorderResult: Sendable {
@@ -171,9 +165,7 @@ public struct RecorderDiagnostics: Equatable, Sendable {
 }
 
 public protocol AudioCapturePort: Sendable {
-    var recording: Bool { get }
     func checkPermission() async -> RecorderPermissionState
-    func requestPermission() async -> RecorderPermissionState
     func isCompatibleMacOS() -> Bool
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel>
     func stopRecording() async throws -> RecorderResult

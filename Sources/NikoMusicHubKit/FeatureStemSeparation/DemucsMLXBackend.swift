@@ -31,10 +31,6 @@ public final class DemucsMLXBackend: StemSeparationBackend, @unchecked Sendable 
         self.scanner = scanner
     }
 
-    public var supportedPresets: [StemSeparationPreset] {
-        StemSeparationPreset.allCases
-    }
-
     public var configuredDemucsURL: URL? {
         lock.withLock { lastConfiguredDemucsURL }
     }

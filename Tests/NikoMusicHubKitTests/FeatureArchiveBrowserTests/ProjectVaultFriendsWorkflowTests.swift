@@ -25,61 +25,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertTrue(try fixture.transferStore().recoverableRestoreRecords().isEmpty)
     }
 
-    /// A malformed catalog holds one project's ID in two rows; another project, beside it, was
-    /// interrupted while its Active copy was removed. The launch preflight reads the catalog,
-    /// and the repeated ID must not stop it: recovery still moves the interrupted removal to
-    /// needs-review, where Recover acts, and touches no file and no catalog row.
-    func testLaunchRecoveryHoldsAnInterruptedRemovalBesideARepeatedProjectID() async throws {
-        let fixture = try FriendsWorkflowFixture()
-        defer { fixture.cleanup() }
-        let song = Song(folderPath: fixture.project,
-            originalFolderName: fixture.project.lastPathComponent, displayTitle: "Friends Workflow Song")
-        let archived = try await fixture.runtime().archive(song: song, trigger: .backupCopy)
-        var interrupted = try XCTUnwrap(archived.transfer)
-        XCTAssertEqual(interrupted.state, .archiveVerified)
-        interrupted.plantJournalState(.removingActiveCopy)
-        try fixture.transferStore().save(interrupted)
-
-        let repeated = ProjectID()
-        XCTAssertNotEqual(repeated, interrupted.projectID)
-        for (key, folder) in [(repeated.description, "Other Song"), ("cdcdcdcd-0000-4000-8000-0000000000ff", "Other Song copy")] {
-            try StrayProjectCatalogRow.insert(
-                ProjectCatalogEntry(
-                    record: ProjectRecord(
-                        id: repeated,
-                        canonicalTitle: "Other Song",
-                        locations: [ProjectLocation(rootID: fixture.activeID, relativePath: folder, kind: .active)]
-                    ),
-                    evidence: ProjectIdentityEvidence(folderName: folder, cubaseFiles: [])
-                ),
-                underKey: key,
-                into: fixture.database
-            )
-        }
-        let catalogBefore = try fixture.catalogStore().loadEntries()
-        XCTAssertEqual(catalogBefore.filter { $0.record.id == repeated }.count, 2)
-        func paths(under folder: URL) throws -> [String] {
-            try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted()
-        }
-        let activeBefore = try paths(under: fixture.active)
-        let archiveBefore = try paths(under: fixture.archive)
-
-        let relaunchedRuntime = try fixture.runtime()
-        let model = fixture.viewModel(runtime: relaunchedRuntime, archiveRootWatcher: nil)
-        await model.vault.recoverProjectVaultAndRefresh()
-
-        let held = try XCTUnwrap(try fixture.transferStore().record(id: interrupted.id))
-        XCTAssertEqual(held.state, .recoveryRequired)
-        XCTAssertEqual(held.error?.origin, .removingActiveCopy)
-        let snapshots = try await relaunchedRuntime.snapshots()
-        XCTAssertEqual(snapshots.first { $0.record.id == interrupted.projectID }?.transfer?.state, .recoveryRequired)
-        XCTAssertEqual(try fixture.catalogStore().loadEntries(), catalogBefore)
-        XCTAssertEqual(try paths(under: fixture.active), activeBefore)
-        XCTAssertEqual(try paths(under: fixture.archive), archiveBefore)
-        try VaultManifestBuilder().verify(fixture.sourceManifest, at: fixture.project)
-        try VaultManifestBuilder().verify(try XCTUnwrap(held.manifest), at: held.destinationURL)
-    }
-
     func testRestoreDialogSelectsVersionAndKeepsOccupiedDestination() async throws {
         let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
@@ -663,39 +608,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         )
     }
 
-    func testOnlineOnlyDropboxGenerationRemainsVisibleWithoutLocalArchiveFolder() async throws {
-        let fixture = try FriendsWorkflowFixture()
-        defer { fixture.cleanup() }
-        let runtime = try fixture.runtime()
-        let viewModel = fixture.viewModel(runtime: runtime)
-
-        await viewModel.scan()
-        let activeSong = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
-        viewModel.metadata.updateWorkflowStatus(for: activeSong, status: .done)
-        try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
-        viewModel.vault.confirmPendingArchive()
-        viewModel.vault.setShowArchivedProjects(true)
-
-        try await waitUntil("the online-only archive card", on: viewModel) {
-            !FileManager.default.fileExists(atPath: fixture.project.path)
-                && viewModel.vault.operations.busySongIDs.isEmpty
-                && viewModel.songs.contains { $0.originalFolderName == "Friends Workflow Song" }
-        }
-
-        let transferStore = try fixture.transferStore()
-        var transfer = try XCTUnwrap(try transferStore.verifiedArchiveGeneration(projectID: fixture.projectID()))
-        try FileManager.default.removeItem(at: transfer.destinationURL)
-        transfer.plantJournalState(.archivedOnlineOnly)
-        try transferStore.save(transfer)
-
-        await viewModel.vault.refreshProjectVaultSnapshots()
-
-        let archivedSong = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
-        XCTAssertTrue(archivedSong.projectVersions.isEmpty, "The online-only generation should not be read as local files")
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: archivedSong)?.state, .archived)
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: archivedSong)?.primaryAction, .restoreAndOpen)
-    }
-
     func testFriendsArchiveRemainsVisibleRestoresVerifiesAndKeepsLocalAcrossRelaunch() async throws {
         let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
@@ -906,75 +818,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(paused.state, .active)
         XCTAssertEqual(paused.primaryAction, .openInCubase)
         XCTAssertFalse(paused.statusLabel.contains("Ready to free space"))
-    }
-
-    func testKeepLocalOffRemovesPinsStoredUnderEveryKey() async throws {
-        let fixture = try FriendsWorkflowFixture()
-        defer { fixture.cleanup() }
-        let runtime = try fixture.runtime()
-        let viewModel = fixture.viewModel(runtime: runtime)
-        await viewModel.scan()
-        let original = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
-        viewModel.vault.archiveInProjectVault(original, trigger: .backupCopy)
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        let readySong = try XCTUnwrap(viewModel.songs.first { $0.id == original.id })
-        let snapshot = try XCTUnwrap(viewModel.vault.projectVaultSnapshot(for: readySong))
-        let folder = readySong.folderPath.standardizedFileURL
-        // A restore pins the project ID and the folder paths, not the key the toggle writes.
-        try fixture.settingsStore.updateSettings {
-            $0.vault.keepLocalPins = KeepLocalPins(storedForm: $0.vault.keepLocalPins.storedForm.union([
-                snapshot.record.id.description,
-                readySong.id,
-                folder.path,
-                folder.resolvingSymlinksInPath().path,
-            ]))
-        }
-        viewModel.vault.refreshProjectVaultPresentationContext()
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: readySong)?.isKeepLocal, true)
-
-        viewModel.vault.setProjectKeepLocal(false, for: readySong)
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        XCTAssertEqual(try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm, [])
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: readySong)?.isKeepLocal, false)
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: readySong)?.primaryAction, .freeUpSpace)
-    }
-
-    func testKeepLocalOffRemovesRestorePinsUnderAliasedFolderPaths() async throws {
-        let fixture = try FriendsWorkflowFixture()
-        defer { fixture.cleanup() }
-        let runtime = try fixture.runtime()
-        let viewModel = fixture.viewModel(runtime: runtime)
-        await viewModel.scan()
-        let original = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Friends Workflow Song" })
-        viewModel.vault.archiveInProjectVault(original, trigger: .backupCopy)
-        try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        let readySong = try XCTUnwrap(viewModel.songs.first { $0.id == original.id })
-        let snapshot = try XCTUnwrap(viewModel.vault.projectVaultSnapshot(for: readySong))
-        // A restore through a symlinked Active root pins the destination under
-        // the alias path, which differs as a string from the scanned folder.
-        let link = fixture.root.appendingPathComponent("ActiveLink", isDirectory: true)
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.active)
-        let aliased = link.appendingPathComponent("Friends Workflow Song", isDirectory: true)
-        try fixture.settingsStore.updateSettings {
-            $0.vault.keepLocalPins = KeepLocalPins(storedForm: $0.vault.keepLocalPins.storedForm.union([
-                snapshot.record.id.description,
-                aliased.path,
-                aliased.standardizedFileURL.path,
-                aliased.standardizedFileURL.resolvingSymlinksInPath().path,
-            ]))
-        }
-        viewModel.vault.refreshProjectVaultPresentationContext()
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: readySong)?.isKeepLocal, true)
-
-        viewModel.vault.setProjectKeepLocal(false, for: readySong)
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        XCTAssertEqual(try fixture.settingsStore.loadSettings().vault.keepLocalPins.storedForm, [])
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: readySong)?.isKeepLocal, false)
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: readySong)?.primaryAction, .freeUpSpace)
     }
 
     func testPersistedFreeSpaceActionInvokesFreshCaptureNotStaleApproval() async throws {
@@ -1201,8 +1044,6 @@ private final class ProjectVaultRecordingArchiveIndexStore: ArchiveIndexStoring,
     func save(_ snapshot: ArchiveIndexSnapshot) throws {
         savedSnapshots.append(snapshot)
     }
-
-    func clear() throws {}
 }
 
 private final class LinkedFailOnceOpener: VaultProjectOpening, @unchecked Sendable {

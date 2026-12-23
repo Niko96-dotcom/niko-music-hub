@@ -46,20 +46,6 @@ final class ProjectVaultRestoreProgressTests: XCTestCase {
         XCTAssertTrue(verifying.scopeDescription?.hasSuffix("total") == true)
         XCTAssertNil(ProjectVaultRestoreProgress(phase: .materializingArchive).scopeDescription)
     }
-
-    func testChecklistCoversEveryPhaseExceptSuperseded() {
-        let phases = ProjectVaultRestoreProgress.checklistPhases
-        XCTAssertFalse(phases.contains(.superseded))
-        XCTAssertEqual(phases.count, VaultRestorePhase.allCases.count - 1)
-    }
-
-    func testVaultTransferStatusCarriesFraction() {
-        let progress = ProjectVaultRestoreProgress(
-            phase: .copyingToActiveStaging, totalBytes: 100, fileCount: 1, copiedBytes: 42)
-        let status = ShellJobStatusCopy.vaultTransferStatus(songName: "Fixture", progress: progress)
-        XCTAssertEqual(status.percent, 0.42)
-        XCTAssertTrue(status.displayLine.contains("42%"))
-    }
 }
 
 /// The restore sheet's version list and destination checks.

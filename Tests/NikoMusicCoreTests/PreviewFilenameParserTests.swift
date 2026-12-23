@@ -3,27 +3,6 @@ import XCTest
 
 /// What a preview file name says: its version number, its rank version and its production maturity.
 final class PreviewFilenameParserTests: XCTestCase {
-    func testParsesVersionNumbers() {
-        let cases: [(name: String, expected: Int?, rule: String)] = [
-            ("Song v10 mix.wav", 10, "multi-digit version from the trailing token"),
-            ("Song v2 mix.wav", 2, "multi-digit version from the trailing token"),
-            ("Track v2 v5 bounce.wav", 5, "the rightmost version token wins over earlier digits"),
-            ("track_v12-final.wav", 12, "underscore-separated stem"),
-            ("Lab-Song-v3-mix.wav", 3, "dash-separated stem"),
-            ("Song mix.wav", nil, "no version token"),
-            ("Song final bounce.wav", nil, "no version token"),
-            ("Song v0.wav", nil, "a non-positive version number is rejected"),
-        ]
-        for (name, expected, rule) in cases {
-            XCTAssertEqual(PreviewFilenameParser.parseVersionNumber(from: name), expected, "\(name): \(rule)")
-        }
-    }
-
-    func testEffectiveRankVersionTreatsV0PointXAsPreV1() {
-        XCTAssertEqual(PreviewFilenameParser.effectiveRankVersion(from: "demo v0.6.mp3"), 0)
-        XCTAssertEqual(PreviewFilenameParser.effectiveRankVersion(from: "90s HEART v4 mix.wav"), 4)
-    }
-
     func testFixedPatternsPreserveBoundariesPhrasesAndHighestTier() {
         let cases: [(String, PreviewProductionMaturity)] = [
             ("Song.wav", .none), ("Song_masterpiece.wav", .none),

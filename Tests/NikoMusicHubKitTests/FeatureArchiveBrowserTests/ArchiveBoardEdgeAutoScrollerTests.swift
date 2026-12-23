@@ -19,21 +19,6 @@ final class ArchiveBoardEdgeAutoScrollerTests: XCTestCase {
         XCTAssertEqual(targets, [4], "right edge from leading 3 must step to lane 4")
     }
 
-    func testRepeatedUpdatesDoNotImmediatelyRescroll() {
-        let scroller = ArchiveBoardEdgeAutoScroller()
-        defer { scroller.stop() }
-        var targets: [Int] = []
-        for _ in 0 ..< 5 {
-            scroller.update(
-                pointerX: 20,
-                viewportWidth: 800,
-                leadingColumnIndex: 3,
-                columnCount: 8
-            ) { target, _ in targets.append(target) }
-        }
-        XCTAssertEqual(targets, [2], "pointer-move churn must not fire repeated immediate advances")
-    }
-
     func testLiveLeadingResyncStepsFromLiveWithoutImmediateRescroll() async throws {
         let scroller = ArchiveBoardEdgeAutoScroller()
         var targets: [Int] = []

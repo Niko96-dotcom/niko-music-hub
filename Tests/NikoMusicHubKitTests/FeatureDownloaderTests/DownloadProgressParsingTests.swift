@@ -29,7 +29,7 @@ final class DownloadProgressParsingTests: XCTestCase {
             ("ERROR: content too short", nil)
         ]
         for testCase in cases {
-            XCTAssertEqual(YtDlpDownloader.parseProgressPercentage(from: testCase.line), testCase.expected, testCase.line)
+            XCTAssertEqual(DownloaderProgressParsing.parseProgressPercentage(from: testCase.line), testCase.expected, testCase.line)
         }
     }
 

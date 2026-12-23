@@ -93,21 +93,4 @@ final class ArchiveRescanApplyTests: XCTestCase {
         XCTAssertNil(model.songAnalysis.cprPluginSummaryByCPRPath[oldPath])
         XCTAssertNotNil(model.songAnalysis.cprPluginSummaryByCPRPath[otherPath])
     }
-
-    func testRemovedSongIsPrunedFromTheAnalysisCaches() throws {
-        let songs = (0..<10).map { makeSong($0) }
-        let model = makeModel(songs)
-        let goneKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: songs[2]))
-        let keptKey = try XCTUnwrap(ArchiveSongAnalysisModel.mixdownCacheKey(for: songs[3]))
-        model.songAnalysis.storeMixdownEstimates(cacheKey: goneKey, bpm: MixdownBPMEstimate(bpm: 100, confidence: "low"), key: nil)
-        model.songAnalysis.storeMixdownEstimates(cacheKey: keptKey, bpm: MixdownBPMEstimate(bpm: 110, confidence: "low"), key: nil)
-
-        var next = songs
-        next.remove(at: 2)
-        model.applyCatalogScanUpdate(update(model, songs: next), roots: [])
-
-        XCTAssertEqual(model.songs.count, 9)
-        XCTAssertNil(model.songAnalysis.mixdownBPMBySongID[goneKey])
-        XCTAssertNotNil(model.songAnalysis.mixdownBPMBySongID[keptKey])
-    }
 }

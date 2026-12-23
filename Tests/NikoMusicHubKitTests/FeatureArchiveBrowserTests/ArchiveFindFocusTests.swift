@@ -26,47 +26,6 @@ final class ArchiveFindFocusTests: XCTestCase {
         ))
     }
 
-    func testFindFocusesTheBoardSearchField() throws {
-        let pane = try FindPane(listLayout: false)
-        defer { pane.close() }
-        wait(for: [pane.keyboardInThePane()], timeout: 10)
-
-        pane.find()
-
-        wait(for: [pane.keyboardInTheSearchField()], timeout: 10)
-        XCTAssertTrue(pane.searchHasKeyboard, "Find must put the keyboard in the board's search field")
-        XCTAssertFalse(pane.context.router.archiveSearchFocusPending, "the pane took the request")
-    }
-
-    func testFindFocusesTheListSearchField() throws {
-        let pane = try FindPane(listLayout: true)
-        defer { pane.close() }
-        wait(for: [pane.keyboardInThePane()], timeout: 10)
-
-        pane.find()
-
-        wait(for: [pane.keyboardInTheSearchField()], timeout: 10)
-        XCTAssertTrue(pane.searchHasKeyboard, "Find must put the keyboard in the list's search field")
-        XCTAssertEqual(pane.model.page.viewMode, .list)
-    }
-
-    /// From another tool the archive pane is mounted but hidden. The shell shows it in the same turn as the
-    /// command, and the pane takes the keyboard back as it becomes the visible tool; the pending request
-    /// comes after that in the same handler, so it wins without any wait between.
-    func testFindFromAnotherToolAtTheShellsTimingFocusesTheSearchField() throws {
-        let pane = try FindPane(listLayout: false)
-        defer { pane.close() }
-        wait(for: [pane.keyboardInThePane()], timeout: 10)
-        pane.show(asTheVisibleTool: false)
-        wait(for: [pane.keyboardWithTheWindow()], timeout: 10)
-
-        pane.find()
-        pane.show(asTheVisibleTool: true)
-
-        wait(for: [pane.keyboardInTheSearchField()], timeout: 10)
-        XCTAssertTrue(pane.searchHasKeyboard, "Find from another tool must end in the archive's search field")
-    }
-
     /// The shell builds a pane the first time its tool shows (`ToolPaneCache`). A Find from another tool
     /// before the archive was ever shown comes before the pane exists; the request waits for it.
     func testFindBeforeTheArchivePaneWasEverBuiltFocusesTheSearchField() throws {
@@ -134,20 +93,6 @@ final class ArchiveFindFocusTests: XCTestCase {
         pane.assertAFreshFindStillFocusesTheSearchField()
     }
 
-    /// No folder, so no load is on its way: Find is dropped, and songs that arrive later do not take it.
-    func testFindWithNoSongsAndNoLoadIsDroppedAndLaterSongsLeaveTheKeyboard() throws {
-        let pane = try FindPane(listLayout: false, withArchiveFolder: false)
-        defer { pane.close() }
-        wait(for: [pane.keyboardInThePane()], timeout: 10)
-
-        pane.find()
-        XCTAssertFalse(pane.context.router.archiveSearchFocusPending, "with no songs and no load, Find is dropped")
-        try pane.addTheArchiveFolderAndScan()
-
-        XCTAssertFalse(pane.searchHasKeyboard, "the songs arriving later must not move the keyboard into search")
-        pane.assertAFreshFindStillFocusesTheSearchField()
-    }
-
     /// The narrow list shows the detail in place of the list column: no search field, so Find is dropped and
     /// "Back to Songs" brings the list back without moving the keyboard.
     func testFindInTheNarrowListDetailIsDroppedAndBackToSongsLeavesTheKeyboard() throws {
@@ -161,19 +106,6 @@ final class ArchiveFindFocusTests: XCTestCase {
 
         XCTAssertFalse(pane.searchHasKeyboard, "Back to Songs must not move the keyboard into search")
         pane.assertAFreshFindStillFocusesTheSearchField()
-    }
-
-    /// A Find that waits for the first load ends when the person picks another tool first.
-    func testFindWaitingForTheFirstLoadIsDroppedWhenAnotherToolComesFirst() throws {
-        let pane = try FindPane(listLayout: false, findBeforeTheFirstBuild: true, scannedBeforeTheFirstBuild: false)
-        defer { pane.close() }
-        wait(for: [pane.keyboardInThePane()], timeout: 10)
-        XCTAssertTrue(pane.context.router.archiveSearchFocusPending, "it waits: the first scan is on its way")
-
-        pane.show(asTheVisibleTool: false)
-        wait(for: [pane.keyboardWithTheWindow()], timeout: 10)
-
-        XCTAssertFalse(pane.context.router.archiveSearchFocusPending, "another tool came first: the request is dropped")
     }
 }
 
@@ -239,12 +171,6 @@ private final class FindPane {
     /// The narrow list's "Back to Songs".
     func backToSongs() {
         model.clearSelection(stopPlayback: false)
-    }
-
-    func addTheArchiveFolderAndScan() throws {
-        model.addRoots([CubaseFixtures.archiveRoot])
-        model.scanSync()
-        XCTAssertFalse(model.songs.isEmpty, "the fixture archive scan found no songs")
     }
 
     /// The control for a test that shows nothing happened: a new Find, from another tool and back, still

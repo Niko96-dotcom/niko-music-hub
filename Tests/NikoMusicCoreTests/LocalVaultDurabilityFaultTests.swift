@@ -1856,15 +1856,11 @@ private actor CatalogDivergenceBox {
         return admissions
     }
 
-    func admissionCount() -> Int { admissions }
-
     func tryClaimReplacement() -> Bool {
         guard !didReplace else { return false }
         didReplace = true
         return true
     }
-
-    func didPerformReplacement() -> Bool { didReplace }
 
     func captureFirst(oldSees: Bool, readError: String?, rawStep: Int32, rawMessage: String) {
         guard firstOldSees == nil else { return }

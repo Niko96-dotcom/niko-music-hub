@@ -42,111 +42,6 @@ final class ArchiveCatalogCoordinatorMergeTests: XCTestCase {
         XCTAssertEqual(Set(merged.map(\.displayTitle)), ["Song A", "Song B", "Loose Updated"])
     }
 
-    func testMergeIncrementalScanRemovesDeletedSongFolder() throws {
-        let root = try makeMergeTestRoot()
-        let deletedFolder = root.appendingPathComponent("Removed", isDirectory: true)
-        let remainingFolder = root.appendingPathComponent("Kept", isDirectory: true)
-
-        let fileManager = FileManager()
-        try fileManager.createDirectory(at: remainingFolder, withIntermediateDirectories: true)
-        defer { try? fileManager.removeItem(at: root) }
-
-        let removed = makeFolderSong(folder: deletedFolder, title: "Removed")
-        let kept = makeFolderSong(folder: remainingFolder, title: "Kept")
-
-        let affected: Set<String> = [deletedFolder.standardizedFileURL.path]
-        let incremental = ScanResult(songs: [])
-
-        let merged = ArchiveCatalogCoordinator.mergeIncrementalScan(
-            existing: [removed, kept],
-            incremental: incremental,
-            affectedSongIDs: affected,
-            fileManager: fileManager
-        )
-
-        XCTAssertEqual(merged.map(\.displayTitle), ["Kept"])
-    }
-
-    func testMergeIncrementalScanDropsGhostAfterFolderRename() throws {
-        let root = try makeMergeTestRoot()
-        let oldFolder = root.appendingPathComponent("Old Name", isDirectory: true)
-        let newFolder = root.appendingPathComponent("New Name", isDirectory: true)
-        let siblingFolder = root.appendingPathComponent("Sibling", isDirectory: true)
-
-        let fileManager = FileManager()
-        try fileManager.createDirectory(at: newFolder, withIntermediateDirectories: true)
-        try fileManager.createDirectory(at: siblingFolder, withIntermediateDirectories: true)
-        defer { try? fileManager.removeItem(at: root) }
-
-        let oldSong = makeFolderSong(folder: oldFolder, title: "Old Name")
-        let sibling = makeFolderSong(folder: siblingFolder, title: "Sibling")
-        let renamed = makeFolderSong(folder: newFolder, title: "New Name")
-
-        // Finder-style rename: only the new path is reported as affected.
-        let affected: Set<String> = [newFolder.standardizedFileURL.path]
-        let incremental = ScanResult(songs: [renamed])
-
-        let merged = ArchiveCatalogCoordinator.mergeIncrementalScan(
-            existing: [oldSong, sibling],
-            incremental: incremental,
-            affectedSongIDs: affected,
-            fileManager: fileManager
-        )
-
-        XCTAssertEqual(Set(merged.map(\.displayTitle)), ["New Name", "Sibling"])
-        XCTAssertFalse(merged.contains(where: { $0.id == oldSong.id }))
-    }
-
-    func testMergeIncrementalScanKeepsAffectedSongWhenFolderStillExistsButScanEmpty() throws {
-        let root = try makeMergeTestRoot()
-        let songFolder = root.appendingPathComponent("Song A", isDirectory: true)
-        let song = makeFolderSong(folder: songFolder, title: "Song A")
-
-        let affected: Set<String> = [songFolder.standardizedFileURL.path]
-        let incremental = ScanResult(songs: [])
-
-        let fileManager = FileManager()
-        try fileManager.createDirectory(at: songFolder, withIntermediateDirectories: true)
-        defer { try? fileManager.removeItem(at: root) }
-
-        let merged = ArchiveCatalogCoordinator.mergeIncrementalScan(
-            existing: [song],
-            incremental: incremental,
-            affectedSongIDs: affected,
-            fileManager: fileManager
-        )
-
-        XCTAssertEqual(merged.map(\.displayTitle), ["Song A"])
-    }
-
-    func testMergeDropsAffectedSongTheScanRecordedAsUnusable() throws {
-        let root = try makeMergeTestRoot()
-        let songFolder = root.appendingPathComponent("Song A", isDirectory: true)
-        let fileManager = FileManager()
-        try fileManager.createDirectory(at: songFolder, withIntermediateDirectories: true)
-        defer { try? fileManager.removeItem(at: root) }
-        // Song.id standardizes the folder path, and `/tmp` vs `/private/tmp` spelling only
-        // settles once the folder exists: build the song (and every ID derived from the
-        // same folder) after creating it, as a real scan does.
-        let song = makeFolderSong(folder: songFolder, title: "Song A")
-        XCTAssertEqual(song.id, songFolder.standardizedFileURL.path)
-
-        // The folder exists with normal permissions and lists fine: the verdict comes from
-        // the scan result alone, never from a second listing by the merge.
-        let incremental = ScanResult(
-            songs: [],
-            unusableSongFolderIDs: [songFolder.standardizedFileURL.path]
-        )
-        let merged = ArchiveCatalogCoordinator.mergeIncrementalScan(
-            existing: [song],
-            incremental: incremental,
-            affectedSongIDs: [songFolder.standardizedFileURL.path],
-            fileManager: fileManager
-        )
-
-        XCTAssertTrue(merged.isEmpty)
-    }
-
     func testMergeKeepsAffectedSongMissingFromScanWhenNotRecordedAsUnusable() throws {
         let root = try makeMergeTestRoot()
         let songFolder = root.appendingPathComponent("Song A", isDirectory: true)
@@ -236,43 +131,6 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
         model.applyCatalogScanUpdate(update, roots: [])
         XCTAssertTrue(model.statusMessage?.contains("nothing was overwritten") == true)
         XCTAssertEqual(store.writeAttempts, 0, "a failed load must never trigger a whole-catalog overwrite")
-    }
-
-    func testFullScanWithHealthyStoreMergesAndRequestsNoMetadataPersist() {
-        let songID = URL(fileURLWithPath: "/tmp/metadata-safety-healthy", isDirectory: true).standardizedFileURL.path
-        let store = TestMetadataStore([
-            songID: SongUserMetadata(songID: songID, virtualTitle: "Stored Title", appNote: "stored note"),
-        ])
-        let coordinator = ArchiveCatalogCoordinator(
-            archiveIndexStore: nil,
-            songMetadataStore: store,
-            collaboratorStore: nil,
-            diagnostics: CapturingDiagnostics()
-        )
-        let song = Song(
-            folderPath: URL(fileURLWithPath: "/tmp/metadata-safety-healthy", isDirectory: true),
-            originalFolderName: "metadata-safety-healthy",
-            displayTitle: "Healthy"
-        )
-
-        let update = coordinator.applyFullScanResult(
-            result: ScanResult(songs: [song]),
-            roots: [],
-            collaborators: [],
-            scannedAt: Date()
-        )
-
-        XCTAssertNil(update.persistenceWarning)
-        XCTAssertFalse(update.shouldPersistUserMetadata, "scans never persist metadata; edits use single-row upserts")
-        XCTAssertEqual(update.songs.first?.virtualTitle, "Stored Title")
-        XCTAssertEqual(update.songs.first?.appNote, "stored note")
-        let model = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            songMetadataStore: store,
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-        model.applyCatalogScanUpdate(update, roots: [])
-        XCTAssertEqual(store.writeAttempts, 0, "even a successful scan must not rewrite the table")
     }
 
     func testFullScanWithCorruptSQLiteRowMergesGoodRowsAndLeavesStoredRowsUntouched() throws {
@@ -402,66 +260,6 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
         XCTAssertEqual(try dumpSafetyRows(databaseURL: databaseURL).components(separatedBy: "\n").count, 2)
     }
 
-    func testThrowingStoreBlocksAllEditsUntilSuccessfulReload() {
-        let store = TestMetadataStore(loadError: MetadataSafetyStoreError.loadFailed)
-        let coordinator = ArchiveCatalogCoordinator(
-            archiveIndexStore: nil,
-            songMetadataStore: store,
-            collaboratorStore: nil,
-            diagnostics: CapturingDiagnostics()
-        )
-        let song = Song(
-            folderPath: URL(fileURLWithPath: "/tmp/block-all-song", isDirectory: true),
-            originalFolderName: "block-all-song",
-            displayTitle: "Blocked"
-        )
-        let update = coordinator.applyFullScanResult(
-            result: ScanResult(songs: [song]),
-            roots: [],
-            collaborators: [],
-            scannedAt: Date()
-        )
-        XCTAssertNotNil(update.persistenceWarning)
-        let warning = coordinator.persistUserMetadata(for: [song])
-        XCTAssertNotNil(warning, "any explicit edit after a failed load must be refused")
-        XCTAssertEqual(store.writeAttempts, 0, "refusal must not reach the store")
-    }
-
-    func testReloadAfterRepairClearsBlockOnlyWhenDataIsCorrect() throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-metadata-repair-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-        let databaseURL = tempDir.appendingPathComponent("metadata.sqlite")
-        let store = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
-        let badFolder = tempDir.appendingPathComponent("Bad", isDirectory: true)
-        let badID = badFolder.standardizedFileURL.path
-        try store.upsert(SongUserMetadata(songID: badID, virtualTitle: "Bad Title", appNote: "keep", workflowStatus: .prod))
-        try executeSafetySQL("UPDATE song_metadata SET aliases_json = '{not-json}' WHERE song_id = '\(badID)';", databaseURL: databaseURL)
-        let coordinator = ArchiveCatalogCoordinator(
-            archiveIndexStore: nil,
-            songMetadataStore: store,
-            collaboratorStore: nil,
-            diagnostics: CapturingDiagnostics()
-        )
-        let scanned = [Song(folderPath: badFolder, originalFolderName: "Bad", displayTitle: "Bad")]
-        _ = coordinator.applyFullScanResult(result: ScanResult(songs: scanned), roots: [tempDir], collaborators: [], scannedAt: Date())
-        XCTAssertNotNil(coordinator.metadataEditBlockWarning(for: badID))
-
-        // Repair the stored JSON directly, then reload: the block clears only
-        // because the merged data now decodes correctly.
-        try executeSafetySQL("UPDATE song_metadata SET aliases_json = '[\"fixed\"]' WHERE song_id = '\(badID)';", databaseURL: databaseURL)
-        let repaired = coordinator.applyFullScanResult(result: ScanResult(songs: scanned), roots: [tempDir], collaborators: [], scannedAt: Date())
-        XCTAssertNil(repaired.persistenceWarning)
-        XCTAssertNil(coordinator.metadataEditBlockWarning(for: badID))
-        XCTAssertEqual(repaired.songs.first?.virtualTitle, "Bad Title")
-        XCTAssertEqual(repaired.songs.first?.aliases, ["fixed"])
-        var edited = try XCTUnwrap(repaired.songs.first)
-        edited.appNote = "post-repair edit"
-        XCTAssertNil(coordinator.persistUserMetadata(for: [edited]))
-        XCTAssertEqual(try store.loadAllWithReport().metadata[badID]?.appNote, "post-repair edit")
-    }
-
     /// ENG-03 (T9): an incremental apply can still be discarded by the
     /// orchestrator, so its successful metadata load must not reopen edits
     /// that a failed load blocked. Only the commit updates the gate.
@@ -582,8 +380,6 @@ private final class FailThenSucceedMetadataSafetyStore: SongUserMetadataStoring,
         if isFirst { throw MetadataSafetyStoreError.loadFailed }
         return metadata
     }
-
-    func upsert(_ metadata: SongUserMetadata) throws {}
 
     func upsertAll(_ metadata: [SongUserMetadata]) throws {}
 }

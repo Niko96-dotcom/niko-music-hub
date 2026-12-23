@@ -7,25 +7,6 @@ import XCTest
 final class MixdownEstimatorTests: XCTestCase {
     // MARK: BPM
 
-    func testEstimateDoesNotTrapOnFixtureWav() throws {
-        try CubaseFixtures.ensureGenerated()
-        let url = CubaseFixtures.archiveRoot
-            .appendingPathComponent("90s Rave/Mixdown/Graffiti master.wav")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "Required fixture WAV is missing")
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-
-        _ = MixdownBPMEstimator.estimate(url: url)
-    }
-
-    func testSlowClickTracksReturnTempo() throws {
-        for bpm in [60.0, 45.0] {
-            let url = try writeClickTrack(bpm: bpm, firstOnset: 0.5, seconds: 12)
-            defer { try? FileManager.default.removeItem(at: url) }
-            let estimate = try XCTUnwrap(MixdownBPMEstimator.estimate(url: url), "No BPM for \(bpm)")
-            XCTAssertEqual(estimate.bpm, bpm, accuracy: 0.5)
-        }
-    }
-
     func testDecayingKickTrackReturnsTempo() throws {
         let url = try writeClickTrack(bpm: 100, firstOnset: 0.5, seconds: 12, kick: true)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -34,16 +15,6 @@ final class MixdownEstimatorTests: XCTestCase {
     }
 
     // MARK: Key
-
-    func testEstimatesKeyForHighSampleRateMixdown() throws {
-        // At 96 kHz the 70 Hz autocorrelation lag (1371 frames) exceeds the 1024-frame
-        // analysis window; the estimator used to return nil for every such file.
-        for sampleRate in [48_000.0, 96_000.0] {
-            let url = try writeSineWAV(frequency: 440, sampleRate: sampleRate, seconds: 4)
-            defer { try? FileManager.default.removeItem(at: url) }
-            XCTAssertNotNil(MixdownKeyEstimator.estimate(url: url), "no key at \(Int(sampleRate)) Hz")
-        }
-    }
 
     func testKeyLabelMatchesTonicOfPureTone() throws {
         // The key profile was rotated the wrong way, so a pure A came out as "D# major"

@@ -40,12 +40,7 @@ public enum HelperToolBundle: String, CaseIterable, Sendable, Identifiable {
 
 public struct HelperInstallProgress: Equatable, Sendable {
     public var phase: String
-    public var fractionCompleted: Double?
-
-    public init(phase: String, fractionCompleted: Double? = nil) {
-        self.phase = phase
-        self.fractionCompleted = fractionCompleted
-    }
+    public var fractionCompleted: Double? = nil
 }
 
 public enum HelperInstallError: LocalizedError, Equatable, Sendable {

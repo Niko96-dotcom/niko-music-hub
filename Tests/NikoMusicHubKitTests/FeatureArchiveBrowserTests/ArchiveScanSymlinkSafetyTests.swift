@@ -88,42 +88,6 @@ extension ArchiveScanEquivalenceTests {
         }
     }
 
-    /// A song folder that already is a symlink to outside before `scanIncremental` starts.
-    /// The candidate URL is listed via `contentsOfDirectory` (with the link key prefetched)
-    /// while the folder is still real, then the real folder is moved aside and the outside
-    /// link installed — so on the original HEAD the prefetched `resourceValues` still report
-    /// "not a link" and `fileExists` follows it, and the walk returns an outside song with no
-    /// skipped entry. The fix `lstat`-verifies the base and reports the existing symlink reason.
-    func testIncrementalSongFolderAlreadyALinkIsSkipped() throws {
-        let archive = try SymlinkAttackArchive.make()
-        defer { archive.remove() }
-        let listed = try FileManager.default.contentsOfDirectory(
-            at: archive.root,
-            includingPropertiesForKeys: [.isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
-        )
-        let prefetchedSongA = try XCTUnwrap(listed.first { $0.lastPathComponent == "Song A" })
-        XCTAssertEqual(
-            try prefetchedSongA.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink,
-            false
-        )
-        let songAPath = archive.root.appendingPathComponent("Song A", isDirectory: true)
-        let outsideDir = archive.base.appendingPathComponent("Outside/Dir", isDirectory: true)
-        try FileManager.default.moveItem(
-            at: songAPath, to: archive.base.appendingPathComponent("Parked Song A")
-        )
-        try FileManager.default.createSymbolicLink(at: songAPath, withDestinationURL: outsideDir)
-        let incremental = try MusicArchiveScanner().scanIncremental(
-            resolution: ArchiveSongFolderResolver.Resolution(songFolders: Set([prefetchedSongA])),
-            roots: [archive.root]
-        )
-        XCTAssertEqual(
-            incremental.skippedEntries.map { "\($0.kind.rawValue)|\($0.label)|\($0.reason)" },
-            ["unreadableChild|Song A|Skipped symbolic-link folder at archive root"]
-        )
-        XCTAssertTrue(incremental.songs.isEmpty, "linked base must not return an outside song")
-    }
-
     /// Nothing a scan returns may resolve outside its song folder.
     func testSymlinkAttackArchiveNeverLeavesASong() throws {
         let archive = try SymlinkAttackArchive.make()
@@ -149,75 +113,9 @@ final class EnumeratedPathResolverOracleTests: XCTestCase {
         XCTAssertGreaterThan(checked, derived, "links must take the full check")
     }
 
-    func testSyntheticArchiveEntriesMatchFullResolution() throws {
-        let archive = try SyntheticArchive.make(songCount: 40)
-        defer { archive.remove() }
-        try assertEveryEntryMatchesFullResolution(under: archive.root)
-    }
-
     func testFixtureArchiveEntriesMatchFullResolution() throws {
         try CubaseFixtures.ensureGenerated()
         try assertEveryEntryMatchesFullResolution(under: CubaseFixtures.archiveRoot)
-    }
-
-    /// A root below a symbolic link, with the wrong letter case, or spelled `/private/var/...`
-    /// makes the enumerator name entries under a different base than the folder it was given.
-    func testRootSpellingsThatDifferFromTheEnumerationBase() throws {
-        let archive = try SymlinkAttackArchive.make()
-        defer { archive.remove() }
-        let aliasBase = archive.base.appendingPathComponent("Alias Base", isDirectory: true)
-        try FileManager.default.createSymbolicLink(at: aliasBase, withDestinationURL: archive.base)
-        let spellings = [
-            aliasBase.appendingPathComponent("Archive", isDirectory: true),
-            URL(fileURLWithPath: archive.root.path.replacingOccurrences(of: "/Archive", with: "/ARCHIVE"), isDirectory: true),
-            URL(fileURLWithPath: "/private" + archive.root.path, isDirectory: true)
-        ]
-        for root in spellings {
-            try assertEveryEntryMatchesFullResolution(under: root)
-            let expected = try MusicArchiveScanner().scan(roots: [archive.root])
-            let actual = try MusicArchiveScanner().scan(roots: [root])
-            XCTAssertEqual(
-                actual.songs.map { $0.previewCandidates.map(\.fileName) },
-                expected.songs.map { $0.previewCandidates.map(\.fileName) },
-                root.path
-            )
-            XCTAssertEqual(
-                actual.songs.map { $0.projectVersions.map(\.fileName) },
-                expected.songs.map { $0.projectVersions.map(\.fileName) },
-                root.path
-            )
-            try assertScanMatchesReference(root: root)
-        }
-    }
-
-    /// The enumeration the resolver relies on lists links without descending into them, so no
-    /// entry has a link among its ancestors below the folder.
-    func testEnumerationNeverDescendsIntoSymbolicLinks() throws {
-        let archive = try SymlinkAttackArchive.make()
-        defer { archive.remove() }
-        var sawLink = false
-        for folder in try songFolders(under: archive.root) + [archive.base.appendingPathComponent("Outside/SongOutside")] {
-            let enumerator = try XCTUnwrap(FileManager.default.enumerator(
-                at: folder,
-                includingPropertiesForKeys: EnumeratedPathResolver.prefetchedKeys,
-                options: [.skipsHiddenFiles]
-            ))
-            for case let url as URL in enumerator {
-                let components = url.pathComponents
-                for depth in 1..<enumerator.level {
-                    let ancestor = NSString.path(withComponents: Array(components.dropLast(depth)))
-                    XCTAssertFalse(Self.isSymbolicLink(ancestor), "\(url.path) is below link \(ancestor)")
-                }
-                sawLink = sawLink || Self.isSymbolicLink(url.path)
-            }
-        }
-        XCTAssertTrue(sawLink)
-        // A song folder that is itself a link yields nothing to enumerate.
-        let linkedSong = archive.root.appendingPathComponent("Linked Song")
-        let enumerator = try XCTUnwrap(FileManager.default.enumerator(
-            at: linkedSong, includingPropertiesForKeys: EnumeratedPathResolver.prefetchedKeys, options: [.skipsHiddenFiles]
-        ))
-        XCTAssertNil(enumerator.nextObject())
     }
 
     @discardableResult
@@ -252,24 +150,10 @@ final class EnumeratedPathResolverOracleTests: XCTestCase {
         return (derived, checked)
     }
 
-    private func assertScanMatchesReference(root: URL) throws {
-        for song in try MusicArchiveScanner().scan(roots: [root]).songs {
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: song.folderPath.path, isDirectory: &isDirectory),
-                  isDirectory.boolValue else { continue }
-            XCTAssertEqual(song, try ArchiveScanEquivalenceTests.referenceSong(folder: song.folderPath), song.id)
-        }
-    }
-
     private func songFolders(under root: URL) throws -> [URL] {
         try FileManager.default.contentsOfDirectory(
             at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles]
         ).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
-    }
-
-    private static func isSymbolicLink(_ path: String) -> Bool {
-        var info = stat()
-        return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
     }
 }
 

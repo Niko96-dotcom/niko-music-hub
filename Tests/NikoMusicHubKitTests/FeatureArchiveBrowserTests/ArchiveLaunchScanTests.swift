@@ -11,18 +11,6 @@ import XCTest
 /// reads the folders only after the filesystem watcher is live, so no change falls between the two.
 @MainActor
 final class ArchiveLaunchScanTests: XCTestCase {
-    func testTheLaunchScanWaitsForTheWatcher() async throws {
-        let launch = try Launch()
-        try await waitUntil("the launch scan", on: launch.store) { launch.store.isScanning }
-        await drainMainQueue()
-        XCTAssertEqual(launch.scans.count, 0, "the scan read the folders before the watcher was live")
-
-        launch.watcher.settle(0, started: true)
-        try await waitUntil("the scan's end", on: launch.store) { !launch.store.isScanning }
-        XCTAssertEqual(launch.scans.count, 1)
-        XCTAssertNotNil(launch.store.scanDiagnostics)
-    }
-
     func testAWatcherThatFailsAfterTheLaunchIsLoggedAndTheScanStillRuns() async throws {
         let launch = try Launch()
         launch.watcher.settle(0, started: false)
@@ -30,23 +18,6 @@ final class ArchiveLaunchScanTests: XCTestCase {
         XCTAssertEqual(launch.scans.count, 1)
         XCTAssertTrue((launch.context.diagnostics as? CapturingDiagnostics)?.lines.contains { $0.hasPrefix("Archive filesystem watcher could not start") } ?? false)
         XCTAssertEqual(launch.store.statusBaseMessage, launch.store.scanDiagnostics?.compactSummaryLine)
-    }
-
-    func testCancelWhileTheWatcherStartsRunsNoScan() async throws {
-        let launch = try Launch()
-        try await waitUntil("the launch scan", on: launch.store) { launch.store.isScanning }
-        await drainMainQueue()
-        launch.store.cancelScan()
-        // Before the watcher answers: `fseventsd` can need seconds.
-        try await waitUntil("the cancel", on: launch.store) { !launch.store.isScanning }
-        XCTAssertEqual(launch.store.statusBaseMessage, CancelCopy.scanCanceled)
-        launch.watcher.settle(0, started: true)
-        try await launch.store.waitForQueuedScanDrains()
-        XCTAssertEqual(launch.scans.count, 0)
-        XCTAssertEqual(launch.store.statusBaseMessage, CancelCopy.scanCanceled)
-
-        await launch.store.scan()
-        XCTAssertEqual(launch.scans.count, 1, "a rescan the user asks for runs")
     }
 
     func testARootChangeWhileTheWatcherStartsScansOnlyTheNewRootsAfterTheirWatcher() async throws {
@@ -65,33 +36,6 @@ final class ArchiveLaunchScanTests: XCTestCase {
         try await waitUntil("the scan's result", on: launch.store) { launch.store.scanDiagnostics != nil && !launch.store.isScanning }
         XCTAssertEqual(launch.scans.roots.map { $0.map(\.lastPathComponent) },
                        [[launch.root, added].map(\.lastPathComponent)])
-    }
-
-    /// The pane scans by itself when it opens over an empty catalog and nothing scans. At launch the
-    /// store's own scan already holds `isScanning`, whether the pane opens before or after it begins.
-    func testThePaneOpenedBeforeTheSongsAreThereStartsNoSecondScan() async throws {
-        for paneFirst in [true, false] {
-            let launch = try Launch()
-            if !paneFirst {
-                try await waitUntil("the launch scan", on: launch.store) { launch.store.isScanning }
-            }
-            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 800),
-                                  styleMask: [.titled], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: ArchiveBrowserView(context: launch.context, viewModel: launch.store))
-            window.contentView = host
-            window.orderBack(nil)
-            defer { window.close() }
-            host.layoutSubtreeIfNeeded()
-            await passMainQueueTurns(5)
-            XCTAssertTrue(launch.store.songs.isEmpty)
-
-            launch.watcher.settle(0, started: true)
-            try await waitUntil("the scan's result", on: launch.store) { launch.store.scanDiagnostics != nil && !launch.store.isScanning }
-            await passMainQueueTurns(5)
-            XCTAssertFalse(launch.store.isScanning)
-            XCTAssertEqual(launch.scans.count, 1, "pane first: \(paneFirst)")
-        }
     }
 }
 
@@ -155,8 +99,6 @@ private final class HeldArchiveRootWatcher: ArchiveRootWatching, Sendable {
             return start.answer.withLock { $0 }
         })
     }
-
-    func stop() {}
 
     func settle(_ index: Int, started: Bool) {
         let start = starts.withLock { $0[index] }

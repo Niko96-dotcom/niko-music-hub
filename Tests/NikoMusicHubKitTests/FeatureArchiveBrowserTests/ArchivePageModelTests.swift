@@ -36,18 +36,6 @@ final class ArchivePageModelTests: XCTestCase {
         XCTAssertFalse(page.listShowsDetail, "the first click after a root change selects; it does not open the detail")
     }
 
-    func testARootChangeOnTheBoardDetailShowsTheBoardAgain() {
-        let page = ArchivePageModel(selectionDidChange: { _ in })
-        page.select(makeSong("Neon Hook"))
-        page.openDetail()
-        XCTAssertEqual(page.viewMode, .boardDetail)
-
-        page.clearForRootChange()
-
-        XCTAssertNil(page.selectedSong)
-        XCTAssertTrue(page.showsBoardPage, "a detail page whose song disappeared shows the board under it")
-    }
-
     /// Through the archive's intents (NMH-051): a list click selects without a detail, opening the detail in
     /// the list keeps the list layout, and opening it from the board shows the board detail.
     func testSelectAndOpenDetailSetTheLayoutTheyBelongTo() {

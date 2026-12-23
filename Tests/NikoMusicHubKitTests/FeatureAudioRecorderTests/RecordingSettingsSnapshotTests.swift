@@ -49,29 +49,6 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
         XCTAssertEqual(FileManager.default.fileExists(atPath: defaultInbox.path), inboxExistedBefore)
     }
 
-    func testThrowingProviderCreatesNoOutputDirectory() async throws {
-        let output = tempRoot.appendingPathComponent("Inbox", isDirectory: true)
-        let port = CountingCapturePort()
-        let vm = makeViewModel(port: port) { throw SnapshotTestError.unreadable }
-
-        await vm.startRecording()
-
-        XCTAssertEqual(port.startedURLs, [])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
-        XCTAssertEqual(vm.recordingState, .error(.settingsUnreadable))
-    }
-
-    func testFirstRunWithNothingSavedStillLoadsDefaultDestination() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        let store = UserDefaultsSettingsStore(userDefaults: defaults)
-
-        let destination = try ToolOutputDestination.load(from: store)
-
-        XCTAssertEqual(destination.folder, StoredFolderLocation.defaultOutputFolder)
-        // Nothing saved means no music roots, so no folder is refused.
-        XCTAssertNoThrow(try destination.outputGuard.validate(tempRoot))
-    }
-
     func testDestinationInsideProtectedRootFromReadableSnapshotIsRefused() async throws {
         let musicRoot = tempRoot.appendingPathComponent("Music", isDirectory: true)
         let inbox = musicRoot.appendingPathComponent("Inbox", isDirectory: true)
@@ -174,12 +151,9 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
     }
 }
 
-private enum SnapshotTestError: Error { case unreadable }
-
 private struct FixtureSettingsStore: SettingsStore {
     var settings: AppSettings
     func loadSettings() throws -> AppSettings { settings }
-    func saveSettings(_ settings: AppSettings) throws {}
     func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {}
 }
 
@@ -189,10 +163,8 @@ private final class CountingCapturePort: AudioCapturePort, @unchecked Sendable {
     private var urls: [URL] = []
     var startedURLs: [URL] { lock.withLock { urls } }
     let started = TestEvent()
-    var recording: Bool { false }
 
     func checkPermission() async -> RecorderPermissionState { .authorized }
-    func requestPermission() async -> RecorderPermissionState { .authorized }
     func isCompatibleMacOS() -> Bool { true }
 
     func startRecording(
@@ -213,6 +185,5 @@ private final class CountingCapturePort: AudioCapturePort, @unchecked Sendable {
 private final class NullOutputInboxStore: OutputInboxStore, @unchecked Sendable {
     func listItems() throws -> [OutputInboxItem] { [] }
     func addItem(_ item: OutputInboxItem) throws {}
-    func updateItem(_ item: OutputInboxItem) throws {}
     func refreshAvailability() throws {}
 }

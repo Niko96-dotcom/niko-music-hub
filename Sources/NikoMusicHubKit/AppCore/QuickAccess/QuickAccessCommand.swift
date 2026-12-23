@@ -14,7 +14,4 @@ public enum QuickAccessCommand: Hashable, Sendable {
     case focusArchiveSearch
     /// Quit the app via `NSApp.terminate` in the menu view so the vault quit alert still runs.
     case quitApp
-
-    /// Former Restore Project extra command.
-    public static var restoreProject: QuickAccessCommand { .focusArchiveSearch }
 }

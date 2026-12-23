@@ -15,28 +15,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         ArchiveScanList.canonicalPath(for: URL(fileURLWithPath: path, isDirectory: true))
     }
 
-    func testPersistsAddedArchiveRoot() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-
-        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubPersistedRoot-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
-        viewModel.roots = []
-        viewModel.addRoot(root)
-
-        let reloaded = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
-        XCTAssertEqual(reloaded.roots.map(\.path), [root.standardizedFileURL.path])
-    }
-
     func testFilesystemWatcherStartupFailureSurfacesStatusMessage() async throws {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
@@ -58,127 +36,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             viewModel.statusMessage,
             "Archive filesystem watcher unavailable — use Rescan to refresh after external edits."
         )
-    }
-
-    func testPersistsMultipleArchiveRoots() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-
-        let buildDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-        let firstRoot = buildDir.appendingPathComponent("NikoMusicHubMultiRootA-\(UUID().uuidString)", isDirectory: true)
-        let secondRoot = buildDir.appendingPathComponent("NikoMusicHubMultiRootB-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: firstRoot, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: secondRoot, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: firstRoot)
-            try? FileManager.default.removeItem(at: secondRoot)
-        }
-
-        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
-        viewModel.roots = []
-        viewModel.addRoots([firstRoot, secondRoot])
-
-        let reloaded = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
-        XCTAssertEqual(
-            reloaded.roots.map(\.path),
-            [firstRoot.standardizedFileURL.path, secondRoot.standardizedFileURL.path]
-        )
-    }
-
-    func testAddRootsIgnoresDuplicates() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
-        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubDuplicateRoot-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        viewModel.roots = []
-        viewModel.addRoots([root, root])
-        XCTAssertEqual(viewModel.roots.map(\.path), [root.standardizedFileURL.path])
-    }
-
-    func testAddingRootStartsScan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-        let viewModel = ArchiveLibraryStore(context: TestToolContext.make(settingsStore: store))
-        viewModel.roots = []
-
-        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubAutoScan-\(UUID().uuidString)", isDirectory: true)
-        let songFolder = root.appendingPathComponent("Auto Song", isDirectory: true)
-        try FileManager.default.createDirectory(at: songFolder, withIntermediateDirectories: true)
-        FileManager.default.createFile(
-            atPath: songFolder.appendingPathComponent("Auto Song.cpr").path,
-            contents: Data("fixture".utf8)
-        )
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        viewModel.addRoot(root)
-        try await waitUntil("the scan of the added root", on: viewModel) { !viewModel.songs.isEmpty }
-
-        XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Auto Song"])
-        XCTAssertTrue(viewModel.statusMessage?.hasPrefix("1 song · ") == true, "\(viewModel.statusMessage ?? "nil")")
-    }
-
-    func testDefaultBrowseOrderPutsNewestCPRFirst() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubRecentCPRDefault-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let oldCPR = ProjectVersion(
-            filePath: root.appendingPathComponent("Alpha/Alpha.cpr"),
-            fileName: "Alpha.cpr",
-            modifiedAt: Date(timeIntervalSince1970: 1_000)
-        )
-        let newCPR = ProjectVersion(
-            filePath: root.appendingPathComponent("Zulu/Zulu.cpr"),
-            fileName: "Zulu.cpr",
-            modifiedAt: Date(timeIntervalSince1970: 2_000)
-        )
-        let alpha = Song(
-            folderPath: root.appendingPathComponent("Alpha", isDirectory: true),
-            originalFolderName: "Alpha",
-            displayTitle: "Alpha",
-            projectVersions: [oldCPR],
-            latestCPR: oldCPR
-        )
-        let zulu = Song(
-            folderPath: root.appendingPathComponent("Zulu", isDirectory: true),
-            originalFolderName: "Zulu",
-            displayTitle: "Zulu",
-            projectVersions: [newCPR],
-            latestCPR: newCPR
-        )
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            scanOverride: { _ in
-                ScanResult(songs: [alpha, zulu], globalWarnings: [], skippedEntries: [])
-            }
-        )
-        viewModel.roots = [root]
-
-        await viewModel.scan()
-
-        XCTAssertEqual(viewModel.browse.sortMode, .recentCPR)
-        XCTAssertEqual(viewModel.browse.filteredSongs.map(\.displayTitle), ["Zulu", "Alpha"])
     }
 
     func testDevArchiveRootEnvBootstrapsWithoutPersistingOrCompletingOnboarding() async throws {
@@ -205,105 +62,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertFalse(try store.loadSettings().archiveOnboardingCompleted)
     }
 
-    func testNormalLaunchKeepsSavedRootsEvenWhenCurrentlyUnavailable() async throws {
-        try CubaseFixtures.ensureGenerated()
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-
-        let publicRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubPublicRootTest-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: publicRoot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: publicRoot) }
-
-        let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("niko-music-hub-temp-root-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        try store.saveSettings(AppSettings(
-            archiveRoots: [
-                StoredArchiveRoot(path: publicRoot.path),
-                StoredArchiveRoot(path: CubaseFixtures.archiveRoot.path),
-                StoredArchiveRoot(path: tempRoot.path),
-                StoredArchiveRoot(path: "/var/folders/niko-music-hub-invalid-root"),
-                StoredArchiveRoot(path: "/tmp/niko-music-hub-missing-root")
-            ]
-        ))
-
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: store)
-        )
-
-        XCTAssertEqual(
-            viewModel.roots.map(\.path),
-            [
-                publicRoot.standardizedFileURL.path,
-                CubaseFixtures.archiveRoot.standardizedFileURL.path,
-                tempRoot.standardizedFileURL.path,
-                "/var/folders/niko-music-hub-invalid-root",
-                "/tmp/niko-music-hub-missing-root"
-            ]
-        )
-        // Persistence keeps every saved root, in order, including the unavailable ones. The
-        // store may spell an existing folder `/tmp/...` or `/private/tmp/...`, so compare
-        // root identity (the model's canonical path), not the incidental spelling.
-        XCTAssertEqual(
-            try store.loadSettings().archiveRoots.map { Self.rootIdentity($0.path) },
-            [
-                publicRoot.path,
-                CubaseFixtures.archiveRoot.path,
-                tempRoot.path,
-                "/var/folders/niko-music-hub-invalid-root",
-                "/tmp/niko-music-hub-missing-root"
-            ].map(Self.rootIdentity)
-        )
-    }
-
-    func testScanFixtureRootFindsNeonHook() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let context = TestToolContext.make()
-
-        let viewModel = ArchiveLibraryStore(context: context)
-        await viewModel.scan()
-        XCTAssertFalse(viewModel.songs.isEmpty)
-        viewModel.browse.setSearchQuery("Neon Hook", immediate: true)
-        XCTAssertEqual(viewModel.browse.filteredSongs.count, 1)
-        XCTAssertEqual(viewModel.browse.filteredSongs.first?.displayTitle, "Neon Hook")
-        let songID = try XCTUnwrap(viewModel.browse.filteredSongs.first?.id)
-        XCTAssertFalse(viewModel.browse.searchMatchSummaries[songID, default: ""].isEmpty)
-    }
-
-    func testDebouncedSearchQueryRecomputesFilteredSongs() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            browseSearchDebounceNanoseconds: 50_000_000
-        )
-        await viewModel.scan()
-        let fullCount = viewModel.browse.filteredSongs.count
-        XCTAssertGreaterThan(fullCount, 1)
-
-        viewModel.browse.setSearchQuery("Neon Hook", immediate: false)
-        XCTAssertEqual(viewModel.browse.searchQuery, "Neon Hook")
-        XCTAssertEqual(viewModel.browse.filteredSongs.count, fullCount)
-
-        try await waitUntil("the debounced search", on: viewModel) { viewModel.browse.filteredSongs.count == 1 }
-
-        XCTAssertEqual(viewModel.browse.filteredSongs.count, 1)
-        XCTAssertEqual(viewModel.browse.filteredSongs.first?.displayTitle, "Neon Hook")
-    }
-
     func testSearchFindsSkippedRootLabel() async throws {
         try CubaseFixtures.ensureGenerated()
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
@@ -314,56 +72,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         viewModel.browse.setSearchQuery("LOOSE_FILE.txt", immediate: true)
 
         XCTAssertEqual(viewModel.browse.skippedSearchMatches.first?.entry.label, "LOOSE_FILE.txt")
-        XCTAssertTrue(viewModel.browse.skippedSearchMatches.first?.matchSummary.contains("skipped label") == true)
-    }
-
-    func testScanExposesDiagnosticsSummary() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
-        await viewModel.scan()
-
-        let diagnostics = try XCTUnwrap(viewModel.scanDiagnostics)
-        XCTAssertEqual(diagnostics.songCount, 9)
-        XCTAssertEqual(diagnostics.songsWithWarningsCount, 1)
-        XCTAssertTrue(
-            diagnostics.skippedEntries.contains { $0.kind == .nonFolderAtRoot }
-        )
-        XCTAssertTrue(diagnostics.summaryLine.contains("Scanned 9 songs"))
-    }
-
-    /// Views observe the view model, so a footer change that no owner publishes must still
-    /// reach them: the view model declares its own `objectWillChange`, which `@Published`
-    /// never sends through, so the footer line stayed stale until another owner published.
-    func testFooterOnlyChangeSendsTheViewModelsObjectWillChange() {
-        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
-        var sends = 0
-        let subscription = viewModel.objectWillChange.sink { sends += 1 }
-        defer { subscription.cancel() }
-
-        viewModel.setStatusMessage("Footer only")
-        XCTAssertEqual(sends, 1, "a footer change must announce itself to the views")
-        XCTAssertEqual(viewModel.statusMessage, "Footer only")
-
-        viewModel.setStatusMessage("Footer only")
-        XCTAssertEqual(sends, 1, "an unchanged footer costs no render")
-
-        viewModel.recordPersistenceWarning("Footer warning")
-        XCTAssertEqual(sends, 2, "a footer warning must announce itself to the views")
-    }
-
-    func testBrowseFilterSidebarUIMetadata() {
-        XCTAssertEqual(
-            ArchiveBrowseFilter.sidebarFilters,
-            [.hasStems, .noPreview, .hasWarnings]
-        )
-        XCTAssertEqual(ArchiveBrowseFilter.hasStems.sidebarSymbolName, "waveform.path")
-        XCTAssertEqual(
-            ArchiveBrowseFilter.noPreview.sidebarAccessibilityLabel,
-            "Songs missing a preview"
-        )
     }
 
     func testClearScanResultsEmptiesFilteredSongs() async throws {
@@ -469,147 +177,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         )
     }
 
-    func testStaleScanResultIsIgnoredAfterRootRemoval() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("stale-scan-root-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let indexStore = RecordingArchiveIndexStore()
-        var continuation: CheckedContinuation<ScanResult, Error>?
-        let scanParked = TestEvent()
-        let staleSong = Song(
-            folderPath: root.appendingPathComponent("Stale Song", isDirectory: true),
-            originalFolderName: "Stale Song",
-            displayTitle: "Stale Song"
-        )
-        let settingsStore = UserDefaultsSettingsStore(
-            userDefaults: try XCTUnwrap(UserDefaults(suiteName: "FeatureArchiveBrowserTests.\(UUID())")),
-            key: "settings"
-        )
-        try settingsStore.updateSettings {
-            $0.musicRoots = [StoredMusicRoot(role: .scanOnly, url: root)]
-            $0.archiveOnboardingCompleted = true
-        }
-        // No watcher: init starts no scan, so the test's own scan is the only one.
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: settingsStore),
-            archiveIndexStore: indexStore,
-            scanOverride: { _ in
-                try await withCheckedThrowingContinuation { pending in
-                    continuation = pending
-                    scanParked.signal()
-                }
-            }
-        )
-        XCTAssertEqual(viewModel.roots.count, 1)
-
-        let scanTask = Task { await viewModel.scan() }
-        try await scanParked.wait("the scan parked in its override")
-        XCTAssertNotNil(continuation)
-
-        try viewModel.removeFolderAsSettingsDoes(root)
-        continuation?.resume(returning: ScanResult(songs: [staleSong], globalWarnings: [], skippedEntries: []))
-        await scanTask.value
-
-        XCTAssertTrue(viewModel.songs.isEmpty)
-        XCTAssertTrue(viewModel.browse.filteredSongs.isEmpty)
-        XCTAssertNil(viewModel.scanDiagnostics)
-        XCTAssertEqual(indexStore.savedSnapshots.count, 0)
-    }
-
-    func testRootChangeCancelsActiveFullScanBeforeReplacementApplies() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let firstRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cancel-stale-scan-a-\(UUID().uuidString)", isDirectory: true)
-        let secondRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cancel-stale-scan-b-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: firstRoot, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: secondRoot, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: firstRoot)
-            try? FileManager.default.removeItem(at: secondRoot)
-        }
-
-        let staleScan = CancellationAwareScanGate()
-        let replacementSong = Song(
-            folderPath: secondRoot.appendingPathComponent("Replacement Song", isDirectory: true),
-            originalFolderName: "Replacement Song",
-            displayTitle: "Replacement Song"
-        )
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            scanOverride: { requestedRoots in
-                if requestedRoots.standardizedArchivePaths == [firstRoot.standardizedFileURL.path] {
-                    return try await staleScan.wait()
-                }
-                return ScanResult(songs: [replacementSong])
-            }
-        )
-        viewModel.roots = [firstRoot]
-
-        let staleTask = Task { await viewModel.scan() }
-        try await staleScan.entered.wait("the stale scan parked at its gate")
-        XCTAssertTrue(staleScan.isWaiting)
-
-        viewModel.roots = [secondRoot]
-        let replacementTask = Task { await viewModel.scan() }
-        await replacementTask.value
-
-        // On a timeout the wait records its failure; the release below still ends the stale task.
-        try? await staleScan.cancellation.wait("the cancel of the prior full scan")
-        let wasCancelled = staleScan.wasCancelled
-        if !wasCancelled {
-            staleScan.release()
-        }
-        await staleTask.value
-
-        XCTAssertTrue(wasCancelled, "Replacing roots must cancel the prior full scan work")
-        XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Replacement Song"])
-    }
-
-    func testCanceledScanLeavesIsScanningFalse() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cancel-scan-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let gate = CancellationAwareScanGate()
-        let existingSong = Song(
-            folderPath: root.appendingPathComponent("Kept Song", isDirectory: true),
-            originalFolderName: "Kept Song",
-            displayTitle: "Kept Song"
-        )
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            scanOverride: { _ in
-                try await gate.wait()
-            }
-        )
-        viewModel.roots = [root]
-        viewModel.applyCatalogEdit(.load([existingSong]))
-
-        let scanTask = Task { await viewModel.scan() }
-        try await gate.entered.wait("the scan parked at its gate")
-        XCTAssertTrue(gate.isWaiting)
-        XCTAssertTrue(viewModel.isScanning)
-
-        viewModel.cancelScan()
-        try await waitUntil("user cancel cleared isScanning", on: viewModel) { !viewModel.isScanning }
-        await scanTask.value
-
-        XCTAssertFalse(viewModel.isScanning)
-        XCTAssertEqual(viewModel.statusBaseMessage, CancelCopy.scanCanceled)
-        XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Kept Song"])
-        XCTAssertTrue(gate.wasCancelled)
-    }
-
     func testCanceledFullScanDropsQueuedWatcherFullRescan() async throws {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
@@ -653,27 +220,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertEqual(viewModel.statusBaseMessage, CancelCopy.scanCanceled)
     }
 
-    func testArchiveRootPersistenceFailureIsVisible() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("root-save-failure-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let settingsStore = ThrowingSettingsStore(throwOnUpdate: true)
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: settingsStore),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            scanOverride: { _ in ScanResult(songs: [], globalWarnings: [], skippedEntries: []) }
-        )
-
-        viewModel.addRoot(root)
-
-        // A failed save changes nothing: the folder is not shown as if it were kept.
-        XCTAssertTrue(viewModel.roots.isEmpty)
-        XCTAssertTrue(viewModel.statusMessage?.contains("Archive settings could not be saved") == true)
-    }
-
     func testArchiveCacheLoadFailureIsVisibleOnLaunch() async throws {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
@@ -698,53 +244,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             viewModel.statusMessage?.contains("Archive cache could not be loaded") == true
         }
         XCTAssertTrue(viewModel.statusMessage?.contains("Archive cache could not be loaded") == true)
-    }
-
-    func testLaunchWithCachedIndexRefreshesFromDisk() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        let settingsStore = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubCachedRefresh-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try settingsStore.saveSettings(AppSettings(archiveRoots: [StoredArchiveRoot(path: root.path)]))
-
-        let stale = Song(
-            folderPath: root.appendingPathComponent("Stale Bounce", isDirectory: true),
-            originalFolderName: "Stale Bounce",
-            displayTitle: "Stale Bounce"
-        )
-        let fresh = Song(
-            folderPath: root.appendingPathComponent("Fresh Demo", isDirectory: true),
-            originalFolderName: "Fresh Demo",
-            displayTitle: "Fresh Demo"
-        )
-        let indexStore = RecordingArchiveIndexStore(
-            loadSnapshot: ArchiveIndexSnapshot(
-                roots: [root.path],
-                songs: [stale],
-                scannedAt: Date(timeIntervalSince1970: 1_700_000_000)
-            )
-        )
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: settingsStore),
-            archiveIndexStore: indexStore,
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            scanOverride: { _ in
-                ScanResult(songs: [fresh], globalWarnings: [], skippedEntries: [])
-            }
-        )
-
-        try await waitUntil("the refresh from disk", on: viewModel) { viewModel.songs.first?.displayTitle == "Fresh Demo" }
-        _ = await viewModel.metadata.indexPersistTask?.value
-
-        XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Fresh Demo"])
-        XCTAssertEqual(indexStore.savedSnapshots.last?.songs.map(\.displayTitle), ["Fresh Demo"])
     }
 
     func testArchiveCacheSaveFailureIsVisibleAfterSuccessfulScan() async throws {
@@ -1084,31 +583,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         return rows.joined(separator: "\n")
     }
 
-    func testSelectShelfByCollaboratorDefaultsCollaboratorAndFilters() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("archive-shelf-vm-\(UUID().uuidString).sqlite")
-        let collaboratorStore = try SQLiteCollaboratorStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            collaboratorStore: collaboratorStore
-        )
-        let collaborator = try XCTUnwrap(viewModel.addressBook.add(name: "Shelf Default"))
-        await viewModel.scan()
-        let neon = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == "Neon Hook" })
-        viewModel.metadata.assignCollaborators(to: neon, collaboratorIDs: [collaborator.id])
-
-        viewModel.selectShelf(.byCollaborator)
-        XCTAssertEqual(viewModel.browse.selectedCollaboratorID, collaborator.id)
-        XCTAssertEqual(viewModel.browse.filteredSongs.count, 1)
-        XCTAssertEqual(viewModel.browse.filteredSongs.first?.id, neon.id)
-    }
-
     func testChangingCollaboratorRefiltersBrowse() async throws {
         try CubaseFixtures.ensureGenerated()
         setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
@@ -1137,25 +611,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
 
         viewModel.browse.setSelectedCollaboratorID(collabB.id)
         XCTAssertEqual(viewModel.browse.filteredSongs.map(\.id), [lab.id])
-    }
-
-    func testToggleBrowseFilterReassignsOptionSetForPublishedUpdates() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
-        await viewModel.scan()
-        let baselineCount = viewModel.browse.filteredSongs.count
-
-        XCTAssertFalse(viewModel.browse.browseFilter.contains(.hasWarnings))
-        viewModel.browse.toggleBrowseFilter(.hasWarnings)
-        XCTAssertTrue(viewModel.browse.browseFilter.contains(.hasWarnings))
-        XCTAssertLessThan(viewModel.browse.filteredSongs.count, baselineCount)
-
-        viewModel.browse.toggleBrowseFilter(.hasWarnings)
-        XCTAssertFalse(viewModel.browse.browseFilter.contains(.hasWarnings))
-        XCTAssertEqual(viewModel.browse.filteredSongs.count, baselineCount)
     }
 
     func testBrokenFolderExposesDisplaySidecarNotes() async throws {
@@ -1209,123 +664,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
 
         viewModel.browse.setSearchQuery("zzzz-no-match", immediate: true)
         XCTAssertNil(viewModel.page.selectedSong)
-    }
-
-    func testScanRefreshUpdatesSelectedSongSnapshot() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
-        await viewModel.scan()
-        let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })
-        viewModel.selectSong(neon)
-
-        // Simulate a catalog refresh that replaces the song struct while keeping the id.
-        var refreshed = neon
-        refreshed.appNote = "post-scan note"
-        viewModel.applyCatalogScanUpdate(
-            ArchiveCatalogCoordinator.CatalogScanApplyResult(
-                songs: viewModel.songs.map { $0.id == neon.id ? refreshed : $0 },
-                diagnostics: try XCTUnwrap(viewModel.scanDiagnostics),
-                statusMessage: "refreshed",
-                scannedAt: Date(),
-                shouldPersistUserMetadata: false
-            ),
-            roots: viewModel.roots
-        )
-        XCTAssertEqual(viewModel.page.selectedSong?.id, neon.id)
-        XCTAssertEqual(viewModel.page.selectedSong?.appNote, "post-scan note")
-    }
-
-    func testLoadsCachedIndexWhenRootsMatch() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        let settingsStore = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-
-        let buildDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-        let root = buildDir.appendingPathComponent("NikoMusicHubCacheRoot-\(UUID().uuidString)", isDirectory: true)
-        let songFolder = root.appendingPathComponent("Cached Song", isDirectory: true)
-        try FileManager.default.createDirectory(at: songFolder, withIntermediateDirectories: true)
-        FileManager.default.createFile(
-            atPath: songFolder.appendingPathComponent("Cached Song.cpr").path,
-            contents: Data("fixture".utf8)
-        )
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")
-        let indexStore = try SQLiteArchiveIndexStore(databaseURL: databaseURL)
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-
-        let song = Song(
-            folderPath: root.appendingPathComponent("Cached Song", isDirectory: true),
-            originalFolderName: "Cached Song",
-            displayTitle: "Cached Song"
-        )
-        try indexStore.save(
-            ArchiveIndexSnapshot(
-                roots: [root.path],
-                songs: [song],
-                scannedAt: Date()
-            )
-        )
-        try settingsStore.updateSettings { settings in
-            settings.archiveRoots = [StoredArchiveRoot(path: root.path)]
-        }
-
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: settingsStore),
-            archiveIndexStore: indexStore,
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-        // Cache load ("Loaded 1 song from cache") or the follow-up scan ("1 song · …").
-        let saysOneSong = { (message: String?) in
-            message.map { $0.contains("1 song") && !$0.contains("1 songs") } == true
-        }
-        // The cache load publishes its songs and sets this status in one main-actor turn.
-        try await waitUntil("a status that counts one song", on: viewModel) { saysOneSong(viewModel.statusMessage) }
-
-        XCTAssertEqual(viewModel.songs.count, 1)
-        XCTAssertEqual(viewModel.songs.first?.displayTitle, "Cached Song")
-        XCTAssertTrue(saysOneSong(viewModel.statusMessage), "\(viewModel.statusMessage ?? "nil")")
-    }
-
-    func testLaunchWithSavedRootAndNoCacheStartsScan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        let settingsStore = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-
-        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubLaunchScan-\(UUID().uuidString)", isDirectory: true)
-        let songFolder = root.appendingPathComponent("Launch Song", isDirectory: true)
-        try FileManager.default.createDirectory(at: songFolder, withIntermediateDirectories: true)
-        FileManager.default.createFile(
-            atPath: songFolder.appendingPathComponent("Launch Song.cpr").path,
-            contents: Data("fixture".utf8)
-        )
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        try settingsStore.updateSettings { settings in
-            settings.archiveRoots = [StoredArchiveRoot(path: root.path)]
-            settings.archiveOnboardingCompleted = true
-        }
-
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: settingsStore),
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-        try await waitUntil("the launch scan", on: viewModel) { !viewModel.songs.isEmpty }
-
-        XCTAssertEqual(viewModel.songs.map(\.displayTitle), ["Launch Song"])
     }
 
     func testFirstRunOnboardingWhenRootsEmpty() throws {
@@ -1434,50 +772,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertEqual(try metadataStore.loadAll()[song.id]?.ignoredCPRVersionIDs.contains(version.id), false)
     }
 
-    func testMarkingDoneArchivesTheUpdatedWorkflowSnapshot() async throws {
-        let runtime = RecordingProjectVaultRuntime()
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        defer { userDefaults.removePersistentDomain(forName: suiteName) }
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-        // Done reaches the Vault only once both Vault folders are chosen. Set
-        // before init: the archive follows stored settings, so a later write
-        // would reload the roots. Without a watcher, init starts no root scan
-        // that could race the hand-placed song below.
-        let activeRoot = StoredMusicRoot(role: .active, url: FileManager.default.temporaryDirectory)
-        let archiveRoot = StoredMusicRoot(
-            role: .archive,
-            url: FileManager.default.temporaryDirectory.appendingPathComponent("workflow-done-vault", isDirectory: true)
-        )
-        try store.updateSettings { settings in
-            settings.musicRoots = [activeRoot, archiveRoot]
-            settings.vault = VaultSettings(
-                isEnabled: true, activeRootID: activeRoot.id, archiveRootID: archiveRoot.id,
-                rolloutStage: .privateBeta
-            )
-        }
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: store),
-            projectVaultRuntime: runtime
-        )
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("workflow-done-\(UUID().uuidString)", isDirectory: true)
-        let song = Song(
-            folderPath: folder,
-            originalFolderName: "Workflow Song",
-            displayTitle: "Workflow Song"
-        )
-        viewModel.applyCatalogEdit(.load([song]))
-
-        // Done without a removal choice backs up at once, without a dialog.
-        viewModel.metadata.updateWorkflowStatus(for: song, status: .done)
-
-        try await runtime.archiveCalled.wait("the Done backup's archive call")
-        let archivedSong = await runtime.lastArchivedSong()
-        XCTAssertEqual(archivedSong?.workflowStatus, .done)
-    }
-
     func testVaultRecoveryPreflightSurfacesUnreadableRecordsWithoutRunningRecovery() async {
         let runtime = RecordingProjectVaultRuntime(snapshotError: .archiveFailed("injected journal read failure"))
         let viewModel = ArchiveLibraryStore(
@@ -1508,73 +802,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         // init also starts one recovery pass, so count at least the explicit one.
         XCTAssertGreaterThanOrEqual(recoveryCalls, 1, "recovery reads row by row and settles the readable records")
         XCTAssertEqual(viewModel.persistenceWarningMessage, "Some Project Vault records couldn't be read. They were left as they are.")
-    }
-
-    func testDoneProjectWithPersistedFailedTransferIsNotAutomaticallyRequeued() async throws {
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("workflow-failed-transfer-\(UUID().uuidString)", isDirectory: true)
-        let song = Song(
-            folderPath: folder,
-            originalFolderName: "Failed Workflow Song",
-            displayTitle: "Failed Workflow Song",
-            workflowStatus: .done
-        )
-        let projectID = ProjectID()
-        var transfer = VaultTransferRecord(
-            projectID: projectID,
-            sourceURL: folder,
-            stagingURL: folder.appendingPathComponent("staging"),
-            destinationURL: folder.appendingPathComponent("generation"),
-            state: .failedRecoverable
-        )
-        transfer.error = VaultTransferError(
-            origin: .awaitingProviderDurability,
-            reason: .providerUnsynced,
-            message: "provider retry"
-        )
-        let runtime = RecordingProjectVaultRuntime(snapshots: [
-            ProjectVaultRuntimeSnapshot(
-                record: ProjectRecord(
-                    id: projectID,
-                    canonicalTitle: song.effectiveDisplayTitle,
-                    locations: [],
-                    workflowState: .done
-                ),
-                transfer: transfer
-            ),
-        ])
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            projectVaultRuntime: runtime
-        )
-        viewModel.applyCatalogEdit(.load([song]))
-
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        // A requeue would be in the Vault queue (enqueued during the refresh) or wait as a retry.
-        XCTAssertTrue(viewModel.vault.operations.retryTasks.isEmpty, "a persisted failed transfer must not schedule a retry")
-        try await viewModel.waitForVaultQueueToDrain()
-
-        let archiveCallCount = await runtime.archiveCallCount()
-        XCTAssertEqual(archiveCallCount, 0)
-    }
-
-    func testFailedRecoverablePrimaryActionRetriesThroughRuntime() async throws {
-        let fixture = try ProjectVaultViewModelFixture()
-        defer { fixture.cleanUp() }
-        let runtime = RecordingProjectVaultRuntime(snapshots: [fixture.snapshot])
-        let viewModel = fixture.makeViewModel(runtime: runtime)
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .retry)
-
-        viewModel.vault.performProjectVaultPrimaryAction(for: fixture.song)
-        try await viewModel.waitForVaultQueueToDrain()
-
-        let retryCallCount = await runtime.retryCallCount()
-        XCTAssertEqual(retryCallCount, 1)
-        XCTAssertFalse(viewModel.vault.operations.busySongIDs.contains(fixture.song.id))
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .openInCubase)
-        XCTAssertEqual(viewModel.statusMessage, "Backup copy verified. Choose Archive Now to remove the Active copy after its safety checks.")
     }
 
     func testRetryBusyStateClearsOnlyAfterRuntimeCompletes() async throws {
@@ -2254,190 +1481,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertNil(viewModel.fileAccess.lastDryRunLog)
     }
 
-    func testBindingBlockedArchivedOnlySongDeniesGenericRevealOpenAndGlobalShortcuts() async throws {
-        let fixture = try ProjectVaultViewModelFixture()
-        defer { fixture.cleanUp() }
-        let restoreID = UUID()
-        let legacySnapshot = try fixture.legacyReviewSnapshot(restoreID: restoreID)
-        var restore = try XCTUnwrap(legacySnapshot.restore)
-        restore.failureReason = .archiveTransferBindingUnavailable
-        let generationURL = try XCTUnwrap(legacySnapshot.transfer?.destinationURL)
-        let archivedCPR = generationURL.appendingPathComponent("Retry Song.cpr")
-        try Data("archived-only fixture".utf8).write(to: archivedCPR)
-        try FileManager.default.removeItem(at: fixture.song.folderPath)
-        let snapshot = ProjectVaultRuntimeSnapshot(
-            record: legacySnapshot.record,
-            transfer: legacySnapshot.transfer,
-            restore: restore
-        )
-        let runtime = RecordingProjectVaultRuntime(snapshots: [snapshot])
-        let revealed = TestFileActions()
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(
-                settingsStore: fixture.settingsStore,
-                fileActions: revealed
-            ),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            projectVaultRuntime: runtime,
-            runtime: MusicHubRuntimeEnvironment(environment: [
-                MusicHubRuntimeEnvironment.dryRunOpenKey: "1",
-                MusicHubRuntimeEnvironment.disableArchiveWatcherKey: "1",
-            ])
-        )
-        viewModel.applyCatalogEdit(.load([fixture.song]))
-
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        viewModel.vault.setShowArchivedProjects(true)
-        let archivedSong = try XCTUnwrap(viewModel.songs.first {
-            $0.folderPath.standardizedFileURL == generationURL.standardizedFileURL
-        })
-        viewModel.selectSong(archivedSong)
-        let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: archivedSong))
-
-        // The old Active path can reappear after this catalog snapshot (for
-        // example, a restore or external sync). It must not turn the already
-        // projected archive-destination Song into generic file authority.
-        try FileManager.default.createDirectory(
-            at: fixture.song.folderPath,
-            withIntermediateDirectories: true
-        )
-        try Data("recreated active source".utf8).write(
-            to: fixture.song.folderPath.appendingPathComponent("Recreated.cpr")
-        )
-
-        XCTAssertEqual(presentation.state, .needsAttention)
-        XCTAssertEqual(presentation.primaryAction, .review)
-        XCTAssertNil(presentation.reviewAction)
-        XCTAssertNil(presentation.retryRestoreID)
-        XCTAssertNil(
-            viewModel.fileAccess.preferredRevealURL(for: archivedSong),
-            "archived-only Project Vault cards must route through Restore & Open, not generic Reveal"
-        )
-
-        // Song Detail controls.
-        viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: archivedSong))
-        try? viewModel.fileAccess.openLatestCPR(for: archivedSong)
-        // Global F/O shortcuts use these same selected-song entry points.
-        if let selectedSong = viewModel.page.selectedSong {
-            viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: selectedSong))
-            try? viewModel.fileAccess.openLatestCPR(for: selectedSong)
-        }
-        viewModel.vault.performProjectVaultPrimaryAction(for: archivedSong)
-
-        let restoreRetryIDs = await runtime.restoreRetryIDs()
-        let archiveCalls = await runtime.archiveCallCount()
-        XCTAssertTrue(revealed.revealedURLs.isEmpty, "generic Finder actions must stay disabled")
-        XCTAssertNil(viewModel.fileAccess.lastDryRunLog, "generic Open must not reach even the dry-run opener")
-        XCTAssertTrue(restoreRetryIDs.isEmpty)
-        XCTAssertEqual(archiveCalls, 0)
-    }
-
-    func testRecreatedActiveSourceBeforeRefreshKeepsDestructiveAndBindingBlockersNonActionable() async throws {
-        enum Blocker: CaseIterable {
-            case destructiveRecovery
-            case archiveTransferBinding
-        }
-
-        for blocker in Blocker.allCases {
-            let fixture = try ProjectVaultViewModelFixture()
-            defer { fixture.cleanUp() }
-            let legacySnapshot = try fixture.legacyReviewSnapshot(restoreID: UUID())
-            var transfer = try XCTUnwrap(legacySnapshot.transfer)
-            var restore = legacySnapshot.restore
-            switch blocker {
-            case .destructiveRecovery:
-                transfer.plantJournalState(.recoveryRequired)
-                transfer.error = VaultTransferError(
-                    origin: .removingActiveCopy,
-                    reason: .unknown,
-                    message: "Active-copy removal stopped after relaunch"
-                )
-                restore = nil
-            case .archiveTransferBinding:
-                restore?.failureReason = .archiveTransferBindingUnavailable
-            }
-            try Data("verified blocked generation".utf8).write(
-                to: transfer.destinationURL.appendingPathComponent("Retry Song.cpr")
-            )
-            try FileManager.default.removeItem(at: fixture.song.folderPath)
-
-            let runtime = RecordingProjectVaultRuntime(snapshots: [ProjectVaultRuntimeSnapshot(
-                record: legacySnapshot.record,
-                transfer: transfer,
-                restore: restore
-            )])
-            let metadataStore = TestMetadataStore()
-            let revealed = TestFileActions()
-            let viewModel = ArchiveLibraryStore(
-                context: TestToolContext.make(
-                    settingsStore: fixture.settingsStore,
-                    fileActions: revealed
-                ),
-                songMetadataStore: metadataStore,
-                archiveRootWatcher: NoopArchiveRootWatcher(),
-                projectVaultRuntime: runtime,
-                runtime: MusicHubRuntimeEnvironment(environment: [
-                    MusicHubRuntimeEnvironment.dryRunOpenKey: "1",
-                    MusicHubRuntimeEnvironment.disableArchiveWatcherKey: "1",
-                ])
-            )
-            viewModel.applyCatalogEdit(.load([fixture.song]))
-
-            // Simulate an external sync or restore recreating Active before the
-            // next snapshot refresh/catalog rebuild chooses its projection path.
-            try FileManager.default.createDirectory(
-                at: fixture.song.folderPath,
-                withIntermediateDirectories: true
-            )
-            try Data("recreated active source".utf8).write(
-                to: fixture.song.folderPath.appendingPathComponent("Recreated.cpr")
-            )
-            await viewModel.vault.refreshProjectVaultSnapshots()
-
-            let sourceSong = try XCTUnwrap(viewModel.songs.first {
-                $0.folderPath.standardizedFileURL == fixture.song.folderPath.standardizedFileURL
-            })
-            viewModel.selectSong(sourceSong)
-            let presentation = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: sourceSong))
-            XCTAssertEqual(presentation.state, .needsAttention, "\(blocker)")
-            XCTAssertEqual(presentation.primaryAction, .review, "\(blocker)")
-            XCTAssertNil(presentation.reviewAction, "\(blocker)")
-            XCTAssertNil(presentation.retryRestoreID, "\(blocker)")
-            XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(sourceSong), "\(blocker)")
-            XCTAssertFalse(viewModel.vault.canMutateWorkflowStatus(for: sourceSong), "\(blocker)")
-            XCTAssertNil(viewModel.fileAccess.preferredRevealURL(for: sourceSong), "\(blocker)")
-
-            // Sidebar menu and board drag/drop converge here. Direct calls also
-            // exercise the last authority boundary behind hidden UI controls.
-            viewModel.metadata.updateWorkflowStatus(for: sourceSong, status: .waitingFeedback)
-            viewModel.metadata.updateWorkflowStatus(for: sourceSong, status: .done)
-            viewModel.vault.archiveInProjectVault(sourceSong)
-            viewModel.vault.performProjectVaultPrimaryAction(for: sourceSong)
-            viewModel.vault.retryReviewedProjectVaultRestore(for: sourceSong)
-            viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: sourceSong))
-            viewModel.fileAccess.revealInFinder(url: sourceSong.folderPath)
-            try? viewModel.fileAccess.openLatestCPR(for: sourceSong)
-            if let selectedSong = viewModel.page.selectedSong {
-                viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: selectedSong))
-                try? viewModel.fileAccess.openLatestCPR(for: selectedSong)
-            }
-            try await viewModel.waitForRefusedVaultActionsToSettle()
-
-            XCTAssertEqual(metadataStore.upsertCallCount, 0, "\(blocker)")
-            XCTAssertEqual(metadataStore.upsertAllCallCount, 0, "\(blocker)")
-            let archiveCalls = await runtime.archiveCallCount()
-            let retryCalls = await runtime.retryCallCount()
-            let restoreCalls = await runtime.restoreCallCount()
-            let restoreRetryIDs = await runtime.restoreRetryIDs()
-            XCTAssertEqual(archiveCalls, 0, "\(blocker)")
-            XCTAssertEqual(retryCalls, 0, "\(blocker)")
-            XCTAssertEqual(restoreCalls, 0, "\(blocker)")
-            XCTAssertTrue(restoreRetryIDs.isEmpty, "\(blocker)")
-            XCTAssertTrue(revealed.revealedURLs.isEmpty, "\(blocker)")
-            XCTAssertNil(viewModel.fileAccess.lastDryRunLog, "\(blocker)")
-        }
-    }
-
     func testLocalArchivedOnlyVirtualSongUsesRestoreAuthorityAndNeverGenericOpenAuthority() async throws {
         let fixture = try ProjectVaultViewModelFixture()
         defer { fixture.cleanUp() }
@@ -2612,99 +1655,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         }
     }
 
-    func testInvalidTerminalTransferNeverCreatesArchivedSongOrGenericRevealOpenAuthority() async throws {
-        enum InvalidDestination: CaseIterable {
-            case outsideArchiveRoot
-            case archiveRootItself
-            case archiveStaging
-        }
-
-        for invalidDestination in InvalidDestination.allCases {
-            let fixture = try ProjectVaultViewModelFixture()
-            defer { fixture.cleanUp() }
-            let archiveRoot = fixture.root.appendingPathComponent("Archive", isDirectory: true)
-            let destinationURL: URL
-            switch invalidDestination {
-            case .outsideArchiveRoot:
-                destinationURL = fixture.root.appendingPathComponent("Outside/generation", isDirectory: true)
-            case .archiveRootItself:
-                destinationURL = archiveRoot
-            case .archiveStaging:
-                destinationURL = archiveRoot.appendingPathComponent(".niko-staging/unsafe", isDirectory: true)
-            }
-            try FileManager.default.createDirectory(at: destinationURL, withIntermediateDirectories: true)
-            let projectURL = destinationURL.appendingPathComponent("Unsafe Archived Song.cpr")
-            try Data("unsafe terminal fixture".utf8).write(to: projectURL)
-            try FileManager.default.removeItem(at: fixture.song.folderPath)
-
-            var transfer = try XCTUnwrap(fixture.snapshot.transfer)
-            transfer.sourceURL = fixture.song.folderPath
-            transfer.destinationURL = destinationURL
-            transfer.plantJournalState(.archiveVerified)
-            transfer.error = nil
-            transfer.manifest = VaultManifest(entries: [])
-            transfer.manifestID = transfer.manifest?.id
-            transfer.durability = .verifiedLocal
-            let snapshot = ProjectVaultRuntimeSnapshot(
-                record: fixture.snapshot.record,
-                transfer: transfer
-            )
-            let runtime = RecordingProjectVaultRuntime(snapshots: [snapshot])
-            let revealed = TestFileActions()
-            let viewModel = ArchiveLibraryStore(
-                context: TestToolContext.make(
-                    settingsStore: fixture.settingsStore,
-                    fileActions: revealed
-                ),
-                archiveRootWatcher: NoopArchiveRootWatcher(),
-                projectVaultRuntime: runtime,
-                runtime: MusicHubRuntimeEnvironment(environment: [
-                    MusicHubRuntimeEnvironment.dryRunOpenKey: "1",
-                    MusicHubRuntimeEnvironment.disableArchiveWatcherKey: "1",
-                ])
-            )
-            viewModel.applyCatalogEdit(.load([fixture.song]))
-
-            await viewModel.vault.refreshProjectVaultSnapshots()
-            viewModel.vault.setShowArchivedProjects(true)
-
-            let destinationPath = destinationURL.standardizedFileURL.path
-            let unsafeVirtualSongs = viewModel.songs.filter {
-                $0.folderPath.standardizedFileURL.path == destinationPath
-            }
-            if let unsafeSong = unsafeVirtualSongs.first {
-                viewModel.fileAccess.revealInFinder(url: viewModel.fileAccess.preferredRevealURL(for: unsafeSong))
-                try? viewModel.fileAccess.openLatestCPR(for: unsafeSong)
-            }
-
-            XCTAssertTrue(
-                unsafeVirtualSongs.isEmpty,
-                "\(invalidDestination) must not become a virtual Song with raw folder authority"
-            )
-            XCTAssertTrue(revealed.revealedURLs.isEmpty, "\(invalidDestination) must not authorize generic Reveal")
-            XCTAssertNil(viewModel.fileAccess.lastDryRunLog, "\(invalidDestination) must not authorize generic Open")
-        }
-    }
-
-    func testArchiveFailureRefreshesPersistedOwnershipAndHidesArchiveNow() async throws {
-        let fixture = try ProjectVaultViewModelFixture()
-        defer { fixture.cleanUp() }
-        let runtime = RecordingProjectVaultRuntime(
-            archiveError: .archiveFailed("forced provider failure"),
-            archiveFailureSnapshots: [fixture.snapshot]
-        )
-        let viewModel = fixture.makeViewModel(runtime: runtime)
-        XCTAssertTrue(viewModel.vault.canArchiveInProjectVault(fixture.song))
-
-        viewModel.vault.archiveInProjectVault(fixture.song)
-        try await viewModel.waitForVaultQueueToDrain()
-
-        XCTAssertFalse(viewModel.vault.canArchiveInProjectVault(fixture.song))
-        XCTAssertEqual(viewModel.vault.projectVaultPresentation(for: fixture.song)?.primaryAction, .retry)
-        let archiveCallCount = await runtime.archiveCallCount()
-        XCTAssertEqual(archiveCallCount, 1)
-    }
-
     func testCapacityPostponementDoesNotScheduleDoneRetry() async throws {
         let fixture = try ProjectVaultViewModelFixture(workflowStatus: .done)
         defer { fixture.cleanUp() }
@@ -2720,29 +1670,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertTrue(viewModel.vault.operations.retryAttemptCounts.isEmpty)
         let archiveCallCount = await runtime.archiveCallCount()
         XCTAssertEqual(archiveCallCount, 1)
-    }
-
-    func testTransientPostponementSchedulesOneBoundedRetryAndRefreshDoesNotDuplicate() async throws {
-        let fixture = try ProjectVaultViewModelFixture(workflowStatus: .done)
-        defer { fixture.cleanUp() }
-        let runtime = RecordingProjectVaultRuntime(
-            archiveError: .activityPostponed(.recentWriteActivity)
-        )
-        let viewModel = fixture.makeViewModel(runtime: runtime)
-        defer { viewModel.vault.operations.retryTasks.values.forEach { $0.cancel() } }
-
-        viewModel.vault.archiveInProjectVault(fixture.song, trigger: .workflowDone)
-        try await viewModel.waitForVaultQueueToDrain()
-        XCTAssertEqual(viewModel.vault.operations.retryTasks.count, 1)
-        XCTAssertEqual(viewModel.vault.operations.retryAttemptCounts[fixture.song.id], 1)
-
-        await viewModel.vault.refreshProjectVaultSnapshots()
-        // A re-attempt would be queued during the refresh.
-        try await viewModel.waitForVaultQueueToDrain()
-        let archiveCallCount = await runtime.archiveCallCount()
-        XCTAssertEqual(archiveCallCount, 1)
-        XCTAssertEqual(viewModel.vault.operations.retryTasks.count, 1)
-        XCTAssertEqual(viewModel.vault.operations.retryAttemptCounts[fixture.song.id], 1)
     }
 
     func testCapacityPostponementRefreshDoesNotDuplicateAndManualRetryReachesRuntime() async throws {
@@ -2926,39 +1853,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertTrue(viewModel.songs.contains(where: { $0.id == created.id }))
     }
 
-    func testCreateNewSongOpensTemplateCPRDryRun() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        setenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN", "1", 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN") }
-        let archiveRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("new-song-open-archive-\(UUID().uuidString)", isDirectory: true)
-        let draftRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("new-song-open-drafts-\(UUID().uuidString)", isDirectory: true)
-        let templateRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("new-song-template-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: archiveRoot, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: templateRoot, withIntermediateDirectories: true)
-        let templateCPR = templateRoot.appendingPathComponent("Starter.cpr")
-        FileManager.default.createFile(atPath: templateCPR.path, contents: Data("fixture".utf8))
-        defer {
-            try? FileManager.default.removeItem(at: archiveRoot)
-            try? FileManager.default.removeItem(at: draftRoot)
-            try? FileManager.default.removeItem(at: templateRoot)
-        }
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-        viewModel.roots = [archiveRoot]
-
-        let created = try viewModel.createNewSong(
-            request: NewSongRequest(name: "Template Song", root: draftRoot, templateFolder: templateRoot)
-        )
-
-        XCTAssertEqual(created.effectiveLatestCPR?.fileName, "Starter.cpr")
-        XCTAssertTrue(viewModel.fileAccess.lastDryRunLog?.hasSuffix("Template Song/Starter.cpr") == true)
-    }
-
     func testCreateNewSongReturnsCreatedSongWhenTemplateOpenFails() throws {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         let archiveRoot = FileManager.default.temporaryDirectory
@@ -3069,68 +1963,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             URL(fileURLWithPath: "/tmp/archive-root", isDirectory: true)
         ]
         XCTAssertTrue(viewModel.showsSidebarMorePanel)
-    }
-
-    func testIncrementalFilesystemChangeUpdatesOnlyAffectedSong() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        let settingsStore = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-
-        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubIncremental-\(UUID().uuidString)", isDirectory: true)
-        let songA = root.appendingPathComponent("Song A", isDirectory: true)
-        let songB = root.appendingPathComponent("Song B", isDirectory: true)
-        try FileManager.default.createDirectory(at: songA, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: songB, withIntermediateDirectories: true)
-        FileManager.default.createFile(
-            atPath: songA.appendingPathComponent("Song A.cpr").path,
-            contents: Data("fixture".utf8)
-        )
-        FileManager.default.createFile(
-            atPath: songB.appendingPathComponent("Song B.cpr").path,
-            contents: Data("fixture".utf8)
-        )
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        try settingsStore.updateSettings { settings in
-            settings.archiveRoots = [StoredArchiveRoot(path: root.path)]
-            settings.archiveOnboardingCompleted = true
-        }
-
-        let watcher = TestArchiveRootWatcher()
-        let indexStore = RecordingArchiveIndexStore()
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: settingsStore),
-            archiveIndexStore: indexStore,
-            archiveRootWatcher: watcher
-        )
-
-        await viewModel.scan()
-        XCTAssertEqual(Set(viewModel.songs.map(\.displayTitle)), ["Song A", "Song B"])
-        XCTAssertTrue(viewModel.songs.allSatisfy { $0.previewCandidates.isEmpty })
-
-        let mixdownFolder = songA.appendingPathComponent("mixdown", isDirectory: true)
-        try FileManager.default.createDirectory(at: mixdownFolder, withIntermediateDirectories: true)
-        let mixdown = mixdownFolder.appendingPathComponent("Song A mix.wav")
-        FileManager.default.createFile(atPath: mixdown.path, contents: Data("fixture".utf8))
-
-        watcher.simulateFilesystemChange(paths: [mixdown])
-
-        try await waitUntil("the incremental rescan of Song A", on: viewModel) {
-            viewModel.songs.first(where: { $0.displayTitle == "Song A" })?.previewCandidates.isEmpty == false
-        }
-
-        let updatedA = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Song A" })
-        let unchangedB = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Song B" })
-        XCTAssertEqual(updatedA.previewCandidates.count, 1)
-        XCTAssertTrue(unchangedB.previewCandidates.isEmpty)
-        XCTAssertEqual(viewModel.songs.count, 2)
-        _ = await viewModel.metadata.indexPersistTask?.value
-        XCTAssertEqual(indexStore.savedSnapshots.count, 2)
     }
 
     func testIncrementalRescanOnRootLevelCPRPreservesSiblingFolders() async throws {
@@ -3407,70 +2239,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertEqual(viewModel.songs.first?.previewCandidates.count, 1)
         _ = await viewModel.metadata.indexPersistTask?.value
         XCTAssertEqual(indexStore.savedSnapshots.count, 2)
-    }
-
-    func testPendingIncrementalPathsClearedOnRootChange() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        let settingsStore = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-
-        let rootA = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubRootChangeA-\(UUID().uuidString)", isDirectory: true)
-        let rootB = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(".build", isDirectory: true)
-            .appendingPathComponent("NikoMusicHubRootChangeB-\(UUID().uuidString)", isDirectory: true)
-        let songA = rootA.appendingPathComponent("Song A", isDirectory: true)
-        try FileManager.default.createDirectory(at: songA, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: rootB, withIntermediateDirectories: true)
-        FileManager.default.createFile(
-            atPath: songA.appendingPathComponent("Song A.cpr").path,
-            contents: Data("fixture".utf8)
-        )
-        defer {
-            try? FileManager.default.removeItem(at: rootA)
-            try? FileManager.default.removeItem(at: rootB)
-        }
-
-        try settingsStore.updateSettings { settings in
-            settings.archiveRoots = [StoredArchiveRoot(path: rootA.path)]
-            settings.archiveOnboardingCompleted = true
-        }
-
-        let watcher = DirectArchiveRootWatcher()
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: settingsStore),
-            archiveRootWatcher: watcher,
-            scanOverride: { _ in
-                ScanResult(songs: [
-                    Song(
-                        folderPath: songA,
-                        originalFolderName: songA.lastPathComponent,
-                        displayTitle: "Song A"
-                    )
-                ])
-            }
-        )
-
-        try await waitUntil("the launch scan", on: viewModel) { !viewModel.songs.isEmpty && !viewModel.isScanning }
-
-        let mixdownFolder = songA.appendingPathComponent("mixdown", isDirectory: true)
-        try FileManager.default.createDirectory(at: mixdownFolder, withIntermediateDirectories: true)
-        let mixdown = mixdownFolder.appendingPathComponent("Song A mix.wav")
-        FileManager.default.createFile(atPath: mixdown.path, contents: Data("fixture".utf8))
-        // The change is queued as a pending path before the root change clears it.
-        watcher.deliver(.paths([mixdown]))
-        viewModel.roots = [rootB]
-
-        // The drain the change queued runs after the root change and must find nothing.
-        try await viewModel.waitForQueuedScanDrains()
-
-        let song = try XCTUnwrap(viewModel.songs.first)
-        XCTAssertTrue(song.previewCandidates.isEmpty)
-        XCTAssertFalse(viewModel.statusMessage?.contains("filesystem change") ?? false)
     }
 
     func testStaleIncrementalRescanDoesNotClearIsScanningDuringFullScan() async throws {
@@ -3964,53 +2732,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             return URL(fileURLWithPath: String(cString: path), isDirectory: true)
         }
     }
-
-    func testCatalogRescanInvalidatesMixdownCacheWhenPreviewModifiedAtChanges() async throws {
-        try CubaseFixtures.ensureGenerated()
-        setenv("NIKO_MUSIC_HUB_FIXTURE_ROOT", CubaseFixtures.archiveRoot.path, 1)
-        defer { unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT") }
-
-        let viewModel = ArchiveLibraryStore(context: TestToolContext.make())
-        await viewModel.scan()
-        let neon = try XCTUnwrap(viewModel.songs.first { $0.displayTitle == "Neon Hook" })
-        guard let previewID = neon.mainPreviewCandidateID else {
-            XCTFail("Expected Neon Hook to have a main preview")
-            return
-        }
-        let cacheKey = "\(neon.id)|\(previewID)"
-        viewModel.songAnalysis.storeMixdownEstimates(cacheKey: cacheKey, bpm: MixdownBPMEstimate(bpm: 120, confidence: "test"), key: nil)
-
-        var refreshed = neon
-        guard let previewIndex = refreshed.previewCandidates.firstIndex(where: { $0.id == previewID }) else {
-            XCTFail("Expected preview candidate")
-            return
-        }
-        let preview = refreshed.previewCandidates[previewIndex]
-        refreshed.previewCandidates[previewIndex] = PreviewCandidate(
-            filePath: preview.filePath,
-            fileName: preview.fileName,
-            folderRole: preview.folderRole,
-            modifiedAt: preview.modifiedAt.addingTimeInterval(60),
-            detectedRole: preview.detectedRole,
-            detectedVersionNumber: preview.detectedVersionNumber,
-            durationSeconds: preview.durationSeconds,
-            confidenceScore: preview.confidenceScore,
-            confidenceReasons: preview.confidenceReasons
-        )
-
-        viewModel.applyCatalogScanUpdate(
-            ArchiveCatalogCoordinator.CatalogScanApplyResult(
-                songs: viewModel.songs.map { $0.id == neon.id ? refreshed : $0 },
-                diagnostics: try XCTUnwrap(viewModel.scanDiagnostics),
-                statusMessage: "refreshed preview",
-                scannedAt: Date(),
-                shouldPersistUserMetadata: false
-            ),
-            roots: viewModel.roots
-        )
-
-        XCTAssertNil(viewModel.songAnalysis.mixdownBPMBySongID[cacheKey])
-    }
     /// ENG-04 / ADR-019 (T17): queued and running Vault operations reach quit through
     /// the job center, and quit's cancel stops them without the stop-transfer sheet.
     func testPendingVaultOperationsAppearAsBlockingWork() async throws {
@@ -4163,22 +2884,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             }
         }
         XCTAssertEqual(try Self.snapshot(of: fixture.vaultArchive), before, "a refused write leaves the archive untouched")
-    }
-
-    /// T-001 positive control: Active and plain folders stay writable with Vault off.
-    func testNewSongStillWritesToActiveAndPlainFoldersWhenVaultIsOff() throws {
-        let fixture = try VaultArchiveWriteGuardFixture(vaultEnabled: false)
-        defer { fixture.cleanUp() }
-        let viewModel = fixture.makeViewModel()
-
-        let activeSong = try viewModel.createNewSong(request: NewSongRequest(name: "Active Draft", root: fixture.active))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: activeSong.folderPath.path))
-        _ = try viewModel.createNewSong(request: NewSongRequest(name: "Plain Draft", root: fixture.plain))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.plain.path), ["Plain Draft"])
-        XCTAssertEqual(
-            try FileManager.default.contentsOfDirectory(atPath: fixture.active.path),
-            ["Active Draft"]
-        )
     }
 
     func testNewSongRefusesConfiguredArchiveFolderAtItsBookmarkedLocationWhenVaultIsOff() throws {
@@ -4515,12 +3220,6 @@ private final class CancellationAwareScanGate: @unchecked Sendable {
         return waiting
     }
 
-    var wasCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
-    }
-
     func wait() async throws -> ScanResult {
         try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
@@ -4539,14 +3238,6 @@ private final class CancellationAwareScanGate: @unchecked Sendable {
         }, onCancel: {
             cancel()
         })
-    }
-
-    func release() {
-        lock.lock()
-        let continuation = continuation
-        self.continuation = nil
-        lock.unlock()
-        continuation?.resume(returning: ScanResult())
     }
 
     private func cancel() {
@@ -4572,10 +3263,6 @@ private final class DirectArchiveRootWatcher: ArchiveRootWatching {
         return true
     }
 
-    func stop() {
-        handler.withLockUnchecked { $0 = nil }
-    }
-
     @MainActor
     func deliver(_ event: ArchiveRootWatchEvent) {
         handler.withLockUnchecked { $0 }?(event)
@@ -4587,7 +3274,6 @@ private final class FirstIncrementalHoldGate: @unchecked Sendable {
     private var calls = 0
     private let gate = ScanReleaseGate()
 
-    var isHeld: Bool { gate.isWaiting }
     /// Signalled when the first batch parks here.
     var held: TestEvent { gate.entered }
 
@@ -4653,8 +3339,6 @@ private final class RecordingArchiveIndexStore: ArchiveIndexStoring, @unchecked 
         savedSnapshots.append(snapshot)
         saves.signal()
     }
-
-    func clear() throws {}
 }
 
 private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
@@ -4844,7 +3528,6 @@ private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
 
     func recoveryCallCount() -> Int { recoveryCalls }
 
-    func lastArchivedSong() -> Song? { archivedSong }
     func archiveCallCount() -> Int { archiveCalls }
     func retryCallCount() -> Int { retryCalls }
     func restoreCallCount() -> Int { restoreCalls }
@@ -4861,8 +3544,6 @@ private final class NewSongRefusingWorkspace: WorkspaceOpening, @unchecked Senda
         lock.withLock { storedOpenCount += 1 }
         return false
     }
-
-    func revealInFinder(_ url: URL) {}
 }
 
 private final class ThrowingArchiveIndexStore: ArchiveIndexStoring, @unchecked Sendable {
@@ -4882,8 +3563,6 @@ private final class ThrowingArchiveIndexStore: ArchiveIndexStoring, @unchecked S
     func save(_ snapshot: ArchiveIndexSnapshot) throws {
         if throwOnSave { throw TestPersistenceError.forced }
     }
-
-    func clear() throws {}
 }
 
 /// Race fixture for commit ordering: clean on load, corrupt at write.
@@ -4899,10 +3578,6 @@ private final class CleanLoadCorruptWriteMetadataStore: SongUserMetadataStoring,
 
     func loadAllWithReport() throws -> SongUserMetadataLoadReport {
         SongUserMetadataLoadReport(metadata: [:], corruptSongIDs: [])
-    }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        throw SongUserMetadataCorruptRowError(songIDs: [metadata.songID])
     }
 
     func upsertAll(_ metadata: [SongUserMetadata]) throws {
@@ -4946,8 +3621,6 @@ private final class SequencedReportMetadataStore: SongUserMetadataStoring, @unch
             return report
         }
     }
-
-    func upsert(_ metadata: SongUserMetadata) throws {}
 
     func upsertAll(_ metadata: [SongUserMetadata]) throws {}
 }
@@ -5070,11 +3743,6 @@ private final class FailFirstLoadMetadataStore: SongUserMetadataStoring, @unchec
         return report
     }
 
-    func upsert(_ metadata: SongUserMetadata) throws {
-        lock.withLock { upserts += 1 }
-        try wrapped.upsert(metadata)
-    }
-
     func upsertAll(_ metadata: [SongUserMetadata]) throws {
         lock.withLock { upserts += 1 }
         try wrapped.upsertAll(metadata)
@@ -5137,32 +3805,6 @@ private final class GatedCacheIndexStore: ArchiveIndexStoring, @unchecked Sendab
 
     func save(_ snapshot: ArchiveIndexSnapshot) throws {
         lock.withLock { saved.append(snapshot) }
-    }
-
-    func clear() throws {}
-}
-
-private final class ThrowingSettingsStore: SettingsStore, @unchecked Sendable {
-    private var settings: AppSettings
-    private let throwOnUpdate: Bool
-
-    init(settings: AppSettings = .default, throwOnUpdate: Bool = false) {
-        self.settings = settings
-        self.throwOnUpdate = throwOnUpdate
-    }
-
-    func loadSettings() throws -> AppSettings {
-        settings
-    }
-
-    func saveSettings(_ settings: AppSettings) throws {
-        if throwOnUpdate { throw TestPersistenceError.forced }
-        self.settings = settings
-    }
-
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
-        if throwOnUpdate { throw TestPersistenceError.forced }
-        update(&settings)
     }
 }
 

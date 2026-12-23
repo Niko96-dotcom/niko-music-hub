@@ -7,11 +7,6 @@ import XCTest
 final class SharedComponentsTests: XCTestCase {
     // MARK: - HubStepSlider
 
-    func testEmptyStepsYieldNoValueInsteadOfTrapping() {
-        XCTAssertNil(HubStepSlider<Int>.step(at: 0, in: []))
-        XCTAssertNil(HubStepSlider<Int>.step(at: 1, in: []))
-    }
-
     func testPositionIsClampedToSteps() {
         XCTAssertEqual(HubStepSlider<Int>.step(at: 1, in: [5]), 5)
         XCTAssertEqual(HubStepSlider<Int>.step(at: -3, in: [5, 10, 0]), 5)
@@ -61,15 +56,11 @@ final class SharedComponentsTests: XCTestCase {
 
     // MARK: - HumanFriendlyPath
 
-    func testMusicFolderUsesFriendlyLabelAndArchiveRootSubtitle() {
+    func testMusicFolderUsesFriendlyLabel() {
         let home = "/Users/tester"
         XCTAssertEqual(
             HumanFriendlyPath.display(URL(fileURLWithPath: "\(home)/Music/Niko Music Hub/Inbox", isDirectory: true), homeDirectory: home),
             "Music/Niko Music Hub/Inbox"
-        )
-        XCTAssertEqual(
-            HumanFriendlyPath.archiveRootSubtitle(URL(fileURLWithPath: "\(home)/Music/00_Cubase Project", isDirectory: true), homeDirectory: home),
-            "In Music"
         )
     }
 

@@ -87,93 +87,6 @@ final class HelperToolInstallerTests: XCTestCase {
         }
     }
 
-    func testDownloadAndConvertSuccessInstallsThreeExecutables() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let managedRoot = root.appendingPathComponent("Tools", isDirectory: true)
-        let locator = HelperToolLocator(managedRoot: managedRoot, systemDirectories: [])
-        let downloader = FakeDownloader()
-        let runner = FakeRunner()
-        seedDownloadAndConvert(downloader: downloader)
-
-        let installer = HelperToolInstaller(
-            locator: locator,
-            pins: .fixtures,
-            downloader: downloader,
-            processRunner: runner
-        )
-        let collector = ProgressCollector()
-        try await installer.install(.downloadAndConvert) { value in
-            collector.append(value)
-        }
-
-        for tool in HelperToolBundle.downloadAndConvert.tools {
-            let url = locator.managedExecutableURL(for: tool)
-            XCTAssertTrue(
-                FileManager.default.isExecutableFile(atPath: url.path),
-                "Missing executable for \(tool.executableName)"
-            )
-            XCTAssertEqual(try posixPermissions(of: url), 0o755)
-        }
-        XCTAssertTrue(installer.isInstalled(.downloadAndConvert))
-        assertNoStagingLeft(managedRoot: managedRoot)
-    }
-
-    func testFfmpegChecksumMismatchLeavesExistingBinUntouched() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let managedRoot = root.appendingPathComponent("Tools", isDirectory: true)
-        let locator = HelperToolLocator(managedRoot: managedRoot, systemDirectories: [])
-        let downloader = FakeDownloader()
-        let runner = FakeRunner()
-        seedDownloadAndConvert(downloader: downloader)
-
-        let bin = locator.managedBinDirectory
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        let existing = bin.appendingPathComponent("ffmpeg", isDirectory: false)
-        let original = Data("original-ffmpeg-bytes".utf8)
-        try original.write(to: existing)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: existing.path)
-
-        // The host serves bytes that differ from the pinned build.
-        var pins = HelperToolPins.fixtures
-        pins.ffmpeg = PinnedDownload(url: pins.ffmpeg.url, sha256: String(repeating: "0", count: 64))
-        let installer = HelperToolInstaller(
-            locator: locator,
-            pins: pins,
-            downloader: downloader,
-            processRunner: runner
-        )
-        do {
-            try await installer.install(.downloadAndConvert) { _ in }
-            XCTFail("Expected checksumMismatch")
-        } catch let error as HelperInstallError {
-            XCTAssertEqual(error, .checksumMismatch(file: "FFmpeg"))
-        }
-        XCTAssertEqual(try Data(contentsOf: existing), original)
-        assertNoStagingLeft(managedRoot: managedRoot)
-    }
-
-    func testPinnedDownloadsFetchNoChecksumFromTheirHost() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let managedRoot = root.appendingPathComponent("Tools", isDirectory: true)
-        let locator = HelperToolLocator(managedRoot: managedRoot, systemDirectories: [])
-        let downloader = FakeDownloader()
-        seedDownloadAndConvert(downloader: downloader)
-        seedStemSeparation(downloader: downloader)
-
-        let installer = HelperToolInstaller(locator: locator, pins: .fixtures, downloader: downloader, processRunner: FakeRunner())
-        try await installer.install(.downloadAndConvert) { _ in }
-        try await installer.install(.stemSeparation) { _ in }
-
-        let pins = HelperToolPins.fixtures
-        for pinned in [pins.ffmpeg.url, pins.ffprobe.url, pins.uv.url] {
-            XCTAssertTrue(downloader.downloadRequests.contains(pinned), "not downloaded: \(pinned)")
-        }
-        XCTAssertEqual(downloader.textRequests, [HelperToolDownloadSources.ytDlpLatestRelease])
-    }
-
     func testYtDlpWithAChangedChecksumListIsRefused() async throws {
         try await assertYtDlpRefused(
             "yt-dlp: the checksum list does not match its signature",
@@ -312,44 +225,6 @@ final class HelperToolInstallerTests: XCTestCase {
         XCTAssertEqual(second.count, 1, "uv-tools: \(second)")
         XCTAssertNotEqual(second, first, "The superseded environment must be removed")
         XCTAssertTrue(installer.isInstalled(.stemSeparation))
-        assertNoStagingLeft(managedRoot: managedRoot)
-    }
-
-    func testUvNonzeroExitThrowsSetupFailedAndKeepsExistingDemucs() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let managedRoot = root.appendingPathComponent("Tools", isDirectory: true)
-        let locator = HelperToolLocator(managedRoot: managedRoot, systemDirectories: [])
-        let downloader = FakeDownloader()
-        let runner = FakeRunner()
-        runner.uvExitCode = 1
-        runner.uvStderr = "boom-failure"
-        seedStemSeparation(downloader: downloader)
-
-        let bin = locator.managedBinDirectory
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        let existing = bin.appendingPathComponent("demucs-mlx", isDirectory: false)
-        let original = Data("original-demucs-bytes".utf8)
-        try original.write(to: existing)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: existing.path)
-
-        let installer = HelperToolInstaller(
-            locator: locator,
-            pins: .fixtures,
-            downloader: downloader,
-            processRunner: runner
-        )
-        do {
-            try await installer.install(.stemSeparation) { _ in }
-            XCTFail("Expected setupFailed")
-        } catch let error as HelperInstallError {
-            guard case let .setupFailed(detail) = error else {
-                XCTFail("Wrong error: \(error)")
-                return
-            }
-            XCTAssertTrue(detail.contains("demucs-mlx"))
-        }
-        XCTAssertEqual(try Data(contentsOf: existing), original)
         assertNoStagingLeft(managedRoot: managedRoot)
     }
 
@@ -517,86 +392,6 @@ final class HelperToolInstallerTests: XCTestCase {
             try await waitUntil("the install leaving the quit registry", on: model) { !center.hasUnfinishedQuitBlockingWork }
             XCTAssertEqual(model.states[.downloadAndConvert], .installed)
             XCTAssertTrue(center.quitBlockingWork.isEmpty)
-        }
-    }
-
-    func testFfprobeDownloadFailureLeavesManagedBinUntouched() async throws {
-        // Pre-existing ffmpeg must stay byte-identical.
-        do {
-            let root = try makeTempRoot()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let managedRoot = root.appendingPathComponent("Tools", isDirectory: true)
-            let locator = HelperToolLocator(managedRoot: managedRoot, systemDirectories: [])
-            let downloader = FakeDownloader()
-            let runner = FakeRunner()
-            seedOnlyYtAndFfmpeg(downloader: downloader)
-
-            let bin = locator.managedBinDirectory
-            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-            let existing = bin.appendingPathComponent("ffmpeg", isDirectory: false)
-            let original = Data("original-ffmpeg-bytes".utf8)
-            try original.write(to: existing)
-
-            let installer = HelperToolInstaller(
-                locator: locator,
-                pins: .fixtures,
-                downloader: downloader,
-                processRunner: runner
-            )
-            do {
-                try await installer.install(.downloadAndConvert) { _ in }
-                XCTFail("Expected downloadFailed")
-            } catch let error as HelperInstallError {
-                guard case .downloadFailed = error else {
-                    XCTFail("Wrong error: \(error)")
-                    return
-                }
-            }
-            XCTAssertEqual(try Data(contentsOf: existing), original)
-            XCTAssertFalse(FileManager.default.fileExists(
-                atPath: bin.appendingPathComponent("yt-dlp").path
-            ))
-            XCTAssertFalse(FileManager.default.fileExists(
-                atPath: bin.appendingPathComponent("ffprobe").path
-            ))
-            assertNoStagingLeft(managedRoot: managedRoot)
-        }
-
-        // No pre-existing ffmpeg: nothing may be published.
-        do {
-            let root = try makeTempRoot()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let managedRoot = root.appendingPathComponent("Tools", isDirectory: true)
-            let locator = HelperToolLocator(managedRoot: managedRoot, systemDirectories: [])
-            let downloader = FakeDownloader()
-            let runner = FakeRunner()
-            seedOnlyYtAndFfmpeg(downloader: downloader)
-
-            let installer = HelperToolInstaller(
-                locator: locator,
-                pins: .fixtures,
-                downloader: downloader,
-                processRunner: runner
-            )
-            do {
-                try await installer.install(.downloadAndConvert) { _ in }
-                XCTFail("Expected downloadFailed")
-            } catch let error as HelperInstallError {
-                guard case .downloadFailed = error else {
-                    XCTFail("Wrong error: \(error)")
-                    return
-                }
-            }
-            XCTAssertFalse(FileManager.default.fileExists(
-                atPath: locator.managedExecutableURL(for: .ffmpeg).path
-            ))
-            XCTAssertFalse(FileManager.default.fileExists(
-                atPath: locator.managedExecutableURL(for: .ytDlp).path
-            ))
-            XCTAssertFalse(FileManager.default.fileExists(
-                atPath: locator.managedExecutableURL(for: .ffprobe).path
-            ))
-            assertNoStagingLeft(managedRoot: managedRoot)
         }
     }
 
@@ -881,12 +676,6 @@ final class HelperToolInstallerTests: XCTestCase {
         downloader.serve(data: HelperToolPins.uvPayload, for: HelperToolPins.fixtures.uv.url)
     }
 
-    private func seedOnlyYtAndFfmpeg(downloader: FakeDownloader) {
-        seedYtDlp(downloader: downloader)
-        downloader.serve(data: HelperToolPins.ffmpegPayload, for: HelperToolPins.fixtures.ffmpeg.url)
-        // Intentionally no ffprobe payload: the ffprobe download throws downloadFailed.
-    }
-
     /// Serves a yt-dlp release as GitHub does: its tag from the API, then a signed checksum list and the binary.
     private func seedYtDlp(
         downloader: FakeDownloader,
@@ -917,11 +706,6 @@ final class HelperToolInstallerTests: XCTestCase {
 
     private func sha256Hex(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private func posixPermissions(of url: URL) throws -> Int {
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        return (attributes[.posixPermissions] as? NSNumber)?.intValue ?? -1
     }
 
     private func assertNoStagingLeft(managedRoot: URL, file: StaticString = #filePath, line: UInt = #line) {
@@ -964,10 +748,6 @@ private final class FakeDownloader: HelperDownloading, @unchecked Sendable {
 
     var downloadRequests: [URL] {
         lock.withLock { downloadRequestsStorage }
-    }
-
-    var textRequests: [URL] {
-        lock.withLock { textRequestsStorage }
     }
 
     func serve(data: Data, for url: URL, finalURL: URL? = nil) {

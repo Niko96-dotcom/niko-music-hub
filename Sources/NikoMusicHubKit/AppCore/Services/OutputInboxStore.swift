@@ -7,7 +7,6 @@ public protocol OutputInboxStore: Sendable {
     /// when this throws, none of them is. Real stores must override this with a
     /// single write; the default below is not atomic.
     func addItems(_ items: [OutputInboxItem]) throws
-    func updateItem(_ item: OutputInboxItem) throws
     /// Atomically patches BPM metadata keys for one row.
     ///
     /// The caller supplies only BPM keys (for example `"bpm"` and
@@ -52,7 +51,7 @@ public extension OutputInboxStore {
     ///
     /// Fake/no-op stores inherit this so they can never resurrect a removed
     /// row or overwrite newer fields. This default must never be a
-    /// list-read + `updateItem` upsert: that pattern writes a stale snapshot
+    /// list-read + upsert: that pattern writes a stale snapshot
     /// back over the live row. Real stores override with a locked
     /// load-check-patch-save.
     func patchBPMMetadata(id: UUID, expectedFileURL: URL, bpmMetadata: [String: String]) throws -> Bool {

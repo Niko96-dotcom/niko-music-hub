@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Small grip shown on draggable cards (output inbox, converter rows).
 struct HubDragAffordance: View {
-    init() {}
 
     var body: some View {
         Image(systemName: "line.3.horizontal")

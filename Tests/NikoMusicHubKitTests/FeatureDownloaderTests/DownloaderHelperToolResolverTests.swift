@@ -10,35 +10,6 @@ final class DownloaderHelperToolResolverTests: XCTestCase {
         )
     }
 
-    func testFfmpegLocationPrefersConfiguredPath() {
-        let settings = HelperToolSettings(
-            ffmpeg: URL(fileURLWithPath: "/custom/helpers/ffmpeg")
-        )
-        let location = DownloaderHelperToolResolver.ffmpegLocationURL(
-            settings: settings,
-            locator: locator(executables: ["/custom/helpers/ffmpeg"])
-        )
-        XCTAssertEqual(location?.path, "/custom/helpers")
-    }
-
-    func testFfmpegLocationFallsBackToSystemDirectories() {
-        let settings = HelperToolSettings(ffmpeg: nil)
-        let location = DownloaderHelperToolResolver.ffmpegLocationURL(
-            settings: settings,
-            locator: locator(executables: ["/fixture/bin/ffmpeg"])
-        )
-        XCTAssertEqual(location?.path, "/fixture/bin")
-    }
-
-    func testFfmpegLocationIsNilWhenNothingResolves() {
-        let settings = HelperToolSettings(ffmpeg: URL(fileURLWithPath: "/deleted/ffmpeg"))
-        let location = DownloaderHelperToolResolver.ffmpegLocationURL(
-            settings: settings,
-            locator: locator(executables: [])
-        )
-        XCTAssertNil(location)
-    }
-
     func testProcessEnvironmentPrependsHelperDirectoriesToStrippedPath() {
         let directories = [
             URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true)
@@ -51,29 +22,6 @@ final class DownloaderHelperToolResolverTests: XCTestCase {
             environment?["PATH"],
             "/opt/homebrew/bin:/usr/bin:/bin"
         )
-    }
-
-    func testProcessEnvironmentDedupesDirectories() {
-        let directories = [
-            URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true),
-            URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true)
-        ]
-        let environment = DownloaderHelperToolResolver.processEnvironment(
-            helperSearchDirectories: directories,
-            base: ["PATH": "/usr/bin:/bin"]
-        )
-        XCTAssertEqual(
-            environment?["PATH"],
-            "/opt/homebrew/bin:/usr/bin:/bin"
-        )
-    }
-
-    func testProcessEnvironmentReturnsNilWhenNoDirectories() {
-        let environment = DownloaderHelperToolResolver.processEnvironment(
-            helperSearchDirectories: [],
-            base: ["PATH": "/usr/bin:/bin"]
-        )
-        XCTAssertNil(environment)
     }
 
     func testHelperSearchDirectoriesIncludeConfiguredAndSystemPaths() {

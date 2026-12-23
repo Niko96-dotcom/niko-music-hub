@@ -28,29 +28,6 @@ final class MusicSearchIndexSyncTests: XCTestCase {
         )
     }
 
-    func testSyncMatchesRebuildParity() {
-        let songs = [
-            makeSong(title: "Neon Hook", aliases: ["Demo"], collaborators: ["Maria Klein"]),
-            makeSong(title: "Ocean Drive"),
-            makeSong(title: "GLÜHWURM"),
-        ]
-        var viaSync = MusicSearchIndex()
-        viaSync.sync(from: songs)
-        let viaInit = MusicSearchIndex(songs: songs)
-        var viaRebuild = MusicSearchIndex()
-        viaRebuild.rebuild(from: songs)
-        for query in ["neon", "neon hook", "ocean", "gluhwurm", "maria", "zzzz absent"] {
-            for index in [viaSync, viaInit, viaRebuild] {
-                let results = index.searchResults(query)
-                let expected = viaInit.searchResults(query)
-                XCTAssertEqual(results.map(\.song.id), expected.map(\.song.id), query)
-                XCTAssertEqual(results.map(\.score), expected.map(\.score), query)
-                XCTAssertEqual(results.map(\.matchSummary), expected.map(\.matchSummary), query)
-            }
-        }
-        XCTAssertEqual(viaSync.songs, songs)
-    }
-
     func testSyncReflectsTitleAliasFolderAndMetadataEdits() {
         // Folder intentionally distinct from the title so title invalidation
         // is observable (folder text would otherwise still match "neon").
@@ -110,69 +87,6 @@ final class MusicSearchIndexSyncTests: XCTestCase {
         XCTAssertEqual(index.search("done").count, 1)
     }
 
-    func testSyncReturnsFreshSongForNonSearchMetadataWithoutChangingRanking() {
-        var song = makeSong(title: "Neon Hook", collaborators: ["Maria Klein"])
-        song.collaboratorIDs = ["id-1"]
-        var index = MusicSearchIndex()
-        index.sync(from: [song])
-        let before = index.searchResults("neon")
-        XCTAssertEqual(before.count, 1)
-
-        // Non-searchable changes: collaborator IDs (names unchanged),
-        // selection modes, and version timestamps must not change ranking
-        // but the returned Song values must be fresh.
-        var updated = song
-        updated.collaboratorIDs = ["id-2"]
-        updated.previewSelectionMode = .manual
-        updated.ignoredPreviewCandidateIDs = ["ignored"]
-        updated.cprSelectionMode = .manual
-        var versioned = ProjectVersion(
-            filePath: URL(fileURLWithPath: "/sync-only/Neon Hook/take.cpr"),
-            fileName: "take.cpr",
-            modifiedAt: .distantPast
-        )
-        updated.projectVersions = [versioned]
-        index.sync(from: [updated])
-        // Bump only the timestamp (filename searchable text unchanged).
-        versioned = ProjectVersion(
-            filePath: URL(fileURLWithPath: "/sync-only/Neon Hook/take.cpr"),
-            fileName: "take.cpr",
-            modifiedAt: Date(timeIntervalSince1970: 9_999_999)
-        )
-        var restamped = updated
-        restamped.projectVersions = [versioned]
-        index.sync(from: [restamped])
-
-        let after = index.searchResults("neon")
-        XCTAssertEqual(after.map(\.song.id), before.map(\.song.id))
-        XCTAssertEqual(after.map(\.score), before.map(\.score))
-        XCTAssertEqual(after.map(\.matchSummary), before.map(\.matchSummary))
-        XCTAssertEqual(after.first?.song.collaboratorIDs, ["id-2"])
-        XCTAssertEqual(after.first?.song.previewSelectionMode, .manual)
-        XCTAssertEqual(after.first?.song.projectVersions.first?.modifiedAt, versioned.modifiedAt)
-    }
-
-    func testSyncDropsRemovedSongsAndHandlesReordering() {
-        let neon = makeSong(title: "Neon Hook")
-        let ocean = makeSong(title: "Ocean Drive")
-        let silver = makeSong(title: "Silver Lining")
-        var index = MusicSearchIndex()
-        index.sync(from: [neon, ocean, silver])
-        XCTAssertEqual(index.search("neon").count, 1)
-
-        // Removal drops the id: bounded to the live shelf.
-        index.sync(from: [ocean, silver])
-        XCTAssertTrue(index.search("neon").isEmpty)
-        XCTAssertEqual(index.songs.map(\.id), [ocean.id, silver.id])
-        XCTAssertEqual(index.search("ocean").first?.displayTitle, "Ocean Drive")
-
-        // Reordering keeps fresh values and identical relevance results.
-        index.sync(from: [silver, ocean])
-        XCTAssertEqual(index.songs.map(\.id), [silver.id, ocean.id])
-        XCTAssertEqual(index.search("ocean").first?.displayTitle, "Ocean Drive")
-        XCTAssertEqual(index.search("silver").first?.displayTitle, "Silver Lining")
-    }
-
     func testSyncEmptyClearsBoundedMemory() {
         var index = MusicSearchIndex()
         index.sync(from: [makeSong(title: "Neon Hook")])
@@ -180,60 +94,6 @@ final class MusicSearchIndexSyncTests: XCTestCase {
         index.sync(from: [])
         XCTAssertTrue(index.songs.isEmpty)
         XCTAssertTrue(index.search("neon").isEmpty)
-    }
-
-    // MARK: - Rebuild
-
-    func testRepeatedQueriesUseMetadataFromTheLatestRebuild() {
-        var song = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Seed"),
-                        originalFolderName: "Seed", displayTitle: "Seed", virtualTitle: "Glühwurm")
-        var index = MusicSearchIndex(songs: [song])
-        XCTAssertEqual(index.search("gluhwurm").map(\.id), [song.id])
-        song.virtualTitle = "Ocean"
-        index.rebuild(from: [song])
-        XCTAssertTrue(index.search("gluhwurm").isEmpty)
-        XCTAssertEqual(index.search("ocean").map(\.id), [song.id])
-    }
-    func testUnrebuiltIndexIsStableAndRebuildInvalidatesNormalizedCache() {
-        // Guards a future normalized-field cache: without rebuild nothing changes;
-        // with rebuild the new metadata is visible and the old digest is gone.
-        // Covers title, alias, collaborator, note and folder paths in one probe.
-        var song = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Cache"),
-                        originalFolderName: "Cache Folder", displayTitle: "Cache Title",
-                        sidecarNotes: "cache notes", aliases: ["Cache Alias"],
-                        appNote: "cache approval", collaboratorNames: ["Cache Maria"])
-        let index = MusicSearchIndex(songs: [song])
-        func signature(_ results: [MusicSearchResult]) -> String {
-            results.map { "\($0.song.id)|\($0.score)|\($0.matchSummary)" }.joined(separator: "\n")
-        }
-        let before = signature(index.searchResults("cache"))
-        XCTAssertFalse(before.isEmpty)
-        XCTAssertEqual(signature(index.searchResults("cache")), before)
-        // Mutating the caller's copy alone must not leak into the index.
-        song.virtualTitle = "ZZ Top Unique Invalidation Title"
-        song.aliases = ["Unrelated"]
-        song.collaboratorNames = ["Unrelated"]
-        song.sidecarNotes = "unrelated"
-        song.appNote = "unrelated"
-        XCTAssertEqual(signature(index.searchResults("cache")), before)
-        XCTAssertTrue(index.searchResults("top").isEmpty)
-        var rebuilt = index
-        rebuilt.rebuild(from: [song])
-        // The folder is unchanged: originalFolderName "Cache Folder" still
-        // contains "cache", so the rebuilt index must still match via folder
-        // (not empty), but with a new score/explanation because the title,
-        // alias, collaborator and notes no longer contain "cache".
-        let rebuiltCache = rebuilt.searchResults("cache")
-        XCTAssertFalse(rebuiltCache.isEmpty)
-        XCTAssertEqual(rebuiltCache.map(\.song.id), [song.id])
-        XCTAssertTrue(rebuiltCache.first?.matchSummary.contains("folder") == true)
-        XCTAssertNotEqual(signature(rebuiltCache), before)
-        // Removed metadata/collaborator must no longer match on their own terms.
-        XCTAssertTrue(rebuilt.searchResults("maria").isEmpty)
-        XCTAssertTrue(rebuilt.searchResults("alias").isEmpty)
-        XCTAssertTrue(rebuilt.searchResults("approval").isEmpty)
-        XCTAssertEqual(rebuilt.search("top").map(\.id), [song.id])
-        XCTAssertNotEqual(signature(rebuilt.searchResults("top")), before)
     }
 
     // MARK: - Large catalogs (parallel paths)

@@ -22,20 +22,4 @@ public enum HumanFriendlyPath {
     }
     return path
   }
-
-  /// Short secondary label for archive roots (e.g. under the folder name).
-  public static func archiveRootSubtitle(
-    _ url: URL,
-    homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
-  ) -> String {
-    let path = url.standardizedFileURL.path
-    let musicPrefix = homeDirectory + "/Music"
-    if path == musicPrefix || path.hasPrefix(musicPrefix + "/") {
-      return String(localized: "In Music", comment: "Archive root subtitle when the folder is inside ~/Music")
-    }
-    if path.hasPrefix(homeDirectory + "/") {
-      return String(localized: "On this Mac", comment: "Archive root subtitle when the folder is under the home directory")
-    }
-    return display(url, homeDirectory: homeDirectory)
-  }
 }

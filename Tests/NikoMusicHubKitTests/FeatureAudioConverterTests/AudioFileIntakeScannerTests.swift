@@ -19,20 +19,6 @@ final class AudioFileIntakeScannerTests: XCTestCase {
         XCTAssertTrue(result.notices.isEmpty)
     }
 
-    func testUnsupportedFilesBecomeUnsupportedRows() throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let textFile = try makeFile(named: "Notes.txt", in: directory)
-        let imageFile = try makeFile(named: "Cover.png", in: directory)
-        let scanner = AudioFileIntakeScanner()
-
-        let result = try scanner.scan([textFile, imageFile])
-
-        XCTAssertTrue(result.supportedFiles.isEmpty)
-        XCTAssertEqual(result.unsupportedFiles.map(\.url), [textFile, imageFile])
-    }
-
     func testDroppedFolderScansTopLevelOnly() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

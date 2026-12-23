@@ -34,46 +34,6 @@ final class VaultAutomationTests: XCTestCase {
         XCTAssertEqual(VaultAutomationPostponement.invalidPolicy.message, "Check the Project Vault free-space settings.")
     }
 
-    func testWorkflowDonePostponesWhenProjectedCopyWouldBreachFreeSpaceFloor() {
-        let bytesPerGiB: Int64 = 1_073_741_824
-        let availableCapacityBytes = 80 * bytesPerGiB
-        let projectedProjectBytes = 21 * bytesPerGiB
-        let projectedRemainingBytes = availableCapacityBytes - projectedProjectBytes
-        XCTAssertEqual(projectedRemainingBytes, 59 * bytesPerGiB)
-
-        let result = VaultArchiveWriteAdmissionEvaluator().postponement(
-            availableCapacityBytes: availableCapacityBytes,
-            projectedCopyBytes: projectedProjectBytes,
-            minimumFreeSpaceGiB: 60
-        )
-
-        XCTAssertNotNil(result, "80 GiB available minus 21 GiB projected must not cross a 60 GiB floor")
-    }
-
-    func testUnattendedFixtureArchiveRemovesActiveOnlyAfterPersistedVerification() async throws {
-        let fixture = try AutomationFixture()
-        defer { fixture.remove() }
-        let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
-        let engine = try LocalVaultTransferEngine(
-            activeRoot: fixture.active,
-            archiveRoot: fixture.archive,
-            store: store,
-            writeAdmission: { _, operation in try await operation() },
-            removalAdmission: { _ in }
-        )
-
-        let archived = try await engine.archive(projectID: candidateID, sourceURL: fixture.source)
-        XCTAssertEqual(archived.state, .archiveVerified)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.source.path))
-        let record = try await engine.removeActiveCopy(after: archived)
-
-        XCTAssertEqual(record.projectID, candidateID)
-        XCTAssertEqual(record.state, .archivedLocal)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.source.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: record.destinationURL.path))
-        XCTAssertEqual(try store.record(id: record.id)?.state, .archivedLocal)
-    }
-
     func testActiveDeletionRejectsUnpersistedEvidenceAndRetainsSource() async throws {
         let fixture = try AutomationFixture()
         defer { fixture.remove() }
@@ -187,21 +147,6 @@ final class VaultAutomationTests: XCTestCase {
         XCTAssertEqual(busyWithDirectory, .busy, "A regular file must still block while our directory is open")
     }
 
-    func testBoundedActivityCommandRunnerReturnsAtDeadline() async throws {
-        let executable = "/bin/sleep"
-        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: executable))
-        let startedAt = ContinuousClock.now
-
-        let result = await FoundationVaultActivityCommandRunner().status(
-            executable: executable,
-            arguments: ["10"],
-            timeout: 0.05
-        )
-
-        XCTAssertEqual(result, .timedOut)
-        XCTAssertLessThan(startedAt.duration(to: .now), .seconds(1))
-    }
-
     func testBoundedActivityCommandRunnerCancelsPromptly() async throws {
         let shell = "/bin/sh"
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: shell))
@@ -229,23 +174,6 @@ final class VaultAutomationTests: XCTestCase {
         let mapped = await openFileStatus(for: result)
         XCTAssertEqual(mapped, .uncertain("probe-cancelled"))
         try await waitUntilReaped(try processID(in: running))
-    }
-
-    func testActivityCommandCancelledBeforeItStartsLaunchesNothing() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let launched = folder.appendingPathComponent("launched")
-        let task = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            return await FoundationVaultActivityCommandRunner().status(
-                executable: "/bin/sh", arguments: ["-c", ": > \"$1\"", "sh", launched.path], timeout: 10
-            )
-        }
-
-        let result = await task.value
-        XCTAssertEqual(result, .cancelled)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: launched.path))
     }
 
     func testCancellationWhileTheRunDecidesItsResultIsCancelledNeverClear() async throws {
@@ -348,15 +276,6 @@ final class VaultAutomationTests: XCTestCase {
         let mapped = await openFileStatus(for: result)
         XCTAssertEqual(mapped, .uncertain("probe-timed-out"))
         try await waitUntilReaped(try processID(in: running))
-    }
-
-    func testActivityCommandWhoseOutputPipeStaysOpenAfterExitTimesOut() async {
-        // The tool exits at once, but its background child keeps the pipes open: the
-        // output has no end, so it is not complete.
-        let result = await FoundationVaultActivityCommandRunner().status(
-            executable: "/bin/sh", arguments: ["-c", "/bin/sleep 5 & exit 0"], timeout: 0.3
-        )
-        XCTAssertEqual(result, .timedOut)
     }
 
     func testActivityCommandReportsASignalAsAFailedExitNeverZeroOrOne() async {

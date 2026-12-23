@@ -147,10 +147,6 @@ public final class CoreAudioTapAdapter: @unchecked Sendable, AudioCapturePort {
         return .authorized
     }
 
-    public func requestPermission() async -> RecorderPermissionState {
-        .authorized
-    }
-
     public func startRecording(
         outputURL: URL,
         preset: AudioPreset,

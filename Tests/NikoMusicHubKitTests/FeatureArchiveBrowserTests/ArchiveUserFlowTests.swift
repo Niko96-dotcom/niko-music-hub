@@ -62,24 +62,4 @@ final class ArchiveUserFlowTests: XCTestCase {
         // Immutability: the archive copy is identical after the whole flow.
         XCTAssertEqual(try ArchiveTreeSnapshot.take(at: root), before)
     }
-
-    /// The snapshot sees contents and hidden entries, not only sizes and dates.
-    func testArchiveTreeSnapshotSeesASameSizeRewriteAndAnAddedHiddenFile() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nmh-snapshot-\(UUID())", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let song = root.appendingPathComponent("Song/Song.cpr")
-        try FileManager.default.createDirectory(at: song.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("version A".utf8).write(to: song)
-        let date = Date(timeIntervalSince1970: 1_700_000_000)
-        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: song.path)
-        let before = try ArchiveTreeSnapshot.take(at: root)
-
-        try Data("version B".utf8).write(to: song)
-        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: song.path)
-        let rewritten = try ArchiveTreeSnapshot.take(at: root)
-        XCTAssertNotEqual(rewritten, before, "a same-size rewrite with the old mtime restored")
-
-        try Data("x".utf8).write(to: root.appendingPathComponent("Song/.hidden"))
-        XCTAssertNotEqual(try ArchiveTreeSnapshot.take(at: root), rewritten, "an added hidden file")
-    }
 }

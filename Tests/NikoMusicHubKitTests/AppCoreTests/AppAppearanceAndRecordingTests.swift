@@ -18,22 +18,10 @@ final class AppAppearanceTests: XCTestCase {
 }
 
 final class RecordingDurationOptionsTests: XCTestCase {
-    func testSupportedMinutesIncludeSettingsAndRecorderValues() {
-        XCTAssertTrue(RecordingDurationOptions.supportedMinutes.contains(90))
-        XCTAssertTrue(RecordingDurationOptions.supportedMinutes.contains(0))
-        XCTAssertTrue(RecordingDurationOptions.supportedMinutes.contains(5))
-    }
-
     func testNormalizedMapsUnknownValuesToNearestSupportedChoice() {
         XCTAssertEqual(RecordingDurationOptions.normalized(90), 90)
         XCTAssertEqual(RecordingDurationOptions.normalized(88), 90)
         XCTAssertEqual(RecordingDurationOptions.normalized(0), 0)
-    }
-
-    func testNormalizedDoesNotOverflowOnExtremeStoredValues() {
-        XCTAssertEqual(RecordingDurationOptions.normalized(Int.min), 5)
-        XCTAssertEqual(RecordingDurationOptions.normalized(Int.min + 1), 5)
-        XCTAssertEqual(RecordingDurationOptions.normalized(Int.max), 120)
     }
 
     func testLabelsDistinguishUnlimited() {

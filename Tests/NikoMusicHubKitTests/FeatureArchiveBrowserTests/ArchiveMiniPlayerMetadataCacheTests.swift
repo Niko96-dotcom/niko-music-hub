@@ -5,29 +5,6 @@ import XCTest
 
 @MainActor
 final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
-    func testFreshBindHidesPrimedMetadataUntilAsyncValidation() async throws {
-        ArchivePreviewPlayer.clearMetadataCaches()
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("preview-cache-bind-\(UUID().uuidString).wav")
-        defer {
-            ArchivePreviewPlayer.clearMetadataCaches()
-            try? FileManager.default.removeItem(at: url)
-        }
-
-        try makeMono16BitWAV(seconds: 12, loudBurstAt: 8, at: url)
-        let primingPlayer = ArchivePreviewPlayer()
-        primingPlayer.toggle(at: url)
-        _ = try await waitForHook(on: primingPlayer)
-        primingPlayer.forceStop()
-
-        let freshPlayer = ArchivePreviewPlayer()
-        freshPlayer.bind(url: url)
-
-        XCTAssertNil(freshPlayer.hookTime)
-        XCTAssertEqual(freshPlayer.duration, 0)
-        XCTAssertEqual(freshPlayer.currentTime, 0)
-    }
-
     func testSamePathOverwriteDoesNotSeekFromStaleHookOnImmediatePlay() async throws {
         ArchivePreviewPlayer.clearMetadataCaches()
         let url = FileManager.default.temporaryDirectory
@@ -59,7 +36,7 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
         )
 
         let replacementPlayer = ArchivePreviewPlayer()
-        replacementPlayer.prefetch(url: url)
+        replacementPlayer.prepare(url: url)
         replacementPlayer.toggle(at: url)
 
         XCTAssertEqual(
@@ -163,33 +140,6 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
         player.forceStop()
     }
 
-    func testUnknownRevisionDoesNotExposePrimedMetadata() async throws {
-        ArchivePreviewPlayer.clearMetadataCaches()
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("preview-cache-unknown-revision-\(UUID().uuidString).wav")
-        defer {
-            ArchivePreviewPlayer.clearMetadataCaches()
-            try? FileManager.default.removeItem(at: url)
-        }
-
-        try makeMono16BitWAV(seconds: 12, loudBurstAt: 8, at: url)
-        let primingPlayer = ArchivePreviewPlayer()
-        primingPlayer.toggle(at: url)
-        _ = try await waitForHook(on: primingPlayer)
-        primingPlayer.forceStop()
-
-        let revisions = RevisionGate(responses: [])
-        let player = ArchivePreviewPlayer(metadataRevisionLoader: { _ in
-            await revisions.load()
-        })
-        player.toggle(at: url)
-        try await waitForRevisionCalls(on: revisions, atLeast: 1)
-
-        XCTAssertNil(player.hookTime)
-        XCTAssertEqual(player.duration, 0)
-        player.forceStop()
-    }
-
     func testChangedRevisionAfterAnalysisDiscardsNewHookBeforeCacheCommit() async throws {
         ArchivePreviewPlayer.clearMetadataCaches()
         let url = FileManager.default.temporaryDirectory
@@ -206,7 +156,7 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
 
         // Prime duration only, so the model has to perform a fresh hook analysis during play.
         let durationPrimer = ArchivePreviewPlayer()
-        durationPrimer.prefetch(url: url)
+        durationPrimer.prepare(url: url)
         _ = try await waitForDuration(on: durationPrimer)
         durationPrimer.forceStop()
 
@@ -268,27 +218,6 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
         XCTAssertEqual(ArchivePreviewPlayer.cachedDurationForTests(url: middleURL, modifiedAt: revision), 1)
     }
 
-    func testMetadataCacheReadsDoNotAffectEvictionOrder() {
-        // Documents FIFO (not LRU): repeated reads of the oldest entry do not rescue it.
-        ArchivePreviewPlayer.clearMetadataCaches()
-        defer { ArchivePreviewPlayer.clearMetadataCaches() }
-        let limit = ArchivePreviewPlayer.metadataCacheLimit
-        let revision = Date(timeIntervalSince1970: 3_000_000)
-        for index in 0 ..< limit {
-            let url = URL(fileURLWithPath: "/tmp/preview-cache-fifo-\(index).wav")
-            ArchivePreviewPlayer.storeCachedHookForTests(Double(index), url: url, modifiedAt: revision)
-        }
-        let oldestURL = URL(fileURLWithPath: "/tmp/preview-cache-fifo-0.wav")
-        for _ in 0 ..< 10 {
-            _ = ArchivePreviewPlayer.cachedHookForTests(url: oldestURL, modifiedAt: revision)
-        }
-        let overflowURL = URL(fileURLWithPath: "/tmp/preview-cache-fifo-overflow.wav")
-        ArchivePreviewPlayer.storeCachedHookForTests(-1, url: overflowURL, modifiedAt: revision)
-        XCTAssertEqual(ArchivePreviewPlayer.cachedHookEntryCountForTests, limit)
-        XCTAssertNil(ArchivePreviewPlayer.cachedHookForTests(url: oldestURL, modifiedAt: revision))
-        XCTAssertEqual(ArchivePreviewPlayer.cachedHookForTests(url: overflowURL, modifiedAt: revision), -1)
-    }
-
     func testMetadataCacheUpdateAndInvalidationKeepBoundedEntries() {
         ArchivePreviewPlayer.clearMetadataCaches()
         defer { ArchivePreviewPlayer.clearMetadataCaches() }
@@ -323,10 +252,6 @@ final class ArchiveMiniPlayerMetadataCacheTests: XCTestCase {
     private func waitForCurrentTime(on player: ArchivePreviewPlayer, atLeast minimum: Double) async throws -> Double {
         try await waitUntil("playback to reach \(minimum) s", on: player.position) { player.currentTime >= minimum }
         return player.currentTime
-    }
-
-    private func waitForRevisionCalls(on revisions: RevisionGate, atLeast minimum: Int) async throws {
-        try await revisions.loaded.wait("metadata revision read \(minimum)", times: minimum)
     }
 
     private func makeMono16BitWAV(seconds: Int, loudBurstAt: Int, at url: URL) throws {

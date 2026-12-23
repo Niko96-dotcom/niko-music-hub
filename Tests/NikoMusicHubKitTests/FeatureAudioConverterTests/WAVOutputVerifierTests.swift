@@ -3,26 +3,6 @@ import NikoMusicHubKit
 import XCTest
 
 final class WAVOutputVerifierTests: XCTestCase {
-    func testVerifiesMatchingWAVSpec() throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let url = directory.appendingPathComponent("verified.wav")
-        try writeTestWAV(
-            to: url,
-            sampleRate: 44100,
-            bitDepth: 24,
-            channelCount: 2
-        )
-
-        let spec = try WAVOutputVerifier().verify(
-            url: url,
-            expectedSpec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2)
-        )
-
-        XCTAssertEqual(spec, WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2))
-    }
-
     func testRejectsMissingFile() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

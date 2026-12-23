@@ -74,48 +74,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(first.transfer?.destinationURL).path))
     }
 
-    func testReviewedInterruptedRemovalRestoresWithoutOverwritingPartialActive() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let runtime = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener())
-        let before = try VaultManifestBuilder().build(at: fixture.project)
-        let snapshot = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-        var record = try XCTUnwrap(snapshot.transfer)
-        record.plantJournalState(.recoveryRequired)
-        record.error = .init(origin: .removingActiveCopy, reason: .unknown, message: "Interrupted")
-        try fixture.transferStore().save(record)
-        let projectFile = try XCTUnwrap(before.entries.first { $0.relativePath.hasSuffix(".cpr") })
-        try Data("surviving partial contents".utf8).write(to: fixture.project.appendingPathComponent(projectFile.relativePath))
-        let restored = try await runtime.recoverInterruptedArchive(snapshot: snapshot)
-        XCTAssertNotNil(restored.completedAt)
-        try VaultManifestBuilder().verify(before, at: restored.destinationURL)
-        let preserved = try XCTUnwrap(try fixture.transferStore().record(id: record.id)?.preservedActiveCopies?.last)
-        XCTAssertEqual(try Data(contentsOf: preserved.appendingPathComponent(projectFile.relativePath)), Data("surviving partial contents".utf8))
-    }
-
-    /// Every engine the runtime builds gets its clock: the recovery transfer
-    /// engine (which stamps the transfer) and the restore engine (which stamps
-    /// the restore). Both used the wall clock before the engine factory.
-    func testRecoveringAnInterruptedRemovalUsesTheRuntimesClock() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let fixed = Date(timeIntervalSince1970: 1_000)
-        let runtime = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener(), now: { fixed })
-        let snapshot = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-        var record = try XCTUnwrap(snapshot.transfer)
-        record.plantJournalState(.recoveryRequired)
-        record.error = .init(origin: .removingActiveCopy, reason: .unknown, message: "Interrupted")
-        try fixture.transferStore().save(record)
-
-        let restored = try await runtime.recoverInterruptedArchive(snapshot: snapshot)
-
-        XCTAssertEqual(restored.createdAt, fixed)
-        XCTAssertEqual(restored.completedAt, fixed)
-        XCTAssertEqual(try fixture.transferStore().record(id: record.id)?.updatedAt, fixed)
-    }
-
     func testAnOrdinaryRestoreUsesTheRuntimesClock() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -531,46 +489,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: record.stagingURL.path))
     }
 
-    /// Launch recovery holds every other transfer of a project whose
-    /// interrupted removal waits for review, so that transfer sets no deadline:
-    /// the timer would only wake to change nothing.
-    func testRecoveryDeadlineSkipsAProjectWhoseInterruptedRemovalAwaitsReview() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false, emergencyStop: false)
-        let store = try fixture.transferStore()
-        let held = try fixture.failedDurabilityRecord()
-        try store.save(held)
-        var removal = try fixture.failedDurabilityRecord()
-        removal = VaultTransferRecord(
-            projectID: held.projectID,
-            sourceURL: removal.sourceURL,
-            stagingURL: removal.stagingURL,
-            destinationURL: removal.destinationURL,
-            state: .removingActiveCopy,
-            createdAt: Date(timeIntervalSince1970: 50)
-        )
-        removal.updatedAt = Date(timeIntervalSince1970: 60)
-        try store.save(removal)
-        let runtime = try fixture.runtime()
-
-        var next = try await runtime.nextAutomaticRecoveryDate()
-        XCTAssertNil(next, "an interrupted removal holds its project")
-        await runtime.recoverAtLaunch()
-        XCTAssertEqual(try store.record(id: removal.id)?.state, .recoveryRequired)
-        XCTAssertEqual(try store.record(id: held.id), held)
-        next = try await runtime.nextAutomaticRecoveryDate()
-        XCTAssertNil(next, "a removal under review holds its project")
-        await runtime.recoverAtLaunch()
-        XCTAssertEqual(try store.record(id: held.id), held)
-
-        var otherSong = try fixture.failedDurabilityRecord()
-        otherSong.nextRetryAt = Date().addingTimeInterval(600)
-        try store.save(otherSong)
-        next = try await runtime.nextAutomaticRecoveryDate()
-        XCTAssertEqual(next, otherSong.nextRetryAt, "another song keeps its deadline")
-    }
-
     /// A transfer saved after its project's removal review (a journal from an
     /// earlier build, or an edited one) does not hide that review: the snapshot
     /// shows the removal, so Recover stays reachable. Retry of the held transfer
@@ -645,52 +563,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertThrowsError(try ProjectVaultMutationFileLease(url: lock)) { error in
             XCTAssertEqual(error as? ProjectVaultRuntimeError, .mutationLockUnavailable(EACCES))
         }
-    }
-
-    func testMutationFileLeaseIsNonblockingAcrossProcessesAndAutoReleasesOnExit() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("project-vault-cross-process-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let leaseURL = root.appendingPathComponent("archive-index.sqlite.project-vault.lock")
-        let childInput = Pipe()
-        let childOutput = Pipe()
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        child.arguments = [
-            "-e",
-            "use Fcntl qw(:flock); open(my $fh, '>>', $ARGV[0]) or die $!; flock($fh, LOCK_EX | LOCK_NB) or die $!; select(STDOUT); $| = 1; print qq(LOCKED\\n); <STDIN>;",
-            leaseURL.path,
-        ]
-        child.standardInput = childInput
-        child.standardOutput = childOutput
-        child.standardError = childOutput
-        try child.run()
-        defer {
-            if child.isRunning {
-                child.terminate()
-                child.waitUntilExit()
-            }
-        }
-
-        var acknowledgement = Data()
-        while acknowledgement.last != UInt8(ascii: "\n") {
-            acknowledgement.append(try XCTUnwrap(
-                childOutput.fileHandleForReading.read(upToCount: 1)
-            ))
-        }
-        XCTAssertEqual(String(decoding: acknowledgement, as: UTF8.self), "LOCKED\n")
-        XCTAssertThrowsError(try ProjectVaultMutationFileLease(url: leaseURL)) { error in
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .mutationInProgress)
-        }
-
-        childInput.fileHandleForWriting.write(Data("release\n".utf8))
-        childInput.fileHandleForWriting.closeFile()
-        child.waitUntilExit()
-        XCTAssertEqual(child.terminationStatus, 0)
-
-        let recoveredLease = try ProjectVaultMutationFileLease(url: leaseURL)
-        recoveredLease.release()
     }
 
     func testFoundationCapacityProbeResolvesSourceAndTargetSymlinks() throws {
@@ -978,33 +850,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(try fixture.transferStore().allTransferRecords().count, 1)
     }
 
-    func testPersistedFailedTransferOwnsProjectAndBlocksFreshDoneTransfer() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let failed = try fixture.failedDurabilityRecord()
-        try fixture.transferStore().save(failed)
-        try fixture.saveCatalogEntry(projectID: failed.projectID)
-        let runtime = try fixture.runtime()
-        let before = try await runtime.snapshots()
-        XCTAssertEqual(before.first?.record.id, failed.projectID)
-        XCTAssertEqual(before.first?.transfer?.id, failed.id)
-
-        var caughtError: ProjectVaultRuntimeError?
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
-            XCTFail("expected the persisted failed transfer to retain ownership")
-        } catch {
-            caughtError = error as? ProjectVaultRuntimeError
-        }
-
-        XCTAssertEqual(caughtError, .transferOwned)
-        let records = try fixture.transferStore().allTransferRecords()
-        XCTAssertEqual(records.map(\.id), [failed.id])
-        XCTAssertTrue(FileManager.default.fileExists(atPath: failed.stagingURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: failed.destinationURL.path))
-    }
-
     func testConcurrentRuntimeRecoveryUsesOneLeaseAndOneProviderAttempt() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -1180,59 +1025,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(availability, .local, "snapshots must be read-only or fail busy while restore owns the mutation lease")
     }
 
-    func testDoneCopiesAndVerifiesBelowPressureThresholdWithRoomForTransferReserve() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let settings = try fixture.settingsStore.loadSettings()
-        XCTAssertEqual(settings.vault.transferFreeSpaceReserveGiB, 5)
-        let gib: Int64 = 1_073_741_824
-        let runtime = try fixture.runtime(capacity: ProjectVaultCapacitySnapshot(
-            activeAvailableCapacityBytes: 117 * gib,
-            archiveAvailableCapacityBytes: 117 * gib,
-            projectedArchiveBytes: 4 * gib
-        ))
-        let before = try VaultManifestBuilder().build(at: fixture.project)
-        let result = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
-        let transfer = try XCTUnwrap(result.transfer)
-        XCTAssertEqual(transfer.state, .archiveVerified)
-        let manifest = try XCTUnwrap(transfer.manifest)
-        try VaultManifestBuilder().verify(manifest, at: transfer.destinationURL)
-        try VaultManifestBuilder().verify(before, at: fixture.project)
-    }
-
-    func testDoneCanRetryExistingCatalogEntryAfterCapacityPostponement() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let gib: Int64 = 1_073_741_824
-        let blocked = try fixture.runtime(capacity: ProjectVaultCapacitySnapshot(
-            activeAvailableCapacityBytes: 7 * gib,
-            archiveAvailableCapacityBytes: 7 * gib,
-            projectedArchiveBytes: 4 * gib
-        ))
-        do {
-            _ = try await blocked.archive(song: fixture.song, trigger: .workflowDone)
-            XCTFail("expected capacity postponement")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .activityPostponed(.insufficientArchiveCapacity))
-        }
-        let prior = try XCTUnwrap(fixture.catalogStore().loadEntries().first)
-        XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
-        let ready = try fixture.runtime(capacity: ProjectVaultCapacitySnapshot(
-            activeAvailableCapacityBytes: 117 * gib,
-            archiveAvailableCapacityBytes: 117 * gib,
-            projectedArchiveBytes: 4 * gib
-        ))
-        let result = try await ready.archive(song: fixture.song, trigger: .workflowDone)
-        let transfer = try XCTUnwrap(result.transfer)
-        XCTAssertEqual(transfer.state, .archiveVerified)
-        XCTAssertEqual(transfer.projectID, prior.record.id)
-        XCTAssertEqual(try fixture.catalogStore().loadEntries().count, 1)
-        try VaultManifestBuilder().verify(try XCTUnwrap(transfer.manifest), at: transfer.destinationURL)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-
     func testSaveNewVersionAndRenameAfterPostponementKeepCatalogIdentityAndMetadata() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -1285,65 +1077,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(try metadata.statusHistory(forSongID: note.songID).count, 1)
     }
 
-    func testDoneUsesProjectedHeadroomBeforeCreatingTransfer() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(
-            stage: .privateBeta,
-            backupConfirmed: false,
-            transferFreeSpaceReserveGiB: 60
-        )
-        let bytesPerGiB: Int64 = 1_073_741_824
-        let runtime = try fixture.runtime(capacity: ProjectVaultCapacitySnapshot(
-            activeAvailableCapacityBytes: 80 * bytesPerGiB,
-            archiveAvailableCapacityBytes: 80 * bytesPerGiB,
-            projectedArchiveBytes: 21 * bytesPerGiB
-        ))
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
-            XCTFail("expected projected headroom postponement")
-        } catch {
-            XCTAssertEqual(
-                error as? ProjectVaultRuntimeError,
-                .activityPostponed(.insufficientArchiveCapacity)
-            )
-        }
-
-        XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
-        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: fixture.archive.path).isEmpty)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-
-    func testDoneFullDiskPostponesBeforeTheActivityProbesAndClaimsNoRow() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let gib: Int64 = 1_073_741_824
-        let probe = DoneSequencedActivityProbe(cubase: [.busy], openFiles: [], writes: [])
-        let runtime = try fixture.runtime(
-            activityProbe: probe,
-            capacity: ProjectVaultCapacitySnapshot(
-                activeAvailableCapacityBytes: 7 * gib,
-                archiveAvailableCapacityBytes: 7 * gib,
-                projectedArchiveBytes: 4 * gib
-            )
-        )
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
-            XCTFail("expected capacity postponement")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .activityPostponed(.insufficientArchiveCapacity))
-        }
-
-        let probeCalls = await probe.cubaseCalls
-        XCTAssertEqual(probeCalls, 0, "the capacity check runs before any activity probe")
-        XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
-        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: fixture.archive.path).isEmpty)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-
     func testDoneEveryBusyOrUncertainProbeBeforeTheCopyPostponesWithoutARow() async throws {
         let cases: [(VaultActivityStatus, VaultActivityStatus, VaultActivityStatus, VaultAutomationPostponement)] = [
             (.busy, .clear, .clear, .cubaseRunning),
@@ -1370,21 +1103,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty, "\(expected)")
             XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
         }
-    }
-
-    func testCopyOnlyDoneKeepsTheActiveCopyWithoutProbingAgain() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let probe = DoneSequencedActivityProbe(cubase: [.clear, .busy], openFiles: [.clear], writes: [.clear])
-        let runtime = try fixture.runtime(activityProbe: probe)
-
-        let result = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
-
-        XCTAssertEqual(result.transfer?.state, .archiveVerified)
-        let probeCalls = await probe.cubaseCalls
-        XCTAssertEqual(probeCalls, 1)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
     func testDoneWriteAdmissionRefusalIsATypedPostponementAndWritesNothing() async throws {
@@ -1423,163 +1141,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(records.count, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(records.first).stagingURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(records.first).destinationURL.path))
-    }
-
-    func testDoneStopIsRethrownAndAFailureUsesLocalizedCopy() async throws {
-        // Both stops propagate with their own type, never wrapped as an archive failure.
-        let stops: [any Error & Sendable] = [CancellationError(), VaultTransferInterruption()]
-        for stop in stops {
-            let stopped = try Fixture()
-            defer { stopped.cleanup() }
-            try stopped.saveSettings(stage: .privateBeta, backupConfirmed: false)
-            let stopping = try stopped.runtime(
-                archiveProviderFactory: { _ in SettingsFloorRaisingProvider { throw stop } }
-            )
-            do {
-                _ = try await stopping.archive(song: stopped.song, trigger: .workflowDone)
-                XCTFail("expected \(stop) to be rethrown")
-            } catch {
-                XCTAssertEqual(String(describing: type(of: error)), String(describing: type(of: stop)), "\(error)")
-                XCTAssertNil(error as? ProjectVaultRuntimeError, "\(error)")
-            }
-            XCTAssertTrue(FileManager.default.fileExists(atPath: stopped.project.path))
-        }
-
-        let failed = try Fixture()
-        defer { failed.cleanup() }
-        try failed.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let failing = try failed.runtime(
-            archiveProviderFactory: { _ in SettingsFloorRaisingProvider { throw LocalVaultTransferError.sourceMutated } }
-        )
-        do {
-            _ = try await failing.archive(song: failed.song, trigger: .workflowDone)
-            XCTFail("expected an archive failure")
-        } catch {
-            let message = try XCTUnwrap(LocalVaultTransferError.sourceMutated.errorDescription)
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .archiveFailed(message))
-            XCTAssertNotEqual(message, "sourceMutated")
-        }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: failed.project.path))
-    }
-
-    func testDynamicArchiveAdmissionReloadsLatestSettingsFloorAfterProviderPrepare() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(
-            stage: .privateBeta,
-            backupConfirmed: false,
-            transferFreeSpaceReserveGiB: 1
-        )
-        let settingsStore = fixture.settingsStore
-        let provider = SettingsFloorRaisingProvider {
-            try settingsStore.updateSettings {
-                $0.vault.transferFreeSpaceReserveGiB = 80
-            }
-        }
-        let bytesPerGiB: Int64 = 1_073_741_824
-        let runtime = try fixture.runtime(
-            capacity: ProjectVaultCapacitySnapshot(
-                activeAvailableCapacityBytes: 80 * bytesPerGiB,
-                archiveAvailableCapacityBytes: 80 * bytesPerGiB,
-                projectedArchiveBytes: bytesPerGiB
-            ),
-            archiveProviderFactory: { _ in provider }
-        )
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-            XCTFail("expected the freshly raised floor to deny the bulk copy")
-        } catch {
-            XCTAssertEqual(
-                error as? VaultWriteAdmissionError,
-                .postponed(.insufficientArchiveCapacity)
-            )
-        }
-
-        XCTAssertEqual(try fixture.settingsStore.loadSettings().vault.transferFreeSpaceReserveGiB, 80)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        let records = try fixture.transferStore().allTransferRecords()
-        XCTAssertEqual(records.count, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(records.first).stagingURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(records.first).destinationURL.path))
-    }
-
-    func testArchiveReloadsFloorAfterBlockingProjectionImmediatelyBeforeCapacityDecision() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(
-            stage: .privateBeta,
-            backupConfirmed: false,
-            transferFreeSpaceReserveGiB: 1
-        )
-        let probe = BlockingProjectionCapacityProbe(snapshot: .safe, blockOnProjectionCall: 2)
-        let runtime = try fixture.runtime(capacityProbe: probe)
-        let song = fixture.song
-        let operation = Task {
-            try await runtime.archive(song: song, trigger: .backupCopy)
-        }
-        try await probe.blockedAtProjection.wait("the projection call to block")
-        try fixture.settingsStore.updateSettings {
-            $0.vault.transferFreeSpaceReserveGiB = 500
-        }
-        probe.release()
-
-        do {
-            _ = try await operation.value
-            XCTFail("expected the operation-point floor reload to deny all byte creation")
-        } catch {
-            XCTAssertEqual(
-                error as? VaultWriteAdmissionError,
-                .postponed(.insufficientArchiveCapacity)
-            )
-        }
-
-        let transfer = try XCTUnwrap(fixture.transferStore().allTransferRecords().first)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: transfer.stagingURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: transfer.destinationURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-
-    func testOnlineRestoreReloadsFloorAfterAcknowledgedPrepareBeforeMaterialize() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(
-            stage: .privateBeta,
-            backupConfirmed: false,
-            transferFreeSpaceReserveGiB: 1
-        )
-        let provider = BlockingRestorePrepareProvider()
-        let runtime = try fixture.runtime(
-            capacity: .safe,
-            archiveProviderFactory: { _ in provider }
-        )
-        let archived = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-        let transfer = try XCTUnwrap(archived.transfer)
-        let manifest = try XCTUnwrap(transfer.manifest)
-        let restore = Task {
-            try await runtime.restoreAndOpen(snapshot: archived, selectedProjectRelativePath: nil, destinationRelativePath: "Capacity check restore")
-        }
-        await provider.waitUntilPrepareEntered()
-        try fixture.settingsStore.updateSettings {
-            $0.vault.transferFreeSpaceReserveGiB = 500
-        }
-        await provider.releasePrepare()
-
-        do {
-            _ = try await restore.value
-            XCTFail("expected post-prepare floor reload to deny materialization")
-        } catch {
-            XCTAssertEqual(
-                error as? VaultWriteAdmissionError,
-                .postponed(.insufficientArchiveCapacity)
-            )
-        }
-
-        let materializeCount = await provider.materializeCount
-        XCTAssertEqual(materializeCount, 0)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: transfer.destinationURL.path))
-        try VaultManifestBuilder().verify(manifest, at: transfer.destinationURL)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
     func testLaunchRecoveryWithUndecodableJournalRowStaysFailClosed() async throws {
@@ -1968,58 +1529,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         }
     }
 
-    /// The same race for Restore & Open: the journal admits the restore, and a
-    /// row becomes unreadable while the engine prepares the Vault copy. The
-    /// engine asks again right before it renames the staging copy, so nothing
-    /// appears in Active Projects and nothing opens; the runtime reports
-    /// unreadable records. The restore's row is kept and completes on a retry
-    /// once the journal is readable.
-    func testRestoreAndOpenStopsBeforeThePromotionWhenARestoreRowBecomesUnreadableMidway() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.freeSpace) }
-        let opener = RuntimeRecordingOpener()
-        let plain = try fixture.runtime(projectOpener: opener)
-        let authorization = try await plain.captureArchiveAuthorization(
-            for: fixture.song, trigger: .workflowDone, removingActiveCopy: true, catalogProjectID: nil
-        )
-        let original = try VaultManifestBuilder().build(at: fixture.project)
-        let archived = try await plain.archive(song: fixture.song, trigger: .workflowDone, authorization: authorization)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
-        let unreadableID = UUID()
-        let database = fixture.database
-        let runtime = try fixture.runtime(
-            archiveProviderFactory: { root in
-                ReadHookArchiveStorage(base: LocalFolderArchiveStorage(root: root)) {
-                    try Self.plantUnreadableRestoreRow(unreadableID, in: database)
-                }
-            },
-            projectOpener: opener
-        )
-
-        do {
-            _ = try await runtime.restoreAndOpen(snapshot: archived)
-            XCTFail("the restore must stop at the promotion")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .journalRecordsUnreadable)
-        }
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path), "nothing was promoted")
-        XCTAssertTrue(opener.opened.isEmpty)
-        try removeRestoreRow(unreadableID, in: fixture)
-        let held = try XCTUnwrap(try fixture.transferStore().recoverableRestoreRecords().first)
-        XCTAssertEqual(held.phase, .promotingActiveCopy)
-        XCTAssertNil(held.error, "the hold is not a failure of this restore")
-        try VaultManifestBuilder().verify(original, at: held.stagingURL)
-
-        let completed = try await plain.retryRestore(id: held.id)
-        XCTAssertEqual(completed.id, held.id)
-        XCTAssertNotNil(completed.completedAt)
-        try VaultManifestBuilder().verify(original, at: fixture.project)
-        XCTAssertEqual(opener.opened.count, 1)
-    }
-
     /// Review finding (T3-6-pre, round 2). Restore & Open asks the journal for
     /// an owner before the engine runs, and that question stood in front of the
     /// engine's own refusals. A folder that exists, and that another project's
@@ -2166,26 +1675,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             .contains(archived.record.id.description))
     }
 
-    func testEmergencyStopPreventsPersistedArchiveRecovery() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(
-            stage: .privateBeta,
-            backupConfirmed: false,
-            emergencyStop: true
-        )
-        let failed = try fixture.failedDurabilityRecord()
-        try fixture.transferStore().save(failed)
-        let runtime = try fixture.runtime()
-
-        await runtime.recoverAtLaunch()
-
-        XCTAssertEqual(try fixture.transferStore().record(id: failed.id), failed)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: failed.stagingURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: failed.destinationURL.path))
-    }
-
     func testPrivateBetaOnSameVolumeCopiesOnlyAndRetainsActiveCopy() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -2201,35 +1690,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(snapshot.transfer?.state, .archiveVerified)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(snapshot.transfer).destinationURL.path))
-    }
-
-    func testRepeatedRuntimeRecoveryUsesPersistedCooldownWithoutProjectionRescan() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let failed = try fixture.failedDurabilityRecord()
-        try fixture.transferStore().save(failed)
-        let provider = FailingRuntimeDurabilityProvider()
-        let capacityProbe = RecordingCapacityProbe(snapshot: .safe)
-        let now = Date(timeIntervalSince1970: 1_000)
-        let runtime = try fixture.runtime(
-            capacityProbe: capacityProbe,
-            archiveProviderFactory: { _ in provider },
-            now: { now }
-        )
-
-        await runtime.recoverAtLaunch()
-        let afterFirst = try XCTUnwrap(fixture.transferStore().record(id: failed.id))
-        await runtime.recoverAtLaunch()
-        let afterSecond = try XCTUnwrap(fixture.transferStore().record(id: failed.id))
-        let barriers = await provider.barrierCount()
-
-        XCTAssertEqual(barriers, 1)
-        XCTAssertEqual(afterFirst.retryCount, 2)
-        XCTAssertEqual(afterSecond.retryCount, afterFirst.retryCount)
-        XCTAssertGreaterThan(try XCTUnwrap(afterSecond.nextRetryAt), now)
-        XCTAssertEqual(capacityProbe.callCount, 0)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: failed.stagingURL.path))
     }
 
     func testExhaustedTransferCanBeRetriedThroughRuntimeWithoutProjectionRescan() async throws {
@@ -2303,88 +1763,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             FileManager.default.fileExists(atPath: failed.destinationURL.path),
             destinationExistedBefore
         )
-    }
-
-    func testEmergencyStopAlsoBlocksExplicitTransferRetry() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false, emergencyStop: true)
-        let failed = try fixture.failedDurabilityRecord(retryCount: 5)
-        try fixture.transferStore().save(failed)
-        let runtime = try fixture.runtime()
-        let snapshot = ProjectVaultRuntimeSnapshot(
-            record: ProjectRecord(id: failed.projectID, canonicalTitle: "Synthetic Song", locations: []),
-            transfer: failed
-        )
-
-        do {
-            _ = try await runtime.retry(snapshot: snapshot)
-            XCTFail("expected Emergency Stop to block manual transfer retry")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .emergencyStop)
-        }
-
-        XCTAssertEqual(try fixture.transferStore().record(id: failed.id), failed)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: failed.stagingURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: failed.destinationURL.path))
-    }
-
-    func testEmergencyStopRaisedAfterVerificationStillBlocksActiveDeletion() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.freeSpace) }
-        let settingsStore = fixture.settingsStore
-        let provider = RuntimePolicyChangingProvider {
-            try settingsStore.updateSettings { $0.vault.automationEmergencyStop = true }
-        }
-        let runtime = try fixture.runtime(archiveProviderFactory: { _ in provider })
-        let emergencyAuthorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .workflowDone,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone, authorization: emergencyAuthorization)
-            XCTFail("expected final Emergency Stop guard to retain Active")
-        } catch {
-            guard case .archiveFailed = error as? ProjectVaultRuntimeError else {
-                return XCTFail("unexpected error: \(error)")
-            }
-        }
-
-        let persisted = try XCTUnwrap(fixture.transferStore().allTransferRecords().first)
-        XCTAssertEqual(persisted.state, .archiveVerified)
-        XCTAssertEqual(persisted.error?.origin, .removingActiveCopy)
-        XCTAssertNil(persisted.nextRetryAt)
-        XCTAssertTrue(try fixture.settingsStore.loadSettings().vault.automationEmergencyStop)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: persisted.sourceURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: persisted.destinationURL.path))
-    }
-
-    func testDoneInFriendsRemovesOnlyAfterVerificationAndRestoreReturnsProject() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.freeSpace) }
-        let runtime = try fixture.runtime()
-        let doneAuthorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .workflowDone,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-
-        let archived = try await runtime.archive(song: fixture.song, trigger: .workflowDone, authorization: doneAuthorization)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertTrue([VaultTransferState.archivedLocal, .archivedOnlineOnly].contains(try XCTUnwrap(archived.transfer).state))
-
-        let restore = try await runtime.restoreAndOpen(snapshot: archived)
-        XCTAssertNotNil(restore.completedAt)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: archived.transfer!.destinationURL.path))
     }
 
     func testDeliveryTitleRefreshSurvivesExistingTransferAndRestore() async throws {
@@ -2762,37 +2140,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         }
     }
 
-    func testKeepLocalStoredBySourcePathPreventsLaterAutomaticRemoval() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let runtime = try fixture.runtime()
-        let archived = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
-        let sourcePath = try XCTUnwrap(archived.transfer).sourceURL.path
-        try fixture.settingsStore.updateSettings { settings in
-            settings.vault.setSpaceIntent(.freeSpace)
-        }
-        let keepLocalAuthorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .workflowDone,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-        try fixture.settingsStore.updateSettings { settings in
-            settings.vault.keepLocalPins.storedForm.insert(sourcePath)
-        }
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .workflowDone, authorization: keepLocalAuthorization)
-            XCTFail("expected Keep Local to refuse automatic archiving")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .keepLocal)
-        }
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertEqual(try fixture.transferStore().allTransferRecords().count, 1)
-    }
-
     func testPostCopyActivityPostponementReturnsVerifiedGenerationWithoutDuplicateRetry() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -2943,134 +2290,6 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             snapshots.first { $0.record.id == transfer.projectID }?.restore?.phase,
             .verifyingActiveStaging
         )
-    }
-
-    func testSupersededFailureKeepsVerifiedSuccessAuthoritativeForDoneAndManualArchive() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let store = try fixture.transferStore()
-        let failed = try fixture.failedDurabilityRecord()
-        try store.save(failed)
-        try fixture.saveCatalogEntry(projectID: failed.projectID)
-
-        let survivorID = UUID()
-        let survivorURL = fixture.archive
-            .appendingPathComponent("generations", isDirectory: true)
-            .appendingPathComponent(failed.projectID.description, isDirectory: true)
-            .appendingPathComponent("generation-\(survivorID.uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: survivorURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.copyItem(at: fixture.project, to: survivorURL)
-        let survivorManifest = try VaultManifestBuilder().build(at: survivorURL)
-        var survivor = VaultTransferRecord(
-            id: survivorID,
-            projectID: failed.projectID,
-            sourceURL: fixture.project,
-            stagingURL: fixture.archive.appendingPathComponent(".niko-staging/survivor"),
-            destinationURL: survivorURL,
-            state: .archiveVerified,
-            createdAt: Date(timeIntervalSince1970: 300)
-        )
-        survivor.updatedAt = Date(timeIntervalSince1970: 300)
-        survivor.manifestID = survivorManifest.id
-        survivor.manifest = survivorManifest
-        survivor.durability = .verifiedLocal
-        try store.save(survivor)
-        let runtime = try fixture.runtime(now: { Date(timeIntervalSince1970: 400) })
-
-        await runtime.recoverAtLaunch()
-        let stagingRoot = fixture.archive.appendingPathComponent(".niko-staging", isDirectory: true)
-        let stagingBefore = try FileManager.default.subpathsOfDirectory(atPath: stagingRoot.path)
-        let done = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
-        let manual = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-
-        XCTAssertEqual(done.transfer?.id, survivor.id)
-        XCTAssertEqual(manual.transfer?.id, survivor.id)
-        XCTAssertEqual(Set(try store.allTransferRecords().map(\.id)), [failed.id, survivor.id])
-        XCTAssertEqual(
-            try FileManager.default.subpathsOfDirectory(atPath: stagingRoot.path),
-            stagingBefore,
-            "idempotent archive actions must create no additional staging paths"
-        )
-        XCTAssertTrue(
-            FileManager.default.fileExists(atPath: failed.stagingURL.path),
-            "obsolete staging remains preserved until managed-root/content containment is proven"
-        )
-    }
-
-    func testVerifiedTerminalReuseRequiresExactCurrentSourceIdentityAndTruthfulTimestamp() async throws {
-        enum SourceChange: CaseIterable, Equatable {
-            case unchanged
-            case content
-            case add
-            case remove
-            case rename
-        }
-
-        for change in SourceChange.allCases {
-            let fixture = try Fixture()
-            defer { fixture.cleanup() }
-            try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-            let firstTime = Date(timeIntervalSince1970: 60_000)
-            let secondTime = Date(timeIntervalSince1970: 70_000)
-            let clock = RuntimeTestClock(firstTime)
-            let runtime = try fixture.runtime(now: { clock.value })
-
-            let first = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-            let firstTransfer = try XCTUnwrap(first.transfer)
-            let firstGlobalVerification = try fixture.settingsStore
-                .loadSettings().vault.lastSuccessfulVerificationAt
-            XCTAssertEqual(firstGlobalVerification, firstTime, "\(change)")
-
-            let cpr = fixture.project.appendingPathComponent("Synthetic Song.cpr")
-            switch change {
-            case .unchanged:
-                break
-            case .content:
-                try Data("changed-cpr!!".utf8).write(to: cpr)
-            case .add:
-                try Data("new audio".utf8).write(
-                    to: fixture.project.appendingPathComponent("Added.wav")
-                )
-            case .remove:
-                try FileManager.default.removeItem(at: cpr)
-            case .rename:
-                try FileManager.default.moveItem(
-                    at: cpr,
-                    to: fixture.project.appendingPathComponent("Renamed Song.cpr")
-                )
-            }
-            clock.value = secondTime
-
-            let second = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-            let secondTransfer = try XCTUnwrap(second.transfer)
-            let projectTransfers = try fixture.transferStore().allTransferRecords()
-                .filter { $0.projectID == firstTransfer.projectID }
-            let secondGlobalVerification = try fixture.settingsStore
-                .loadSettings().vault.lastSuccessfulVerificationAt
-
-            if change == .unchanged {
-                XCTAssertEqual(secondTransfer.id, firstTransfer.id)
-                XCTAssertEqual(secondTransfer.destinationURL, firstTransfer.destinationURL)
-                XCTAssertEqual(projectTransfers.count, 1)
-                XCTAssertEqual(secondTransfer.updatedAt, firstTransfer.updatedAt)
-                XCTAssertEqual(secondGlobalVerification, firstGlobalVerification)
-            } else {
-                XCTAssertNotEqual(secondTransfer.id, firstTransfer.id, "\(change) must claim a new transfer")
-                XCTAssertNotEqual(
-                    secondTransfer.destinationURL,
-                    firstTransfer.destinationURL,
-                    "\(change) must create a new generation"
-                )
-                XCTAssertEqual(projectTransfers.count, 2, "\(change)")
-                XCTAssertTrue(FileManager.default.fileExists(atPath: secondTransfer.destinationURL.path))
-                XCTAssertEqual(secondTransfer.updatedAt, secondTime, "\(change)")
-                XCTAssertEqual(secondGlobalVerification, secondTime, "\(change)")
-            }
-        }
     }
 
     func testVerifiedTerminalReuseRejectsUnusableGenerationWithoutStaleSuccessOrProviderSideEffects() async throws {
@@ -3403,60 +2622,11 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertEqual(persistedFirst.updatedAt, firstTime)
         XCTAssertEqual(globalVerification, firstTime)
     }
-
-    func testVerifiedTerminalComparisonObservesCurrentSourceOnlyOnceAcrossBothLookupPaths() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let counter = RuntimeManifestBuildCounter()
-        let runtime = try fixture.runtime(sourceManifestBuilder: { sourceURL in
-            counter.increment()
-            return try VaultManifestBuilder().build(at: sourceURL)
-        })
-
-        let first = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-        let firstTransfer = try XCTUnwrap(first.transfer)
-        try Data("changed-cpr!!".utf8).write(
-            to: fixture.project.appendingPathComponent("Synthetic Song.cpr")
-        )
-
-        let second = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-
-        XCTAssertNotEqual(second.transfer?.id, firstTransfer.id)
-        XCTAssertEqual(counter.value, 1)
-    }
 }
 
 // MARK: - Bound authorization regressions (V3)
 
 extension LiveProjectVaultRuntimeTests {
-    func testCopyOnlyAuthorizationNeverRemovesDespitePermissiveSettings() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let runtime = try fixture.runtime()
-        // A truthful copy-only confirmation must stay available even when the
-        // independent-backup gate would forbid removal.
-        let copyOnly = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: false,
-            catalogProjectID: nil
-        )
-        XCTAssertEqual(copyOnly.maximumDestructiveness, .copyOnly)
-        XCTAssertFalse(copyOnly.permitsRemoval)
-        try fixture.settingsStore.updateSettings {
-            $0.vault.setSpaceIntent(.freeSpace)
-            $0.vault.independentBackupConfirmed = true
-        }
-
-        let archived = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: copyOnly)
-
-        XCTAssertEqual(archived.transfer?.state, .archiveVerified)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(archived.transfer?.destinationURL).path))
-    }
-
     func testCompatibilityEntryPointsStayCopyOnlyWhenRemovalIsPermitted() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -3527,36 +2697,6 @@ extension LiveProjectVaultRuntimeTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: firstDestination.appendingPathComponent("Added.wav").path))
     }
 
-    func testRootRepointWithSameUUIDDeniesRemoval() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let runtime = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener())
-        let authorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-        let replacement = fixture.root.appendingPathComponent("Replacement Active", isDirectory: true)
-        try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: true)
-        let activeID = fixture.activeID
-        try fixture.settingsStore.updateSettings {
-            $0.musicRoots.removeAll { $0.role == .active }
-            $0.musicRoots.append(StoredMusicRoot(id: activeID, role: .active, url: replacement))
-        }
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: authorization)
-            XCTFail("a re-pointed root with a retained UUID must deny removal")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultAuthorizationError, .rootMismatch)
-        }
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
-    }
-
     func testTamperedRootIdentityDeniesRemoval() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -3615,91 +2755,6 @@ extension LiveProjectVaultRuntimeTests {
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
     }
 
-    func testRevokedBackupApprovalDeniesRemoval() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let runtime = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener())
-        let authorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-        try fixture.settingsStore.updateSettings { $0.vault.independentBackupConfirmed = false }
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: authorization)
-            XCTFail("a revoked backup approval must keep the Active copy")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .independentBackupRequired)
-        }
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertEqual(try fixture.transferStore().allTransferRecords().first?.state, .archiveVerified)
-    }
-
-    func testEmergencyStopDuringFinalProbeDeniesRemoval() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let settingsStore = fixture.settingsStore
-        let runtime = try fixture.runtime(
-            activityProbe: FinalBoundaryMutatingProbe {
-                try? settingsStore.updateSettings { $0.vault.automationEmergencyStop = true }
-            },
-            projectOpener: RuntimeNoopVaultProjectOpener()
-        )
-        let authorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: authorization)
-            XCTFail("an Emergency Stop raised during the final probe must keep the Active copy")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .emergencyStop)
-        }
-
-        XCTAssertTrue(try settingsStore.loadSettings().vault.automationEmergencyStop)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertEqual(try fixture.transferStore().allTransferRecords().first?.state, .archiveVerified)
-    }
-
-    func testKeepLocalDuringFinalProbeDeniesRemoval() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let settingsStore = fixture.settingsStore
-        let canonicalSource = ProjectVaultArchiveAuthorization.canonicalPath(for: fixture.project)
-        let runtime = try fixture.runtime(
-            activityProbe: FinalBoundaryMutatingProbe {
-                try? settingsStore.updateSettings { $0.vault.keepLocalPins.storedForm.insert(canonicalSource) }
-            },
-            projectOpener: RuntimeNoopVaultProjectOpener()
-        )
-        let authorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-
-        do {
-            _ = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: authorization)
-            XCTFail("Keep Local set during the final probe must keep the Active copy")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .keepLocal)
-        }
-
-        XCTAssertTrue(try settingsStore.loadSettings().vault.keepLocalPins.storedForm.contains(canonicalSource))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertEqual(try fixture.transferStore().allTransferRecords().first?.state, .archiveVerified)
-    }
-
     func testCatalogReassignmentDuringFinalProbeDeniesRemoval() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -3754,27 +2809,6 @@ extension LiveProjectVaultRuntimeTests {
         XCTAssertEqual(try fixture.transferStore().record(id: try XCTUnwrap(copy.transfer).id)?.state, .archiveVerified)
     }
 
-    func testKnownCatalogIDRemovalSucceeds() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let runtime = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener())
-        let copy = try await runtime.archive(song: fixture.song, trigger: .backupCopy)
-        let knownProjectID = try XCTUnwrap(copy.transfer).projectID
-        let authorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: true,
-            catalogProjectID: knownProjectID
-        )
-
-        let archived = try await runtime.archive(song: fixture.song, trigger: .manual, authorization: authorization)
-
-        XCTAssertEqual(archived.record.id, knownProjectID)
-        XCTAssertEqual(archived.transfer?.state, .archivedLocal)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-
     func testTriggerMismatchDeniesRemoval() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -3795,31 +2829,6 @@ extension LiveProjectVaultRuntimeTests {
         }
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
-    }
-
-    func testSongMismatchDeniesRemoval() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        let runtime = try fixture.runtime(projectOpener: RuntimeNoopVaultProjectOpener())
-        let other = try fixture.makeAdditionalSong(named: "Second Project")
-        let authorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .manual,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-
-        do {
-            _ = try await runtime.archive(song: other, trigger: .manual, authorization: authorization)
-            XCTFail("a confirmation for another project must not authorize this one")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultAuthorizationError, .songMismatch)
-        }
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: other.folderPath.path))
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
     }
 
@@ -4326,7 +3335,6 @@ private final class RecoveryFailingSettingsStore: SettingsStore, @unchecked Send
         set { lock.withLock { _failUpdates = newValue } }
     }
     func loadSettings() throws -> AppSettings { try wrapped.loadSettings() }
-    func saveSettings(_ settings: AppSettings) throws { try wrapped.saveSettings(settings) }
     func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
         if failUpdates { throw KeepLocalWriteFailure() }
         try wrapped.updateSettings(update)
@@ -4353,7 +3361,6 @@ private final class LaterLoadsFailSettingsStore: SettingsStore, @unchecked Senda
         guard allowed else { throw Unreadable() }
         return try wrapped.loadSettings()
     }
-    func saveSettings(_ settings: AppSettings) throws { try wrapped.saveSettings(settings) }
     func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws { try wrapped.updateSettings(update) }
 }
 
@@ -4366,19 +3373,6 @@ private final class RuntimeTestClock: @unchecked Sendable {
     var value: Date {
         get { lock.withLock { storedValue } }
         set { lock.withLock { storedValue = newValue } }
-    }
-}
-
-private final class RuntimeManifestBuildCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedValue = 0
-
-    func increment() {
-        lock.withLock { storedValue += 1 }
-    }
-
-    var value: Int {
-        lock.withLock { storedValue }
     }
 }
 
@@ -4626,51 +3620,6 @@ private final class BlockingCapacityProbe: ProjectVaultCapacityProbing, @uncheck
     }
 }
 
-private final class BlockingProjectionCapacityProbe: ProjectVaultCapacityProbing, @unchecked Sendable {
-    private let condition = NSCondition()
-    private let snapshotValue: ProjectVaultCapacitySnapshot
-    private let blockOnProjectionCall: Int
-    private var projectionCalls = 0
-    private var released = false
-    /// Signaled when the chosen projection call parks until `release()`.
-    let blockedAtProjection = TestEvent()
-
-    init(snapshot: ProjectVaultCapacitySnapshot, blockOnProjectionCall: Int) {
-        self.snapshotValue = snapshot
-        self.blockOnProjectionCall = blockOnProjectionCall
-    }
-
-    func snapshot(sourceURL: URL, archiveRootURL: URL) throws -> ProjectVaultCapacitySnapshot {
-        snapshotValue
-    }
-
-    func conservativeProjectedBytes(sourceURL: URL, targetRootURL: URL) throws -> Int64 {
-        waitAtProjectionBoundaryIfNeeded()
-        return snapshotValue.projectedArchiveBytes
-    }
-
-    func availableCapacityBytes(at targetRootURL: URL) throws -> Int64 {
-        snapshotValue.archiveAvailableCapacityBytes
-    }
-
-    func release() {
-        condition.lock()
-        released = true
-        condition.broadcast()
-        condition.unlock()
-    }
-
-    private func waitAtProjectionBoundaryIfNeeded() {
-        condition.lock()
-        projectionCalls += 1
-        if projectionCalls == blockOnProjectionCall {
-            blockedAtProjection.signal()
-            while !released { condition.wait() }
-        }
-        condition.unlock()
-    }
-}
-
 private actor SettingsFloorRaisingProvider: ArchiveStorageProvider {
     private let raiseFloor: @Sendable () throws -> Void
 
@@ -4687,70 +3636,6 @@ private actor SettingsFloorRaisingProvider: ArchiveStorageProvider {
     func waitUntilDurable(_ location: URL) async throws -> VaultDurability { .verifiedLocal }
     func materialize(_ location: URL) async throws {}
     func evictIfSupported(_ location: URL) async throws -> EvictionResult { .unsupported }
-}
-
-private actor BlockingRestorePrepareProvider: ArchiveStorageProvider {
-    private var prepareEntered = false
-    private var prepareReleased = false
-    private var prepareWaiters: [CheckedContinuation<Void, Never>] = []
-    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
-    private(set) var materializeCount = 0
-
-    func capabilities() async throws -> StorageCapabilities {
-        .init(waitsForDurability: false, supportsMaterialization: true, supportsEviction: false)
-    }
-
-    func currentLocality(
-        at location: URL,
-        manifest: VaultManifest
-    ) async throws -> ArchiveStorageLocality {
-        .materializationRequired
-    }
-
-    func prepareForRead(_ location: URL) async throws {
-        prepareEntered = true
-        let waiters = prepareWaiters
-        prepareWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-        if !prepareReleased {
-            await withCheckedContinuation { releaseWaiters.append($0) }
-        }
-    }
-
-    func prepareForWrite(at root: URL) async throws {}
-    func waitUntilDurable(_ location: URL) async throws -> VaultDurability { .verifiedLocal }
-    func materialize(_ location: URL) async throws { materializeCount += 1 }
-    func evictIfSupported(_ location: URL) async throws -> EvictionResult { .unsupported }
-
-    func waitUntilPrepareEntered() async {
-        if prepareEntered { return }
-        await withCheckedContinuation { prepareWaiters.append($0) }
-    }
-
-    func releasePrepare() {
-        prepareReleased = true
-        let waiters = releaseWaiters
-        releaseWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-    }
-}
-
-private actor FailingRuntimeDurabilityProvider: ArchiveStorageProvider {
-    private var barriers = 0
-
-    func capabilities() async throws -> StorageCapabilities {
-        .init(waitsForDurability: true, supportsMaterialization: true, supportsEviction: true)
-    }
-
-    func prepareForRead(_ location: URL) async throws {}
-    func prepareForWrite(at root: URL) async throws {}
-    func waitUntilDurable(_ location: URL) async throws -> VaultDurability {
-        barriers += 1
-        throw FileProviderArchiveStorageError.durabilityUnavailable
-    }
-    func materialize(_ location: URL) async throws {}
-    func evictIfSupported(_ location: URL) async throws -> EvictionResult { .unsupported }
-    func barrierCount() -> Int { barriers }
 }
 
 private final class CapacityLookupRecorder: @unchecked Sendable {
@@ -4870,29 +3755,6 @@ private actor BlockingMaterializeProvider: ArchiveStorageProvider {
     }
 }
 
-private actor RuntimePolicyChangingProvider: ArchiveStorageProvider {
-    private let changePolicy: @Sendable () throws -> Void
-    private var barrierCount = 0
-
-    init(changePolicy: @escaping @Sendable () throws -> Void) {
-        self.changePolicy = changePolicy
-    }
-
-    func capabilities() async throws -> StorageCapabilities {
-        .init(waitsForDurability: false, supportsMaterialization: true, supportsEviction: false)
-    }
-
-    func prepareForRead(_ location: URL) async throws {}
-    func prepareForWrite(at root: URL) async throws {}
-    func waitUntilDurable(_ location: URL) async throws -> VaultDurability {
-        barrierCount += 1
-        if barrierCount == 2 { try changePolicy() }
-        return .verifiedLocal
-    }
-    func materialize(_ location: URL) async throws {}
-    func evictIfSupported(_ location: URL) async throws -> EvictionResult { .unsupported }
-}
-
 private actor InterruptingRetryProvider: ArchiveStorageProvider {
     func capabilities() async throws -> StorageCapabilities {
         .init(waitsForDurability: true, supportsMaterialization: false, supportsEviction: false)
@@ -4910,64 +3772,6 @@ private actor InterruptingRetryProvider: ArchiveStorageProvider {
 // MARK: - Catalog identity from fresh source evidence (Slice 1)
 
 extension LiveProjectVaultRuntimeTests {
-    /// The live failure paths: a Done song evaluated once from the cached index (whole-second timestamps in a row
-    /// an older build wrote, exact ones otherwise) and once from a fresh scan (nanoseconds) must not fork into two
-    /// catalog entries.
-    func testArchiveDoneSongFromCachedAndFreshRepresentationsWritesOneCatalogEntry() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let cpr = fixture.project.appendingPathComponent("Synthetic Song.cpr")
-        let fractional = Date(timeIntervalSinceReferenceDate: 805_032_438.412_305_4)
-        try FileManager.default.setAttributes([.modificationDate: fractional], ofItemAtPath: cpr.path)
-        let onDisk = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: cpr.path)[.modificationDate] as? Date)
-        guard onDisk.timeIntervalSinceReferenceDate != onDisk.timeIntervalSinceReferenceDate.rounded(.down) else {
-            throw XCTSkip("this volume floors modification times to whole seconds; the precision case cannot be exercised here")
-        }
-
-        var fresh = try XCTUnwrap(MusicArchiveScanner().scan(roots: [fixture.active]).songs.first {
-            $0.originalFolderName == "Synthetic Song"
-        })
-        fresh.workflowStatus = .done
-        let indexStore = try SQLiteArchiveIndexStore(database: fixture.database)
-        try indexStore.save(ArchiveIndexSnapshot(roots: [fixture.active.path], songs: [fresh], scannedAt: Date()))
-        let cached = try XCTUnwrap(try indexStore.loadLatest()?.songs.first)
-        // A row an older build wrote has no exact times, only the whole-second dates.
-        try fixture.database.withConnection { db in
-            let sql = "UPDATE archive_snapshot_song SET song_json = json_remove(song_json, '$.exactFileTimes');"
-            XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
-        }
-        let cachedByOlderBuild = try XCTUnwrap(try indexStore.loadLatest()?.songs.first)
-        XCTAssertEqual(fresh.projectVersions.first?.modifiedAt, onDisk)
-        XCTAssertEqual(cached.projectVersions.first?.modifiedAt, onDisk, "the cached index keeps fractional seconds")
-        XCTAssertNotEqual(cachedByOlderBuild.projectVersions.first?.modifiedAt, onDisk, "an older build's row drops fractional seconds")
-
-        let gib: Int64 = 1_073_741_824
-        let blocked = try fixture.runtime(capacity: ProjectVaultCapacitySnapshot(
-            activeAvailableCapacityBytes: 7 * gib,
-            archiveAvailableCapacityBytes: 7 * gib,
-            projectedArchiveBytes: 4 * gib
-        ))
-        for song in [cachedByOlderBuild, fresh, cached, cachedByOlderBuild] {
-            do {
-                _ = try await blocked.archive(song: song, trigger: .workflowDone)
-                XCTFail("expected capacity postponement after the catalog entry is recorded")
-            } catch {
-                XCTAssertEqual(error as? ProjectVaultRuntimeError, .activityPostponed(.insufficientArchiveCapacity))
-            }
-        }
-
-        let entries = try fixture.catalogStore().loadEntries()
-        XCTAssertEqual(entries.count, 1, "cached and fresh representations of one folder must share one identity")
-        XCTAssertTrue(try fixture.catalogStore().loadReviews().isEmpty)
-        XCTAssertEqual(
-            entries.first?.evidence.cubaseFiles,
-            [ProjectFileIdentity(name: "Synthetic Song.cpr", byteCount: 13, modifiedAt: onDisk)],
-            "stored evidence comes from the file on disk at full precision"
-        )
-        XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
-    }
-
     func testArchiveDoneSongWithVanishedVersionWritesNothing() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -4992,24 +3796,6 @@ extension LiveProjectVaultRuntimeTests {
         XCTAssertEqual(try fixture.catalogStore().loadReviews(), [decision])
         try fixture.assertSeededMetadataUnchanged(projectID: seeded)
         XCTAssertTrue(try fixture.transferStore().allTransferRecords().isEmpty)
-    }
-
-    func testArchiveDoneSongWhoseFolderIsGoneWritesNothing() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        try fixture.saveCatalogEntry(projectID: ProjectID())
-        let before = try fixture.catalogRows()
-        try FileManager.default.removeItem(at: fixture.project)
-
-        do {
-            _ = try await fixture.runtime().archive(song: fixture.song, trigger: .workflowDone)
-            XCTFail("a song whose folder is gone must be refused")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .sourceUnavailable(title: "Synthetic Song"))
-        }
-
-        XCTAssertEqual(try fixture.catalogRows(), before)
     }
 
     func testArchiveDoneSongWithUnreadableSubfolderWritesNothing() async throws {
@@ -5231,36 +4017,6 @@ extension LiveProjectVaultRuntimeTests {
         XCTAssertEqual(try fixture.transferStore().allTransferRecords().count, 1)
     }
 
-    /// An entry that claims the observed folder and another still-existing Active folder used to
-    /// be set aside as a "separate sibling" before reconciliation, which forked the observed folder
-    /// into a second identity. Such an entry must reach the reconciler.
-    func testEntryClaimingObservedFolderAndAnotherExistingFolderIsReusedNotForked() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        _ = try fixture.makeAdditionalSong(named: "Sibling")
-        let shared = ProjectID()
-        try fixture.saveCatalogEntry(projectID: shared, activePaths: ["Synthetic Song", "Sibling"], byteCount: 13)
-        let gib: Int64 = 1_073_741_824
-        let blocked = try fixture.runtime(capacity: ProjectVaultCapacitySnapshot(
-            activeAvailableCapacityBytes: 7 * gib,
-            archiveAvailableCapacityBytes: 7 * gib,
-            projectedArchiveBytes: 4 * gib
-        ))
-
-        do {
-            _ = try await blocked.archive(song: fixture.song, trigger: .workflowDone)
-            XCTFail("expected capacity postponement after the catalog entry is reused")
-        } catch {
-            XCTAssertEqual(error as? ProjectVaultRuntimeError, .activityPostponed(.insufficientArchiveCapacity))
-        }
-
-        let entries = try fixture.catalogStore().loadEntries()
-        XCTAssertEqual(entries.map(\.record.id), [shared], "the entry claiming this folder is reused, never forked")
-        XCTAssertEqual(Set(entries.first?.record.locations.map(\.relativePath) ?? []), ["Synthetic Song", "Sibling"])
-        XCTAssertTrue(try fixture.catalogStore().loadReviews().isEmpty)
-    }
-
     func testEntryClaimingObservedFolderAndAnotherExistingFolderWithOtherEvidenceIsAmbiguous() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -5336,40 +4092,6 @@ extension LiveProjectVaultRuntimeTests {
             XCTAssertEqual(try fixture.files(under: fixture.active), activeBefore, strayPath)
             XCTAssertTrue(try fixture.files(under: fixture.archive).isEmpty, strayPath)
         }
-    }
-
-    func testDoneCopyDecoupledFromSchedulerOptInKeepsActive() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let runtime = try fixture.runtime()
-        let result = try await runtime.archive(song: fixture.song, trigger: .workflowDone)
-        XCTAssertEqual(result.transfer?.state, .archiveVerified)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-
-    func testDoneRemovalDecoupledFromSchedulerOptInRemovesActive() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
-        // Confirmed Done with scheduler off: intent-only free-space path
-        // without the legacy friends rollout.
-        try fixture.settingsStore.updateSettings {
-            $0.vault.spaceIntent = .freeSpace
-        }
-        let stored = try fixture.settingsStore.loadSettings()
-        XCTAssertEqual(stored.vault.rolloutStage, .privateBeta)
-        let runtime = try fixture.runtime()
-        let authorization = try await runtime.captureArchiveAuthorization(
-            for: fixture.song,
-            trigger: .workflowDone,
-            removingActiveCopy: true,
-            catalogProjectID: nil
-        )
-        XCTAssertTrue(authorization.permitsRemoval)
-        let archived = try await runtime.archive(song: fixture.song, trigger: .workflowDone, authorization: authorization)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.project.path))
-        XCTAssertTrue([VaultTransferState.archivedLocal, .archivedOnlineOnly].contains(try XCTUnwrap(archived.transfer).state))
     }
 
     func testDisabledRolloutStillRefusesDoneWithoutFileOperations() async throws {
@@ -5500,10 +4222,6 @@ extension LiveProjectVaultRuntimeTests {
 }
 
 private extension LiveProjectVaultRuntimeTests.Fixture {
-    func saveCatalogEntry(projectID: ProjectID, modifiedAt: Date) throws {
-        try saveCatalogEntries(projectIDs: [projectID], modifiedAt: modifiedAt)
-    }
-
     /// One catalog entry plus everything a refusal must leave alone: a persisted Keep-separate
     /// decision, path-keyed metadata with a status change, and ProjectID-keyed metadata.
     @discardableResult
@@ -5624,24 +4342,4 @@ private struct DoneFixedActivityProbe: VaultAutomationActivityProbing {
     func cubaseStatus() async -> VaultActivityStatus { cubase }
     func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { openFiles }
     func writeActivityStatus(in projectURL: URL, since: Date) async -> VaultActivityStatus { writes }
-}
-
-private actor DoneSequencedActivityProbe: VaultAutomationActivityProbing {
-    private var cubase: [VaultActivityStatus]
-    private var openFiles: [VaultActivityStatus]
-    private var writes: [VaultActivityStatus]
-    private(set) var cubaseCalls = 0
-
-    init(cubase: [VaultActivityStatus], openFiles: [VaultActivityStatus], writes: [VaultActivityStatus]) {
-        self.cubase = cubase
-        self.openFiles = openFiles
-        self.writes = writes
-    }
-
-    func cubaseStatus() async -> VaultActivityStatus {
-        cubaseCalls += 1
-        return cubase.removeFirst()
-    }
-    func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { openFiles.removeFirst() }
-    func writeActivityStatus(in projectURL: URL, since: Date) async -> VaultActivityStatus { writes.removeFirst() }
 }

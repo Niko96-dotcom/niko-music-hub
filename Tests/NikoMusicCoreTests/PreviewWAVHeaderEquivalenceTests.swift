@@ -112,12 +112,6 @@ final class PreviewWAVHeaderEquivalenceTests: XCTestCase {
             try duration(of: Data("RIFF".utf8) + le32(.random(in: 0...200, using: &generator)) + Data("WAVE".utf8) + noise, "noise in RIFF, round \(round)")
         }
     }
-
-    /// Only a regular file has a header to read; a folder named like one has none.
-    func testAFolderHasNoDuration() throws {
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
-        XCTAssertNil(PreviewWAVDurationReader.durationSeconds(for: url))
-    }
 }
 
 /// The reader before the first-block read, unchanged.

@@ -11,10 +11,6 @@ public enum SongWorkflowActions {
     public static func moveAccessibilityName(for status: ProjectWorkflowStatus) -> String {
         "Move to \(status.displayTitle)"
     }
-
-    public static var accessibilityActionNames: [String] {
-        ProjectWorkflowStatus.allCases.map(moveAccessibilityName(for:)) + [clearStatusAccessibilityName]
-    }
 }
 
 struct SongWorkflowContextMenu: View {

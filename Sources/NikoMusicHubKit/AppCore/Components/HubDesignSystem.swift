@@ -123,7 +123,6 @@ public enum HubDesignSystem {
     // MARK: - Corner Radii
 
     public enum Radius {
-        public static let shell: CGFloat = 10
         public static let panel: CGFloat = 8
         public static let card: CGFloat = 8
         public static let row: CGFloat = 8
@@ -136,7 +135,6 @@ public enum HubDesignSystem {
     // MARK: - Spacing
 
     public enum Spacing {
-        public static let shell: CGFloat = 16
         public static let panel: CGFloat = 14
         public static let section: CGFloat = 12
         public static let controlGap: CGFloat = 10
@@ -179,11 +177,6 @@ public enum HubDesignSystem {
         public let color: Color
         public let radius: CGFloat
         public let y: CGFloat
-        public init(color: Color, radius: CGFloat, y: CGFloat) {
-            self.color = color
-            self.radius = radius
-            self.y = y
-        }
     }
 
     public enum Elevation {
@@ -349,8 +342,6 @@ public enum HubDesignSystem {
         public static let accent = Palette.accent
         /// Warm indicator tint (test run). Delegates to `Palette.indicator`.
         public static let indicator = Palette.indicator
-        /// Pressed/hover depth for the warm indicator (test run).
-        public static let indicatorDeep = Palette.indicatorDeep
         /// Deeper azure. Delegates to `Palette.accentDeep`.
         public static let accentDeep = Palette.accentDeep
         /// Status success. Delegates to `Palette.success`.
@@ -359,10 +350,6 @@ public enum HubDesignSystem {
         public static let warning = Palette.warning
         /// Status danger. Delegates to `Palette.danger`.
         public static let danger = Palette.danger
-        /// Separator. Delegates to `Palette.separator`.
-        public static let separator = Palette.separator
-        /// Selected stroke — kept as-is this plan (Plan 02 may update).
-        public static let selectedStroke = Color.primary.opacity(0.12)
     }
 
     // MARK: - Selection (legacy "Glass" facade removed 2026-09-18: glassStroke /
@@ -412,13 +399,6 @@ public enum HubDesignSystem {
         public static func micro() -> Font {
             .caption.weight(.medium) // stays ≥ 10 pt after NMH-036
         }
-
-        public static func mono(size _: CGFloat = 13) -> Font {
-            // `size` kept for source compatibility; intentionally ignored so
-            // mono scales with Display text size via the `.body` text style.
-            // Call sites needing lining figures use `.monospacedDigit()` on Text.
-            .body.weight(.medium).monospaced()
-        }
     }
 
     // MARK: - Motion
@@ -427,9 +407,6 @@ public enum HubDesignSystem {
     // returns 0 when Reduce Motion is on (A11Y-07).
 
     public enum Motion {
-        public static let short: Double = 0.15
-        public static let medium: Double = 0.25
-
         public enum DurationTier: Double, Sendable {
             case short = 0.15
             case medium = 0.25

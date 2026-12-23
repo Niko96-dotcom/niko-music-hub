@@ -257,18 +257,6 @@ public struct BatchAudioConversionUpdate: Equatable, Sendable {
     public var status: BatchAudioConversionStatus
     public var fileProgress: Double
     public var overallProgress: Double
-
-    public init(
-        fileID: UUID,
-        status: BatchAudioConversionStatus,
-        fileProgress: Double,
-        overallProgress: Double
-    ) {
-        self.fileID = fileID
-        self.status = status
-        self.fileProgress = fileProgress
-        self.overallProgress = overallProgress
-    }
 }
 
 public struct BatchAudioConversionOutcome: Equatable, Sendable {
@@ -276,18 +264,6 @@ public struct BatchAudioConversionOutcome: Equatable, Sendable {
     public var status: BatchAudioConversionStatus
     public var fileProgress: Double
     public var overallProgress: Double
-
-    public init(
-        file: BatchAudioConversionFile,
-        status: BatchAudioConversionStatus,
-        fileProgress: Double,
-        overallProgress: Double
-    ) {
-        self.file = file
-        self.status = status
-        self.fileProgress = fileProgress
-        self.overallProgress = overallProgress
-    }
 
     public var update: BatchAudioConversionUpdate {
         BatchAudioConversionUpdate(

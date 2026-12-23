@@ -120,11 +120,6 @@ public final class QuickAccessRouter: ObservableObject {
         openSettingsPane = pane
     }
 
-    /// Open in-app Settings → Helpers (helper-missing recovery, NMH-010).
-    public func openSettingsHelpers() {
-        requestSettingsPane(.helpers)
-    }
-
     /// Request the helper-tool Set Up sheet. Feature views route the
     /// `.installHelperTools` recovery action here.
     public func requestHelperToolSetup() {

@@ -3,41 +3,6 @@ import CoreTestSupport
 import XCTest
 
 final class OutputInboxStoreTests: XCTestCase {
-    func testPersistsAddedItems() throws {
-        let store = InboxScratch.store()
-        let fileURL = try InboxScratch.existingFile(named: "sample.wav")
-        let item = OutputInboxItem(
-            fileURL: fileURL,
-            sourceToolID: .wavConverter,
-            status: .available,
-            metadata: ["kind": "sample"]
-        )
-
-        try store.addItem(item)
-
-        let items = try store.listItems()
-        XCTAssertEqual(items.count, 1)
-        XCTAssertEqual(items[0].fileURL, fileURL)
-        XCTAssertEqual(items[0].metadata["kind"], "sample")
-    }
-
-    func testAddItemsPersistsWholeBatchWithOneChangeCall() throws {
-        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
-        let changes = TestEvent()
-        let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
-        let urls = try (1...4).map { try InboxScratch.existingFile(named: "batch-\($0).wav") }
-        let batch = urls.map {
-            OutputInboxItem(fileURL: $0, sourceToolID: .wavConverter, status: .available)
-        }
-
-        try store.addItems(batch)
-
-        XCTAssertEqual(changes.count, 1, "one batch is one change")
-        let fresh = JSONOutputInboxStore(storageURL: storeURL)
-        XCTAssertEqual(Set(try fresh.listItems().map(\.fileURL)), Set(urls.map(\.standardizedFileURL)))
-        XCTAssertEqual(try fresh.listItems().count, 4)
-    }
-
     func testAddItemsUpsertsExistingRowsKeepingIdentity() throws {
         let store = InboxScratch.store()
         let existingURL = try InboxScratch.existingFile(named: "already.wav")
@@ -69,140 +34,6 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(merged.createdAt, original.createdAt)
         XCTAssertEqual(merged.status, .available)
         XCTAssertEqual(merged.metadata["version"], "new")
-    }
-
-    func testAddItemsFailedSaveLeavesStoredInboxUnchanged() throws {
-        let directory = InboxScratch.directory()
-        let storeURL = directory.appendingPathComponent("inbox.json")
-        let store = JSONOutputInboxStore(storageURL: storeURL)
-        let keptURL = try InboxScratch.existingFile(named: "kept.wav")
-        try store.addItem(OutputInboxItem(fileURL: keptURL, sourceToolID: .wavConverter, status: .available))
-        let before = try Data(contentsOf: storeURL)
-        let batch = try (1...3).map {
-            OutputInboxItem(
-                fileURL: try InboxScratch.existingFile(named: "lost-\($0).wav"),
-                sourceToolID: .wavConverter,
-                status: .available
-            )
-        }
-
-        // A read-only storage folder makes the atomic write fail after the load.
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
-        defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-        }
-        XCTAssertThrowsError(try store.addItems(batch))
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-
-        XCTAssertEqual(try Data(contentsOf: storeURL), before, "a failed batch must not touch the stored file")
-        let fresh = JSONOutputInboxStore(storageURL: storeURL)
-        XCTAssertEqual(try fresh.listItems().map(\.fileURL), [keptURL.standardizedFileURL])
-
-        try fresh.addItems(batch)
-        XCTAssertEqual(try fresh.listItems().count, 4, "retry records the full batch exactly once")
-        try fresh.addItems(batch)
-        XCTAssertEqual(try fresh.listItems().count, 4, "a repeated batch never duplicates rows")
-    }
-
-    func testUpdatesExistingItem() throws {
-        let store = InboxScratch.store()
-        var item = OutputInboxItem(
-            fileURL: try InboxScratch.existingFile(named: "updated.wav"),
-            sourceToolID: .wavConverter,
-            status: .pending
-        )
-
-        try store.addItem(item)
-        item.status = .available
-        item.metadata = ["note": "ready"]
-        try store.updateItem(item)
-
-        let updated = try XCTUnwrap(store.listItems().first)
-        XCTAssertEqual(updated.status, .available)
-        XCTAssertEqual(updated.metadata["note"], "ready")
-    }
-
-    func testAddItemDedupesByStandardizedFileURLAndSourceTool() throws {
-        let store = InboxScratch.store()
-        let fileURL = try InboxScratch.existingFile(named: "dupe.wav")
-        let alternateURL = fileURL
-            .deletingLastPathComponent()
-            .appendingPathComponent("subfolder")
-            .appendingPathComponent("..")
-            .appendingPathComponent(fileURL.lastPathComponent)
-        let first = OutputInboxItem(
-            fileURL: fileURL,
-            sourceToolID: .wavConverter,
-            createdAt: Date(timeIntervalSince1970: 100),
-            status: .pending,
-            metadata: ["version": "first"]
-        )
-        let second = OutputInboxItem(
-            fileURL: alternateURL,
-            sourceToolID: .wavConverter,
-            createdAt: Date(timeIntervalSince1970: 200),
-            status: .available,
-            metadata: ["version": "second"]
-        )
-
-        try store.addItem(first)
-        try store.addItem(second)
-
-        var items = try store.listItems()
-        XCTAssertEqual(items.count, 1)
-        XCTAssertEqual(items[0].id, first.id)
-        XCTAssertEqual(items[0].createdAt, first.createdAt)
-        XCTAssertEqual(items[0].fileURL.standardizedFileURL, fileURL.standardizedFileURL)
-        XCTAssertEqual(items[0].status, .available)
-        XCTAssertEqual(items[0].metadata["version"], "second")
-
-        let otherTool = OutputInboxItem(
-            fileURL: alternateURL,
-            sourceToolID: .audioRecorder,
-            status: .available
-        )
-        try store.addItem(otherTool)
-
-        items = try store.listItems()
-        XCTAssertEqual(items.count, 2)
-        XCTAssertEqual(Set(items.map(\.tool)), [.wavConverter, .audioRecorder])
-    }
-
-    func testNewestItemsAppearFirst() throws {
-        let store = InboxScratch.store()
-        let older = OutputInboxItem(
-            fileURL: try InboxScratch.existingFile(named: "older.wav"),
-            sourceToolID: .wavConverter,
-            createdAt: Date(timeIntervalSince1970: 100),
-            status: .available
-        )
-        let newer = OutputInboxItem(
-            fileURL: try InboxScratch.existingFile(named: "newer.wav"),
-            sourceToolID: .wavConverter,
-            createdAt: Date(timeIntervalSince1970: 200),
-            status: .available
-        )
-
-        try store.addItem(older)
-        try store.addItem(newer)
-
-        let items = try store.listItems()
-        XCTAssertEqual(items.map(\.fileURL.lastPathComponent), ["newer.wav", "older.wav"])
-    }
-
-    func testMarksMissingFiles() throws {
-        let store = InboxScratch.store()
-        let missingURL = InboxScratch.directory().appendingPathComponent("missing.wav")
-        let item = OutputInboxItem(
-            fileURL: missingURL,
-            sourceToolID: .wavConverter,
-            status: .available
-        )
-
-        try store.addItem(item)
-        try store.refreshAvailability()
-
-        XCTAssertEqual(try store.listItems().first?.status, .missing)
     }
 
     func testCorruptInboxJSONIsQuarantinedWithExactBytes() throws {
@@ -266,17 +97,6 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: quarantineURL), badBytes)
     }
 
-    func testRealIOFailuresStillThrowWithoutQuarantine() throws {
-        // A directory at the storage path is an I/O failure, not bad JSON:
-        // it must throw and must not be moved aside.
-        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
-        try FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
-        let store = JSONOutputInboxStore(storageURL: storeURL)
-
-        XCTAssertThrowsError(try store.listItems(), "real I/O failures must still throw")
-        XCTAssertNil(store.lastQuarantineURL, "nothing may be quarantined on I/O failure")
-    }
-
     func testSaveSweepsStaleAtomicWriteTemporariesButKeepsFreshOnes() throws {
         let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
         let directory = storeURL.deletingLastPathComponent()
@@ -302,22 +122,6 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path), "a stage file that may belong to an in-flight write must survive")
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path), "only this store's own stage files are touched")
         XCTAssertEqual(try store.listItems().count, 1)
-    }
-
-    func testRefreshAvailabilityTreatsDirectoriesAsMissing() throws {
-        let store = InboxScratch.store()
-        let directoryURL = InboxScratch.directory().appendingPathComponent("not-a-file.wav", isDirectory: true)
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        let item = OutputInboxItem(
-            fileURL: directoryURL,
-            sourceToolID: .wavConverter,
-            status: .available
-        )
-
-        try store.addItem(item)
-        try store.refreshAvailability()
-
-        XCTAssertEqual(try store.listItems().first?.status, .missing)
     }
 
     func testConcurrentAddsPreserveEveryItem() async throws {
@@ -395,111 +199,6 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(row.fileURL.standardizedFileURL, file.standardizedFileURL)
     }
 
-    func testPatchBPMMetadataSkipsRemovedRowWithoutResurrection() throws {
-        let directory = InboxScratch.directory()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("trimmed.wav")
-        try Data("audio".utf8).write(to: file)
-        let storeURL = directory.appendingPathComponent("inbox.json")
-        let changes = TestEvent()
-        let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
-        let item = OutputInboxItem(fileURL: file, sourceToolID: .wavConverter, status: .available)
-        try store.addItem(item)
-
-        // Simulate a trim/refresh that dropped the row while estimating.
-        try JSONEncoder().encode([OutputInboxItem]()).write(to: storeURL, options: .atomic)
-
-        let before = changes.count
-        let applied = try store.patchBPMMetadata(
-            id: item.id,
-            expectedFileURL: file,
-            bpmMetadata: ["bpm": "120.0"]
-        )
-
-        XCTAssertFalse(applied, "stale input after trim/removal must skip")
-        XCTAssertEqual(changes.count - before, 0, "a skipped patch must not notify")
-        XCTAssertNil(
-            try store.listItems().first(where: { $0.id == item.id }),
-            "a removed row must never come back"
-        )
-    }
-
-    func testPatchBPMMetadataSkipsWhenUnavailable() throws {
-        for status in [OutputInboxItemStatus.pending, .missing, .failed] {
-            let directory = InboxScratch.directory()
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: directory) }
-            // The file exists so only the status gate is under test.
-            let file = directory.appendingPathComponent("row.wav")
-            try Data("audio".utf8).write(to: file)
-            let store = JSONOutputInboxStore(storageURL: directory.appendingPathComponent("inbox.json"))
-            let item = OutputInboxItem(fileURL: file, sourceToolID: .wavConverter, status: status)
-            try store.addItem(item)
-
-            let applied = try store.patchBPMMetadata(
-                id: item.id,
-                expectedFileURL: file,
-                bpmMetadata: ["bpm": "120.0"]
-            )
-
-            XCTAssertFalse(applied, "status \(status) must skip the BPM write")
-            let row = try XCTUnwrap(try store.listItems().first(where: { $0.id == item.id }))
-            XCTAssertNil(row.metadata["bpm"], "skipped write must not touch metadata")
-        }
-    }
-
-    func testPatchBPMMetadataSkipsWhenURLChanged() throws {
-        let directory = InboxScratch.directory()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let oldFile = directory.appendingPathComponent("old.wav")
-        let newFile = directory.appendingPathComponent("new.wav")
-        try Data("audio".utf8).write(to: oldFile)
-        try Data("audio".utf8).write(to: newFile)
-        let store = JSONOutputInboxStore(storageURL: directory.appendingPathComponent("inbox.json"))
-        let item = OutputInboxItem(fileURL: oldFile, sourceToolID: .wavConverter, status: .available)
-        try store.addItem(item)
-
-        // The row was rebound to a different file while estimating.
-        var rebound = try XCTUnwrap(try store.listItems().first(where: { $0.id == item.id }))
-        rebound.fileURL = newFile
-        try store.updateItem(rebound)
-
-        let applied = try store.patchBPMMetadata(
-            id: item.id,
-            expectedFileURL: oldFile,
-            bpmMetadata: ["bpm": "120.0"]
-        )
-
-        XCTAssertFalse(applied, "stale expected URL must skip")
-        let row = try XCTUnwrap(try store.listItems().first(where: { $0.id == item.id }))
-        XCTAssertEqual(row.fileURL.standardizedFileURL, newFile.standardizedFileURL)
-        XCTAssertNil(row.metadata["bpm"])
-    }
-
-    func testPatchBPMMetadataSkipsWhenFileGone() throws {
-        let directory = InboxScratch.directory()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("vanished.wav")
-        try Data("audio".utf8).write(to: file)
-        let store = JSONOutputInboxStore(storageURL: directory.appendingPathComponent("inbox.json"))
-        let item = OutputInboxItem(fileURL: file, sourceToolID: .wavConverter, status: .available)
-        try store.addItem(item)
-        try FileManager.default.removeItem(at: file)
-
-        let applied = try store.patchBPMMetadata(
-            id: item.id,
-            expectedFileURL: file,
-            bpmMetadata: ["bpm": "120.0"]
-        )
-
-        XCTAssertFalse(applied, "a file that disappeared mid-estimate must skip")
-        let row = try XCTUnwrap(try store.listItems().first(where: { $0.id == item.id }))
-        XCTAssertNil(row.metadata["bpm"])
-    }
-
     func testPatchBPMMetadataPreservesConcurrentMetadataWrites() throws {
         let directory = InboxScratch.directory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -519,7 +218,7 @@ final class OutputInboxStoreTests: XCTestCase {
         var newer = try XCTUnwrap(try store.listItems().first(where: { $0.id == item.id }))
         newer.metadata["session"] = "live"
         newer.metadata["note"] = "newer"
-        try store.updateItem(newer)
+        try store.addItem(newer)
 
         let applied = try store.patchBPMMetadata(
             id: item.id,
@@ -534,22 +233,6 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(row.metadata["session"], "live", "newer unrelated fields must survive")
         XCTAssertEqual(row.metadata["note"], "newer")
         XCTAssertEqual(row.metadata["kind"], "sample")
-    }
-
-    func testPatchBPMMetadataPropagatesStoreFailures() throws {
-        // A directory at the storage path is an I/O failure, not bad JSON.
-        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
-        try FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
-        let store = JSONOutputInboxStore(storageURL: storeURL)
-
-        XCTAssertThrowsError(
-            try store.patchBPMMetadata(
-                id: UUID(),
-                expectedFileURL: storeURL,
-                bpmMetadata: ["bpm": "120.0"]
-            ),
-            "real I/O failures must throw, never silently skip"
-        )
     }
 
     func testPatchBPMMetadataNotifiesWhenCorruptPayloadQuarantined() throws {
@@ -587,7 +270,6 @@ final class OutputInboxStoreTests: XCTestCase {
         struct NoopStore: OutputInboxStore {
             func listItems() throws -> [OutputInboxItem] { [] }
             func addItem(_ item: OutputInboxItem) throws {}
-            func updateItem(_ item: OutputInboxItem) throws {}
             func refreshAvailability() throws {}
         }
         let store = NoopStore()

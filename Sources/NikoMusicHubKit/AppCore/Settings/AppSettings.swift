@@ -51,14 +51,6 @@ public struct VaultSettings: Equatable, Codable, Sendable {
         case disabled
         case privateBeta
         case friends
-
-        public var label: String {
-            switch self {
-            case .disabled: "Off"
-            case .privateBeta: "Private beta (automatic copies only)"
-            case .friends: "Friends"
-            }
-        }
     }
 
     /// User-meaningful choice shown in Settings instead of rollout modes.
@@ -74,13 +66,6 @@ public struct VaultSettings: Equatable, Codable, Sendable {
             switch self {
             case .keepCopy: "Keep on this Mac"
             case .freeSpace: "Remove from this Mac"
-            }
-        }
-
-        public var description: String {
-            switch self {
-            case .keepCopy: "A backup keeps the folder on this Mac."
-            case .freeSpace: "A backup can remove the folder from this Mac after you confirm."
             }
         }
     }

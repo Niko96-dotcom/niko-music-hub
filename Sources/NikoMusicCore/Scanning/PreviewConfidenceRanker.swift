@@ -83,51 +83,6 @@ public struct PreviewConfidenceRanker: Sendable {
         ranked.first?.id
     }
 
-    /// Returns which comparison step would rank `winner` above `runnerUp`.
-    public func decidingFactor(
-        winner: PreviewCandidate,
-        runnerUp: PreviewCandidate,
-        projectContext: PreviewRankingProjectContext? = nil
-    ) -> PreviewRankingDecidingFactor {
-        if PreviewFilenameSemantics.isSongPreview(winner) != PreviewFilenameSemantics.isSongPreview(runnerUp) {
-            return .songSuitability
-        }
-        if PreviewFilenameSemantics.isSongPreview(winner),
-           Self.isDeliveryLocation(winner) != Self.isDeliveryLocation(runnerUp) {
-            return .deliveryLocation
-        }
-        if winner.confidenceScore != runnerUp.confidenceScore {
-            return .score
-        }
-        let wm = Self.rankingMaturity(for: winner)
-        let rm = Self.rankingMaturity(for: runnerUp)
-        if wm != rm { return .productionMaturity }
-        if winner.namedDeliveryModifiedAt != runnerUp.namedDeliveryModifiedAt { return .recency }
-        let lv = winner.detectedVersionNumber ?? 0
-        let rv = runnerUp.detectedVersionNumber ?? 0
-        if lv != rv { return .version }
-        if projectContext?.anchorCPRVersion != nil,
-           titleTokenMatchCount(PreviewFilenameSemantics.tokens(in: winner.fileName), context: projectContext)
-            != titleTokenMatchCount(PreviewFilenameSemantics.tokens(in: runnerUp.fileName), context: projectContext) {
-            return .titleMatch
-        }
-        if winner.modifiedAt != runnerUp.modifiedAt { return .recency }
-        let le = Self.extensionPreference[winner.fileExtension] ?? 0
-        let re = Self.extensionPreference[runnerUp.fileExtension] ?? 0
-        if le != re { return .extensionFormat }
-        let ld = winner.durationSeconds ?? 0
-        let rd = runnerUp.durationSeconds ?? 0
-        if ld != rd { return .duration }
-        return .filename
-    }
-
-    private static func rankingMaturity(for candidate: PreviewCandidate) -> PreviewProductionMaturity {
-        let maturity = PreviewProductionMaturity.detect(from: candidate.fileName)
-        let identity = candidate.folderRole != .samples && candidate.folderRole != .stems
-            ? PreviewSongIdentity.parse(candidate.fileName) : nil
-        return identity != nil && maturity != .sketch ? .demo : maturity
-    }
-
     private static func isDeliveryLocation(_ candidate: PreviewCandidate) -> Bool {
         candidate.folderRole == .root || candidate.folderRole == .mixdown
     }
@@ -347,20 +302,6 @@ public struct PreviewConfidenceRanker: Sendable {
             deliveryFamily: isDelivery ? identity?.displayTitle.lowercased() : nil
         )
     }
-}
-
-/// Which comparison step separated two preview candidates (after scoring).
-public enum PreviewRankingDecidingFactor: String, Sendable, Equatable, Codable {
-    case songSuitability
-    case deliveryLocation
-    case score
-    case productionMaturity
-    case version
-    case titleMatch
-    case extensionFormat
-    case duration
-    case recency
-    case filename
 }
 
 /// CPR-derived hints so preview ranking tracks the real project version, not orphan demo files.

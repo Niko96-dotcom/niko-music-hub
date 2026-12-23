@@ -32,19 +32,9 @@ public enum DownloadVideoQuality: String, CaseIterable, Codable, Sendable, Ident
 }
 
 public struct DownloadFormatSelection: Equatable, Sendable, Codable {
-    public var mediaKind: DownloadMediaKind
-    public var audioContainer: DownloadAudioContainer
-    public var videoQuality: DownloadVideoQuality
-
-    public init(
-        mediaKind: DownloadMediaKind = .videoWithAudio,
-        audioContainer: DownloadAudioContainer = .mp3,
-        videoQuality: DownloadVideoQuality = .mp4_360
-    ) {
-        self.mediaKind = mediaKind
-        self.audioContainer = audioContainer
-        self.videoQuality = videoQuality
-    }
+    public var mediaKind: DownloadMediaKind = .videoWithAudio
+    public var audioContainer: DownloadAudioContainer = .mp3
+    public var videoQuality: DownloadVideoQuality = .mp4_360
 
     public static let `default` = DownloadFormatSelection()
 

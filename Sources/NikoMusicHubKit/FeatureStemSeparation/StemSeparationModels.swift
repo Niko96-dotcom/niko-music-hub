@@ -43,8 +43,6 @@ public enum StemSeparationResult: Equatable, Sendable {
 }
 
 public protocol StemSeparationBackend: Sendable {
-    var supportedPresets: [StemSeparationPreset] { get }
-
     func separate(
         request: StemSeparationBackendRequest,
         onProgress: @escaping @Sendable (Double, String?) -> Void
@@ -146,11 +144,6 @@ public enum StemRole: String, CaseIterable, Codable, Sendable, Identifiable {
 public struct StemOutput: Equatable, Sendable, Identifiable {
     public let role: StemRole
     public let fileURL: URL
-
-    public init(role: StemRole, fileURL: URL) {
-        self.role = role
-        self.fileURL = fileURL
-    }
 
     public var id: String { role.rawValue }
 }

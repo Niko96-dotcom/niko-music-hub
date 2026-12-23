@@ -14,10 +14,6 @@ final class MockStemSeparationBackend: StemSeparationBackend, @unchecked Sendabl
     var requests: [StemSeparationBackendRequest] { lock.withLock { recordedRequests } }
     var isCanceled: Bool { lock.withLock { canceled } }
 
-    var supportedPresets: [StemSeparationPreset] {
-        StemSeparationPreset.allCases
-    }
-
     func separate(
         request: StemSeparationBackendRequest,
         onProgress: @escaping @Sendable (Double, String?) -> Void

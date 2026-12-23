@@ -129,11 +129,6 @@ public struct SongTitleResolver: Sendable {
         return !stem.isEmpty && folder.compare(stem, options: .caseInsensitive) == .orderedSame
     }
 
-    /// Legacy entry point — folder name only (no preview context).
-    public func displayTitle(fromFolderName name: String) -> String {
-        displayTitle(fromFolderName: name, mainPreview: nil, projectVersions: [])
-    }
-
     public func displayTitle(fromFolderName folderName: String, mainPreview: PreviewCandidate?) -> String {
         displayTitle(fromFolderName: folderName, mainPreview: mainPreview, projectVersions: [])
     }

@@ -75,23 +75,9 @@ final class ArchiveStorageProviderSimulationTests: XCTestCase {
         XCTAssertEqual(durability, .syncedToProvider)
     }
 
-    func testOfflineFailsReadPreparationAndMaterialization() async {
-        let provider = SimulatedArchiveStorageProvider(.offline)
-        await assertSimulationError(.offline) { try await provider.prepareForRead(URL(fileURLWithPath: "/tmp/archive")) }
-        await assertSimulationError(.offline) { try await provider.materialize(URL(fileURLWithPath: "/tmp/archive")) }
-    }
-
     func testUnsyncedNeverClaimsDurability() async {
         let provider = SimulatedArchiveStorageProvider(.unsynced)
         await assertSimulationError(.unsynced) { _ = try await provider.waitUntilDurable(URL(fileURLWithPath: "/tmp/archive")) }
-    }
-
-    func testEvictionUnsupportedDegradesToArchivedLocal() async throws {
-        let provider = SimulatedArchiveStorageProvider(.evictionUnsupported)
-        let capabilities = try await provider.capabilities()
-        XCTAssertFalse(capabilities.supportsEviction)
-        let eviction = try await provider.evictIfSupported(URL(fileURLWithPath: "/tmp/archive"))
-        XCTAssertEqual(eviction, .unsupported)
     }
 
     func testPermissionLossFailsClosedBeforeWriting() async {

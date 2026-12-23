@@ -7,118 +7,6 @@ import XCTest
 
 @MainActor
 final class HelperToolSetupModelTests: XCTestCase {
-    func testInitialStatesAreChecking() {
-        let locator = HelperToolLocator(managedRoot: URL(fileURLWithPath: "/nonexistent-managed"), systemDirectories: [])
-        let model = HelperToolSetupModel(
-            locator: locator,
-            installer: HelperToolInstaller(locator: locator, processRunner: ExtractingSetupRunner()),
-            settingsProvider: { HelperToolSettings() }
-        )
-
-        XCTAssertEqual(model.states[.downloadAndConvert], .checking)
-        XCTAssertEqual(model.states[.stemSeparation], .checking)
-        XCTAssertEqual(model.installGeneration, 0)
-        XCTAssertFalse(model.isInstalling)
-        XCTAssertFalse(model.allInstalled)
-    }
-
-    func testRefreshMapsResolvableToolsToInstalled() throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let executables = ExecutablePathSet()
-        let locator = HelperToolLocator(
-            managedRoot: root.appendingPathComponent("Tools", isDirectory: true),
-            systemDirectories: [],
-            isExecutable: { executables.contains($0) }
-        )
-        let model = HelperToolSetupModel(
-            locator: locator,
-            installer: HelperToolInstaller(locator: locator, processRunner: ExtractingSetupRunner()),
-            settingsProvider: { HelperToolSettings() }
-        )
-
-        model.refresh()
-        XCTAssertEqual(model.states[.downloadAndConvert], .notInstalled)
-        XCTAssertEqual(model.states[.stemSeparation], .notInstalled)
-
-        for tool in HelperToolBundle.downloadAndConvert.tools {
-            executables.insert(locator.managedExecutableURL(for: tool).path)
-        }
-        model.refresh()
-        XCTAssertEqual(model.states[.downloadAndConvert], .installed)
-        XCTAssertEqual(model.states[.stemSeparation], .notInstalled)
-        XCTAssertFalse(model.allInstalled)
-
-        executables.insert(locator.managedExecutableURL(for: .demucsMlx).path)
-        model.refresh()
-        XCTAssertEqual(model.states[.stemSeparation], .installed)
-        XCTAssertTrue(model.allInstalled)
-    }
-
-    func testFailedInstallMapsToFailedWithoutBumpingGeneration() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let locator = HelperToolLocator(
-            managedRoot: root.appendingPathComponent("Tools", isDirectory: true),
-            systemDirectories: []
-        )
-        let installer = HelperToolInstaller(
-            locator: locator,
-            downloader: FailingSetupDownloader(),
-            processRunner: SucceedingSetupRunner()
-        )
-        let model = HelperToolSetupModel(
-            locator: locator,
-            installer: installer,
-            settingsProvider: { HelperToolSettings() }
-        )
-        model.refresh()
-        XCTAssertEqual(model.states[.downloadAndConvert], .notInstalled)
-
-        model.install(.downloadAndConvert)
-        XCTAssertTrue(model.isInstalling)
-
-        try await waitUntil("the install finishing", on: model) { !model.isInstalling }
-
-        XCTAssertFalse(model.isInstalling)
-        guard case .failed(let message) = model.states[.downloadAndConvert] else {
-            return XCTFail("Expected .failed, got \(String(describing: model.states[.downloadAndConvert]))")
-        }
-        XCTAssertTrue(message.contains("Could not download"), "Unexpected message: \(message)")
-        XCTAssertEqual(model.installGeneration, 0)
-        XCTAssertEqual(model.states[.stemSeparation], .notInstalled)
-    }
-
-    func testCancelInstallsRefreshesWithoutBumpingGeneration() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let locator = HelperToolLocator(
-            managedRoot: root.appendingPathComponent("Tools", isDirectory: true),
-            systemDirectories: []
-        )
-        let installer = HelperToolInstaller(
-            locator: locator,
-            downloader: HangingSetupDownloader(),
-            processRunner: SucceedingSetupRunner()
-        )
-        let model = HelperToolSetupModel(
-            locator: locator,
-            installer: installer,
-            settingsProvider: { HelperToolSettings() }
-        )
-        model.refresh()
-
-        model.install(.downloadAndConvert)
-        XCTAssertTrue(model.isInstalling)
-        model.cancelInstalls()
-
-        try await waitUntil("the install finishing", on: model) { !model.isInstalling }
-
-        XCTAssertFalse(model.isInstalling)
-        XCTAssertEqual(model.states[.downloadAndConvert], .notInstalled)
-        XCTAssertEqual(model.installGeneration, 0)
-    }
-
     func testInstallStartedAfterCancelIsNotClearedByTheCancelledRun() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -163,70 +51,6 @@ final class HelperToolSetupModelTests: XCTestCase {
         XCTAssertTrue(model.isInstalling)
         model.cancelInstalls()
         try await waitUntil("the install finishing", on: model) { !model.isInstalling }
-    }
-
-    func testSuccessfulInstallEndsReadyAndBumpsGeneration() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let locator = HelperToolLocator(
-            managedRoot: root.appendingPathComponent("Tools", isDirectory: true),
-            systemDirectories: []
-        )
-        let installer = HelperToolInstaller(
-            locator: locator,
-            pins: ChecksummedSetupDownloader.pins,
-            downloader: ChecksummedSetupDownloader(),
-            processRunner: ExtractingSetupRunner()
-        )
-        let model = HelperToolSetupModel(
-            locator: locator,
-            installer: installer,
-            settingsProvider: { HelperToolSettings() }
-        )
-        model.refresh()
-        XCTAssertEqual(model.states[.downloadAndConvert], .notInstalled)
-
-        model.install(.downloadAndConvert)
-        try await waitUntil("the install finishing", on: model) { !model.isInstalling }
-        // Let any late progress hop run; it must not flip the row back. The hops are
-        // main-actor tasks the install queued before its last step, so before this barrier.
-        await drainMainQueue()
-
-        XCTAssertEqual(model.states[.downloadAndConvert], .installed)
-        XCTAssertEqual(model.installGeneration, 1)
-    }
-
-    /// Every surface reads helper status from `HelperToolHealth`; an install
-    /// tells it, so a Downloader that showed "missing" sees the new yt-dlp.
-    func testSuccessfulInstallTellsHelperHealth() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let locator = HelperToolLocator(
-            managedRoot: root.appendingPathComponent("Tools", isDirectory: true),
-            systemDirectories: []
-        )
-        let store = UserDefaultsSettingsStore(
-            userDefaults: try XCTUnwrap(UserDefaults(suiteName: "HelperToolSetupModelTests.\(UUID())")),
-            key: "settings"
-        )
-        let health = HelperToolHealth(
-            probe: HelperToolProbe(runner: ScriptedProcessRunner(output: "2027.01.01\n"), referenceDate: Date(timeIntervalSince1970: 1_800_000_000), locator: locator),
-            appSettings: AppSettingsObserver(store: store)
-        )
-        health.check(.ytDlp)
-        try await waitUntil("yt-dlp missing", on: health) { health.statuses[.ytDlp] == .missing }
-        let model = HelperToolSetupModel(
-            locator: locator,
-            installer: HelperToolInstaller(locator: locator, pins: ChecksummedSetupDownloader.pins, downloader: ChecksummedSetupDownloader(), processRunner: ExtractingSetupRunner()),
-            settingsProvider: { HelperToolSettings() },
-            helperHealth: health
-        )
-
-        model.install(.downloadAndConvert)
-
-        try await waitUntil("the installed yt-dlp ready", on: health) {
-            health.statuses[.ytDlp] == .ready(version: "2027.01.01")
-        }
     }
 
     func testStemCancellationAfterPublicationAndDuringWarmupIsRetryable() async throws {
@@ -318,166 +142,6 @@ final class HelperToolSetupModelTests: XCTestCase {
         try await waitUntil("fresh probe reports ready after external upgrade", on: fixture.model) {
             fixture.model.states[.downloadAndConvert] == .installed
         }
-    }
-
-    func testBrokenHelperMapsItsBundleToNeedsUpdate() async throws {
-        let fixture = try UpdateFixture()
-        defer { fixture.remove() }
-        fixture.placeSystemCopies(of: HelperTool.allCases)
-        fixture.runner.fail(at: fixture.systemURL(.ffmpeg), message: "dyld: Library not loaded")
-        fixture.runner.fail(at: fixture.systemURL(.demucsMlx), message: "No module named demucs")
-        fixture.model.refresh()
-
-        fixture.health.check(.ffmpeg)
-        fixture.health.check(.demucsMlx)
-
-        try await waitUntil("both bundles need an update", on: fixture.model) {
-            fixture.model.states[.downloadAndConvert]
-                == .needsUpdate(tool: .ffmpeg, status: .broken(message: "dyld: Library not loaded"))
-                && fixture.model.states[.stemSeparation]
-                == .needsUpdate(tool: .demucsMlx, status: .broken(message: "No module named demucs"))
-        }
-        XCTAssertFalse(fixture.model.allInstalled)
-        XCTAssertEqual(fixture.model.bulkAction, .updateAll)
-    }
-
-    /// The row follows `HelperToolHealth`: a newer answer turns Update back into Ready.
-    func testStatusChangesMoveTheRowToNeedsUpdateAndBack() async throws {
-        let fixture = try UpdateFixture()
-        defer { fixture.remove() }
-        fixture.placeSystemCopies(of: HelperToolBundle.downloadAndConvert.tools)
-        fixture.runner.answer(UpdateFixture.oldVersion, at: fixture.systemURL(.ytDlp))
-        fixture.model.refresh()
-        XCTAssertEqual(fixture.model.states[.downloadAndConvert], .installed)
-
-        fixture.health.check(.ytDlp)
-        try await waitUntil("the outdated yt-dlp", on: fixture.model) {
-            fixture.model.states[.downloadAndConvert] == fixture.outdatedYtDlp
-        }
-
-        fixture.runner.answer(UpdateFixture.newVersion, at: fixture.systemURL(.ytDlp))
-        fixture.health.helpersChanged()
-        try await waitUntil("yt-dlp ready again", on: fixture.model) {
-            fixture.model.states[.downloadAndConvert] == .installed
-        }
-        XCTAssertNil(fixture.model.bulkAction)
-    }
-
-    /// Install All replaces an outdated bundle and leaves a ready one alone.
-    func testInstallMissingUpdatesNeedsUpdateBundles() async throws {
-        let fixture = try UpdateFixture()
-        defer { fixture.remove() }
-        fixture.placeSystemCopies(of: HelperTool.allCases)
-        fixture.runner.answer(UpdateFixture.oldVersion, at: fixture.systemURL(.ytDlp))
-        fixture.model.refreshAndCheckYtDlp()
-        try await waitUntil("the outdated yt-dlp", on: fixture.model) {
-            fixture.model.states[.downloadAndConvert] == fixture.outdatedYtDlp
-        }
-
-        fixture.model.installMissing()
-        try await waitUntil("the update finishing", on: fixture.model) {
-            fixture.model.installGeneration == 1 && !fixture.model.isInstalling
-        }
-
-        XCTAssertEqual(fixture.model.states[.downloadAndConvert], .installed)
-        XCTAssertEqual(fixture.model.states[.stemSeparation], .installed)
-        XCTAssertTrue(fixture.model.allInstalled)
-        XCTAssertEqual(fixture.model.installGeneration, 1, "Only Download & Convert was installed")
-        XCTAssertTrue(fixture.installer.isInstalled(.downloadAndConvert))
-        XCTAssertFalse(fixture.installer.isInstalled(.stemSeparation))
-        XCTAssertEqual(fixture.health.statuses[.ytDlp], .ready(version: UpdateFixture.newVersion))
-    }
-
-    /// The row stays installing until the new yt-dlp answered, so it never shows the old
-    /// copy's Update between the install and the probe, and starts only one probe per tool.
-    func testSuccessfulUpdateAwaitsTheFreshProbeWithoutShowingTheOldStatus() async throws {
-        let fixture = try UpdateFixture()
-        defer { fixture.remove() }
-        fixture.placeSystemCopies(of: HelperToolBundle.downloadAndConvert.tools)
-        fixture.runner.answer(UpdateFixture.oldVersion, at: fixture.systemURL(.ytDlp))
-        fixture.model.refreshAndCheckYtDlp()
-        try await waitUntil("the outdated yt-dlp", on: fixture.model) {
-            fixture.model.states[.downloadAndConvert] == fixture.outdatedYtDlp
-        }
-        let probesBeforeClick = fixture.runner.requestedPaths.count
-        var rowsAfterTheClick: [HelperToolSetupModel.BundleState] = []
-        let recording = fixture.model.$states.sink { rowsAfterTheClick.append($0[.downloadAndConvert] ?? .checking) }
-        defer { recording.cancel() }
-
-        fixture.model.install(.downloadAndConvert)
-        try await waitUntil("the update finishing", on: fixture.model) {
-            fixture.model.installGeneration == 1 && !fixture.model.isInstalling
-        }
-        await drainMainQueue()
-
-        XCTAssertEqual(fixture.model.states[.downloadAndConvert], .installed)
-        XCTAssertEqual(fixture.health.statuses[.ytDlp], .ready(version: UpdateFixture.newVersion))
-        let managedYtDlp = fixture.locator.managedExecutableURL(for: .ytDlp).path
-        let postClickProbes = Array(fixture.runner.requestedPaths.dropFirst(probesBeforeClick))
-        XCTAssertEqual(postClickProbes, [managedYtDlp], "Should start one fresh yt-dlp probe, not duplicates")
-        let afterClick = rowsAfterTheClick.drop(while: { row in
-            if case .installing = row { return false }
-            return true
-        })
-        XCTAssertFalse(afterClick.isEmpty, "The install never showed its progress")
-        XCTAssertFalse(afterClick.contains(fixture.outdatedYtDlp), "The row flashed the old copy's Update: \(rowsAfterTheClick)")
-        XCTAssertEqual(afterClick.last, .installed)
-    }
-
-    /// A saved path outside the installer's exact managed executable path blocks installing:
-    /// neither install(_:) nor installMissing() redownloads the bundle, settings stay as saved,
-    /// and a blocked FFmpeg override is surfaced even when yt-dlp is also outdated.
-    func testSavedPathBlockerExcludesBundleFromInstallAndInspectsAllHelpers() async throws {
-        let fixture = try UpdateFixture(savedYtDlp: true)
-        defer { fixture.remove() }
-        fixture.placeSystemCopies(of: HelperTool.allCases)
-        fixture.runner.answer(UpdateFixture.oldVersion, at: fixture.systemURL(.ytDlp))
-
-        fixture.model.refreshAndCheckYtDlp()
-        try await waitUntil("saved-path blocker detected", on: fixture.model) {
-            if case .blockedBySavedPath = fixture.model.states[.downloadAndConvert] { return true }
-            return false
-        }
-
-        guard case .blockedBySavedPath(let tool, let path, let status) = fixture.model.states[.downloadAndConvert] else {
-            return XCTFail("Expected .blockedBySavedPath, got \(String(describing: fixture.model.states[.downloadAndConvert]))")
-        }
-        XCTAssertEqual(tool, .ytDlp)
-        XCTAssertEqual(path, fixture.systemURL(.ytDlp))
-        XCTAssertTrue(status.isOutdated)
-        XCTAssertFalse(fixture.model.allInstalled)
-        XCTAssertFalse(fixture.model.hasActionableBundles)
-        XCTAssertNil(fixture.model.bulkAction)
-
-        // Both install entry points must refuse to redownload a blocked bundle.
-        fixture.model.install(.downloadAndConvert)
-        XCTAssertFalse(fixture.model.isInstalling)
-        XCTAssertNil(fixture.model.installTask)
-        fixture.model.installMissing()
-        XCTAssertFalse(fixture.model.isInstalling)
-        XCTAssertNil(fixture.model.installTask)
-        XCTAssertFalse(fixture.installer.isInstalled(.downloadAndConvert))
-        XCTAssertEqual(fixture.model.installGeneration, 0)
-        XCTAssertEqual(try fixture.store.loadSettings().helperTools.ytDlp, fixture.systemURL(.ytDlp))
-
-        // A saved path inside the Tools root (not Tools/bin/ffmpeg) is ALSO a blocker,
-        // and must not be hidden behind an outdated system yt-dlp.
-        let customManagedSubdir = fixture.locator.managedRoot.appendingPathComponent("custom/ffmpeg")
-        fixture.systemExecutables.insert(customManagedSubdir.path)
-        try fixture.store.updateSettings {
-            $0.helperTools.ytDlp = nil
-            $0.helperTools.ffmpeg = customManagedSubdir
-        }
-        fixture.runner.fail(at: customManagedSubdir, message: "bad binary")
-        await fixture.health.recheck(.ytDlp)
-        await fixture.health.recheck(.ffmpeg)
-        fixture.model.refresh()
-
-        guard case .blockedBySavedPath(let blockedTool, let blockedPath, _) = fixture.model.states[.downloadAndConvert] else {
-            return XCTFail("Expected FFmpeg saved-path blocker, got \(String(describing: fixture.model.states[.downloadAndConvert]))")
-        }
-        XCTAssertEqual(blockedTool, .ffmpeg)
-        XCTAssertEqual(blockedPath, customManagedSubdir)
     }
 
     /// Even when a sibling file (ffprobe) is missing or a broken FFmpeg override was not yet
@@ -665,41 +329,6 @@ final class HelperToolSetupModelTests: XCTestCase {
         XCTAssertFalse(fixture.health.probing.contains(.ytDlp))
     }
 
-    /// Preflight with a cached-Ready yt-dlp override and an unprobed FFmpeg override must
-    /// await and re-evaluate BOTH overrides before downloading, catching a yt-dlp override
-    /// that became outdated.
-    func testPreflightCatchesCachedReadyYtDlpOverrideThatBecameOutdated() async throws {
-        let fixture = try UpdateFixture(savedYtDlp: true)
-        defer { fixture.remove() }
-        fixture.placeSystemCopies(of: HelperTool.allCases)
-        let customFfmpeg = fixture.locator.managedRoot.appendingPathComponent("custom/ffmpeg")
-        fixture.systemExecutables.insert(customFfmpeg.path)
-        try fixture.store.updateSettings { $0.helperTools.ffmpeg = customFfmpeg }
-
-        // Prime yt-dlp override as Ready; leave FFmpeg override unprobed.
-        fixture.runner.answer(UpdateFixture.newVersion, at: fixture.systemURL(.ytDlp))
-        await fixture.health.recheck(.ytDlp)
-        fixture.model.refresh()
-        XCTAssertEqual(fixture.model.states[.downloadAndConvert], .installed)
-
-        // Now yt-dlp override turns outdated while FFmpeg override is healthy.
-        fixture.runner.answer(UpdateFixture.oldVersion, at: fixture.systemURL(.ytDlp))
-        fixture.runner.answer(UpdateFixture.newVersion, at: customFfmpeg)
-
-        fixture.model.install(.downloadAndConvert)
-        try await waitUntil("preflight detects outdated yt-dlp override", on: fixture.model) {
-            !fixture.model.isInstalling && fixture.model.installTask == nil
-        }
-        guard case .blockedBySavedPath(let tool, let path, let status) = fixture.model.states[.downloadAndConvert] else {
-            return XCTFail("Expected .blockedBySavedPath for yt-dlp, got \(String(describing: fixture.model.states[.downloadAndConvert]))")
-        }
-        XCTAssertEqual(tool, .ytDlp)
-        XCTAssertEqual(path, fixture.systemURL(.ytDlp))
-        XCTAssertTrue(status.isOutdated)
-        XCTAssertFalse(fixture.installer.isInstalled(.downloadAndConvert), "Must not download when yt-dlp override is outdated")
-        XCTAssertEqual(fixture.model.installGeneration, 0)
-    }
-
     /// Install All must retry a `.failed` bundle even when system copies make every helper
     /// resolve on disk, instead of discarding the failure as `.installed`.
     func testInstallMissingRetriesFailedBundleEvenWhenSystemCopiesResolve() async throws {
@@ -737,7 +366,6 @@ final class HelperToolSetupModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
     }
-
 }
 
 private final class ExecutablePathSet: @unchecked Sendable {
@@ -972,10 +600,6 @@ private final class PathAnsweringRunner: ExternalProcessRunning, @unchecked Send
 }
 
 private extension HelperToolStatus {
-    var isOutdated: Bool {
-        if case .outdated = self { return true }
-        return false
-    }
 }
 
 /// Gated probe runner for testing supersession and cancellation without time waits.

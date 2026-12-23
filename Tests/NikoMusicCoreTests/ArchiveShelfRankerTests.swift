@@ -11,15 +11,6 @@ final class ArchiveShelfRankerTests: XCTestCase {
         XCTAssertEqual(ranked.map(\.originalFolderName), ["Newer", "Older"])
     }
 
-    func testRecentCPROrdersByNewestProjectFile() throws {
-        let oldDate = Date(timeIntervalSince1970: 1_000)
-        let newDate = Date(timeIntervalSince1970: 2_000)
-        let older = makeSong(name: "Older", previewModified: newDate, cprModified: oldDate)
-        let newer = makeSong(name: "Newer", previewModified: oldDate, cprModified: newDate)
-        let ranked = ArchiveShelfRanker.recentCPRActivity([older, newer])
-        XCTAssertEqual(ranked.map(\.originalFolderName), ["Newer", "Older"])
-    }
-
     func testQuietSongsSurfacesStaleUnfinishedWorkOldestFirst() throws {
         let now = Date(timeIntervalSince1970: 100 * 86_400)
         let fortyDaysAgo = now.addingTimeInterval(-40 * 86_400)

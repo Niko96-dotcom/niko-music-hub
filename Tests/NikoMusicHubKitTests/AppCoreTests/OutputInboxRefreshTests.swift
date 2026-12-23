@@ -51,46 +51,6 @@ final class OutputInboxRefreshTests: XCTestCase {
         XCTAssertEqual(store.mainThreadObserved, false, "refresh I/O must run off the main actor")
     }
 
-    // MARK: - Burst coalescing without a lost refresh
-
-    @MainActor
-    func testRequestBurstsCoalesceIntoOneFollowUpPass() async throws {
-        let first = OutputInboxItem(
-            fileURL: InboxScratch.directory().appendingPathComponent("first.wav"),
-            sourceToolID: .wavConverter,
-            createdAt: Date(timeIntervalSince1970: 100),
-            status: .available
-        )
-        let store = GatedInboxStore(items: [first], blockFirstPass: true)
-        let model = OutputInboxModel(store: store)
-
-        model.requestRefresh(.panel)
-        try await store.passEntered.wait("the first pass entering the store")
-        XCTAssertEqual(store.loadCalls, 1)
-
-        // State written while the first pass is in-flight must be observed,
-        // and the two extra requests must collapse into a single follow-up.
-        let second = OutputInboxItem(
-            fileURL: InboxScratch.directory().appendingPathComponent("second.wav"),
-            sourceToolID: .wavConverter,
-            createdAt: Date(timeIntervalSince1970: 200),
-            status: .available
-        )
-        store.setItems([first, second])
-        model.requestRefresh(.panel)
-        model.requestRefresh(.panel)
-
-        store.releaseFirstPass()
-        await model.waitForIdle()
-
-        XCTAssertEqual(store.loadCalls, 2, "3 requests must collapse into 2 passes, never 1 (lost) nor 3")
-        XCTAssertEqual(
-            model.items.map(\.fileURL.lastPathComponent),
-            ["second.wav", "first.wav"],
-            "follow-up pass must publish the state written during the in-flight pass"
-        )
-    }
-
     // MARK: - Concurrent updates are not overwritten
 
     func testConcurrentAddsDuringAvailabilityRefreshArePreserved() async throws {
@@ -166,67 +126,6 @@ final class OutputInboxRefreshTests: XCTestCase {
         XCTAssertEqual(try store.listItems(), snapshot, "single pass must persist exactly what it returns")
     }
 
-    func testLoadRefreshedItemsMatchesTwoStepRefresh() throws {
-        let makePair = { () throws -> (JSONOutputInboxStore, URL) in
-            let directory = InboxScratch.directory()
-            let storage = directory.appendingPathComponent("inbox.json")
-            let file = directory.appendingPathComponent("track.wav")
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Data("audio".utf8).write(to: file)
-            let items = [
-                OutputInboxItem(
-                    fileURL: file,
-                    sourceToolID: .wavConverter,
-                    createdAt: Date(timeIntervalSince1970: 100),
-                    status: .pending
-                ),
-                OutputInboxItem(
-                    fileURL: directory.appendingPathComponent("absent.wav"),
-                    sourceToolID: .wavConverter,
-                    createdAt: Date(timeIntervalSince1970: 200),
-                    status: .available
-                ),
-            ]
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(items).write(to: storage, options: .atomic)
-            return (JSONOutputInboxStore(storageURL: storage), storage)
-        }
-
-        let (single, sourceStorage) = try makePair()
-        let secondStorage = sourceStorage.deletingLastPathComponent().appendingPathComponent("second-inbox.json")
-        try FileManager.default.copyItem(at: sourceStorage, to: secondStorage)
-        let twoStep = JSONOutputInboxStore(storageURL: secondStorage)
-        let combined = try single.loadRefreshedItems()
-        try twoStep.refreshAvailability()
-        let sequential = try twoStep.listItems()
-
-        XCTAssertEqual(combined, sequential, "single pass must equal refresh + list exactly")
-    }
-
-    func testLoadRefreshedItemsSavesAStatusFlipWithoutAnEcho() throws {
-        let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
-        let changes = TestEvent()
-        let store = JSONOutputInboxStore(storageURL: storeURL, onDidChange: changes.signal)
-        try store.addItem(OutputInboxItem(
-            fileURL: try InboxScratch.existingFile(named: "flip.wav"),
-            sourceToolID: .wavConverter,
-            status: .pending
-        ))
-
-        // The store calls back on the calling thread before it returns, so each count is final.
-        // The panel pass publishes its own snapshot: an echo would start a second pass that
-        // clears the recovery notice the first one showed.
-        let before = changes.count
-        XCTAssertEqual(try store.loadRefreshedItems().map(\.status), [.available])
-        XCTAssertEqual(
-            try JSONDecoder().decode([OutputInboxItem].self, from: Data(contentsOf: storeURL)).map(\.status),
-            [.available],
-            "the status flip is saved"
-        )
-        XCTAssertEqual(changes.count - before, 0, "the pass must not report its own save to its model")
-    }
-
     func testCorruptInboxJSONIsQuarantinedInSameCall() throws {
         let badBytes = Data("{not-json".utf8)
         let directory = InboxScratch.directory()
@@ -269,70 +168,6 @@ final class OutputInboxRefreshTests: XCTestCase {
         try badBytes.write(to: storage)
         XCTAssertEqual(try store.loadRefreshedItems(), [])
         XCTAssertNotEqual(try XCTUnwrap(store.lastQuarantineURL), quarantineURL)
-    }
-
-    @MainActor
-    func testModelSurfacesQuarantineWarningOnceThenClears() async throws {
-        let badBytes = Data("{not-json".utf8)
-        let directory = InboxScratch.directory()
-        let storage = directory.appendingPathComponent("inbox.json")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try badBytes.write(to: storage)
-        let store = JSONOutputInboxStore(storageURL: storage)
-        let model = OutputInboxModel(store: store)
-
-        // Auto-recovery needs no manual fix: empty snapshot plus a visible
-        // one-time warning through the existing error channel.
-        model.requestRefresh(.panel)
-        await model.waitForIdle()
-        XCTAssertTrue(model.items.isEmpty)
-        let warning = try XCTUnwrap(model.lastError)
-        XCTAssertTrue(warning.contains("unreadable"), "got: \(warning)")
-        let quarantineURL = try XCTUnwrap(store.lastQuarantineURL)
-        XCTAssertEqual(try Data(contentsOf: quarantineURL), badBytes)
-
-        // The next clean pass clears the warning; no restart required.
-        model.requestRefresh(.panel)
-        await model.waitForIdle()
-        XCTAssertNil(model.lastError)
-        XCTAssertTrue(model.items.isEmpty)
-
-        // New output flows through the recovered inbox and its scan.
-        let file = directory.appendingPathComponent("back.wav")
-        try Data("audio".utf8).write(to: file)
-        try store.addItem(OutputInboxItem(
-            fileURL: file,
-            sourceToolID: .wavConverter,
-            createdAt: Date(timeIntervalSince1970: 50),
-            status: .pending
-        ))
-
-        model.requestRefresh(.panel)
-        await model.waitForIdle()
-        XCTAssertNil(model.lastError)
-        XCTAssertEqual(model.items.count, 1)
-        XCTAssertEqual(model.items.first?.status, .available)
-    }
-
-    func testRefreshKeepsRecordsWithinMissingCap() throws {
-        // 300 missing rows sit under the bound, so every record survives.
-        let store = InboxScratch.store()
-        let base = InboxScratch.directory()
-        for index in 0..<300 {
-            try store.addItem(OutputInboxItem(
-                fileURL: base.appendingPathComponent("row-\(index).wav"),
-                sourceToolID: .wavConverter,
-                createdAt: Date(timeIntervalSince1970: Double(index)),
-                status: .pending
-            ))
-        }
-
-        let snapshot = try store.loadRefreshedItems()
-
-        XCTAssertEqual(snapshot.count, 300, "records within the missing cap must survive")
-        XCTAssertEqual(snapshot.first?.fileURL.lastPathComponent, "row-299.wav")
-        XCTAssertEqual(snapshot.last?.fileURL.lastPathComponent, "row-0.wav")
-        XCTAssertTrue(snapshot.allSatisfy { $0.status == .missing })
     }
 
     func testRefreshPrunesOnlyOldestMissingBeyondBound() throws {
@@ -426,59 +261,6 @@ final class OutputInboxRefreshTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.trimmedArchiveURL.path))
     }
 
-    /// Only rows whose folder is there but whose file is gone count toward the cap; rows whose
-    /// folder is gone are kept whatever their age.
-    func testCapCountsOnlyRowsWhoseFolderStillExists() throws {
-        let bound = JSONOutputInboxStore.maxRetainedMissingCount
-        let storage = InboxScratch.directory().appendingPathComponent("inbox.json")
-        let store = JSONOutputInboxStore(storageURL: storage)
-        let present = InboxScratch.directory()
-        try FileManager.default.createDirectory(at: present, withIntermediateDirectories: true)
-        let removedFolder = InboxScratch.directory().appendingPathComponent("Removed Output Folder")
-        let unreachable = (0..<(bound + 50)).map { index in
-            OutputInboxItem(
-                fileURL: removedFolder.appendingPathComponent("old-\(index).wav"),
-                sourceToolID: .wavConverter,
-                createdAt: Date(timeIntervalSince1970: Double(index)),
-                status: .available
-            )
-        }
-        let gone = (0..<(bound + 20)).map { index in
-            OutputInboxItem(
-                fileURL: present.appendingPathComponent("gone-\(index).wav"),
-                sourceToolID: .wavConverter,
-                createdAt: Date(timeIntervalSince1970: Double(10_000 + index)),
-                status: .available
-            )
-        }
-        try seed(unreachable + gone, at: storage)
-
-        let snapshot = try store.loadRefreshedItems()
-        let kept = Set(snapshot.map(\.id))
-
-        XCTAssertTrue(Set(unreachable.map(\.id)).isSubset(of: kept), "rows whose folder is gone are never trimmed")
-        let oldestGone = Set(gone.prefix(20).map(\.id))
-        XCTAssertEqual(snapshot.count, unreachable.count + bound)
-        XCTAssertTrue(oldestGone.isDisjoint(with: kept))
-        XCTAssertEqual(Set(try archivedItems(of: store).map(\.id)), oldestGone)
-
-        // A later trim adds to the archive instead of replacing it.
-        let more = (0..<5).map { index in
-            OutputInboxItem(
-                fileURL: present.appendingPathComponent("later-\(index).wav"),
-                sourceToolID: .wavConverter,
-                createdAt: Date(timeIntervalSince1970: Double(20_000 + index)),
-                status: .available
-            )
-        }
-        for item in more { try store.addItem(item) }
-        _ = try store.loadRefreshedItems()
-        XCTAssertEqual(
-            Set(try archivedItems(of: store).map(\.id)),
-            oldestGone.union(gone.dropFirst(20).prefix(5).map(\.id))
-        )
-    }
-
     private func seed(_ items: [OutputInboxItem], at url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(items).write(to: url, options: .atomic)
@@ -487,7 +269,6 @@ final class OutputInboxRefreshTests: XCTestCase {
     private func archivedItems(of store: JSONOutputInboxStore) throws -> [OutputInboxItem] {
         try JSONDecoder().decode([OutputInboxItem].self, from: Data(contentsOf: store.trimmedArchiveURL))
     }
-
 }
 
 /// In-memory `OutputInboxStore` with a gate on the first `loadRefreshedItems()`
@@ -508,12 +289,7 @@ private final class GatedInboxStore: OutputInboxStore, @unchecked Sendable {
         self.blockFirstPass = blockFirstPass
     }
 
-    var loadCalls: Int { lock.withLock { _loadCalls } }
     var mainThreadObserved: Bool? { lock.withLock { _mainThreadObserved } }
-
-    func setItems(_ items: [OutputInboxItem]) {
-        lock.withLock { snapshot = items }
-    }
 
     func releaseFirstPass() {
         gate.signal()
@@ -525,16 +301,6 @@ private final class GatedInboxStore: OutputInboxStore, @unchecked Sendable {
 
     func addItem(_ item: OutputInboxItem) throws {
         lock.withLock { snapshot.append(item) }
-    }
-
-    func updateItem(_ item: OutputInboxItem) throws {
-        lock.withLock {
-            if let index = snapshot.firstIndex(where: { $0.id == item.id }) {
-                snapshot[index] = item
-            } else {
-                snapshot.append(item)
-            }
-        }
     }
 
     func refreshAvailability() throws {

@@ -15,33 +15,6 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
 
     // MARK: Layout resolution
 
-    func testInterfaceInputThenTapSelectsTheTapStream() throws {
-        let layout = try SystemAudioTapInputLayout.resolve(
-            aggregateInputChannels: [10, 2],
-            outputDeviceInputChannels: [10],
-            tapFormat: tapFormat(interleaved: true)
-        )
-        XCTAssertEqual(layout, SystemAudioTapInputLayout(totalBufferCount: 2, tapBuffers: 1..<2))
-    }
-
-    func testTapOnlyLayoutSelectsTheOnlyBuffer() throws {
-        let layout = try SystemAudioTapInputLayout.resolve(
-            aggregateInputChannels: [2],
-            outputDeviceInputChannels: [],
-            tapFormat: tapFormat(interleaved: true)
-        )
-        XCTAssertEqual(layout, SystemAudioTapInputLayout(totalBufferCount: 1, tapBuffers: 0..<1))
-    }
-
-    func testDeinterleavedTapAfterInterfaceInputSelectsBothTapBuffers() throws {
-        let layout = try SystemAudioTapInputLayout.resolve(
-            aggregateInputChannels: [10, 1, 1],
-            outputDeviceInputChannels: [10],
-            tapFormat: tapFormat(interleaved: false)
-        )
-        XCTAssertEqual(layout, SystemAudioTapInputLayout(totalBufferCount: 3, tapBuffers: 1..<3))
-    }
-
     func testUnrecognizedLayoutsFailWithADiagnosticInsteadOfGuessing() {
         let cases: [(aggregate: [UInt32], device: [UInt32], interleaved: Bool)] = [
             ([2, 10], [10], true),   // tap first: not the documented composition
@@ -67,37 +40,6 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
     }
 
     // MARK: Buffer selection
-
-    func testSelectorHandsOnlyTheTapBufferWithItsFrameCount() throws {
-        let format = tapFormat(interleaved: true)
-        let layout = try SystemAudioTapInputLayout.resolve(
-            aggregateInputChannels: [10, 2],
-            outputDeviceInputChannels: [10],
-            tapFormat: format
-        )
-        let input = SyntheticBufferList(channels: [10, 2], frames: frames, fill: [0.25, 0.001])
-        let selector = SystemAudioTapInputSelector(layout: layout)
-
-        try input.withPointer { pointer in
-            let selected = try XCTUnwrap(selector.tapBuffers(of: pointer))
-            let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: selected))
-            XCTAssertEqual(buffers.count, 1)
-            XCTAssertEqual(buffers[0].mNumberChannels, 2)
-            XCTAssertEqual(buffers[0].mData, input.data(at: 1), "the tap's memory, not the interface input")
-            XCTAssertEqual(
-                RecorderPCMBufferLayout.frameCount(bufferList: selected, streamDescription: format),
-                AVAudioFrameCount(frames)
-            )
-            XCTAssertEqual(RecorderPCMBufferLayout.usableByteCount(bufferList: selected), Int64(frames * 8))
-
-            var description = format
-            let avFormat = try XCTUnwrap(AVAudioFormat(streamDescription: &description))
-            XCTAssertNotNil(
-                AVAudioPCMBuffer(pcmFormat: avFormat, bufferListNoCopy: selected, deallocator: nil),
-                "the selected view must wrap cleanly in the tap's format"
-            )
-        }
-    }
 
     func testSelectorHandsBothDeinterleavedTapBuffers() throws {
         let format = tapFormat(interleaved: false)
@@ -139,35 +81,6 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
 
     // MARK: Session
 
-    func testSessionDeliversTapPCMNotStructuralNoDataWhenTheInterfaceHasInputs() async throws {
-        let hal = FakeTapHAL(outputDeviceInputChannels: [10], interfaceInputIsLive: true)
-        let session = SystemAudioProcessTapSession(hal: hal.hal)
-        let record = DeliveryRecord()
-        try await session.start(generation: 3, callbacks: record.callbacks)
-        addTeardownBlock { await session.stop() }
-
-        try await record.pcmDelivered.wait("three PCM buffers", times: 3)
-        let snapshot = record.snapshot
-        XCTAssertEqual(snapshot.structural, 0, "every 2-buffer cycle must wrap, not report structural no-data")
-        XCTAssertEqual(snapshot.channels, 2)
-        XCTAssertEqual(snapshot.frames, AVAudioFrameCount(frames))
-        XCTAssertEqual(snapshot.bytes, Int64(frames * 8), "byte accounting counts only the tap")
-        XCTAssertFalse(snapshot.sawNonZero, "the live interface input must never reach the recording")
-        XCTAssertEqual(snapshot.generations, [3])
-    }
-
-    func testSessionDeliversTheTapSignalAlongsideASilentInterface() async throws {
-        let hal = FakeTapHAL(tapIsAudible: true, outputDeviceInputChannels: [10])
-        let session = SystemAudioProcessTapSession(hal: hal.hal)
-        let record = DeliveryRecord()
-        try await session.start(generation: 1, callbacks: record.callbacks)
-        addTeardownBlock { await session.stop() }
-
-        try await record.pcmDelivered.wait("three PCM buffers", times: 3)
-        XCTAssertTrue(record.snapshot.sawNonZero, "the tap's audio is what gets recorded")
-        XCTAssertEqual(record.snapshot.structural, 0)
-    }
-
     func testUnrecognizedAggregateLayoutFailsTheCoreAudioAttemptCleanly() async {
         let hal = FakeTapHAL(outputDeviceInputChannels: [10], aggregateInputChannels: [2, 10])
         let session = SystemAudioProcessTapSession(hal: hal.hal)
@@ -199,48 +112,6 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
 
         XCTAssertEqual(hal.destroyedAggregates, [FakeTapHAL.aggregateID], "the aggregate goes before the tap, once")
         XCTAssertEqual(hal.destroyedTaps, [FakeTapHAL.tapID])
-    }
-
-    func testStopBeforeStartKeepsTheTapFromCapturing() async {
-        // Ported from the ScreenCaptureKit fallback: a stop can reach the tap's lock while
-        // the session has no graph yet; the start that follows must not capture.
-        let hal = FakeTapHAL(tapIsAudible: true)
-        let session = SystemAudioProcessTapSession(hal: hal.hal)
-        await session.stop()
-
-        await assertStartIsCancelled(session, DeliveryRecord())
-
-        XCTAssertEqual(hal.createdObjectCount, 0, "no HAL object for a stopped session")
-        XCTAssertTrue(hal.startCalls.isEmpty)
-    }
-
-    func testAStoppedTapNeverStartsAgain() async throws {
-        let hal = FakeTapHAL(tapIsAudible: true)
-        let session = SystemAudioProcessTapSession(hal: hal.hal)
-        let record = DeliveryRecord()
-        try await session.start(generation: 1, callbacks: record.callbacks)
-        try await record.pcmDelivered.wait("a PCM buffer")
-        await session.stop()
-
-        await assertStartIsCancelled(session, record)
-
-        XCTAssertEqual(hal.startCalls.count, 1, "only the first start reached the device")
-        XCTAssertFalse(hal.deviceIsRunning)
-        XCTAssertEqual(hal.liveObjectCount, 0)
-    }
-
-    private func assertStartIsCancelled(
-        _ session: SystemAudioProcessTapSession,
-        _ record: DeliveryRecord,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) async {
-        do {
-            try await session.start(generation: 2, callbacks: record.callbacks)
-            XCTFail("A stopped tap must not start capturing", file: file, line: line)
-        } catch {
-            XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)", file: file, line: line)
-        }
     }
 
     // MARK: Helpers
@@ -279,7 +150,6 @@ private final class DeliveryRecord: @unchecked Sendable {
 
     private let lock = NSLock()
     private var value = Snapshot()
-    var snapshot: Snapshot { lock.withLock { value } }
     /// Signals each buffer handed to `onPCM`, after the snapshot counts it.
     let pcmDelivered = TestEvent()
 

@@ -121,22 +121,7 @@ enum MusicSearchMatcher {
 
     static func matches(song: Song, queryTokens: [String]) -> Bool {
         guard !queryTokens.isEmpty else { return true }
-        return matchScore(song: song, queryTokens: queryTokens) > 0
-    }
-
-    static func matches(precomputed fields: IndexedFields, queryTokens: [String]) -> Bool {
-        guard !queryTokens.isEmpty else { return true }
-        return matchScore(precomputed: fields, queryTokens: queryTokens) > 0
-    }
-
-    static func matchScore(song: Song, queryTokens: [String]) -> Int {
-        matchDetails(song: song, queryTokens: queryTokens)
-            .reduce(0) { $0 + $1.score }
-    }
-
-    static func matchScore(precomputed fields: IndexedFields, queryTokens: [String]) -> Int {
-        matchDetails(precomputed: fields, queryTokens: queryTokens)
-            .reduce(0) { $0 + $1.score }
+        return !matchDetails(song: song, queryTokens: queryTokens).isEmpty
     }
 
     static func matchDetails(song: Song, queryTokens: [String]) -> [MusicSearchMatchDetail] {
@@ -311,8 +296,7 @@ enum MusicSearchMatcher {
 
     /// Bounded subsequence check for fuzzy matching: the needle must occur
     /// in order inside a window of at most `2 * needle.count` characters.
-    /// `isSubsequence(_:in:)` itself is unchanged in meaning; this helper
-    /// additionally rejects letters spread thinly across a long field.
+    /// The window rejects letters spread thinly across a long field.
     /// The minimal window is computed exactly (greedy match per start
     /// position ends earliest for that start, so the minimum over starts
     /// is the true minimum), not greedy-from-first-occurrence.
@@ -363,37 +347,6 @@ enum MusicSearchMatcher {
             }
         }
         return false
-    }
-
-    static func isSubsequence(_ needle: String, in haystack: String) -> Bool {
-        guard !needle.isEmpty else { return true }
-        // Normalized ASCII tokens have one byte per Character. Restrict the needle
-        // to alphanumerics so raw CRLF grapheme clusters still use the Unicode path.
-        if needle.utf8.allSatisfy({ (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) }),
-           haystack.utf8.allSatisfy({ $0 < 0x80 }) {
-            var remaining = haystack.utf8.makeIterator()
-            for byte in needle.utf8 {
-                var found = false
-                while let candidate = remaining.next() {
-                    if candidate == byte {
-                        found = true
-                        break
-                    }
-                }
-                if !found { return false }
-            }
-            return true
-        }
-        var hayIndex = haystack.startIndex
-        for character in needle {
-            guard hayIndex < haystack.endIndex else { return false }
-            while hayIndex < haystack.endIndex, haystack[hayIndex] != character {
-                hayIndex = haystack.index(after: hayIndex)
-            }
-            guard hayIndex < haystack.endIndex else { return false }
-            hayIndex = haystack.index(after: hayIndex)
-        }
-        return true
     }
 
     private static func fuzzyEditDistanceMatch(

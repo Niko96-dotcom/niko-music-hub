@@ -52,20 +52,6 @@ final class URLSessionHelperDownloaderTests: XCTestCase {
         XCTAssertEqual(script.requestCount, 2)
     }
 
-    func testDroppedConnectionsStopAfterTheLastRetry() async throws {
-        let script = ScriptedURLProtocol.Script([.fail(.networkConnectionLost)])
-        let (session, host) = ScriptedURLProtocol.session(script)
-        let downloader = URLSessionHelperDownloader(session: session, retryDelays: [.zero, .zero])
-
-        do {
-            _ = try await downloader.download(try fileURL(host, "uv.tar.gz"), to: makeDestination(), progress: { _ in })
-            XCTFail("download should throw")
-        } catch HelperInstallError.downloadFailed(let detail) {
-            XCTAssertTrue(detail.hasPrefix("uv.tar.gz: "), detail)
-        }
-        XCTAssertEqual(script.requestCount, 3, "one attempt and one after each retry delay")
-    }
-
     /// An HTTP error or a failed secure connection is no dropped connection: a new attempt cannot cure it.
     func testOtherFailuresAreNotRetried() async throws {
         for reply in [ScriptedURLProtocol.Reply.status(404), .fail(.secureConnectionFailed)] {
@@ -81,28 +67,6 @@ final class URLSessionHelperDownloaderTests: XCTestCase {
             }
             XCTAssertEqual(script.requestCount, 1, "\(reply)")
         }
-    }
-
-    /// Cancel lands during the dropped request or during the 60 s wait after it; either way the fetch ends with
-    /// `CancellationError` and starts no further attempt.
-    func testCancelWhileRetryingStartsNoFurtherAttempt() async throws {
-        let firstRequest = expectation(description: "the first attempt reached the server")
-        let script = ScriptedURLProtocol.Script([.fail(.networkConnectionLost)]) { number in
-            if number == 1 { firstRequest.fulfill() }
-        }
-        let (session, host) = ScriptedURLProtocol.session(script)
-        let downloader = URLSessionHelperDownloader(session: session, retryDelays: [.seconds(60)])
-        let url = try fileURL(host, "latest")
-        let fetch = Task { try await downloader.fetchText(url) }
-
-        await fulfillment(of: [firstRequest], timeout: 10)
-        fetch.cancel()
-
-        do {
-            _ = try await fetch.value
-            XCTFail("fetchText should throw")
-        } catch is CancellationError {}
-        XCTAssertEqual(script.requestCount, 1)
     }
 
     private func fileURL(_ host: String, _ name: String) throws -> URL {

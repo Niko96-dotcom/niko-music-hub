@@ -20,14 +20,6 @@ public enum OutputHandoff {
         isRevealable(item, fileManager: fileManager)
     }
 
-    /// Returns true when the output can safely leave the app as a drag payload.
-    public static func isDragReady(
-        _ item: OutputInboxItem,
-        fileManager: FileManager = .default
-    ) -> Bool {
-        dragFileURL(for: item, fileManager: fileManager) != nil
-    }
-
     /// Returns the verified file URL to expose through NSItemProvider.
     public static func dragFileURL(
         for item: OutputInboxItem,

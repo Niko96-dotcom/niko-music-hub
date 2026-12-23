@@ -168,18 +168,6 @@ final class ArchivePreviewPlayer: ObservableObject {
         playbackIntentActive = false
     }
 
-    /// Detail-view metadata warmup. This deliberately avoids constructing an AVPlayer or
-    /// running hook analysis: both can trigger expensive audio-file work and must stay off
-    /// the first rendered frame of a song detail view.
-    func prefetch(url: URL?) {
-        guard let url else {
-            stop()
-            return
-        }
-        bind(url: url)
-        scheduleMetadataWarmup(for: url, includesHook: false)
-    }
-
     /// Allocates playback resources only for an explicit transport action. Duration is warmed
     /// in the background; hook analysis waits until playback is requested.
     func prepare(url: URL?) {

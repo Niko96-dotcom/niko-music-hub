@@ -8,6 +8,4 @@ package final class FailingArchiveRootWatcher: ArchiveRootWatching, Sendable {
     package func setRoots(_ roots: [URL], onChange: @escaping @MainActor (ArchiveRootWatchEvent) -> Void) -> Bool {
         false
     }
-
-    package func stop() {}
 }

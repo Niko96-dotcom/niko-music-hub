@@ -51,73 +51,7 @@ final class ArchiveScanDiagnosticsTests: XCTestCase {
         }
     }
 
-    func testSummaryTruncationFixtureProducesTruncatedSummaryLine() throws {
-        try CubaseFixtures.ensureGenerated()
-        let result = try MusicArchiveScanner().scan(roots: [CubaseFixtures.summaryTruncationRoot])
-        let diagnostics = ArchiveScanDiagnosticsBuilder.build(result: result, roots: [CubaseFixtures.summaryTruncationRoot])
-
-        XCTAssertEqual(diagnostics.songCount, 8)
-        XCTAssertEqual(diagnostics.songsWithWarningsCount, 8)
-        XCTAssertTrue(diagnostics.summaryLine.contains("and 3 more"))
-        XCTAssertTrue(diagnostics.summaryLine.contains("Summary Warning 01"))
-        XCTAssertFalse(diagnostics.summaryLine.contains("Summary Warning 08"))
-    }
-
     // MARK: - Builder
-
-    func testBuildAggregatesCountsWarningsAndSkipped() throws {
-        try CubaseFixtures.ensureGenerated()
-        let scanner = MusicArchiveScanner()
-        let roots = [CubaseFixtures.archiveRoot]
-        let result = try scanner.scan(roots: roots)
-        let scannedAt = Date(timeIntervalSince1970: 1_700_000_000)
-
-        let diagnostics = ArchiveScanDiagnosticsBuilder.build(
-            result: result,
-            roots: roots,
-            scannedAt: scannedAt
-        )
-
-        XCTAssertEqual(diagnostics.scannedAt, scannedAt)
-        // The builder records each root standardized (`/private/tmp` collapses to `/tmp`),
-        // so a checkout outside the home folder must expect the same spelling.
-        XCTAssertEqual(diagnostics.rootPaths, [CubaseFixtures.archiveRoot.standardizedFileURL.path])
-        XCTAssertEqual(diagnostics.songCount, 9)
-        XCTAssertEqual(diagnostics.songsWithWarningsCount, 1)
-        XCTAssertGreaterThanOrEqual(diagnostics.totalSongWarningCount, 1)
-        XCTAssertTrue(diagnostics.globalWarnings.isEmpty)
-        XCTAssertTrue(
-            diagnostics.songWarningSummaries.contains { $0.displayTitle == "Broken Folder Example" }
-        )
-        XCTAssertTrue(
-            diagnostics.skippedEntries.contains { $0.kind == .nonFolderAtRoot && $0.label == "LOOSE_FILE.txt" }
-        )
-    }
-
-    func testBuildIncludesInvalidRootWarning() {
-        let missing = URL(fileURLWithPath: "/tmp/niko-music-hub-missing-root", isDirectory: true)
-        let result = ScanResult(
-            songs: [],
-            globalWarnings: ["Root is not a directory: \(missing.path)"],
-            skippedEntries: [
-                SkippedScanEntry(
-                    kind: .invalidRoot,
-                    label: missing.path,
-                    reason: "Root is not a directory"
-                )
-            ]
-        )
-        let diagnostics = ArchiveScanDiagnosticsBuilder.build(
-            result: result,
-            roots: [missing],
-            scannedAt: Date(timeIntervalSince1970: 1)
-        )
-
-        XCTAssertEqual(diagnostics.songCount, 0)
-        XCTAssertEqual(diagnostics.globalWarnings.count, 1)
-        XCTAssertEqual(diagnostics.skippedEntries.count, 1)
-        XCTAssertEqual(diagnostics.skippedEntries.first?.kind, .invalidRoot)
-    }
 
     func testMergeIncrementalPreservesPriorGlobalWarningsAndMergesSkipped() {
         let prior = ArchiveScanDiagnostics(

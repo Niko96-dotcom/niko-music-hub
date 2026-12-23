@@ -5,9 +5,9 @@ import XCTest
 /// How a song's workflow status reads: the board card's move actions and the status history rows.
 @MainActor
 final class SongWorkflowStatusPresentationTests: XCTestCase {
-    func testBoardCardExposesMoveAccessibilityActionNames() {
+    func testMenuTitlesAndMoveAccessibilityNames() {
         XCTAssertEqual(
-            SongWorkflowActions.accessibilityActionNames,
+            ProjectWorkflowStatus.allCases.map(SongWorkflowActions.moveAccessibilityName(for:)),
             [
                 "Move to Songstarter/Beat",
                 "Move to Song",
@@ -16,12 +16,11 @@ final class SongWorkflowStatusPresentationTests: XCTestCase {
                 "Move to Waiting Feedback",
                 "Move to Feedback Todo",
                 "Move to Done",
-                "Clear Status",
             ]
         )
+        XCTAssertEqual(SongWorkflowActions.clearStatusAccessibilityName, "Clear Status")
         XCTAssertEqual(SongWorkflowActions.clearStatusMenuTitle, "No Status")
         XCTAssertEqual(SongWorkflowActions.songMenuTitle, "Move to…")
-        XCTAssertEqual(SongWorkflowActions.moveAccessibilityName(for: .prod), "Move to Prod")
     }
 
     func testRowsShowNewestChangeFirstWithStableIDs() {

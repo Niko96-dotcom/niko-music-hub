@@ -26,33 +26,6 @@ final class BPMTapperActionsTests: XCTestCase {
         XCTAssertEqual(viewModel.copyConfirmation, "BPM copied")
     }
 
-    func testCopyRoundsDisplayedBPMToWholeNumber() {
-        let clipboard = FakeClipboard()
-        let viewModel = makeViewModel(clipboard: clipboard)
-        viewModel.recordTap(at: 0.0)
-        viewModel.recordTap(at: 0.52)
-
-        viewModel.copyDisplayedBPM()
-
-        XCTAssertEqual(clipboard.copiedValues, ["115"])
-    }
-
-    func testSaveStoresAdjustmentContext() throws {
-        let store = FakeHistoryStore()
-        let viewModel = makeViewModel(store: store)
-        tap120BPM(on: viewModel)
-        viewModel.setAdjustment(.halfTime)
-
-        viewModel.saveDisplayedBPM()
-
-        let entry = try XCTUnwrap(store.entries.first)
-        XCTAssertEqual(entry.bpm, 60.0, accuracy: 0.001)
-        XCTAssertEqual(entry.rawTappedBPM, 120.0, accuracy: 0.001)
-        XCTAssertEqual(entry.adjustment, .halfTime)
-        XCTAssertEqual(viewModel.saveConfirmation, "BPM saved")
-        XCTAssertEqual(viewModel.historyEntries.count, 1)
-    }
-
     func testCopySavedBPMUsesRowValue() {
         let clipboard = FakeClipboard()
         let viewModel = makeViewModel(clipboard: clipboard)

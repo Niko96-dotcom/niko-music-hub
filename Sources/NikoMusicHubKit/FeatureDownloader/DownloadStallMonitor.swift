@@ -5,7 +5,6 @@ protocol DownloadStallClock: Sendable {
 }
 
 struct SystemDownloadStallClock: DownloadStallClock {
-    init() {}
 
     var now: Date { Date() }
 }

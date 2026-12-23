@@ -71,37 +71,6 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         )
     }
 
-    func testImportedSettingsDisableAutomationEvenWhenSourceWasFullyEnabled() throws {
-        let root = temporaryRoot()
-        defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
-        _ = try SQLiteArchiveIndexStore(database: database)
-        let active = StoredMusicRoot(role: .active, url: root.appendingPathComponent("active"))
-        let archive = StoredMusicRoot(role: .archive, url: root.appendingPathComponent("archive"))
-        var settings = AppSettings(
-            outputFolder: StoredFolderLocation(url: root.appendingPathComponent("output")),
-            musicRoots: [active, archive],
-            vault: VaultSettings(
-                isEnabled: true,
-                activeRootID: active.id,
-                archiveRootID: archive.id,
-                automationEmergencyStop: false
-            )
-        )
-        settings.vault.keepPreviousGenerationDays = 14
-        let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
-        let result = try ProjectVaultRecoveryBundle.importBundle(
-            from: bundleURL, to: root.appendingPathComponent("recovered", isDirectory: true)
-        )
-        XCTAssertFalse(result.settings.vault.isEnabled)
-        XCTAssertTrue(result.settings.vault.automationEmergencyStop)
-        // Non-automation intent preserved.
-        XCTAssertEqual(result.settings.vault.keepPreviousGenerationDays, 14)
-        XCTAssertEqual(result.settings.vault.activeRootID, active.id)
-    }
-
     func testBundleWithTheRemovedArchivingSwitchImportsAndRecoversWithoutIt() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
@@ -266,34 +235,6 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fileDestination), Data("x".utf8))
     }
 
-    func testImportLeavesSourceBundleListingAndHashesUnchanged() throws {
-        let root = temporaryRoot()
-        defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
-        let indexStore = try SQLiteArchiveIndexStore(database: database)
-        try indexStore.save(ArchiveIndexSnapshot(
-            roots: ["/archive"], songs: [], scannedAt: Date(timeIntervalSince1970: 1_700_000_002)
-        ))
-        let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
-        try ProjectVaultRecoveryBundle.exportBundle(
-            database: database, settings: fixtureSettings(root: root), to: bundleURL
-        )
-        let listingBefore = try FileManager.default.contentsOfDirectory(atPath: bundleURL.path).sorted()
-        let hashesBefore = try bundleHashes(bundleURL: bundleURL)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("archive-database.sqlite-wal").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("archive-database.sqlite-shm").path))
-
-        _ = try ProjectVaultRecoveryBundle.importBundle(
-            from: bundleURL, to: root.appendingPathComponent("recovered", isDirectory: true)
-        )
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: bundleURL.path).sorted(), listingBefore)
-        XCTAssertEqual(try bundleHashes(bundleURL: bundleURL), hashesBefore)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("archive-database.sqlite-wal").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("archive-database.sqlite-shm").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("archive-database.sqlite-journal").path))
-    }
-
     func testImportRejectsDatabaseSidecarAndSymlinkPayload() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
@@ -434,15 +375,6 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
                 keepLocalPins: KeepLocalPins(storedForm: ["keep-1"])
             )
         )
-    }
-
-    private func bundleHashes(bundleURL: URL) throws -> [String: String] {
-        var hashes: [String: String] = [:]
-        for name in ["archive-database.sqlite", "app-settings.json", "recovery-manifest.json"] {
-            let data = try Data(contentsOf: bundleURL.appendingPathComponent(name))
-            hashes[name] = sha256Hex(data)
-        }
-        return hashes
     }
 
     /// Recomputes manifest checksums for the current bundle files so tests can

@@ -14,13 +14,6 @@ final class SongTitleResolverTests: XCTestCase {
         }
     }
 
-    func testTitleFromCPRStripsArtistAndVersion() {
-        XCTAssertEqual(
-            resolver.titleFromCPRFileName("GLÜHWURM - 90s HEART V4 (Glühwurm, Writer).cpr"),
-            "90s Heart"
-        )
-    }
-
     func testStemOnlyTitlesAreNeverUsedAsSongName() {
         XCTAssertTrue(resolver.isLikelyStemExportTitle("Shaker"))
         XCTAssertTrue(resolver.isLikelyStemExportTitle("Vers"))

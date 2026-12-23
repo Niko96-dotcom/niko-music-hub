@@ -23,8 +23,6 @@ public struct HelperToolsHealthStripModel: Equatable, Sendable {
             HelperToolsHealthItem(label: "demucs-mlx", state: demucsMLX),
         ])
     }
-
-    public static let checking = make(ytDlp: .checking, ffmpeg: .checking, demucsMLX: .checking)
 }
 
 public struct HelperToolsHealthItem: Equatable, Identifiable, Sendable {

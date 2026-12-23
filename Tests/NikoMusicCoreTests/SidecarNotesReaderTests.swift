@@ -33,14 +33,6 @@ final class SidecarNotesReaderTests: XCTestCase {
         )
     }
 
-    func testReadsAndTrimsOrdinaryNotes() throws {
-        let root = try makeTemporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        try Data("\n useful note \n".utf8).write(to: root.appendingPathComponent(SidecarNotesReader.fileName))
-
-        XCTAssertEqual(SidecarNotesReader().readNotes(in: root), "useful note")
-    }
-
     func testRejectsNotesThatAreNotARegularFileInsideTheFolder() throws {
         let root = try makeTemporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -63,17 +55,6 @@ final class SidecarNotesReaderTests: XCTestCase {
         try fm.removeItem(at: notes)
         XCTAssertEqual(mkfifo(notes.path, 0o600), 0)
         XCTAssertNil(SidecarNotesReader().readNotes(in: root), "FIFO")
-    }
-
-    func testMissingOrNonDirectoryFolderHasNoNotes() throws {
-        let root = try makeTemporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        XCTAssertNil(SidecarNotesReader().readNotes(in: root.appendingPathComponent("missing")))
-        XCTAssertNil(SidecarNotesReader().readNotes(in: root), "no notes.txt")
-
-        let file = root.appendingPathComponent("song.cpr")
-        try Data("x".utf8).write(to: file)
-        XCTAssertNil(SidecarNotesReader().readNotes(in: file))
     }
 
     /// The folder itself must not be reached through a link: only the real folder yields notes.

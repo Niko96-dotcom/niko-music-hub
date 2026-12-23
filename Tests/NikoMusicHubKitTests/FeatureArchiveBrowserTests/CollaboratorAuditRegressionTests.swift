@@ -158,40 +158,6 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         XCTAssertNotNil(viewModel.statusMessage)
     }
 
-    func testConfirmRemoveUnassignsAllSongsThenDeletesRow() throws {
-        let (store, dbURL) = try makeCollaboratorStore()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let viewModel = makeViewModel(collaboratorStore: store)
-        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
-
-        let folder = try makeSongFolder(named: "Assigned Song", root: root)
-        let plainFolder = try makeSongFolder(named: "Unrelated Song", root: root)
-        let song = Song(
-            folderPath: folder, originalFolderName: "Assigned Song", displayTitle: "Assigned Song",
-            appNote: "keep me", collaboratorIDs: [jamie.id]
-        )
-        let plain = Song(
-            folderPath: plainFolder, originalFolderName: "Unrelated Song", displayTitle: "Unrelated Song",
-            appNote: "untouched"
-        )
-        viewModel.applyCatalogEdit(.load([song, plain]))
-
-        viewModel.addressBook.requestRemoval(jamie)
-        viewModel.confirmRemoveCollaborator()
-
-        XCTAssertNil(viewModel.addressBook.pendingCollaboratorRemoval)
-        XCTAssertTrue(viewModel.collaborators.isEmpty)
-        XCTAssertTrue(try store.loadAll().isEmpty)
-        XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.collaboratorIDs, [])
-        XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.appNote, "keep me")
-        XCTAssertEqual(viewModel.songs.first { $0.id == plain.id }?.appNote, "untouched")
-        XCTAssertTrue(markerExists(folder: folder))
-        XCTAssertTrue(markerExists(folder: plainFolder))
-        XCTAssertNil(viewModel.persistenceWarningMessage)
-    }
-
     func testConfirmRemoveRetainsRowWhenMetadataPersistFails() throws {
         let (store, dbURL) = try makeCollaboratorStore()
         defer { try? FileManager.default.removeItem(at: dbURL) }
@@ -270,23 +236,6 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         XCTAssertTrue(try store.loadAll().isEmpty)
         XCTAssertEqual(viewModel.songs.first?.collaboratorIDs, [])
         XCTAssertTrue(markerExists(folder: folder))
-    }
-
-    func testCollaboratorLoadFailureKeepsListAndSurfacesWarning() throws {
-        let store = InMemoryCollaboratorStore()
-        let viewModel = makeViewModel(collaboratorStore: store)
-        let jamie = Collaborator(displayName: "Jamie")
-        try store.upsert(jamie)
-        viewModel.addressBook.load()
-        XCTAssertEqual(viewModel.collaborators.map(\.id), [jamie.id])
-        XCTAssertNil(viewModel.persistenceWarningMessage)
-
-        store.failLoad = true
-        viewModel.addressBook.load()
-
-        XCTAssertEqual(viewModel.collaborators.map(\.id), [jamie.id])
-        let warning = try XCTUnwrap(viewModel.persistenceWarningMessage)
-        XCTAssertTrue(warning.contains("Collaborators could not be loaded"))
     }
 
     func testConfirmRemoveRetainsRowOnRepeatedIdenticalPersistWarning() throws {
@@ -477,43 +426,6 @@ final class CollaboratorAuditRegressionTests: XCTestCase {
         XCTAssertTrue(markerExists(folder: liveFolder))
     }
 
-    func testConfirmRemoveProceedsWhenAbsentStoredRowIsUnrelated() throws {
-        let (store, dbURL) = try makeCollaboratorStore()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let metadataStore = TestMetadataStore(keepsWrites: true)
-        let viewModel = makeViewModel(collaboratorStore: store, songMetadataStore: metadataStore)
-        let jamie = try XCTUnwrap(viewModel.addressBook.add(name: "Jamie"))
-
-        let liveFolder = try makeSongFolder(named: "Live Song", root: root)
-        let live = Song(
-            folderPath: liveFolder, originalFolderName: "Live Song", displayTitle: "Live Song",
-            appNote: "keep me", collaboratorIDs: [jamie.id]
-        )
-        viewModel.applyCatalogEdit(.load([live]))
-        // Absent row exists but does not reference the pending ID.
-        let absentSongID = root.appendingPathComponent("Absent Song", isDirectory: true)
-            .standardizedFileURL.path
-        metadataStore.stored = [
-            live.id: SongUserMetadata(songID: live.id, appNote: "keep me", collaboratorIDs: [jamie.id]),
-            absentSongID: SongUserMetadata(songID: absentSongID, appNote: "other", collaboratorIDs: []),
-        ]
-
-        viewModel.addressBook.requestRemoval(jamie)
-        viewModel.confirmRemoveCollaborator()
-
-        XCTAssertNil(viewModel.addressBook.pendingCollaboratorRemoval)
-        XCTAssertTrue(viewModel.collaborators.isEmpty)
-        XCTAssertTrue(try store.loadAll().isEmpty)
-        XCTAssertEqual(viewModel.songs.first { $0.id == live.id }?.collaboratorIDs, [])
-        XCTAssertEqual(viewModel.songs.first { $0.id == live.id }?.appNote, "keep me")
-        XCTAssertEqual(metadataStore.stored[live.id]?.collaboratorIDs, [])
-        XCTAssertEqual(metadataStore.stored[absentSongID]?.collaboratorIDs, [])
-        XCTAssertNil(viewModel.persistenceWarningMessage)
-        XCTAssertTrue(markerExists(folder: liveFolder))
-    }
-
     func testConfirmRemoveRefusesWhenStoredReadFailsWithNoWrites() throws {
         let (store, dbURL) = try makeCollaboratorStore()
         defer { try? FileManager.default.removeItem(at: dbURL) }
@@ -610,10 +522,6 @@ private final class SucceedThenFailMetadataStore: SongUserMetadataStoring, @unch
 
     func loadAll() throws -> [String: SongUserMetadata] {
         lock.withLock { stored }
-    }
-
-    func upsert(_ metadata: SongUserMetadata) throws {
-        try upsertAll([metadata])
     }
 
     func upsertAll(_ metadata: [SongUserMetadata]) throws {

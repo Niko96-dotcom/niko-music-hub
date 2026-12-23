@@ -16,7 +16,6 @@ final class DownloaderTrustAndErrorTests: XCTestCase {
                 "yt-dlp missing", DownloaderCopy.ytDlpMissing,
                 "yt-dlp is not installed. Use Install Tools, or choose it in Settings → Helpers."
             ),
-            ("unsupported URL", DownloaderCopy.unsupportedURL, "This URL is not supported or yt-dlp could not access it."),
             ("canceled", DownloaderCopy.downloadCanceled, "Download canceled"),
             ("canceled detail", DownloaderCopy.downloadCanceledDetail, "Download canceled. The Output Inbox was not updated.")
         ]
@@ -48,15 +47,6 @@ final class DownloaderTrustAndErrorTests: XCTestCase {
             XCTAssertEqual(card.recoveryActions.map(\.action), [.installHelperTools, .chooseToolPath, .tryAgain])
             XCTAssertFalse(card.recoveryActions.contains { $0.action == .openTerminal })
         }
-    }
-
-    /// Message text no longer picks the helper card: a download failure that
-    /// mentions "outdated" is a download failure.
-    @MainActor
-    func testMessageTextNeverPicksTheHelperCard() {
-        let card = DownloaderView.errorCard(for: "Download failed: ERROR: this format is outdated")
-
-        XCTAssertNotEqual(card.category, .helperTool)
     }
 
     /// A blocked (HTTP 403) and a generic yt-dlp error each get their own card, never "URL not supported".

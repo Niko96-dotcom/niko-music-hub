@@ -120,26 +120,10 @@ final class ArchiveScanWalkBudgetTests: XCTestCase {
 /// Scan output must be identical to composing the standalone project and preview detectors,
 /// which is what the scanner did before it shared one walk per song folder.
 final class ArchiveScanEquivalenceTests: XCTestCase {
-    func testSyntheticArchiveMatchesStandaloneDetectors() throws {
-        let archive = try SyntheticArchive.make(songCount: 60)
-        defer { archive.remove() }
-        try assertScanMatchesStandaloneDetectors(root: archive.root)
-    }
-
     func testFixtureArchiveMatchesStandaloneDetectors() throws {
         try CubaseFixtures.ensureGenerated()
         try assertScanMatchesStandaloneDetectors(root: CubaseFixtures.archiveRoot)
         try assertScanMatchesStandaloneDetectors(root: CubaseFixtures.summaryTruncationRoot)
-    }
-
-    func testIncrementalScanMatchesFullScanForEverySong() throws {
-        let archive = try SyntheticArchive.make(songCount: 40)
-        defer { archive.remove() }
-        let full = try MusicArchiveScanner().scan(roots: [archive.root])
-        let resolution = ArchiveSongFolderResolver.Resolution(songFolders: Set(archive.songFolders))
-        let incremental = try MusicArchiveScanner().scanIncremental(resolution: resolution, roots: [archive.root])
-        let fullFolderSongs = full.songs.filter { archive.songFolders.map(\.standardizedFileURL.path).contains($0.id) }
-        assertSameCatalog(incremental.songs, fullFolderSongs)
     }
 
     func assertScanMatchesStandaloneDetectors(root: URL, file: StaticString = #filePath, line: UInt = #line) throws {

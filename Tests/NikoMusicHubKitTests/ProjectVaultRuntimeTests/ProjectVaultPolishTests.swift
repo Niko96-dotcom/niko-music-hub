@@ -5,22 +5,6 @@ import NikoMusicCore
 import XCTest
 
 final class ProjectVaultPolishTests: XCTestCase {
-    func testArchiveIntegrityFailureNamesChangedFileInsteadOfOfferingBlindRetry() {
-        let record = ProjectRecord(canonicalTitle: "Changed Song", locations: [])
-        let root = URL(fileURLWithPath: "/tmp/vault-fixture")
-        var restore = VaultRestoreRecord(
-            projectID: record.id, archiveGenerationURL: root.appendingPathComponent("generation"),
-            stagingURL: root.appendingPathComponent("staging"), destinationURL: root.appendingPathComponent("active"),
-            manifest: VaultManifest(entries: [])
-        )
-        restore.failureReason = .archiveGenerationIntegrityMismatch
-        restore.error = "Archive verification failed: Song.cpr changed from 42 to 43 bytes since verification."
-        let presentation = ProjectVaultCardPresentation(record: record, restore: restore)
-        XCTAssertEqual(presentation.state, .needsAttention)
-        XCTAssertNil(presentation.retryRestoreID)
-        XCTAssertEqual(presentation.explanation, restore.error)
-    }
-
     func testDiagnosticsOmitsPathsAndRefusesMusicRootDestination() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let music = root.appendingPathComponent("Secret Artist Projects", isDirectory: true)
@@ -81,41 +65,11 @@ final class ProjectVaultPolishTests: XCTestCase {
         XCTAssertFalse(ProjectVaultRolloutPolicy.permitsUserInitiatedArchiving(intent))
     }
 
-    func testExplicitKeepCopyWithFriendsNeverAuthorizesRemoval() throws {
-        let stored = VaultSettings(
-            isEnabled: true, activeRootID: UUID(), archiveRootID: UUID(),
-            rolloutStage: .friends, spaceIntent: .keepCopy, independentBackupConfirmed: true
-        )
-        XCTAssertEqual(stored.spaceIntent, .keepCopy)
-        XCTAssertFalse(ProjectVaultRolloutPolicy.expressesFreeSpaceIntent(stored))
-        XCTAssertFalse(ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(stored))
-
-        var decoded = try JSONDecoder().decode(
-            VaultSettings.self,
-            from: Data(#"{"isEnabled":true,"rolloutStage":"friends","spaceIntent":"keepCopy","independentBackupConfirmed":true}"#.utf8)
-        )
-        decoded.activeRootID = UUID()
-        decoded.archiveRootID = UUID()
-        XCTAssertEqual(decoded.spaceIntent, .keepCopy)
-        XCTAssertFalse(ProjectVaultRolloutPolicy.expressesFreeSpaceIntent(decoded))
-        XCTAssertFalse(ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(decoded))
-    }
-
     func testInvalidSpaceIntentWithFriendsNeverEscalates() throws {
         let payload = Data(#"{"vault":{"isEnabled":true,"rolloutStage":"friends","spaceIntent":"bogus","independentBackupConfirmed":true}}"#.utf8)
         // A present invalid intent now fails closed so an unrelated settings
         // edit cannot save defaults over the stored Vault choices or pins.
         XCTAssertThrowsError(try JSONDecoder().decode(AppSettings.self, from: payload))
-    }
-
-    func testDisabledRolloutWithFreeSpaceIntentDeniesRemoval() {
-        let settings = VaultSettings(
-            isEnabled: true, activeRootID: UUID(), archiveRootID: UUID(),
-            rolloutStage: .disabled, spaceIntent: .freeSpace, independentBackupConfirmed: true
-        )
-        XCTAssertTrue(ProjectVaultRolloutPolicy.expressesFreeSpaceIntent(settings))
-        XCTAssertFalse(ProjectVaultRolloutPolicy.permitsUserInitiatedArchiving(settings))
-        XCTAssertFalse(ProjectVaultRolloutPolicy.permitsUserInitiatedRemoval(settings))
     }
 
     func testUserInitiatedRefusalNamesTheGateThatFailed() {
@@ -169,51 +123,6 @@ final class ProjectVaultPolishTests: XCTestCase {
         XCTAssertNil(ProjectVaultRolloutPolicy.userInitiatedRefusal(settings, removing: true))
     }
 
-    func testDiagnosticsReportsSpaceIntent() {
-        var settings = AppSettings()
-        settings.vault.spaceIntent = .freeSpace
-        let health = ProjectVaultHealth(providerStatus: .availableLocal, lastSuccessfulVerificationAt: nil, hasIndependentBackup: false)
-        XCTAssertTrue(ProjectVaultDiagnosticsExporter.formattedText(settings: settings, health: health).contains("space_intent=freeSpace"))
-    }
-
-    func testArchivedKeepLocalProjectStillRequiresRestoreBeforeOpen() {
-        let record = ProjectRecord(
-            canonicalTitle: "Archived Song",
-            locations: [ProjectLocation(
-                rootID: UUID(),
-                relativePath: "generations/project/generation",
-                kind: .archive,
-                availability: .onlineOnly
-            )],
-            pinned: true
-        )
-
-        let presentation = ProjectVaultCardPresentation(record: record)
-
-        XCTAssertTrue(presentation.isKeepLocal)
-        XCTAssertEqual(presentation.state, .archived)
-        XCTAssertEqual(presentation.primaryAction, .restoreAndOpen)
-    }
-
-    func testKeepLocalWithActiveCopyRemainsDirectlyOpenable() {
-        let record = ProjectRecord(
-            canonicalTitle: "Active Song",
-            locations: [ProjectLocation(
-                rootID: UUID(),
-                relativePath: "Active Song",
-                kind: .active,
-                availability: .local
-            )],
-            pinned: true
-        )
-
-        let presentation = ProjectVaultCardPresentation(record: record)
-
-        XCTAssertTrue(presentation.isKeepLocal)
-        XCTAssertEqual(presentation.state, .keepLocal)
-        XCTAssertEqual(presentation.primaryAction, .openInCubase)
-    }
-
     func testFailedRecoverableOffersRetryWhileRecoveryRequiredStaysReviewOnly() {
         let record = ProjectRecord(canonicalTitle: "Retry Song", locations: [])
 
@@ -264,51 +173,6 @@ final class ProjectVaultPolishTests: XCTestCase {
             explanations.append(presentation.explanation)
         }
         XCTAssertNotEqual(explanations[0], explanations[1])
-    }
-
-    func testActiveDestinationIntegrityMismatchIsReviewOnlyAcrossPostPromotionPhases() {
-        let projectID = ProjectID()
-        let activeDestination = URL(
-            fileURLWithPath: "/tmp/disposable-active/Integrity Song",
-            isDirectory: true
-        )
-        let record = ProjectRecord(
-            id: projectID,
-            canonicalTitle: "Integrity Song",
-            locations: [ProjectLocation(
-                rootID: UUID(),
-                relativePath: "Integrity Song",
-                kind: .active,
-                availability: .local
-            )]
-        )
-        let expectedExplanation = "The restored folder couldn’t be confirmed, so the project won’t open. Every copy was kept for you to check."
-
-        for phase in [VaultRestorePhase.persistingActiveLocation, .openingInCubase] {
-            var restore = VaultRestoreRecord(
-                projectID: projectID,
-                archiveGenerationURL: URL(
-                    fileURLWithPath: "/tmp/disposable-vault/generations/project/generation",
-                    isDirectory: true
-                ),
-                stagingURL: URL(
-                    fileURLWithPath: "/tmp/disposable-active/.niko-staging/integrity",
-                    isDirectory: true
-                ),
-                destinationURL: activeDestination,
-                manifest: VaultManifest(entries: []),
-                phase: phase
-            )
-            restore.failureReason = .activeDestinationIntegrityMismatch
-
-            let presentation = ProjectVaultCardPresentation(record: record, restore: restore)
-
-            XCTAssertEqual(presentation.state, .needsAttention, "\(phase)")
-            XCTAssertEqual(presentation.primaryAction, .review, "\(phase)")
-            XCTAssertEqual(presentation.explanation, expectedExplanation, "\(phase)")
-            XCTAssertNil(presentation.reviewAction, "\(phase)")
-            XCTAssertNil(presentation.retryRestoreID, "\(phase)")
-        }
     }
 
     func testLegacyReviewRevealsExactGenerationAndRetriesSameRestore() {

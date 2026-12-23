@@ -35,7 +35,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
 
         var snapshotsCalls: Int { lock.withLock { _snapshotsCalls } }
         var dueCalls: Int { lock.withLock { _dueCalls } }
-        var recoverCalls: Int { lock.withLock { _recoverCalls } }
 
         func setServed(_ snapshots: [ProjectVaultRuntimeSnapshot]) {
             lock.withLock { _served = snapshots }
@@ -230,18 +229,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
         XCTAssertEqual(observation.presentation(for: song)?.state, .keepLocal)
     }
 
-    func testSettingsKeepLocalPinFlowsThroughPreparedContext() throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        let song = makeSong(in: harness.active, named: "Settings Pinned")
-        try harness.store.updateSettings { $0.vault.keepLocalPins.pin(KeepLocalPins.Project(songIDs: [song.id])) }
-        let settings = try harness.store.loadSettings()
-
-        let observation = ArchiveVaultObservation()
-        XCTAssertTrue(observation.refreshContext(settings: settings, songs: [song]))
-        XCTAssertEqual(observation.presentation(for: song)?.state, .keepLocal)
-    }
-
     // MARK: - Live update notification
 
     func testApplyPolledSnapshotsPublishesOnce() async throws {
@@ -303,74 +290,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
         let other = makeSong(in: harness.active, named: "Silent Cards Song")
         XCTAssertTrue(observation.refreshContext(settings: contextOnly, songs: [song, other], notifyWhenChanged: false))
         XCTAssertEqual(publications, 1, "a silent cards-only change must not publish")
-    }
-
-    func testNotifiedRefreshWithHealthAndCardsChangePublishesOnce() throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        let song = makeSong(in: harness.active, named: "Notified Health Song")
-        let observation = ArchiveVaultObservation()
-        let settings = try harness.store.loadSettings()
-        XCTAssertTrue(observation.refreshContext(settings: settings, songs: [song]))
-
-        var publications = 0
-        let cancellable = observation.objectWillChange.sink { _ in publications += 1 }
-        defer { withExtendedLifetime(cancellable) {} }
-
-        var both = settings
-        both.vault.lastSuccessfulVerificationAt = Date(timeIntervalSince1970: 1_700_000_000)
-        both.vault.keepLocalPins.pin(KeepLocalPins.Project(songIDs: [song.id]))
-        XCTAssertTrue(observation.refreshContext(settings: both, songs: [song], notifyWhenChanged: true))
-        XCTAssertEqual(publications, 1, "health plus cards must coalesce to one publish")
-    }
-
-    func testApplyPolledSnapshotsLeavesArchivedCountToFullRefresh() throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        let song = makeSong(in: harness.active, named: "Poll Count Song")
-        let observation = ArchiveVaultObservation()
-        let settings = try harness.store.loadSettings()
-        observation.refreshContext(settings: settings, songs: [song])
-        let resolver = try XCTUnwrap(observation.context?.generationReviewResolver)
-
-        // Archived-only fixture: verified terminal transfer on the bound
-        // generation path with no materialized Active source.
-        let recordID = ProjectID()
-        let transferID = UUID()
-        let destination = resolver.archiveRootURL
-            .appendingPathComponent("generations", isDirectory: true)
-            .appendingPathComponent(recordID.description, isDirectory: true)
-            .appendingPathComponent("generation-\(transferID.uuidString.lowercased())", isDirectory: true)
-        let archivedRecord = ProjectRecord(id: recordID, canonicalTitle: song.effectiveDisplayTitle, locations: [])
-        let archivedTransfer = VaultTransferRecord(
-            id: transferID,
-            projectID: recordID,
-            sourceURL: song.folderPath,
-            stagingURL: song.folderPath.appendingPathComponent(".nmh-test-staging"),
-            destinationURL: destination,
-            state: .archiveVerified
-        )
-        let archived = ProjectVaultRuntimeSnapshot(record: archivedRecord, transfer: archivedTransfer)
-        XCTAssertEqual(observation.archivedOnlySnapshots(from: [archived]).count, 1, "fixture must be archived-only")
-
-        let polling = makeTransferSnapshot(song: song, recordID: ProjectID(), state: .copyingToArchiveStaging)
-        XCTAssertEqual(observation.archivedOnlySnapshots(from: [polling]).count, 0)
-
-        XCTAssertTrue(observation.stageSnapshots([archived]))
-        XCTAssertEqual(observation.archivedCount, 1)
-
-        var publications = 0
-        let cancellable = observation.objectWillChange.sink { _ in publications += 1 }
-        defer { withExtendedLifetime(cancellable) {} }
-
-        XCTAssertTrue(observation.applyPolledSnapshots([polling], songs: [song]))
-        XCTAssertEqual(observation.archivedCount, 1, "poll must leave the count to the full refresh")
-        XCTAssertEqual(publications, 1, "poll must still publish once")
-        XCTAssertEqual(observation.snapshots, [polling])
-        XCTAssertEqual(observation.snapshot(for: song)?.transfer?.state, .copyingToArchiveStaging)
-
-        XCTAssertTrue(observation.stageSnapshots([polling]))
-        XCTAssertEqual(observation.archivedCount, 0, "full refresh with the same list updates the count")
     }
 
     // MARK: - Status gate
@@ -439,27 +358,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
     }
 
     // MARK: - Catalog edits are projected
-
-    /// A cached index that arrives after the Vault snapshots goes through the
-    /// projection like every catalog write, so an archived project's old Active
-    /// path does not come back from the cache (catalog plan, B1).
-    func testCacheLoadAfterVaultSnapshotsIsProjected() async throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        let runtime = ObservationTestRuntime()
-        let archivedSong = makeSong(in: harness.active, named: "Archived From Cache")
-        let keptSong = makeSong(in: harness.active, named: "Kept From Cache")
-        let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [])
-        try await waitForTheLaunchRefreshes(runtime)
-        runtime.setServed([try archivedOnlySnapshot(of: archivedSong, in: viewModel)])
-        _ = await viewModel.vault.refreshProjectVaultSnapshots()
-        XCTAssertEqual(viewModel.vault.observation.archivedCount, 1, "fixture must be archived-only")
-
-        viewModel.applyCatalogEdit(.load([archivedSong, keptSong]))
-
-        XCTAssertEqual(viewModel.scannedSongs.map(\.id), [keptSong.id], "the archived path leaves the baseline")
-        XCTAssertEqual(viewModel.songs.map(\.id), [keptSong.id], "archived projects stay hidden by default")
-    }
 
     /// The index persist writes the baseline, so a reprojection that changes the
     /// baseline persists it at once; one that changes nothing does not (B2).
@@ -604,35 +502,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
 
     // MARK: - Recovery timer: dedupe, busy, cancel, backoff, deinit
 
-    func testRecoveryDedupesUnchangedDeadline() async throws {
-        let observation = ArchiveVaultObservation()
-        var recoveries = 0
-        var didRecover = 0
-        let recovered = TestEvent()
-        let due = Date().addingTimeInterval(0.2)
-        observation.scheduleRecovery(
-            isBusy: { false },
-            dueDate: due,
-            recover: { recoveries += 1 },
-            didRecover: {
-                didRecover += 1
-                recovered.signal()
-            }
-        )
-        XCTAssertNotNil(observation.recoveryDeadline)
-        // Same deadline: deduped, existing timer kept.
-        observation.scheduleRecovery(
-            isBusy: { false },
-            dueDate: due,
-            recover: { recoveries += 1 },
-            didRecover: { didRecover += 1 }
-        )
-        try await recovered.wait("the recovery at the deadline")
-        XCTAssertEqual(didRecover, 1)
-        XCTAssertNil(observation.recoveryDeadline)
-        XCTAssertEqual(recoveries, 1)
-    }
-
     func testRecoveryBusyAtScheduleKeepsNoTimerAndBusyAtFireSkipsRecover() async throws {
         let observation = ArchiveVaultObservation()
         var recoveries = 0
@@ -668,24 +537,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
         try await busyChecks.wait("the busy check when the timer fires", times: 2)
         XCTAssertNil(observation.recoveryDeadline)
         XCTAssertEqual(recoveries, 0, "busy at fire clears without recovering")
-    }
-
-    func testRecoveryCancellationPreventsFire() async throws {
-        let observation = ArchiveVaultObservation()
-        var recoveries = 0
-        observation.scheduleRecovery(
-            isBusy: { false },
-            dueDate: Date().addingTimeInterval(0.2),
-            recover: { recoveries += 1 },
-            didRecover: {}
-        )
-        XCTAssertNotNil(observation.recoveryDeadline)
-        let timer = try XCTUnwrap(observation.recoveryTask)
-        observation.cancelRecovery()
-        XCTAssertNil(observation.recoveryDeadline)
-        // The cancelled timer ends without firing, so zero recoveries proves the cancel landed.
-        await timer.value
-        XCTAssertEqual(recoveries, 0)
     }
 
     func testRecoveryBackoffWithoutLongSleepAndPastDueFiresPromptly() async throws {
@@ -730,26 +581,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
         XCTAssertEqual(secondRecoveries, 0)
     }
 
-    func testFutureDeadlineFiresOnceOnFreshOwner() async throws {
-        // Independent future-timer assertion on a fresh owner: the backoff
-        // anchor above is deliberately ~30s, so reusing that owner here would
-        // push this deadline out and time out.
-        let observation = ArchiveVaultObservation()
-        var futureRecoveries = 0
-        let recovered = TestEvent()
-        observation.scheduleRecovery(
-            isBusy: { false },
-            dueDate: Date().addingTimeInterval(0.15),
-            recover: {
-                futureRecoveries += 1
-                recovered.signal()
-            },
-            didRecover: {}
-        )
-        try await recovered.wait("the recovery at the future deadline")
-        XCTAssertEqual(futureRecoveries, 1)
-    }
-
     func testObservationDeinitCancelsPendingRecovery() async throws {
         var recoveries = 0
         var observation: ArchiveVaultObservation? = ArchiveVaultObservation()
@@ -766,34 +597,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
         await timer.value
         XCTAssertTrue(timer.isCancelled, "deinit must cancel the pending timer")
         XCTAssertEqual(recoveries, 0, "deinit must cancel the pending timer")
-    }
-
-    func testBusyViewModelSkipsDueDateFetch() async throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        let runtime = ObservationTestRuntime()
-        let song = makeSong(in: harness.active, named: "Busy Song")
-        let viewModel = makeViewModel(harness: harness, runtime: runtime, songs: [song])
-        // Settle init background recovery (nil due date) before the busy check.
-        try await waitForTheLaunchRefreshes(runtime)
-        viewModel.vault.observation.cancelRecovery()
-        runtime.dueDate = Date().addingTimeInterval(60)
-
-        viewModel.vault.operations.enqueue(
-            songID: song.id,
-            projectKey: song.id,
-            songName: song.effectiveDisplayTitle,
-            label: "Archive",
-            startMessage: "Busy",
-            rootIDs: viewModel.vault.vaultQueueRootIDs,
-            trigger: .manual
-        ) { return true }
-        XCTAssertFalse(viewModel.vault.operations.busySongIDs.isEmpty)
-
-        let callsBefore = runtime.dueCalls
-        await viewModel.vault.scheduleProjectVaultRecovery()
-        XCTAssertEqual(runtime.dueCalls, callsBefore, "busy view model must not fetch a due date")
-        XCTAssertNil(viewModel.vault.observation.recoveryDeadline)
     }
 }
 

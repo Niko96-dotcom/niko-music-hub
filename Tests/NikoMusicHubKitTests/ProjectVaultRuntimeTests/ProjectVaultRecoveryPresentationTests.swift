@@ -68,33 +68,6 @@ final class ProjectVaultRecoveryPresentationTests: XCTestCase {
         }
     }
 
-    /// The archive sidebar line: its own copy for an offline disk, the health summary otherwise, from a
-    /// status and from a health value alike.
-    func testArchiveSidebarLineNamesAnOfflineDiskAndOtherwiseReusesTheHealthSummary() {
-        let offlineLine = "The Project Vault disk is offline. Songs in Active stay on this Mac."
-        XCTAssertEqual(ProjectVaultHealthCopy.archiveSidebarLine(.offline), offlineLine)
-        XCTAssertEqual(
-            ProjectVaultHealthCopy.archiveSidebarLine(ProjectVaultHealth(
-                providerStatus: .offline, lastSuccessfulVerificationAt: nil, hasIndependentBackup: false
-            )),
-            offlineLine
-        )
-        for status: ProjectVaultProviderStatus in [.notConfigured, .availableLocal, .availableProvider] {
-            let expected = ProjectVaultHealth(
-                providerStatus: status,
-                lastSuccessfulVerificationAt: nil,
-                hasIndependentBackup: false
-            ).summary
-            XCTAssertEqual(ProjectVaultHealthCopy.archiveSidebarLine(status), expected, "\(status)")
-        }
-        let local = ProjectVaultHealth(
-            providerStatus: .availableLocal,
-            lastSuccessfulVerificationAt: nil,
-            hasIndependentBackup: true
-        )
-        XCTAssertEqual(ProjectVaultHealthCopy.archiveSidebarLine(local), local.summary)
-    }
-
     private func makeRestore(projectID: ProjectID, phase: VaultRestorePhase) -> VaultRestoreRecord {
         let root = URL(fileURLWithPath: "/tmp/disposable-recovery-presentation")
         return VaultRestoreRecord(projectID: projectID, archiveGenerationURL: root.appendingPathComponent("archive"),

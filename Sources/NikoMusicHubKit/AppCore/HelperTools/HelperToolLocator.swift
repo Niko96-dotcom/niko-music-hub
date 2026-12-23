@@ -102,16 +102,6 @@ public struct HelperToolLocator: Sendable {
         managedBinDirectory.appendingPathComponent(tool.executableName, isDirectory: false)
     }
 
-    public func isManaged(_ url: URL) -> Bool {
-        let root = managedRoot.standardizedFileURL.path
-        let candidate = url.standardizedFileURL.path
-        if candidate == root {
-            return true
-        }
-        let prefix = root.hasSuffix("/") ? root : root + "/"
-        return candidate.hasPrefix(prefix)
-    }
-
     public func searchDirectories(settings: HelperToolSettings) -> [URL] {
         var ordered: [URL] = []
         let configuredInOrder: [URL?] = [

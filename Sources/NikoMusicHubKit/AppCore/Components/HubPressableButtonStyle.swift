@@ -7,10 +7,6 @@ struct HubPressableButtonStyle: ButtonStyle {
 
     nonisolated static let pressedOpacity: Double = 0.92
 
-    init(reduceMotion: Bool) {
-        self.reduceMotion = reduceMotion
-    }
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? Self.pressedOpacity : 1)

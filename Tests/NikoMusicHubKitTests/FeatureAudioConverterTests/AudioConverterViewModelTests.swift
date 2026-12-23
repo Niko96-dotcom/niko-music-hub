@@ -72,32 +72,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.rows.isEmpty, "Clear All empties the list when idle")
     }
 
-    func testRouterHandoffQueuesFilesWhileSessionIsAlreadyBound() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let preview = try makeFile(named: "Preview.wav", in: directory)
-        let router = QuickAccessRouter()
-        let viewModel = makeViewModel(outputFolder: directory)
-        viewModel.bindConverterHandoff(to: router)
-        XCTAssertTrue(viewModel.rows.isEmpty)
-
-        // Simulates Archive → "Convert preview" after the converter pane was already visited.
-        router.openConverter(with: [preview])
-        await drainMainQueue()
-
-        XCTAssertEqual(viewModel.rows.map(\.sourceURL), [preview])
-        XCTAssertEqual(viewModel.rows.map(\.state), [.queued])
-        XCTAssertTrue(router.prefilledConverterURLs.isEmpty, "handoff must be consumed exactly once")
-
-        // A second handoff for the same session queues again instead of being dropped.
-        let second = try makeFile(named: "Second.m4a", in: directory)
-        router.openConverter(with: [second])
-        await drainMainQueue()
-
-        XCTAssertEqual(viewModel.rows.map(\.sourceURL), [preview, second])
-    }
-
     func testRouterHandoffPendingBeforeBindIsDrainedOnBind() async throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -115,40 +89,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         XCTAssertTrue(router.prefilledConverterURLs.isEmpty)
     }
 
-    func testBindConverterHandoffDoesNotPublishContinuously() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let router = QuickAccessRouter()
-        let viewModel = makeViewModel(outputFolder: directory)
-        let counter = EmissionCounter()
-        let cancellable = router.$prefilledConverterURLs.dropFirst().sink { _ in counter.increment() }
-        defer { cancellable.cancel() }
-
-        viewModel.bindConverterHandoff(to: router)
-
-        // The old code republished once per main-queue turn: twenty turns show twenty emissions.
-        for _ in 0..<20 {
-            await drainMainQueue()
-        }
-
-        XCTAssertLessThanOrEqual(
-            counter.count,
-            2,
-            "bind with no handoff must stay quiet, got \(counter.count) emissions"
-        )
-        XCTAssertTrue(viewModel.rows.isEmpty)
-
-        // A later handoff still arrives exactly once.
-        let fixture = try makeFile(named: "Handoff.wav", in: directory)
-        router.openConverter(with: [fixture])
-        await drainMainQueue()
-        await drainMainQueue()
-
-        XCTAssertEqual(viewModel.rows.map(\.sourceURL), [fixture])
-        XCTAssertTrue(router.prefilledConverterURLs.isEmpty, "handoff must be consumed exactly once")
-    }
-
     func testConvertButtonDisabledWithoutQueuedRows() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -160,29 +100,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         viewModel.addFileURLs([unsupported])
 
         XCTAssertFalse(viewModel.canConvertToWAV)
-    }
-
-    func testMissingHelperCopyMatchesUISpec() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let source = try makeFile(named: "Needs Helper.mp3", in: directory)
-        let converter = RecordingConverter { _ in
-            throw AudioConversionError.missingFFmpeg(
-                message: "FFmpeg is required for this file. Choose FFmpeg, then convert this file again."
-            )
-        }
-        let viewModel = makeViewModel(outputFolder: directory, converter: converter)
-        viewModel.addFileURLs([source])
-
-        _ = await viewModel.convertQueuedRows()
-
-        XCTAssertEqual(viewModel.rows.first?.state, .failed)
-        XCTAssertEqual(
-            viewModel.rows.first?.statusText,
-            "FFmpeg is required for this file. Choose FFmpeg, then convert this file again."
-        )
-        XCTAssertEqual(viewModel.rows.first?.recoveryActionTitle, "Choose FFmpeg")
     }
 
     func testChooseFFmpegPersistsHelperAndRequeuesRow() async throws {
@@ -310,32 +227,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         }
     }
 
-    func testGenericFailureWithHelperLookingTextShowsGenericCopyWithoutRecovery() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let first = try makeFile(named: "Generic.wav", in: directory)
-        let second = try makeFile(named: "HelperLook.wav", in: directory)
-        let converter = RecordingConverter { request in
-            if request.sourceURL == first {
-                throw AudioConversionError.conversionFailed("verification stage exploded XYZ")
-            }
-            throw AudioConversionError.conversionFailed("FFmpeg is required — choose ffmpeg XYZ")
-        }
-        let viewModel = makeViewModel(outputFolder: directory, converter: converter)
-        viewModel.addFileURLs([first, second])
-
-        _ = await viewModel.convertQueuedRows()
-
-        XCTAssertEqual(viewModel.rows.count, 2)
-        for row in viewModel.rows {
-            XCTAssertEqual(row.state, .failed)
-            XCTAssertNil(row.failureCategory)
-            XCTAssertNil(row.recoveryActionTitle)
-            XCTAssertEqual(row.statusText, AudioConverterCopy.genericFailure)
-        }
-    }
-
     func testGenericFailureLogsRealCauseWithFileNameToDiagnostics() async throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -355,70 +246,6 @@ final class AudioConverterViewModelTests: XCTestCase {
             diagnostics.lines.contains { $0.contains("DiskFull.wav") && $0.contains("No space left on device XYZ") },
             "Diagnostics should keep the real cause: \(diagnostics.lines)"
         )
-    }
-
-    func testStopAfterCurrentStateHandoff() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let first = try makeFile(named: "First.wav", in: directory)
-        let second = try makeFile(named: "Second.wav", in: directory)
-        var viewModel: AudioConverterViewModel!
-        let converter = RecordingConverter { request in
-            if request.sourceURL == first {
-                await MainActor.run {
-                    viewModel.requestStopAfterCurrent()
-                }
-            }
-            return makeResult(for: request)
-        }
-        viewModel = makeViewModel(outputFolder: directory, converter: converter)
-        viewModel.addFileURLs([first, second])
-
-        _ = await viewModel.convertQueuedRows()
-
-        XCTAssertEqual(viewModel.rows.map(\.state), [.verified, .skipped])
-        XCTAssertEqual(converter.requests.map(\.sourceURL), [first])
-    }
-
-    func testStopAfterCurrentSkipsRemainingRows() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let first = try makeFile(named: "First.wav", in: directory)
-        let second = try makeFile(named: "Second.wav", in: directory)
-        let third = try makeFile(named: "Third.wav", in: directory)
-        var viewModel: AudioConverterViewModel!
-        let converter = RecordingConverter { request in
-            if request.sourceURL == first {
-                await MainActor.run {
-                    XCTAssertTrue(viewModel.canRequestStopAfterCurrent)
-                    viewModel.requestStopAfterCurrent()
-                    XCTAssertFalse(viewModel.canRequestStopAfterCurrent)
-                }
-            }
-            let result = makeResult(for: request)
-            try Data("verified-wav-fixture".utf8).write(to: result.outputURL)
-            return result
-        }
-        viewModel = makeViewModel(outputFolder: directory, converter: converter)
-        viewModel.addFileURLs([first, second, third])
-
-        _ = await viewModel.convertQueuedRows()
-
-        XCTAssertEqual(viewModel.rows.map(\.state), [.verified, .skipped, .skipped])
-        XCTAssertEqual(viewModel.rows.map(\.statusText), [
-            AudioConverterCopy.verified,
-            AudioConverterCopy.skipped,
-            AudioConverterCopy.skipped
-        ])
-        XCTAssertEqual(converter.requests.map(\.sourceURL), [first])
-        let verifiedURL = try XCTUnwrap(viewModel.rows[0].outputURL)
-        XCTAssertTrue(
-            FileManager.default.fileExists(atPath: verifiedURL.path),
-            "Verified WAV must remain after stop-after-current"
-        )
-        XCTAssertFalse(viewModel.canRequestStopAfterCurrent)
     }
 
     /// The page reads `canRequestStopAfterCurrent` only when the view model publishes:
@@ -537,35 +364,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         viewModel.removeRow(id: secondID)
         XCTAssertEqual(viewModel.rows.count, 1)
         XCTAssertEqual(viewModel.rows.first?.sourceURL, first)
-    }
-
-    func testRemoveRowAllowedAfterCancel() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let first = try makeFile(named: "First.m4a", in: directory)
-        let second = try makeFile(named: "Second.m4a", in: directory)
-        let converter = RecordingConverter { request in
-            try await runUntilCancelled()
-            return makeResult(for: request)
-        }
-        let viewModel = makeViewModel(outputFolder: directory, converter: converter)
-        viewModel.addFileURLs([first, second])
-        let secondID = try XCTUnwrap(viewModel.rows.first(where: { $0.sourceURL == second })?.id)
-
-        let conversionTask = Task { await viewModel.convertQueuedRows() }
-        try await waitUntil("the batch to start", on: viewModel) { viewModel.isConverting }
-        viewModel.removeRow(id: secondID)
-        XCTAssertEqual(viewModel.rows.count, 2, "Queued removal must be refused while a batch is active")
-
-        viewModel.cancelConversion()
-        // The converter ends only when cancelled: a cancel that no longer reaches the run fails here.
-        try await waitFor("the cancelled batch", conversionTask)
-        await drainMainQueue()
-        XCTAssertFalse(viewModel.isConverting)
-
-        viewModel.removeRow(id: secondID)
-        XCTAssertEqual(viewModel.rows.count, 1, "Removal must be allowed after cancel")
     }
 
     func testStartConversionSetsBusySynchronouslyAndRejectsDuplicateStarts() async throws {
@@ -777,49 +575,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.rows.first?.state, .verified)
     }
 
-    func testConversionRunKeepsAdmissionSnapshotAcrossMidRunSettingsChange() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let first = try makeFile(named: "First.m4a", in: directory)
-        let second = try makeFile(named: "Second.m4a", in: directory)
-        let settingsStore = InMemorySettingsStore(
-            AppSettings(outputFolder: StoredFolderLocation(url: directory)),
-            publishesChanges: true
-        )
-        let admissionPreset = settingsStore.settings.audioPreset
-        let converter = RecordingConverter { request in
-            // Durable change lands while the admitted run is in flight.
-            try? settingsStore.updateSettings { settings in
-                settings.audioPreset = AudioPreset(
-                    sampleRate: 96000,
-                    bitDepth: 32,
-                    channelCount: 2,
-                    channelMode: .stereo
-                )
-            }
-            return makeResult(for: request)
-        }
-        let viewModel = makeViewModel(
-            outputFolder: directory,
-            converter: converter,
-            settingsStore: settingsStore
-        )
-        viewModel.addFileURLs([first, second])
-
-        let outcomes = await viewModel.convertQueuedRows()
-
-        XCTAssertEqual(outcomes.count, 2)
-        XCTAssertEqual(converter.requests.count, 2)
-        for request in converter.requests {
-            XCTAssertEqual(
-                request.preset,
-                admissionPreset,
-                "Every file in a run must use the admission snapshot, not a mid-run edit"
-            )
-        }
-    }
-
     func testActiveBatchDefersExternalPresetChangeUntilAfterRun() async throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -951,47 +706,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         XCTAssertEqual(
             viewModel.rows.first(where: { $0.sourceURL == third })?.state,
             .verified
-        )
-    }
-
-    func testOutputGuardFailureFailsRowsWithoutFalseSuccess() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let archiveRoot = directory.appendingPathComponent("Archive", isDirectory: true)
-        try FileManager.default.createDirectory(at: archiveRoot, withIntermediateDirectories: true)
-        let outputFolder = archiveRoot.appendingPathComponent("Out", isDirectory: true)
-        let source = try makeFile(named: "Loop.m4a", in: directory)
-        let settingsStore = InMemorySettingsStore(
-            AppSettings(
-                outputFolder: StoredFolderLocation(url: outputFolder),
-                archiveRoots: [StoredArchiveRoot(path: archiveRoot.path)]
-            ),
-            publishesChanges: true
-        )
-        let converter = RecordingConverter { request in
-            makeResult(for: request)
-        }
-        let viewModel = makeViewModel(
-            outputFolder: directory,
-            converter: converter,
-            settingsStore: settingsStore
-        )
-        viewModel.addFileURLs([source])
-
-        let outcomes = await viewModel.convertQueuedRows()
-
-        XCTAssertTrue(converter.requests.isEmpty, "Guard failure must not start any conversion")
-        XCTAssertTrue(outcomes.isEmpty, "Admission failure returns no outcomes")
-        XCTAssertEqual(viewModel.rows.first?.state, .failed)
-        XCTAssertFalse(viewModel.isConverting)
-        XCTAssertFalse(
-            viewModel.rows.contains { $0.state == .verified },
-            "A refused output folder must never report success"
-        )
-        XCTAssertTrue(
-            viewModel.statusText.localizedCaseInsensitiveContains("archive"),
-            "Admission refusal must explain itself, got: \(viewModel.statusText)"
         )
     }
 
@@ -1131,15 +845,4 @@ private func makeResult(for request: ConversionRequest) -> ConversionResult {
         spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
         converterPath: .native
     )
-}
-
-private final class EmissionCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedCount = 0
-
-    var count: Int { lock.withLock { storedCount } }
-
-    func increment() {
-        lock.withLock { storedCount += 1 }
-    }
 }

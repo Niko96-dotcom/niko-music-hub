@@ -2,7 +2,6 @@ import Foundation
 
 public protocol SongUserMetadataStoring: Sendable {
     func loadAll() throws -> [String: SongUserMetadata]
-    func upsert(_ metadata: SongUserMetadata) throws
     func upsertAll(_ metadata: [SongUserMetadata]) throws
     /// Per-row integrity: stores that decode rows independently report corrupt
     /// rows instead of failing the whole load on one. The default wraps
@@ -12,9 +11,6 @@ public protocol SongUserMetadataStoring: Sendable {
     /// Implementations must move metadata, status history and repair backups
     /// atomically and refuse collisions. The default migrates nothing.
     func migrateRootLevelSongIdentities(for songs: [Song]) throws
-    /// Workflow status transitions for the per-song history UI. The default
-    /// records none.
-    func loadAllStatusHistory() throws -> [WorkflowStatusChange]
     func statusHistory(forSongID songID: String) throws -> [WorkflowStatusChange]
 }
 
@@ -24,8 +20,6 @@ public extension SongUserMetadataStoring {
     }
 
     func migrateRootLevelSongIdentities(for songs: [Song]) throws {}
-
-    func loadAllStatusHistory() throws -> [WorkflowStatusChange] { [] }
 
     func statusHistory(forSongID songID: String) throws -> [WorkflowStatusChange] { [] }
 }

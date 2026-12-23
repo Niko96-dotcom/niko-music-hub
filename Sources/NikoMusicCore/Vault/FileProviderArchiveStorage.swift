@@ -328,18 +328,6 @@ struct FileProviderPollPolicy: Sendable {
     let initialBackoff: Duration
     let maximumBackoff: Duration
     let maximumReadinessProbes: Int
-
-    init(
-        timeout: Duration,
-        initialBackoff: Duration,
-        maximumBackoff: Duration,
-        maximumReadinessProbes: Int
-    ) {
-        self.timeout = timeout
-        self.initialBackoff = initialBackoff
-        self.maximumBackoff = maximumBackoff
-        self.maximumReadinessProbes = maximumReadinessProbes
-    }
 }
 
 enum FileProviderReadinessPoller {

@@ -135,10 +135,6 @@ public struct HubShellBackground: View {
 struct HubSidebarNavRow: ViewModifier {
     let isSelected: Bool
 
-    init(isSelected: Bool) {
-        self.isSelected = isSelected
-    }
-
     func body(content: Content) -> some View {
         content
             // Codex-quiet: every row label at full strength, selection carried by

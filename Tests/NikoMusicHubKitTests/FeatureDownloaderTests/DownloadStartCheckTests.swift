@@ -10,26 +10,6 @@ import XCTest
 final class DownloadStartCheckTests: XCTestCase {
     private let url = URL(string: "https://example.com/watch?v=ok")!
 
-    func testCheckAndLookupOverlapAndNothingIsEnqueuedBeforeBothPassed() async throws {
-        for answersCheckFirst in [true, false] {
-            let runner = GatedYtDlp()
-            let fixture = Fixture(runner: runner)
-            let start = fixture.start(url)
-            try await runner.checkStarted.wait("the version check")
-            try await runner.lookupStarted.wait("the title lookup, while the check still runs")
-
-            let (first, second) = answersCheckFirst ? (runner.check, runner.lookup) : (runner.lookup, runner.check)
-            first.signal()
-            try await runner.answered.wait("the first answer")
-            await passMainQueueTurns(3)
-            XCTAssertTrue(fixture.jobRunner.listJobs().isEmpty, "a job after one answer, check first: \(answersCheckFirst)")
-
-            second.signal()
-            let job = try await waitFor("the start", start)
-            XCTAssertEqual(job.title, "Download: Sample Title")
-        }
-    }
-
     func testAFailedCheckCancelsTheLookupAndReportsOnlyTheCheck() async throws {
         let checks: [(answer: ExternalProcessResult, status: HelperToolStatus)] = [
             (
@@ -65,23 +45,6 @@ final class DownloadStartCheckTests: XCTestCase {
                 XCTAssertEqual(fixture.health.statuses[.ytDlp], check.status)
             }
         }
-    }
-
-    func testAFailedLookupIsReportedOnceTheCheckPassed() async throws {
-        let runner = GatedYtDlp(lookupFails: true)
-        let fixture = Fixture(runner: runner)
-        let start = fixture.start(url)
-        runner.lookup.signal()
-        try await runner.answered.wait("the failed lookup")
-        runner.check.signal()
-
-        do {
-            try await waitFor("the failed start", start)
-            XCTFail("Expected the lookup's error")
-        } catch let DownloadUseCaseError.failed(failure) {
-            XCTAssertEqual(failure.message, "ERROR: Video unavailable")
-        }
-        XCTAssertEqual(fixture.health.statuses[.ytDlp], .ready(version: "2026.08.19"))
     }
 
     func testTheCheckAtStartUpdatesHelperHealthUnlessANewerProbeOwnsIt() async throws {

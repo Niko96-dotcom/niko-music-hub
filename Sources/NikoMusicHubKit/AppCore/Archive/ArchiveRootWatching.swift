@@ -15,7 +15,7 @@ public enum ArchiveRootWatchStart: Sendable {
     /// `false` when the watcher could not start.
     case settled(Bool)
     /// The value is the same answer, once events arrive (or never will). A start that newer roots
-    /// or `stop()` replaced answers `true`: it did not fail.
+    /// replaced answers `true`: it did not fail.
     case pending(Task<Bool, Never>)
 }
 
@@ -30,7 +30,6 @@ public protocol ArchiveRootWatching: Sendable {
     /// the previous roots is delivered any more; a change to the new roots is an event only once the
     /// start has settled, so a scan that must miss nothing reads the folders after that.
     func startWatching(_ roots: [URL], onChange: @escaping @MainActor (ArchiveRootWatchEvent) -> Void) -> ArchiveRootWatchStart
-    func stop()
 }
 
 extension ArchiveRootWatching {
@@ -48,6 +47,4 @@ public struct NoopArchiveRootWatcher: ArchiveRootWatching, Sendable {
     public init() {}
 
     public func setRoots(_ roots: [URL], onChange: @escaping @MainActor (ArchiveRootWatchEvent) -> Void) -> Bool { true }
-
-    public func stop() {}
 }

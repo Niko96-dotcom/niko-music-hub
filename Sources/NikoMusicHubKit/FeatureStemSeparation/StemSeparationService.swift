@@ -232,11 +232,6 @@ struct StemSeparationServiceError: LocalizedError, Equatable, Sendable, JobFailu
     let message: String
     let reason: JobFailureReason?
 
-    init(message: String, reason: JobFailureReason? = nil) {
-        self.message = message
-        self.reason = reason
-    }
-
     init(_ message: String, reason: JobFailureReason? = nil) {
         self.message = message
         self.reason = reason

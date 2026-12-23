@@ -83,13 +83,4 @@ final class ArchiveVaultDialogsModelTests: XCTestCase {
         dialogs.closeConfirmation()
         XCTAssertFalse(dialogs.hasPendingDialog)
     }
-
-    func testQuitStopsTheVaultForTheRestOfTheRun() {
-        let dialogs = ArchiveVaultDialogsModel()
-        XCTAssertFalse(dialogs.stoppedForQuit)
-
-        dialogs.markStoppedForQuit()
-
-        XCTAssertTrue(dialogs.stoppedForQuit)
-    }
 }

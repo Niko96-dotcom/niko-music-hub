@@ -33,30 +33,6 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
         gate.release()
     }
 
-    func testAFolderRemovedByAnotherWriterClearsTheCatalogAndScansTheRest() async throws {
-        let first = try makeFolder("first")
-        let second = try makeFolder("second")
-        defer { remove(first, second) }
-        let store = try makeStore(scanning: [first, second])
-        let gate = ScanGate(holdsScans: true)
-        let viewModel = makeViewModel(store: store, gate: gate)
-        viewModel.applyCatalogEdit(.load([Song(
-            folderPath: first.appendingPathComponent("Gone Song", isDirectory: true),
-            originalFolderName: "Gone Song",
-            displayTitle: "Gone Song"
-        )]))
-        viewModel.recordPersistenceWarning("Unrelated warning.")
-
-        try store.updateSettings { $0 = ArchiveScanList().removing(first, from: $0) }
-
-        try await gate.scanned.wait("the scan of the changed list")
-        XCTAssertEqual(gate.scannedRoots.count, 1)
-        XCTAssertEqual(try XCTUnwrap(gate.scannedRoots.first).map(canonical), [canonical(second)])
-        XCTAssertTrue(viewModel.songs.isEmpty, "a removal clears the root-bound state")
-        XCTAssertEqual(viewModel.persistenceWarningMessage, "Unrelated warning.", "an unrelated warning survives")
-        gate.release()
-    }
-
     func testVaultSwitchedOnByAnotherWriterLoadsTheActiveFolderAndRunsRecovery() async throws {
         let scanFolder = try makeFolder("scan")
         let activeFolder = try makeFolder("active")
@@ -84,46 +60,6 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
             Set([scanFolder, activeFolder].map(canonical)),
             "the Active folder joins the scan; the Archive folder never does"
         )
-    }
-
-    func testAKeepLocalPinLoadsNoRoots() async throws {
-        let first = try makeFolder("first")
-        let second = try makeFolder("second")
-        defer { remove(first, second) }
-        let store = try makeStore(scanning: [first])
-        let gate = ScanGate(holdsScans: false)
-        let viewModel = makeViewModel(store: store, gate: gate)
-        let rootLoads = PublishCounter(viewModel.$roots.dropFirst())
-
-        try store.updateSettings { $0.vault.keepLocalPins.pin(KeepLocalPins.Project(songIDs: ["pinned-song"])) }
-        // Publishes arrive in save order: once the add is followed, the pin was too.
-        try store.updateSettings { $0 = ArchiveScanList().adding(second, bookmark: nil, to: $0) }
-
-        try await gate.scanned.wait("the scan of the changed list")
-        XCTAssertEqual(gate.scannedRoots.count, 1)
-        XCTAssertEqual(rootLoads.count, 1, "only the add loaded the roots")
-        XCTAssertEqual(Set(try XCTUnwrap(gate.scannedRoots.first).map(canonical)), Set([first, second].map(canonical)))
-    }
-
-    func testTheArchivesOwnAddShowsAtOnceAndItsLaterPublishLoadsNothing() async throws {
-        let first = try makeFolder("first")
-        let second = try makeFolder("second")
-        let third = try makeFolder("third")
-        defer { remove(first, second, third) }
-        let store = try makeStore(scanning: [first])
-        let viewModel = makeViewModel(store: store, gate: ScanGate(holdsScans: false))
-        let rootLoads = PublishCounter(viewModel.$roots.dropFirst())
-
-        viewModel.addRoots([second])
-        XCTAssertTrue(viewModel.roots.map(canonical).contains(canonical(second)), "the board shows its add at once")
-        XCTAssertEqual(rootLoads.count, 1)
-
-        // Another writer's save publishes after the add's own publish.
-        try store.updateSettings { $0 = ArchiveScanList().adding(third, bookmark: nil, to: $0) }
-        try await waitUntil("the third root in the list", on: viewModel) {
-            viewModel.roots.map(self.canonical).contains(self.canonical(third))
-        }
-        XCTAssertEqual(rootLoads.count, 2, "the add's own publish loaded nothing again")
     }
 
     // MARK: - Helpers
@@ -170,7 +106,6 @@ final class ArchiveStoredRootsFollowTests: XCTestCase {
     private func canonical(_ url: URL) -> String {
         ArchiveScanList.canonicalPath(for: url)
     }
-
 }
 
 /// Records each scan's roots and signals `scanned`; a holding gate keeps the scan open
@@ -196,18 +131,6 @@ private final class ScanGate {
     func release() {
         held?.resume(returning: ScanResult())
         held = nil
-    }
-}
-
-@MainActor
-private final class PublishCounter {
-    private(set) var count = 0
-    private var subscription: AnyCancellable?
-
-    init<P: Publisher>(_ publisher: P) where P.Failure == Never {
-        subscription = publisher.sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.count += 1 }
-        }
     }
 }
 

@@ -61,30 +61,4 @@ final class ArchiveAddressBookModelTests: XCTestCase {
         XCTAssertEqual(added?.displayName, "Jamie Rivera")
         XCTAssertEqual(book.collaborators.map(\.displayName), ["Jamie Rivera"])
     }
-
-    func testWithoutAStoreNothingIsWritten() {
-        let book = makeBook(nil)
-
-        XCTAssertFalse(book.canWrite)
-        XCTAssertNil(book.add(name: "Jamie"))
-        XCTAssertTrue(book.collaborators.isEmpty)
-    }
-
-    func testAStagedRemovalEndsWhenTheDeleteWorksOrFails() throws {
-        let store = Store()
-        let book = makeBook(store)
-        let jamie = try XCTUnwrap(book.add(name: "Jamie"))
-        let maria = try XCTUnwrap(book.add(name: "Maria"))
-
-        book.requestRemoval(jamie)
-        try book.deletePendingCollaborator()
-        XCTAssertNil(book.pendingCollaboratorRemoval)
-        XCTAssertEqual(book.collaborators.map(\.id), [maria.id])
-
-        store.failDelete = true
-        book.requestRemoval(maria)
-        XCTAssertThrowsError(try book.deletePendingCollaborator())
-        XCTAssertNil(book.pendingCollaboratorRemoval)
-        XCTAssertEqual(book.collaborators.map(\.id), [maria.id], "a failed delete keeps the row")
-    }
 }

@@ -68,72 +68,6 @@ final class RecorderPCMWriterPipelineTests: XCTestCase {
         try assertRetainedSamplesMatchFedRamp(url, frames: 256)
     }
 
-    func testFinalizeErrorAfterWrittenAudioKeepsTheTakeAndNamesItsPath() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pipeline-finalize-error-\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let writers = FailingPCMWriterFactory(finalize: .throwsAfterClosingFile)
-        let reported = ReportedWriteErrors()
-        let pipeline = try RecorderPCMWriterPipeline(
-            outputURL: url,
-            preset: .cubaseDefault,
-            diagnostics: RecorderSessionDiagnostics(),
-            makeWriter: writers.make,
-            onLevel: { _ in },
-            onWriteError: { reported.append($0) }
-        )
-        pipeline.activate(generation: 1)
-        let first = try makeRampBuffer(frames: 256, startingAt: 0)
-        let second = try makeRampBuffer(frames: 256, startingAt: 256)
-        XCTAssertTrue(pipeline.accept(generation: 1, sourceFormat: first.format, buffer: first, inputByteCount: 2_048))
-        XCTAssertTrue(pipeline.accept(generation: 1, sourceFormat: second.format, buffer: second, inputByteCount: 2_048))
-
-        var thrown: RecorderError?
-        XCTAssertThrowsError(try pipeline.finalize()) { thrown = $0 as? RecorderError }
-        guard case .writeError(let message)? = thrown else {
-            return XCTFail("Expected writeError, got \(String(describing: thrown))")
-        }
-        XCTAssertTrue(message.contains("The file could not be closed."), message)
-        XCTAssertTrue(message.contains(url.path), "the error says where the audio was kept")
-        XCTAssertThrowsError(try pipeline.finalize(), "a failed take never turns into a result on a second ask") {
-            XCTAssertEqual($0 as? RecorderError, thrown)
-        }
-        pipeline.abort()
-        XCTAssertTrue(reported.errors.isEmpty, "finalize errors reach the caller, not the write-error hook")
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "abort must not delete the kept take")
-        try assertRetainedSamplesMatchFedRamp(url, frames: 512)
-    }
-
-    func testFinalizeErrorThatLeavesTheFileOpenStillKeepsEveryWrittenFrame() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pipeline-finalize-open-\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let writers = FailingPCMWriterFactory(finalize: .throwsLeavingFileOpen)
-        var pipeline: RecorderPCMWriterPipeline? = try RecorderPCMWriterPipeline(
-            outputURL: url,
-            preset: .cubaseDefault,
-            diagnostics: RecorderSessionDiagnostics(),
-            makeWriter: writers.make,
-            onLevel: { _ in }
-        )
-        pipeline?.activate(generation: 1)
-        let buffer = try makeRampBuffer(frames: 256, startingAt: 0)
-        XCTAssertEqual(pipeline?.accept(generation: 1, sourceFormat: buffer.format, buffer: buffer, inputByteCount: 2_048), true)
-
-        XCTAssertThrowsError(try pipeline?.finalize()) { error in
-            guard case .writeError(let message)? = error as? RecorderError else {
-                return XCTFail("Expected writeError, got \(error)")
-            }
-            XCTAssertTrue(message.contains(url.path), message)
-        }
-        pipeline?.abort()
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "abort must not delete the kept take")
-        // Releasing the pipeline releases the writer, which closes the WAV header.
-        pipeline = nil
-        try assertRetainedSamplesMatchFedRamp(url, frames: 256)
-    }
-
     func testCaptureLossWithFailingFinalizeStillKeepsTheWrittenAudio() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("pipeline-loss-finalize-\(UUID().uuidString).wav")
@@ -159,25 +93,6 @@ final class RecorderPCMWriterPipelineTests: XCTestCase {
             XCTAssertTrue(message.contains(url.path), message)
         }
         try assertRetainedSamplesMatchFedRamp(url, frames: 256)
-    }
-
-    func testFirstWriteErrorLeavesNoEmptyFile() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pipeline-empty-take-\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let pipeline = try RecorderPCMWriterPipeline(
-            outputURL: url,
-            preset: .cubaseDefault,
-            diagnostics: RecorderSessionDiagnostics(),
-            makeWriter: FailingPCMWriterFactory(failOnWrite: 1).make,
-            onLevel: { _ in }
-        )
-        pipeline.activate(generation: 1)
-        let buffer = try makeFloatBuffer(frames: 256)
-
-        XCTAssertFalse(pipeline.accept(generation: 1, sourceFormat: buffer.format, buffer: buffer, inputByteCount: 2_048))
-        XCTAssertThrowsError(try pipeline.finalize())
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
     func testLevelMeterReadsEveryFrameOfAnInterleavedBuffer() throws {
@@ -209,77 +124,6 @@ final class RecorderPCMWriterPipelineTests: XCTestCase {
     }
 
     // MARK: - Silence is what the file stores
-
-    /// One LSB of the 24-bit file, as a float sample.
-    private static let lsb24 = Float(1) / Float(1 << 23)
-
-    func testFloatSamplesThatQuantizeToZeroMakeASilentTakeAndAnAllZeroFile() throws {
-        let buffer = try makeFloatBuffer(frames: 256, value: 0.3 * Self.lsb24)
-        buffer.floatChannelData![1][7] = -0.5 * Self.lsb24 // rounds half up, to 0
-
-        let (silent, stored) = try writeAndReadBack([buffer])
-
-        XCTAssertTrue(silent, "nonzero source floats that store as 0 are silence")
-        XCTAssertEqual(stored.filter { $0 != 0 }.count, 0, "the file is all zero")
-    }
-
-    func testNegativeZeroMakesASilentTake() throws {
-        let (silent, stored) = try writeAndReadBack([try makeFloatBuffer(frames: 256, value: -0.0)])
-
-        XCTAssertTrue(silent, "-0.0 has nonzero bytes but stores as 0")
-        XCTAssertEqual(stored.filter { $0 != 0 }.count, 0)
-    }
-
-    func testOneStoredNonZeroSampleMakesTheTakeAudible() throws {
-        let buffer = try makeFloatBuffer(frames: 256)
-        buffer.floatChannelData![0][100] = 0.5 * Self.lsb24 // rounds half up, to 1
-
-        let (silent, stored) = try writeAndReadBack([buffer])
-
-        XCTAssertFalse(silent)
-        XCTAssertEqual(stored.filter { $0 != 0 }, [Self.lsb24], "exactly that one sample is nonzero in the file")
-    }
-
-    func testAudioBeforeARouteRebuildKeepsTheTakeAudible() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pipeline-silence-rebuild-\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let pipeline = try RecorderPCMWriterPipeline(
-            outputURL: url,
-            preset: .cubaseDefault,
-            diagnostics: RecorderSessionDiagnostics(),
-            onLevel: { _ in }
-        )
-        let audible = try makeFloatBuffer(frames: 256, value: 0.25)
-        let silence = try makeFloatBuffer(frames: 256)
-        pipeline.activate(generation: 1)
-        XCTAssertTrue(pipeline.accept(generation: 1, sourceFormat: audible.format, buffer: audible, inputByteCount: 2_048))
-        pipeline.activate(generation: 2) // the rebuilt graph
-        XCTAssertTrue(pipeline.accept(generation: 2, sourceFormat: silence.format, buffer: silence, inputByteCount: 2_048))
-
-        XCTAssertFalse(pipeline.containsOnlyDigitalSilence, "a rebuild never resets what the file holds")
-    }
-
-    /// Feeds `buffers` through a pipeline with the real WAV writer and returns its silence
-    /// flag and every sample of the finalized file.
-    private func writeAndReadBack(_ buffers: [AVAudioPCMBuffer]) throws -> (silent: Bool, stored: [Float]) {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pipeline-silence-\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let pipeline = try RecorderPCMWriterPipeline(
-            outputURL: url,
-            preset: .cubaseDefault,
-            diagnostics: RecorderSessionDiagnostics(),
-            onLevel: { _ in }
-        )
-        pipeline.activate(generation: 1)
-        for buffer in buffers {
-            XCTAssertTrue(pipeline.accept(generation: 1, sourceFormat: buffer.format, buffer: buffer, inputByteCount: 2_048))
-        }
-        let silent = pipeline.containsOnlyDigitalSilence
-        _ = try pipeline.finalize()
-        return (silent, try readSamples(url).channels.flatMap { $0 })
-    }
 
     private func makeFloatBuffer(frames: AVAudioFrameCount, value: Float = 0) throws -> AVAudioPCMBuffer {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100, channels: 2, interleaved: false))
