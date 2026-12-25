@@ -458,7 +458,8 @@ public enum ProjectVaultRecoveryBundle {
         defer { try? handle.close() }
         var hasher = SHA256()
         while true {
-            let chunk = try handle.read(upToCount: 1_048_576)
+            // The handle autoreleases every chunk: without a pool the whole file stays in memory.
+            let chunk = try autoreleasepool { try handle.read(upToCount: 1_048_576) }
             guard let chunk, !chunk.isEmpty else { break }
             hasher.update(data: chunk)
         }
