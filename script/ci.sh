@@ -55,7 +55,7 @@ if [[ -n "$BUILD_WARNINGS" ]]; then
   exit 1
 fi
 
-# The release and TSan tests reuse the gated build above: same scratch path, same flags.
+# Every mode tests the gated build above: same scratch path, same flags, so nothing compiles twice.
 case "${1:-}" in
   --release)
     echo "== release configuration tests =="
@@ -73,11 +73,13 @@ case "${1:-}" in
     ;;
 esac
 
+# --skip-build: the tests run exactly what the warning gate checked, and never a stale .build.
 echo "== swift test (local deterministic gate) =="
-swift test
+swift test --skip-build --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD"
 
 echo "== recorder deterministic gate =="
-swift test --filter 'AudioRecorderViewModelTests/testMaxDurationAutoFinishFinalizesWAVAndInboxItem'
+swift test --skip-build --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD" \
+  --filter 'AudioRecorderViewModelTests/testMaxDurationAutoFinishFinalizesWAVAndInboxItem'
 
 echo "== ui probe malformed AX self-test =="
 swift script/ui_probe.swift --self-test-malformed-ax
