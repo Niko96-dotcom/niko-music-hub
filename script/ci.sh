@@ -87,7 +87,7 @@ if grep -rqE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import Testing' Tests; then
   exit 1
 fi
 TEST_BUNDLES=()
-while IFS= read -r bundle; do TEST_BUNDLES+=("$bundle"); done < <(find -L "$CLEAN_BUILD/out/Products/Debug" -maxdepth 1 -name '*.xctest' | sort)
+while IFS= read -r bundle; do TEST_BUNDLES+=("$bundle"); done < <(find "$CLEAN_BUILD" -name '*.xctest' -type d -prune | sort)
 [[ ${#TEST_BUNDLES[@]} == "$(grep -c '^ *\.testTarget(' Package.swift)" ]] || { echo "found ${#TEST_BUNDLES[@]} test bundles in the build, not one per test target" >&2; exit 1; }
 TEST_PIDS=()
 for bundle in "${TEST_BUNDLES[@]}"; do
