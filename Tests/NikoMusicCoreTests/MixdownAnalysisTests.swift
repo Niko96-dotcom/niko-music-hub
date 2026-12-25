@@ -49,6 +49,16 @@ final class MixdownAnalysisTests: XCTestCase {
         }
     }
 
+    func testTheMedianIsTheMiddleOfTheSortedValues() {
+        var random = SystemRandomNumberGenerator()
+        for count in [1, 2, 3, 4, 7, 100, 1_001, 4_096] {
+            let mixed = (0..<count).map { _ in Float.random(in: 0...1, using: &random) }
+            for values in [mixed, mixed.sorted(), mixed.sorted(by: >), mixed.map { ($0 * 4).rounded() }, [Float](repeating: 0.5, count: count)] {
+                XCTAssertEqual(values.upperMedian, values.sorted()[count / 2], "\(values.count) values")
+            }
+        }
+    }
+
     func testTheProjectTempoCountsOnlyWhenItFitsThePulse() {
         func finding(heard: Double, sure: Double, project: Double?) -> MixdownAnalysis.Finding<Double>? {
             MixdownAnalysis.finding(MixdownTempo(candidates: [.init(bpm: heard, probability: sure), .init(bpm: 61, probability: 0)]),

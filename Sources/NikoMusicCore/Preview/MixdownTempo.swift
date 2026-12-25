@@ -118,7 +118,7 @@ private struct PulseSpectrum {
             var spectrum = [Float](repeating: 0, count: Self.length / 2)
             transform.magnitudes(of: signal, into: &spectrum)
             spectrum = vDSP.multiply(scale, spectrum)
-            logMedians[index] = log(Double(spectrum.sorted()[spectrum.count / 2]) + 1e-9)
+            logMedians[index] = log(Double(spectrum.upperMedian) + 1e-9)
             magnitudes.append(spectrum)
         }
         self.magnitudes = magnitudes
@@ -152,5 +152,29 @@ private struct PulseSpectrum {
             let start = max(0, index - reach), end = min(values.count, index + reach + 1)
             return (sums[end] - sums[start]) / Double(end - start)
         }
+    }
+}
+
+extension [Float] {
+    /// `sorted()[count / 2]` without sorting the rest (Hoare's quickselect). The array must not be empty or hold NaN.
+    var upperMedian: Float {
+        var values = self
+        let target = count / 2
+        var low = 0, high = count - 1
+        while low < high {
+            let pivot = values[low + (high - low) / 2]
+            var left = low, right = high
+            while left <= right {
+                while values[left] < pivot { left += 1 }
+                while pivot < values[right] { right -= 1 }
+                if left <= right {
+                    values.swapAt(left, right)
+                    left += 1
+                    right -= 1
+                }
+            }
+            if target <= right { high = right } else if target >= left { low = left } else { break }
+        }
+        return values[target]
     }
 }
