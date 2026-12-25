@@ -1641,6 +1641,60 @@ class PublicTreeHygieneTests(SandboxTestCase):
         self.assert_fails(self.run_cmd([self.HYGIENE], PATH=no_rg), "requires ripgrep (rg)")
 
 
+# MARK: the gate queue
+
+
+class GateSlotTests(SandboxTestCase):
+    GATE = """#!/bin/bash
+set -euo pipefail
+source "$(dirname "$0")/gate_slot.sh"
+nmh_enter_gate_slot
+echo "start $1" >>"$NMHT_CALLS"
+for ((i = 0; i < $2 * 20; i++)); do sleep 0.05; done
+echo "end $1" >>"$NMHT_CALLS"
+exit "$3"
+"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        shutil.copy2(ROOT / "script/lib/gate_slot.sh", self.base / "gate_slot.sh")
+        self.gate = self.base / "gate.sh"
+        self.gate.write_text(self.GATE, encoding="utf-8")
+        self.gate.chmod(0o755)
+        self.gate_env = self.env({"NMH_GATE_LOCK": self.base / "gate.lock"})
+
+    def start(self, *args, **extra):
+        process = subprocess.Popen([str(self.gate), *args], env={**self.gate_env, **extra}, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        return process
+
+    def wait_for(self, line: str) -> None:
+        deadline = time.monotonic() + 30
+        while line not in self.log().splitlines():
+            self.assertLess(time.monotonic(), deadline, f"no {line!r} in: {self.log()}")
+            time.sleep(0.02)
+
+    def test_a_second_gate_waits_and_each_keeps_its_own_exit_status(self) -> None:
+        first = self.start("first", "1", "3")
+        self.wait_for("start first")
+        second = self.start("second", "0", "0")
+        _, message = second.communicate(timeout=60)
+        self.assertEqual((first.wait(60), second.returncode), (3, 0))
+        self.assertEqual(self.log().splitlines(), ["start first", "end first", "start second", "end second"])
+        self.assertRegex(message, r"waiting for another gate on this Mac: pid \d+ in ")
+
+    def test_a_stopped_gate_frees_the_queue_and_off_skips_it(self) -> None:
+        first = self.start("first", "20", "0")
+        self.wait_for("start first")
+        self.assertEqual(self.start("skipped", "0", "0", NMH_GATE_SLOT="off").wait(30), 0)
+        first.terminate()
+        self.assertNotEqual(first.wait(30), 0)
+        self.assertEqual(self.start("second", "0", "0").wait(30), 0)
+        self.assertIn("end second", self.log().splitlines())
+
+
 # MARK: hermeticity and the checks no fixture can reach
 
 

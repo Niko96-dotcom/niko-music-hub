@@ -21,6 +21,7 @@ NMH_STRICT_UI_E2E=1 ./script/e2e_user_smoke.sh   # drives two isolated copies of
 
 - `ci.sh` generates the fixtures, then builds into an empty scratch path and fails on any warning, except SwiftPM's notices about a pinned dependency (for example `warning: 'sparkle': skipping cache due to an error`). Default CI runs the full suite; the live installer and downloader tests skip themselves unless opted in. Then it runs the recorder gate, the AX probe self-check and the release tooling tests. SwiftPM downloads the pinned Sparkle when its cache is cold. `ci.sh --release` and `ci.sh --tsan` are the release gates; `--tsan` runs a focused suite. Verify live Vault behavior separately on disposable storage.
 - Run both gates from an ordinary Terminal window. The smoke needs Accessibility and Screen Recording for that terminal and an unlocked screen ([docs/user-e2e.md](docs/user-e2e.md)). A background or low-priority shell can fail recorder timing tests on unchanged code.
+- One gate runs at a time on a Mac. A second `ci.sh` or smoke, from any checkout, says which gate it waits for and starts when that one ends (`script/lib/gate_slot.sh`; `NMH_GATE_SLOT=off` skips the queue). Scoped `swift test --filter` runs do not queue. Both gates refuse to start with less than 5 GB free.
 - For a scoped change, run the checks the change needs. Run both gates for integration and release work. A release also runs `script/release-all.sh` ([docs/release.md](docs/release.md)).
 
 | Gate | Output |

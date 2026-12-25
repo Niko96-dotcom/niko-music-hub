@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=lib/gate_slot.sh
+source "$(dirname "$0")/lib/gate_slot.sh"
+nmh_enter_gate_slot
 cd "$(dirname "$0")/.."
+nmh_require_free_disk
 
 # No flag: the local deterministic gate. --release: the release-configuration build and
 # `swift test -c release`. --tsan: the focused Thread Sanitizer gate. Every mode builds once,
