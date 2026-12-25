@@ -1628,6 +1628,22 @@ class PublicTreeHygieneTests(SandboxTestCase):
         for leaked in (*fakes, "/Users/private-user"):
             self.assertNotIn(leaked, result.stdout + result.stderr)
 
+    def test_one_scan_names_every_file_whatever_its_name_or_content(self) -> None:
+        key = "AKIA" "FAKEFAKEFAKEFAKE"
+        tree = self.tree({"a b.txt": f"ok\n{key}\n", "co:lon.md": f"{key}\nok\n{key}\n", "-dash.txt": f"{key}\n",
+                          "data.bin": f"\0\n{key}\0\n", "clean.txt": "ok\n"})
+        script = tree / "script/public-tree-hygiene.sh"
+        result = self.run_cmd([script])
+        self.assert_fails(result)
+        hits = sorted(line.strip().removesuffix(": credential-shaped string") for line in result.stderr.splitlines()[1:])
+        self.assertEqual(hits, ["-dash.txt:1", "a b.txt:2", "co:lon.md:1", "co:lon.md:3", "data.bin:2"])
+        for name in ("a b.txt", "co:lon.md", "-dash.txt", "data.bin"):
+            (tree / name).write_text("ok\n", encoding="utf-8")
+        self.assert_ok(self.run_cmd([script]))
+        # A file that cannot be read is a failure, never a clean result.
+        (tree / "clean.txt").chmod(0)
+        self.assert_fails(self.run_cmd([script]), "scan for credential-shaped string failed", "clean.txt")
+
     def test_planning_state_is_refused_only_in_strict_mode_and_rg_is_required(self) -> None:
         tree = self.tree({".planning/notes.md": "plans\n"})
         self.assert_ok(self.run_cmd([tree / "script/public-tree-hygiene.sh"]))
