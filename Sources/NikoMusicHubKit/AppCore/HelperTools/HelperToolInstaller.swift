@@ -702,7 +702,8 @@ public actor HelperToolInstaller {
     }
 
     private func sha256HexOfFile(at url: URL) throws -> String {
-        let data = try Data(contentsOf: url)
+        // Mapped: a helper download is up to hundreds of megabytes.
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()
     }

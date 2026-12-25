@@ -67,11 +67,34 @@ final class ProjectTempoAndKeyReaderTests: XCTestCase {
         }
     }
 
+    /// Measured inside the task, before its autorelease pool drains.
+    func testALongProjectIsNotKeptInMemory() async throws {
+        let url = try write(Data(), "cpr")
+        let megabytes = 400
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(megabytes) << 20)
+        try handle.close()
+        let before = Self.footprint()
+        let after = await Task.detached {
+            XCTAssertNil(ProjectKeyReader.key(at: url))
+            return Self.footprint()
+        }.value
+        XCTAssertLessThan(after - before, Int64(megabytes / 4) << 20)
+    }
+
     func testKeysHaveNamesMusiciansUse() {
         XCTAssertEqual(MusicalKey(tonic: 6, mode: .minor).name, "F# minor")
         XCTAssertEqual(MusicalKey(tonic: 10, mode: .major).name, "Bb major")
         XCTAssertEqual(MusicalKey(tonic: 0, mode: .major).relative.name, "A minor")
         for tonic in 0..<12 { XCTAssertEqual(MusicalKey(tonic: tonic, mode: .minor).relative.relative.tonic, tonic) }
+    }
+
+    private static func footprint() -> Int64 {
+        var info = rusage_info_v4()
+        _ = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+        }
+        return Int64(info.ri_phys_footprint)
     }
 
     // MARK: Records

@@ -17,7 +17,8 @@ enum ProjectKeyReader {
         defer { try? handle.close() }
         // The record sits near the end of a file that can be hundreds of megabytes long.
         var tail = Data()
-        while !Task.isCancelled, let chunk = try? handle.read(upToCount: chunkLength), !chunk.isEmpty {
+        // The handle autoreleases every chunk: without a pool the whole file stays in memory until the task ends.
+        while !Task.isCancelled, let chunk = autoreleasepool(invoking: { try? handle.read(upToCount: chunkLength) }), !chunk.isEmpty {
             let window = tail + chunk
             if let name = window.range(of: rootName) {
                 if window.count - name.lowerBound >= recordLength { return key(in: window[name.lowerBound...]) }
