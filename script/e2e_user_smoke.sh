@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=lib/gate_slot.sh
+source "$(dirname "$0")/lib/gate_slot.sh"
+nmh_enter_gate_slot
+nmh_require_free_disk
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 # shellcheck source=lib/app_lifecycle.sh
