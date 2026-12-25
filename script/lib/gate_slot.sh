@@ -14,9 +14,14 @@ nmh_enter_gate_slot() {
   /usr/bin/lockf -s -t 0 9 || status=$?
   if [[ $status == 75 ]]; then
     echo "waiting for another gate on this Mac: $(cat "$lock.owner" 2>/dev/null || echo unknown) (NMH_GATE_SLOT=off skips the queue)" >&2
-    status=0
-    /usr/bin/lockf -s -t 5400 9 || status=$?
-    [[ $status != 75 ]] || { echo "gave up after 90 minutes in the gate queue" >&2; return 75; }
+    # lockf itself waits for a descriptor in a busy loop, a quarter of a core: try once a second instead.
+    local deadline=$((SECONDS + 5400))
+    while [[ $status == 75 ]]; do
+      (( SECONDS < deadline )) || { echo "gave up after 90 minutes in the gate queue" >&2; return 75; }
+      sleep 1
+      status=0
+      /usr/bin/lockf -s -t 0 9 || status=$?
+    done
   fi
   [[ $status == 0 ]] || echo "warning: no gate queue (lockf exit $status); running anyway" >&2
   printf 'pid %s in %s\n' "$$" "$PWD" >"$lock.owner"
