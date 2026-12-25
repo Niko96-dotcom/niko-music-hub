@@ -10,22 +10,27 @@ tried to leave the sandbox. release-all.sh runs from a disposable fixture reposi
 release scripts and a bare origin inside the sandbox; only the Swift build, the gates and the feed tools are
 fixture stubs. No network, no Keychain, no real signing: only ad-hoc codesign of fixture bundles.
 
-Run: /usr/bin/python3 Tests/test_release_tooling.py [-v]
+Run: /usr/bin/python3 Tests/test_release_tooling.py
+Every test has its own sandbox, so this runs them side by side. With any argument (-v, a test name) plain unittest
+runs them one after another.
 (Not -I: /usr/bin/python3 finds the `cryptography` module of the feed validator in the user site-packages.)
 """
 
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import copy
 import hashlib
 import json
+import os
 import plistlib
 import re
 import shlex
 import shutil
 import site
 import subprocess
+import sys
 import tempfile
 import time
 import types
@@ -1788,5 +1793,37 @@ class SourceContractTests(unittest.TestCase):
         self.assertNotIn("launchctl", (ROOT / "script/e2e_user_smoke.sh").read_text(encoding="utf-8"))
 
 
+# MARK: the parallel run
+
+
+def run_one(class_name: str, method: str) -> tuple:
+    """Runs one test in a worker process: its name and its failure reports."""
+    result = unittest.TestResult()
+    globals()[class_name](method).run(result)
+    problems = [report for _, report in result.failures + result.errors]
+    if not problems and (result.testsRun != 1 or result.skipped or not result.wasSuccessful()):
+        problems = ["the test was skipped, did not run, or passed although it is expected to fail"]
+    return f"{class_name}.{method}", problems
+
+
+def run_all_in_parallel() -> int:
+    started = time.monotonic()
+    classes = [value for value in globals().values() if isinstance(value, type) and issubclass(value, unittest.TestCase)]
+    tests = [(case.__name__, method) for case in classes for method in unittest.defaultTestLoader.getTestCaseNames(case)]
+    failed = 0
+    # Processes, not threads: a child of one test must not inherit another test's open files.
+    with concurrent.futures.ProcessPoolExecutor(max_workers=min(16, os.cpu_count() or 1)) as pool:
+        for future in concurrent.futures.as_completed([pool.submit(run_one, *test) for test in tests]):
+            name, problems = future.result()
+            failed += bool(problems)
+            for problem in problems:
+                print(f"{'=' * 70}\nFAIL: {name}\n{'-' * 70}\n{problem}", file=sys.stderr)
+    print(f"Ran {len(tests)} tests in {time.monotonic() - started:.1f}s")
+    print(f"FAILED ({failed} tests)" if failed or not tests else "OK")
+    return 1 if failed or not tests else 0
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) > 1:
+        unittest.main()
+    sys.exit(run_all_in_parallel())
