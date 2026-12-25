@@ -33,36 +33,84 @@ enum AbletonSetReader {
     }
 }
 
-/// The plug-in names of a Live set.
-enum AbletonPluginSummaryReader {
-    static func pluginNames(at url: URL, maximumBytes: Int = AbletonSetReader.maximumBytes) -> [String]? {
-        let delegate = PluginNameDelegate()
-        guard AbletonSetReader.parse(url, maximumBytes: maximumBytes, delegate: delegate), delegate.isAbleton else { return nil }
-        return delegate.names.sorted()
+/// Walks a Live set and hands the elements named in `sections`, with everything inside them, to `section`.
+///
+/// Swift copies the attributes of an element into a dictionary for a delegate that uses them, which was half the
+/// cost of reading a set of 300,000 elements. This delegate never touches them; `section` sees only its own part.
+final class AbletonSectionFinder: NSObject, XMLParserDelegate {
+    /// Reads one section at a time. `elements` holds the open elements from the section's own down to the current one.
+    class Section: NSObject, XMLParserDelegate {
+        fileprivate weak var finder: AbletonSectionFinder?
+        fileprivate(set) var elements: [String] = []
+
+        func start(_ name: String, attributes: [String: String]) {}
+        func end(_ name: String) {}
+
+        final func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                          attributes: [String: String]) {
+            guard let finder, finder.enter(parser) else { return }
+            elements.append(name)
+            start(name, attributes: attributes)
+        }
+
+        final func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+            end(name)
+            elements.removeLast()
+            finder?.depth -= 1
+            if elements.isEmpty { parser.delegate = finder }
+        }
+    }
+
+    private static let maximumDepth = 256
+    private let sections: Set<String>
+    private let section: Section
+    private var depth = 0
+    private(set) var isAbleton = false
+
+    init(_ sections: Set<String>, section: Section) {
+        self.sections = sections
+        self.section = section
+        super.init()
+        section.finder = self
+    }
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                attributes _: [String: String]) {
+        if depth == 0 { isAbleton = name == "Ableton" }
+        guard isAbleton else { parser.abortParsing(); return }
+        guard enter(parser), sections.contains(name) else { return }
+        section.elements = [name]
+        parser.delegate = section
+    }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        depth -= 1
+    }
+
+    /// `false` stops the parser: the task was cancelled or the set is nested too deeply.
+    private func enter(_ parser: XMLParser) -> Bool {
+        guard !Task.isCancelled, depth < Self.maximumDepth else { parser.abortParsing(); return false }
+        depth += 1
+        return true
     }
 }
 
-private final class PluginNameDelegate: NSObject, XMLParserDelegate {
-    private var elements: [String] = []
-    var names: Set<String> = []
-    var isAbleton = false
+/// The plug-in names of a Live set.
+enum AbletonPluginSummaryReader {
+    static func pluginNames(at url: URL, maximumBytes: Int = AbletonSetReader.maximumBytes) -> [String]? {
+        let plugins = PluginNames()
+        let finder = AbletonSectionFinder(["VstPluginInfo", "Vst3PluginInfo", "AuPluginInfo"], section: plugins)
+        guard AbletonSetReader.parse(url, maximumBytes: maximumBytes, delegate: finder) else { return nil }
+        return plugins.names.sorted()
+    }
+}
 
-    func parser(_ parser: XMLParser, didStartElement elementName: String,
-                namespaceURI: String?, qualifiedName qName: String?,
-                attributes attributeDict: [String: String]) {
-        if Task.isCancelled || elements.count >= 256 { parser.abortParsing(); return }
-        if elements.isEmpty { isAbleton = elementName == "Ableton" }
-        elements.append(elementName)
-        let pluginContexts: Set<String> = ["VstPluginInfo", "Vst3PluginInfo", "AuPluginInfo"]
-        guard elements.contains(where: pluginContexts.contains),
-              ["PlugName", "Name", "PluginName"].contains(elementName),
-              let rawName = attributeDict["Value"] else { return }
+private final class PluginNames: AbletonSectionFinder.Section {
+    private(set) var names: Set<String> = []
+
+    override func start(_ element: String, attributes: [String: String]) {
+        guard element == "PlugName" || element == "Name" || element == "PluginName", let rawName = attributes["Value"] else { return }
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !name.isEmpty, name.count <= 256 { names.insert(name) }
-    }
-
-    func parser(_ parser: XMLParser, didEndElement elementName: String,
-                namespaceURI: String?, qualifiedName qName: String?) {
-        if !elements.isEmpty { elements.removeLast() }
     }
 }

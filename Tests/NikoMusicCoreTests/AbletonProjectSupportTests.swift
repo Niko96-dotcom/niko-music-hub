@@ -129,6 +129,36 @@ final class AbletonProjectSupportTests: XCTestCase {
         XCTAssertNil(AbletonPluginSummaryReader.pluginNames(at: url))
     }
 
+    func testOnlyNamesInsideAPluginAreReadHoweverPluginsAreNested() throws {
+        let fixture = try ProjectFixture()
+        defer { fixture.remove() }
+        let url = fixture.root.appendingPathComponent("Nested.als")
+        try writeGzip("""
+        <Ableton><Track><Name Value="no"/><VstPluginInfo><PlugName Value="one"/>
+        <Preset><AuPluginInfo><Name Value="two"/></AuPluginInfo><Name Value="three"/></Preset></VstPluginInfo>
+        <Name Value="no"/><Vst3PluginInfo/><Name Value="no"/></Track>
+        <MainTrack><Tempo><Manual Value="99"/></Tempo><VstPluginInfo><PluginName Value=" four "/></VstPluginInfo></MainTrack>
+        <Tempo><Manual Value="50"/></Tempo></Ableton>
+        """, to: url)
+        XCTAssertEqual(AbletonPluginSummaryReader.pluginNames(at: url), ["four", "one", "three", "two"])
+        XCTAssertEqual(ProjectTempoReader.tempo(at: url), 99)
+    }
+
+    func testASetNestedTooDeeplyOrWithAnotherRootIsNotRead() throws {
+        let fixture = try ProjectFixture()
+        defer { fixture.remove() }
+        let url = fixture.root.appendingPathComponent("Deep.als")
+        let plugin = "<VstPluginInfo><Name Value=\"p\"/></VstPluginInfo>"
+        // The name is the 256th open element, then the 257th: the limit counts through both delegates.
+        for (levels, names) in [(253, ["p"]), (254, nil)] as [(Int, [String]?)] {
+            let nested = String(repeating: "<a>", count: levels) + plugin + String(repeating: "</a>", count: levels)
+            try writeGzip("<Ableton>\(nested)</Ableton>", to: url)
+            XCTAssertEqual(AbletonPluginSummaryReader.pluginNames(at: url), names, "\(levels) levels")
+        }
+        try writeGzip("<Other>\(plugin)</Other>", to: url)
+        XCTAssertNil(AbletonPluginSummaryReader.pluginNames(at: url))
+    }
+
     func testWorkspaceRefusalIsReportedInsteadOfSuccessfulOpen() throws {
         let fixture = try ProjectFixture()
         defer { fixture.remove() }

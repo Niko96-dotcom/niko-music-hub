@@ -65,29 +65,24 @@ extension ProjectTempoReader {
 
     /// The main track's tempo, or every value of its automation when the tempo is automated.
     static func abletonTempos(at url: URL) -> [Double]? {
-        let delegate = AbletonTempoDelegate()
-        guard AbletonSetReader.parse(url, delegate: delegate), let tempo = delegate.tempo else { return nil }
-        guard let target = delegate.automationTarget, let automated = delegate.envelopes[target], automated.count > 1 else { return [tempo] }
+        let track = MainTrackTempo()
+        // Live 12 names the track `MainTrack`, older versions `MasterTrack`.
+        guard AbletonSetReader.parse(url, delegate: AbletonSectionFinder(["MainTrack", "MasterTrack"], section: track)),
+              let tempo = track.tempo else { return nil }
+        guard let target = track.automationTarget, let automated = track.envelopes[target], automated.count > 1 else { return [tempo] }
         return automated
     }
 }
 
-/// Live 12 names the track `MainTrack`, older versions `MasterTrack`. Its envelopes come before its mixer.
-private final class AbletonTempoDelegate: NSObject, XMLParserDelegate {
-    private var elements: [String] = []
-    private var mainTrackDepth: Int?
+/// The track's envelopes come before its mixer.
+private final class MainTrackTempo: AbletonSectionFinder.Section {
     private var envelopeTarget: String?
     private var envelopeValues: [Double] = []
     private(set) var tempo: Double?
     private(set) var automationTarget: String?
     private(set) var envelopes: [String: [Double]] = [:]
 
-    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
-                attributes: [String: String]) {
-        if Task.isCancelled || elements.count >= 256 || (elements.isEmpty && name != "Ableton") { parser.abortParsing(); return }
-        elements.append(name)
-        if mainTrackDepth == nil, name == "MainTrack" || name == "MasterTrack" { mainTrackDepth = elements.count }
-        guard mainTrackDepth != nil else { return }
+    override func start(_ name: String, attributes: [String: String]) {
         switch (elements.dropLast().last, name) {
         case ("Tempo", "Manual"): tempo = tempo ?? attributes["Value"].flatMap(Double.init)
         case ("Tempo", "AutomationTarget"): automationTarget = automationTarget ?? attributes["Id"]
@@ -97,13 +92,10 @@ private final class AbletonTempoDelegate: NSObject, XMLParserDelegate {
         }
     }
 
-    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
-        if name == "AutomationEnvelope" {
-            if let envelopeTarget { envelopes[envelopeTarget] = envelopeValues }
-            envelopeTarget = nil
-            envelopeValues = []
-        }
-        if mainTrackDepth == elements.count { mainTrackDepth = nil }
-        if !elements.isEmpty { elements.removeLast() }
+    override func end(_ name: String) {
+        guard name == "AutomationEnvelope" else { return }
+        if let envelopeTarget { envelopes[envelopeTarget] = envelopeValues }
+        envelopeTarget = nil
+        envelopeValues = []
     }
 }
