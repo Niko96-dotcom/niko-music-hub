@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 
 /// The hard invariants the compiler cannot check, read from the source text. FROZEN: never weaken a
@@ -1163,9 +1164,14 @@ final class InvariantGuardTests: XCTestCase {
             let base = root.standardizedFileURL.path + "/"
             let urls = FileManager.default.enumerator(at: root.appendingPathComponent(directory), includingPropertiesForKeys: nil)?
                 .compactMap { $0 as? URL }.filter { $0.pathExtension == ext } ?? []
-            return urls.map { String($0.standardizedFileURL.path.dropFirst(base.count)) }.sorted().map { path in
-                SourceFile(path: path, source: read(path), swift: ext == "swift")
+            let paths = urls.map { String($0.standardizedFileURL.path.dropFirst(base.count)) }.sorted()
+            // Stripping the comments is most of the time these checks take, and each file is independent.
+            let files = OSAllocatedUnfairLock(initialState: [SourceFile?](repeating: nil, count: paths.count))
+            DispatchQueue.concurrentPerform(iterations: paths.count) { index in
+                let file = SourceFile(path: paths[index], source: read(paths[index]), swift: ext == "swift")
+                files.withLock { $0[index] = file }
             }
+            return files.withLock { $0.compactMap { $0 } }
         }
 
         static func read(_ path: String, file: StaticString = #filePath, line: UInt = #line) -> String {
