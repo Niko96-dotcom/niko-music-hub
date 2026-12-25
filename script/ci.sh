@@ -43,7 +43,8 @@ echo "== swift build ${MODE_FLAGS:+$MODE_FLAGS }(clean, fails on any warning) ==
 # recompile, so build into an empty scratch path and fail on any warning in its log.
 CLEAN_BUILD="$(mktemp -d -t niko-ci-build.XXXXXX)"
 CLEAN_BUILD_LOG="$CLEAN_BUILD/ci-build.log"
-trap 'rm -rf "$CLEAN_BUILD"' EXIT
+# Background test runs ignore Ctrl-C: stop the ones still running, then remove the build they use.
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$CLEAN_BUILD"' EXIT
 # shellcheck disable=SC2086 # MODE_FLAGS is zero or more words
 swift build $MODE_FLAGS --build-tests --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD" 2>&1 | tee "$CLEAN_BUILD_LOG"
 # Every warning fails: the compiler's (<file>.swift:<line>:<col>: warning:), this
@@ -77,11 +78,34 @@ case "${1:-}" in
     ;;
 esac
 
-# --skip-build: the tests run exactly what the warning gate checked, and never a stale .build.
-echo "== swift test (local deterministic gate) =="
-swift test --skip-build --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD"
+echo "== all tests (local deterministic gate) =="
+# The test bundles run side by side, straight from the build the warning gate checked, never from a stale .build.
+# `swift test` cannot do that: it runs them one after another and locks the build folder while it does.
+# xctest runs XCTest only, so a Swift Testing file would be left out without a word.
+if grep -rqE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import Testing' Tests; then
+  echo "Tests/ uses Swift Testing, which this step does not run; run the bundles with swift test again" >&2
+  exit 1
+fi
+TEST_BUNDLES=()
+while IFS= read -r bundle; do TEST_BUNDLES+=("$bundle"); done < <(find -L "$CLEAN_BUILD/out/Products/Debug" -maxdepth 1 -name '*.xctest' | sort)
+[[ ${#TEST_BUNDLES[@]} == "$(grep -c '^ *\.testTarget(' Package.swift)" ]] || { echo "found ${#TEST_BUNDLES[@]} test bundles in the build, not one per test target" >&2; exit 1; }
+TEST_PIDS=()
+for bundle in "${TEST_BUNDLES[@]}"; do
+  xcrun xctest "$bundle" >"$CLEAN_BUILD/$(basename "$bundle").log" 2>&1 &
+  TEST_PIDS+=($!)
+done
+TESTS_FAILED=0
+for index in "${!TEST_BUNDLES[@]}"; do
+  bundle_status=0
+  wait "${TEST_PIDS[$index]}" || bundle_status=$?
+  cat "$CLEAN_BUILD/$(basename "${TEST_BUNDLES[$index]}").log"
+  echo "$(basename "${TEST_BUNDLES[$index]}"): exit $bundle_status"
+  [[ $bundle_status == 0 ]] || TESTS_FAILED=1
+done
+[[ $TESTS_FAILED == 0 ]] || exit 1
 
 echo "== recorder deterministic gate =="
+# --skip-build: from the same gated build.
 swift test --skip-build --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD" \
   --filter 'AudioRecorderViewModelTests/testMaxDurationAutoFinishFinalizesWAVAndInboxItem'
 
