@@ -28,7 +28,7 @@ public struct AudioConverterView: View {
                 viewModel.startConversion()
             },
             // Esc asks for the soft stop. Edit ▸ Cancel, ⌘. and the jobs strip stop
-            // the file in flight now.
+            // the files in flight now.
             cancelKey: HubPageKey(AudioConverterCopy.stopAfterCurrentFiles, isEnabled: viewModel.canRequestStopAfterCurrent) {
                 viewModel.requestStopAfterCurrent()
             }

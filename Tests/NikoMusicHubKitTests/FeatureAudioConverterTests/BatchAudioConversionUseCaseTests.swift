@@ -105,7 +105,6 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
                                       stopController: StopAfterCurrentController(), progress: { updates.append($0) })
         }
         for index in 0..<4 { try await started[index].wait("file \(index + 1) to start") }
-        XCTAssertEqual(converter.requests.count, 4, "a fifth file waits")
         release[3].signal()
         try await started[4].wait("file 5 to take the free place")
         XCTAssertEqual(converter.requests.count, 5)
@@ -124,6 +123,12 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         XCTAssertEqual(progress, progress.sorted(), "progress never goes back")
         XCTAssertEqual(progress.last, 1)
         XCTAssertEqual(updates.values.count, 12)
+        var inFlight = 0
+        let inFlightCounts = updates.values.map { update -> Int in
+            inFlight += update.status == .converting ? 1 : -1
+            return inFlight
+        }
+        XCTAssertEqual(inFlightCounts.max(), 4)
     }
 
     /// Several sources with one name: the same names for the same sources, and the same bytes, as one by one.
