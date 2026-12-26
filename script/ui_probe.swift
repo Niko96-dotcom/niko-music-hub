@@ -252,7 +252,7 @@ func runMalformedAXSelfTest() -> Bool {
 }
 
 func dumpAX(_ element: AXUIElement, depth: Int) {
-    guard depth <= 10 else { return }
+    guard depth <= 16 else { return }
 
     let role = stringAttribute(element, kAXRoleAttribute)
     let title = stringAttribute(element, kAXTitleAttribute)

@@ -271,6 +271,9 @@ private struct ArchiveBrowserPage: View {
                             .compositingGroup()
                             .opacity(showsBoard ? 1 : 0)
                             .allowsHitTesting(showsBoard)
+                            // One element for the board: without it, hiding leaves the heading, the search field and the
+                            // folder button readable behind the song detail.
+                            .accessibilityElement(children: .contain)
                             .accessibilityHidden(!showsBoard)
                         if !showsBoard { boardDetailPage }
                     }
