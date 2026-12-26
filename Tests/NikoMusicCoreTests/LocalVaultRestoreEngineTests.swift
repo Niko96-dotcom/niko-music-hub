@@ -1795,6 +1795,45 @@ final class LocalVaultRestoreEngineTests: XCTestCase {
         XCTAssertTrue(try store.recoverableRestoreRecords().isEmpty)
     }
 
+    /// A journal that names an app folder as the destination, in any letter case, never restores into it.
+    func testRecoveryRefusesAStoredDestinationInAReservedFolder() async throws {
+        for destination in [".Niko-Recovery/Song", ".NIKO-STAGING/Song", "Songs/.niko-old/Song"] {
+            let fixture = try VaultRestoreFixture()
+            defer { fixture.remove() }
+            let store = try SQLiteVaultTransferStore(databaseURL: fixture.databaseURL)
+            try store.save(fixture.archiveRecord)
+            let restoreID = UUID()
+            let destinationURL = fixture.active.appendingPathComponent(destination, isDirectory: true)
+            try store.saveRestore(VaultRestoreRecord(
+                id: restoreID,
+                projectID: fixture.projectID,
+                archiveGenerationURL: fixture.generation,
+                stagingURL: fixture.active
+                    .appendingPathComponent(".niko-staging/\(fixture.projectID)/\(restoreID.uuidString.lowercased())", isDirectory: true),
+                destinationURL: destinationURL,
+                manifest: fixture.manifest,
+                archiveTransferID: fixture.archiveRecord.id,
+                archiveTransferState: fixture.archiveRecord.state,
+                phase: .copyingToActiveStaging
+            ))
+            let events = VaultRestoreEventLog()
+            let catalog = VaultRestoreCatalogSpy(events: events)
+            let engine = LocalVaultRestoreEngine(
+                activeRoot: fixture.active, archiveRoot: fixture.archive, activeRootID: fixture.activeRootID,
+                store: store, projectionStore: store,
+                provider: LocalFolderArchiveStorage(root: fixture.archive), catalog: catalog,
+                projectOpener: SafeVaultProjectOpener(workspace: VaultRestoreWorkspaceSpy(events: events)),
+                writeAdmission: allowRestoreWrites
+            )
+
+            _ = await engine.recoverAtLaunch()
+
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destinationURL.path), destination)
+            XCTAssertNil(try XCTUnwrap(store.restoreRecord(id: restoreID)).completedAt, destination)
+            XCTAssertTrue(catalog.locations.isEmpty, destination)
+        }
+    }
+
     func testCopyingRecoveryWithMissingStagingRewindsThroughAdmittedExactMaterialization() async throws {
         let fixture = try VaultRestoreFixture()
         defer { fixture.remove() }
