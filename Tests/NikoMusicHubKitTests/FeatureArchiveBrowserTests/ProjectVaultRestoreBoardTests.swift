@@ -100,6 +100,8 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
 
         // Pending and error states stay on the normal board: only the
         // completed archive-only project is governed by the toggle.
+        // Their next retry is far away: a planted row without a date is due now,
+        // and the recovery timer would settle it while the test reads the board.
         let store = try fixture.transferStore()
         func transferID(for folder: URL) throws -> VaultTransferRecord {
             let records = try store.allTransferRecords()
@@ -107,9 +109,11 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         }
         var waiting = try transferID(for: waitingURL)
         waiting.plantJournalState(.awaitingProviderDurability)
+        waiting.nextRetryAt = .distantFuture
         try store.save(waiting)
         var failed = try transferID(for: failedURL)
         failed.plantJournalState(.failedRecoverable)
+        failed.nextRetryAt = .distantFuture
         failed.error = VaultTransferError(origin: .awaitingProviderDurability, reason: .providerUnsynced, message: "test")
         try store.save(failed)
         await model.vault.refreshProjectVaultSnapshots()
@@ -213,7 +217,6 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
 
         model.vault.requestArchiveNow(for: song)
         try await waitUntil("the archive confirmation", on: model) { model.vault.dialogs.pendingArchiveConfirmation != nil }
-        XCTAssertNotNil(model.vault.dialogs.pendingArchiveConfirmation)
         model.vault.cancelPendingArchive()
 
         XCTAssertNil(model.vault.dialogs.pendingArchiveConfirmation)

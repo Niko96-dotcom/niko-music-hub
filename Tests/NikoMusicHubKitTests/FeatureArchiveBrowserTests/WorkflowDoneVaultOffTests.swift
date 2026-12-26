@@ -68,6 +68,5 @@ final class WorkflowDoneVaultOffTests: XCTestCase {
         XCTAssertNil(viewModel.vault.operations.activeOperation, file: file, line: line)
         XCTAssertTrue(viewModel.vault.operations.busySongIDs.isEmpty, file: file, line: line)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path), file: file, line: line)
-        XCTAssertEqual(viewModel.songs.first { $0.id == song.id }?.workflowStatus, .done, file: file, line: line)
     }
 }

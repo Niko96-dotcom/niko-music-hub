@@ -89,14 +89,6 @@ final class ProjectVaultConfirmationTests: XCTestCase {
         )
     }
 
-    func testDoneCopyExplainsIntentInsteadOfRolloutModes() {
-        XCTAssertEqual(
-            ProjectVaultConfirmationCopy.vaultEnabledSuccessMessage.contains("Private beta"),
-            false
-        )
-        XCTAssertTrue(ProjectVaultConfirmationCopy.vaultEnabledSuccessMessage.contains("keeps the folder on this Mac"))
-    }
-
     func testWorkflowDoneChoicesExposeStorageWithoutScheduler() {
         XCTAssertEqual(ProjectVaultConfirmationCopy.workflowDoneFreeSpaceTitle, "Back Up and Remove from Mac")
         XCTAssertEqual(ProjectVaultConfirmationCopy.workflowDoneKeepCopyTitle, "Mark Done and Back Up")

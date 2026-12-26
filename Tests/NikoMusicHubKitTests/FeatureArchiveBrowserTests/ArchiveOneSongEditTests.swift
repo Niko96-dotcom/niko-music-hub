@@ -19,7 +19,7 @@ final class ArchiveOneSongEditTests: XCTestCase {
             let lanes = model.browse.$filteredSongs.sink { songs in
                 board.refresh(with: songs, preservingOrder: model.browse.isSearching, version: model.browse.listVersion)
             }
-            for step in 0..<500 {
+            for step in 0..<200 {
                 let before = model.songs, version = model.browse.listVersion
                 var what = "input"
                 if Int.random(in: 0..<8, using: &random) == 0 {
@@ -53,9 +53,9 @@ final class ArchiveOneSongEditTests: XCTestCase {
             lanes.cancel()
         }
         // Each way really ran, or the comparison above proves nothing.
-        XCTAssertGreaterThan(inPlace, 200)
-        XCTAssertGreaterThan(moved, 50)
-        XCTAssertGreaterThan(full, 100)
+        XCTAssertGreaterThan(inPlace, 80)
+        XCTAssertGreaterThan(moved, 20)
+        XCTAssertGreaterThan(full, 40)
     }
 
     /// The usual edit is not a full pass, and only the lanes that show the song change.

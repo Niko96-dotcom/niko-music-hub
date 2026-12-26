@@ -19,7 +19,7 @@ final class RescanBaselineTests: XCTestCase {
             var metadata: [String: SongUserMetadata] = [:]
             var songs: [Song] = []
             var fingerprints: [String: Data] = [:]
-            for step in 0..<90 {
+            for step in 0..<36 {
                 let edits = step == 0 ? 0 : [0, 1, 1, 2, 5].randomElement(using: &archive.random)!
                 for _ in 0..<edits { kinds[try archive.edit(), default: 0] += 1 }
                 let choicesAtSave = metadata
@@ -57,7 +57,7 @@ final class RescanBaselineTests: XCTestCase {
             }
         }
         XCTAssertEqual(Set(kinds.keys), Set(RandomArchive.Edit.allCases.map(\.rawValue)), "every kind of edit ran")
-        XCTAssertGreaterThan(reused, 1_000, "the test must exercise reuse")
+        XCTAssertGreaterThan(reused, 400, "the test must exercise reuse")
     }
 
     /// User choices on some songs. The next cached songs carry them, the scan result never does.

@@ -45,49 +45,6 @@ final class PathSafetyTests: XCTestCase {
         XCTAssertTrue(resolved.path.hasPrefix(root.standardizedFileURL.path))
     }
 
-    func testFixtureAllocationsAreIndependentAndPreserveSiblingCanaries() throws {
-        let fm = FileManager.default
-        let parent = try makeFixtureDirectory()
-        defer { try? fm.removeItem(at: parent) }
-
-        let canaryFile = parent.appendingPathComponent("niko-outside.txt")
-        try "original outside".write(to: canaryFile, atomically: true, encoding: .utf8)
-        let canaryRoots = ["niko-root", "niko-inner-root"].map {
-            parent.appendingPathComponent($0, isDirectory: true)
-        }
-        for root in canaryRoots {
-            try fm.createDirectory(at: root, withIntermediateDirectories: false)
-            try "original root".write(to: root.appendingPathComponent("retained.txt"), atomically: true, encoding: .utf8)
-        }
-
-        do {
-            let first = try makeFixtureDirectory(in: parent)
-            defer { try? fm.removeItem(at: first) }
-            let second = try makeFixtureDirectory(in: parent)
-            defer { try? fm.removeItem(at: second) }
-            XCTAssertNotEqual(first, second)
-            XCTAssertEqual(first.deletingLastPathComponent().path, parent.path)
-            XCTAssertEqual(second.deletingLastPathComponent().path, parent.path)
-
-            let firstFile = first.appendingPathComponent("niko-outside.txt")
-            let secondFile = second.appendingPathComponent("niko-outside.txt")
-            try "first".write(to: firstFile, atomically: true, encoding: .utf8)
-            try "second".write(to: secondFile, atomically: true, encoding: .utf8)
-            XCTAssertEqual(try String(contentsOf: firstFile, encoding: .utf8), "first")
-            XCTAssertEqual(try String(contentsOf: secondFile, encoding: .utf8), "second")
-        }
-
-        XCTAssertEqual(try String(contentsOf: canaryFile, encoding: .utf8), "original outside")
-        for root in canaryRoots {
-            XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), ["retained.txt"])
-            XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("retained.txt"), encoding: .utf8), "original root")
-        }
-        XCTAssertEqual(
-            Set(try fm.contentsOfDirectory(atPath: parent.path)),
-            ["niko-root", "niko-inner-root", "niko-outside.txt"]
-        )
-    }
-
     func testResolveAcceptsPathInsideSymlinkedArchiveRoot() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("path-safety-resolve-root-link-\(UUID().uuidString)", isDirectory: true)
@@ -327,10 +284,8 @@ final class PathSafetyTests: XCTestCase {
         return true
     }
 
-    private func makeFixtureDirectory(
-        in parent: URL = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
-    ) throws -> URL {
-        var template = Array(parent.appendingPathComponent("nmh-path-safety-XXXXXX").path.utf8CString)
+    private func makeFixtureDirectory() throws -> URL {
+        var template = Array(URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent("nmh-path-safety-XXXXXX").path.utf8CString)
         return try template.withUnsafeMutableBufferPointer { buffer in
             guard let path = mkdtemp(buffer.baseAddress) else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

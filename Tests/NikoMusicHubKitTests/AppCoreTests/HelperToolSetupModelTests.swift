@@ -326,7 +326,10 @@ final class HelperToolSetupModelTests: XCTestCase {
         XCTAssertTrue(gatedRunner.wasCancelled(call: 1), "Original probe should be cancelled")
         XCTAssertTrue(gatedRunner.wasCancelled(call: 2), "Replacement probe should also be cancelled")
         XCTAssertEqual(fixture.model.installGeneration, 0)
-        XCTAssertFalse(fixture.health.probing.contains(.ytDlp))
+        // The install may unwind first; the cancelled replacement probe reports its end one turn later.
+        try await waitUntil("the cancelled replacement probe ends", on: fixture.model) {
+            !fixture.health.probing.contains(.ytDlp)
+        }
     }
 
     /// Install All must retry a `.failed` bundle even when system copies make every helper
