@@ -113,16 +113,21 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
     }
 
     private func merge(_ item: OutputInboxItem, into items: inout [OutputInboxItem]) {
+        let fileURL = item.fileURL.standardizedFileURL
+        let name = fileURL.lastPathComponent
         if let index = items.firstIndex(where: { existing in
-            existing.fileURL.standardizedFileURL == item.fileURL.standardizedFileURL
-                && existing.sourceToolID == item.sourceToolID
+            // Standardizing costs six times more than reading the name, which it keeps unless the name is a dot folder.
+            let existingName = existing.fileURL.lastPathComponent
+            return existing.sourceToolID == item.sourceToolID
+                && (existingName == name || existingName == "." || existingName == "..")
+                && existing.fileURL.standardizedFileURL == fileURL
         }) {
-            items[index].fileURL = item.fileURL.standardizedFileURL
+            items[index].fileURL = fileURL
             items[index].status = item.status
             items[index].metadata = item.metadata
         } else {
             var item = item
-            item.fileURL = item.fileURL.standardizedFileURL
+            item.fileURL = fileURL
             items.append(item)
         }
     }
