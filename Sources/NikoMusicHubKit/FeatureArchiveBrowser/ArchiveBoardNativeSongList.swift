@@ -52,6 +52,9 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
     private var correctionPending = false
     private var enteringIDs: Set<String> = []
     private var entranceGeneration: UInt64 = 0
+    /// True when the last change came during event tracking, such as an open context menu: a card that shows
+    /// another song is then built again, so the menu cannot act on that song.
+    private var rebuildsCards = false
     private let interaction = ArchiveBoardNativeCardInteraction()
     private static let cellID = NSUserInterfaceItemIdentifier("archive-board-card")
     private static let rowID = NSUserInterfaceItemIdentifier("archive-board-row")
@@ -139,6 +142,8 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         let nextIDs = next.songs.map(\.id)
         let oldIDs = old?.songs.map(\.id) ?? []
         var reloaded = false
+        var replacedInPlace = false
+        rebuildsCards = RunLoop.current.currentMode == .eventTracking
         if oldIDs != nextIDs {
             rowByID = Dictionary(nextIDs.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
             // Only an animated change needs the sets: a search or a filter change is not animated
@@ -185,6 +190,17 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
                 table.removeRows(at: IndexSet(edit.removed), withAnimation: [])
                 table.insertRows(at: IndexSet(edit.inserted), withAnimation: [])
                 table.endUpdates()
+            } else if !animated, old != nil, !rebuildsCards {
+                // A search, a filter or a sort: the rows stay where they are and show other songs. A reload takes
+                // every row out of the window, which ends its SwiftUI graph; building 84 rows again took about
+                // 380 ms, and giving them other songs about 25 ms.
+                enteringIDs = []
+                replacedInPlace = true
+                let kept = min(oldIDs.count, nextIDs.count)
+                table.beginUpdates()
+                table.removeRows(at: IndexSet(kept..<oldIDs.count), withAnimation: [])
+                table.insertRows(at: IndexSet(kept..<nextIDs.count), withAnimation: [])
+                table.endUpdates()
             } else {
                 enteringIDs = []
                 table.reloadData()
@@ -199,13 +215,19 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         // values are cached in cells.
         guard !reloaded, let old else { return }
         let selectedRow = next.selectedSongID.flatMap { rowByID[$0] }
-        var changedHeights = IndexSet()
-        if !old.songs.equalsConcurrently(next.songs) {
+        /// The song the row's card showed until now; nil for a row that was not there.
+        func shownSong(row: Int, song: Song) -> Song? {
+            if replacedInPlace { return old.songs.indices.contains(row) ? old.songs[row] : nil }
+            return oldRows[song.id].map { old.songs[$0] }
+        }
+        // Rows that show other songs start again from the estimated height, as after a reload.
+        var changedHeights = replacedInPlace ? IndexSet(next.songs.indices) : IndexSet()
+        if !replacedInPlace, !old.songs.equalsConcurrently(next.songs) {
             for (row, song) in next.songs.enumerated() {
                 if oldRows[song.id].map({ old.songs[$0] }) != song { changedHeights.insert(row) }
             }
         }
-        if old.vaultPresentations != next.vaultPresentations || old.vaultActivity != next.vaultActivity {
+        if !replacedInPlace, old.vaultPresentations != next.vaultPresentations || old.vaultActivity != next.vaultActivity {
             for (row, song) in next.songs.enumerated() where
                 old.vaultPresentations[song.id] != next.vaultPresentations[song.id]
                     || old.vaultActivity[song.id] != next.vaultActivity[song.id] {
@@ -217,7 +239,10 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
             (rowView as? ArchiveBoardCardRow)?.showsSeparator =
                 Self.showsSeparator(below: row, count: next.songs.count, selectedRow: selectedRow)
             let song = next.songs[row]
-            let previousSong = oldRows[song.id].map { old.songs[$0] }
+            let previousSong = shownSong(row: row, song: song)
+            // A row added in place was built from `next` just now.
+            if replacedInPlace, previousSong == nil { return }
+            if replacedInPlace { (rowView as? ArchiveBoardCardRow)?.clearLandedMark() }
             let contentChanged = previousSong != song
                 || old.vaultPresentations[song.id] != next.vaultPresentations[song.id]
                 || old.vaultActivity[song.id] != next.vaultActivity[song.id]
@@ -228,7 +253,7 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
             if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ArchiveBoardCardCell {
                 cell.setCard(card(at: row), colorScheme: next.colorScheme,
                              interaction: interaction, width: table.tableColumns[0].width,
-                             reduceMotion: next.reduceMotion)
+                             reduceMotion: next.reduceMotion, rebuilt: rebuildsCards)
             }
             if contentChanged { changedHeights.insert(row) }
         }
@@ -261,7 +286,7 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         cell.identifier = Self.cellID
         cell.setCard(card(at: row), colorScheme: input.colorScheme,
                      insertionAnimated: enteringIDs.contains(input.songs[row].id), interaction: interaction,
-                     width: table.tableColumns[0].width, reduceMotion: input.reduceMotion)
+                     width: table.tableColumns[0].width, reduceMotion: input.reduceMotion, rebuilt: rebuildsCards)
         return cell
     }
 
@@ -485,6 +510,11 @@ final class ArchiveBoardCardRow: NSTableRowView {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        clearLandedMark()
+    }
+
+    /// The row shows another song now.
+    func clearLandedMark() {
         landedMark?.removeFromSuperview()
         landedMark = nil
     }
@@ -508,15 +538,19 @@ final class ArchiveBoardCardCell: NSTableCellView {
     private var heightConstraint: NSLayoutConstraint?
     private var measuredWidth: CGFloat = 0
     private var needsMeasurement = true
+    /// Changes when the card must be built again; see `setCard`.
+    private var generation = 0
+    let hover = ArchiveBoardCardHover()
 
     var displayedContent: ArchiveBoardCardContent? { host?.rootView }
 
     func setCard(_ card: ArchiveBoardSongCard, colorScheme: ColorScheme,
                  insertionAnimated: Bool = false, interaction: ArchiveBoardNativeCardInteraction, width: CGFloat,
-                 reduceMotion: Bool = false) {
+                 reduceMotion: Bool = false, rebuilt: Bool = false) {
+        if insertionAnimated || rebuilt || mustRebuild(for: card) { generation += 1 }
         let content = ArchiveBoardCardContent(card: card, colorScheme: colorScheme,
                                              insertionAnimated: insertionAnimated, interaction: interaction,
-                                             reduceMotion: reduceMotion)
+                                             reduceMotion: reduceMotion, generation: generation, hover: hover)
         if let host {
             host.rootView = content
         } else {
@@ -542,6 +576,14 @@ final class ArchiveBoardCardCell: NSTableCellView {
         measure(at: width)
     }
 
+    /// A cell that gets another song keeps its SwiftUI views, which costs a tenth of building them. It is built
+    /// again only when the views hold something of the old song: the pointer is on it (hover, a first click, its
+    /// context menu), or a selected or loaded song comes or goes, whose fill and glyph would fade.
+    private func mustRebuild(for card: ArchiveBoardSongCard) -> Bool {
+        guard let shown = displayedContent?.card, shown.song.id != card.song.id else { return false }
+        return hover.isInside || shown.isMarked || card.isMarked
+    }
+
     override func layout() {
         super.layout()
         measure(at: bounds.width)
@@ -564,15 +606,30 @@ struct ArchiveBoardCardContent: View {
     var insertionAnimated = false
     let interaction: ArchiveBoardNativeCardInteraction
     var reduceMotion = false
+    var generation = 0
+    let hover: ArchiveBoardCardHover
 
     var body: some View {
         card.equatable()
             .fixedSize(horizontal: false, vertical: true)
             .modifier(ArchiveBoardCardEntrance(animated: insertionAnimated && !reduceMotion))
             .simultaneousGesture(TapGesture().onEnded { interaction.perform() })
-            .id(card.song.id)
+            .id(generation)
+            // Outside the identity, so it still knows the pointer after the card was built again.
+            .onHover { hover.isInside = $0 }
             .environment(\.colorScheme, colorScheme)
     }
+}
+
+/// Whether the pointer is on a cell's card.
+@MainActor
+final class ArchiveBoardCardHover {
+    var isInside = false
+}
+
+private extension ArchiveBoardSongCard {
+    /// The row has a fill or a play glyph without the pointer.
+    var isMarked: Bool { isSelected || playback.isLoaded }
 }
 
 /// Crosses the native row-hosting boundary without retaining an old callback

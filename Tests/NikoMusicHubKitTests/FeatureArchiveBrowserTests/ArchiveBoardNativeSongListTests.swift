@@ -319,6 +319,105 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
         }
     }
 
+    /// A search, a filter or a sort gives the rows on screen other songs. The rows stay the same views, and the lane
+    /// shows what a new lane shows: songs, selection, hairlines, heights and scroll range.
+    func testOtherSongsReachTheRowsInPlaceAndShowWhatANewLaneShows() throws {
+        let long = String(repeating: "Long title ", count: 12)
+        func songs(_ count: Int, _ name: String) -> [Song] {
+            (0..<count).map {
+                Song(folderPath: URL(fileURLWithPath: "/fixture-only/\(name)-\($0)"), originalFolderName: name,
+                     displayTitle: $0 % 3 == 1 ? long : "\(name) \($0)")
+            }
+        }
+        let fixture = makeFixture()
+        defer { fixture.window.close() }
+        let table = try XCTUnwrap(fixture.list.documentView as? NSTableView)
+        settle(fixture)
+        // Fewer rows than fit, more again, none, and the same songs in another order.
+        let steps = [songs(80, "A"), songs(3, "B"), songs(120, "C"), Array(songs(120, "C").reversed()), [], songs(40, "D")]
+        for (step, next) in steps.enumerated() {
+            let selected = next.count > 4 ? next[4].id : nil
+            func lane(_ fixture: Fixture) -> ArchiveBoardNativeSongList {
+                ArchiveBoardNativeSongList(
+                    songs: next, selectedSongID: selected, vaultPresentations: [:], vaultActivity: [:],
+                    viewModel: fixture.model, dropLayout: fixture.layout, colorScheme: .light, reduceMotion: false
+                )
+            }
+            let held = table.numberOfRows > 0 ? table.view(atColumn: 0, row: 0, makeIfNecessary: false) : nil
+            fixture.list.apply(lane(fixture), animated: false)
+            settle(fixture)
+            let new = makeFixture()
+            defer { new.window.close() }
+            new.list.apply(ArchiveBoardNativeSongList(
+                songs: [], selectedSongID: nil, vaultPresentations: [:], vaultActivity: [:],
+                viewModel: new.model, dropLayout: new.layout, colorScheme: .light, reduceMotion: false
+            ), animated: false)
+            settle(new)
+            new.list.apply(lane(new), animated: false)
+            settle(new)
+
+            let newTable = try XCTUnwrap(new.list.documentView as? NSTableView)
+            XCTAssertEqual(table.numberOfRows, next.count, "step \(step)")
+            XCTAssertEqual(table.frame.height, newTable.frame.height, accuracy: 0.5, "step \(step)")
+            let rows = table.rows(in: table.visibleRect)
+            XCTAssertEqual(rows, newTable.rows(in: newTable.visibleRect), "step \(step)")
+            for row in rows.location..<NSMaxRange(rows) {
+                let cell = try XCTUnwrap(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ArchiveBoardCardCell)
+                if row == 0, let held { XCTAssertTrue(cell === held, "step \(step) built the row again") }
+                XCTAssertEqual(cell.displayedContent?.card.song, next[row], "step \(step), row \(row)")
+                XCTAssertEqual(cell.displayedContent?.card.isSelected, next[row].id == selected, "step \(step), row \(row)")
+                XCTAssertEqual(table.rect(ofRow: row), newTable.rect(ofRow: row), "step \(step), row \(row)")
+                XCTAssertEqual((table.rowView(atRow: row, makeIfNecessary: false) as? ArchiveBoardCardRow)?.showsSeparator,
+                               (newTable.rowView(atRow: row, makeIfNecessary: false) as? ArchiveBoardCardRow)?.showsSeparator,
+                               "step \(step), row \(row)")
+            }
+        }
+    }
+
+    /// A row that gets another song keeps its SwiftUI views only when they hold nothing of the old song. A row under
+    /// the pointer (hover, a first click, its menu), a selected one, and every row during event tracking start new.
+    func testARowThatHoldsStateOfItsSongIsBuiltAgainForAnotherSong() throws {
+        let fixture = makeFixture()
+        defer { fixture.window.close() }
+        let table = try XCTUnwrap(fixture.list.documentView as? NSTableView)
+        settle(fixture)
+        @MainActor func apply(_ songs: ArraySlice<Song>, selected: Int? = nil) {
+            fixture.list.apply(ArchiveBoardNativeSongList(
+                songs: Array(songs), selectedSongID: selected.map { fixture.songs[$0].id }, vaultPresentations: [:], vaultActivity: [:],
+                viewModel: fixture.model, dropLayout: fixture.layout, colorScheme: .light, reduceMotion: true
+            ), animated: false)
+            settle(fixture)
+        }
+        func cell(_ row: Int) -> ArchiveBoardCardCell? { table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ArchiveBoardCardCell }
+        func generations() -> [Int?] { (0..<4).map { cell($0)?.displayedContent?.generation } }
+        /// Which of the first four rows were built again.
+        func rebuilt(_ change: () -> Void) -> [Bool] {
+            let before = generations()
+            change()
+            return zip(before, generations()).map { $0 != $1 }
+        }
+
+        XCTAssertEqual(rebuilt { apply(fixture.songs[10...]) }, [false, false, false, false])
+        cell(1)?.hover.isInside = true
+        XCTAssertEqual(rebuilt { apply(fixture.songs[20...]) }, [false, true, false, false])
+        cell(1)?.hover.isInside = false
+        XCTAssertEqual(rebuilt { apply(fixture.songs[30...], selected: 32) }, [false, false, true, false], "a selected song comes")
+        XCTAssertEqual(rebuilt { apply(fixture.songs[40...]) }, [false, false, true, false], "and goes")
+        XCTAssertEqual(rebuilt { apply(fixture.songs[40...], selected: 40) }, [false, false, false, false], "the same song keeps its views")
+
+        // An open context menu tracks events: no card may take another song under it.
+        let cells = (0..<4).compactMap(cell)
+        let before = cells.map { $0.displayedContent?.generation }
+        let change: @MainActor () -> Void = { apply(fixture.songs[60...]) }
+        RunLoop.main.perform(inModes: [.eventTracking]) { MainActor.assumeIsolated(change) }
+        RunLoop.main.run(mode: .eventTracking, before: Date().addingTimeInterval(1))
+        XCTAssertEqual(cell(3)?.displayedContent?.card.song, fixture.songs[63])
+        for (row, (cell, generation)) in zip(cells, before).enumerated()
+        where cell.displayedContent?.card.song.id != fixture.songs[40 + row].id {
+            XCTAssertNotEqual(cell.displayedContent?.generation, generation, "row \(row)")
+        }
+    }
+
     /// A song joins as the first card while the lane is scrolled down by less than a card.
     func testARowThatJoinsAboveNearTheTopLeavesNoGap() throws {
         let added = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Added"), originalFolderName: "Added", displayTitle: "Added")
