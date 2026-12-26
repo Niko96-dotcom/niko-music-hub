@@ -462,8 +462,17 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         viewModel.metadata.updateAppNote(for: original, note: "Retain this note across the Vault lifecycle")
         let active = try XCTUnwrap(viewModel.songs.first)
 
-        // Create Backup Copy creates the generation before the later Done transition.
-        _ = try await runtime.archive(song: active, trigger: .backupCopy)
+        // Create Backup Copy creates the generation before the later Done transition. The recovery that the scan
+        // starts can still own the runtime; the app waits for its turn too (`waitForProjectVaultSlot`).
+        let deadline = ContinuousClock.now + .seconds(eventWaitTimeout)
+        while true {
+            do {
+                _ = try await runtime.archive(song: active, trigger: .backupCopy)
+                break
+            } catch ProjectVaultRuntimeError.mutationInProgress where ContinuousClock.now < deadline {
+                await Task.yield()
+            }
+        }
         await viewModel.vault.refreshProjectVaultSnapshots()
         viewModel.metadata.updateWorkflowStatus(for: active, status: .done)
         try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
