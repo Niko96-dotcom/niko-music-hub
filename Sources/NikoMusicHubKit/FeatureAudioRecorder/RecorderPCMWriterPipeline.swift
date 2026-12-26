@@ -440,7 +440,6 @@ final class RecorderSessionDiagnostics: @unchecked Sendable {
                 outputDeviceUID: outputDeviceUID,
                 tapSampleRate: sourceSampleRate,
                 tapChannelCount: sourceChannelCount,
-                captureSampleRate: sourceSampleRate,
                 outputSampleRate: outputSampleRate,
                 ioCallbackCount: ioCallbackCount,
                 inputBufferCallbackCount: inputBufferCallbackCount,

@@ -3,8 +3,6 @@ import Foundation
 import NikoMusicCore
 
 public struct FFmpegAudioConverter: AudioConverting, Sendable {
-    private static let cubaseReadySampleRate = 44100
-
     private let ffmpegURL: URL
     private let runner: any ExternalProcessRunning
     private let outputFileNamer: OutputFileNamer
@@ -121,20 +119,13 @@ public struct FFmpegAudioConverter: AudioConverting, Sendable {
             sourceURL.path,
             "-vn",
             "-ar",
-            sampleRateArgument(for: expectedSpec.sampleRate),
+            "\(expectedSpec.sampleRate)",
             "-ac",
             "\(expectedSpec.channelCount)",
             "-c:a",
             try codecName(for: expectedSpec.bitDepth),
             outputURL.path
         ]
-    }
-
-    private func sampleRateArgument(for sampleRate: Int) -> String {
-        if sampleRate == Self.cubaseReadySampleRate {
-            return "44100"
-        }
-        return "\(sampleRate)"
     }
 
     private func codecName(for bitDepth: Int) throws -> String {

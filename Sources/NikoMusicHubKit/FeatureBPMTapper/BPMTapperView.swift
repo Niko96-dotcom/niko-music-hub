@@ -277,7 +277,7 @@ public struct BPMTapperView: View {
         HubListRow {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(formatBPM(entry.bpm))
+                    Text(BPMTapperViewModel.formattedBPM(entry.bpm))
                         .font(HubDesignSystem.Typography.body())
                         .fontWeight(.semibold)
                         .monospacedDigit()
@@ -328,7 +328,7 @@ public struct BPMTapperView: View {
         guard let displayedBPM = viewModel.displayedBPM else {
             return "--"
         }
-        return formatBPM(displayedBPM)
+        return BPMTapperViewModel.formattedBPM(displayedBPM)
     }
 
     private var bpmReadoutAnnouncement: BPMReadoutAnnouncement {
@@ -355,15 +355,11 @@ public struct BPMTapperView: View {
             return nil
         }
 
-        return "Original \(formatBPM(rawBPM)) BPM"
+        return "Original \(BPMTapperViewModel.formattedBPM(rawBPM)) BPM"
     }
 
     private func historyContext(for entry: BPMHistoryEntry) -> String {
-        "\(entry.timestamp.formatted(date: .omitted, time: .shortened)) - \(entry.adjustment.displayName) from \(formatBPM(entry.rawTappedBPM)) BPM"
-    }
-
-    private func formatBPM(_ bpm: Double) -> String {
-        BPMTapperViewModel.formattedBPM(bpm)
+        "\(entry.timestamp.formatted(date: .omitted, time: .shortened)) - \(entry.adjustment.displayName) from \(BPMTapperViewModel.formattedBPM(entry.rawTappedBPM)) BPM"
     }
 }
 

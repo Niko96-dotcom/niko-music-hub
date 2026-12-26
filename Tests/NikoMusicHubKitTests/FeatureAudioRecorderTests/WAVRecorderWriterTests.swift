@@ -67,7 +67,6 @@ final class WAVRecorderWriterTests: XCTestCase {
             outputDeviceUID: "device",
             tapSampleRate: 48_000,
             tapChannelCount: 2,
-            captureSampleRate: 48_000,
             outputSampleRate: 44_100
         )
 
