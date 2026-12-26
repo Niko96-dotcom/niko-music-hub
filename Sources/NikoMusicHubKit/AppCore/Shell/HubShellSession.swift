@@ -8,7 +8,7 @@ import OSLog
 /// Persistence keys: `hub.shell.panels.toolsVisible`, `hub.shell.panels.inboxVisible`,
 /// and `hub.shell.selectedToolID`. `inboxUserWantsVisible` is the user-owned inbox
 /// preference. Compact width below `compactInboxCollapseWidth` hides the column via
-/// `inboxEffectiveVisible` without writing that preference (NMH-020).
+/// `showOutputInbox` without writing that preference (NMH-020).
 ///
 /// Observed by the shell view and command groups only — never by the `App`
 /// (see `MenuBarExtraState`), so publishing here re-renders the shell, not
@@ -34,10 +34,9 @@ public final class HubShellSession: ObservableObject {
     private var windowWidth: CGFloat = 1400
 
     @Published public private(set) var showToolSidebar: Bool
+    /// Derived display flag: false under `compactInboxCollapseWidth`, otherwise `inboxUserWantsVisible`.
     @Published public private(set) var showOutputInbox: Bool
     @Published public private(set) var inboxUserWantsVisible: Bool
-    /// Derived display flag: false under 1180 pt, otherwise `inboxUserWantsVisible`.
-    public var inboxEffectiveVisible: Bool { showOutputInbox }
     /// The main-pane tool: drives the cached pane ZStack, the window title,
     /// Tools-menu checkmarks (NMH-013) and Esc cancel routing. Persisted as
     /// `selectedToolIDKey`. Resolved once at composition time

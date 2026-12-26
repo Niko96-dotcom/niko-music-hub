@@ -30,10 +30,6 @@ struct MenuBarMenuView: View {
                 switch entry.command {
                 case .quitApp:
                     NSApp.terminate(nil)
-                case .openApp:
-                    router.execute(.openApp)
-                    openWindow(id: "main")
-                    NSApp.activate()
                 default:
                     router.execute(entry.command)
                     // Re-open the main WindowGroup (id "main") if the user closed it —

@@ -52,7 +52,7 @@ struct HubSettingsRoot: View {
 
     var body: some View {
         TabView(selection: $selectedPane) {
-            ForEach(HubSettingsPaneLayout.order) { pane in
+            ForEach(HubSettingsPane.allCases) { pane in
                 SettingsView(
                     session: session,
                     router: router,
@@ -102,14 +102,4 @@ extension HubSettingsPane {
     var tabLabel: some View {
         Label(title, systemImage: systemImage)
     }
-}
-
-enum HubSettingsPaneLayout {
-    static let order: [HubSettingsPane] = [
-        HubSettingsPane.general,
-        HubSettingsPane.archive,
-        HubSettingsPane.vault,
-        HubSettingsPane.helpers,
-        HubSettingsPane.updates,
-    ]
 }

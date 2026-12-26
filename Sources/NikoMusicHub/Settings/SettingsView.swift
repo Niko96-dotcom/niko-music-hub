@@ -344,7 +344,7 @@ struct SettingsView: View {
                 recoveryService: session.vaultRecoveryService,
                 settings: $session.settings,
                 settingsAvailable: session.settingsLoadError == nil,
-                onSave: saveProjectVaultSettings
+                onSave: session.persistSettings
             )
         case .helpers:
             SettingsHelpersPane(
@@ -417,11 +417,6 @@ struct SettingsView: View {
         if !session.persistSettings({ $0.helperTools[keyPath: tool.keyPath] = url }) {
             session.settings.helperTools[keyPath: tool.keyPath] = previous
         }
-    }
-
-    /// The archive follows the stored Vault settings itself.
-    private func saveProjectVaultSettings(_ update: @escaping @Sendable (inout AppSettings) -> Void) -> Bool {
-        session.persistSettings(update)
     }
 
     private func openWAVConverter() {
@@ -833,7 +828,6 @@ struct SettingsErrorBanner: View {
     let tone: Tone
     var detail: String? = nil
     var actionLabel: String? = nil
-    var actionIcon: String = "wrench.and.screwdriver"
     var action: (() -> Void)? = nil
 
     private var foreground: Color {
@@ -872,7 +866,7 @@ struct SettingsErrorBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let actionLabel, let action {
-                HubLabeledButton(icon: actionIcon, label: actionLabel, style: .secondary, action: action)
+                HubLabeledButton(icon: "wrench.and.screwdriver", label: actionLabel, style: .secondary, action: action)
             }
         }
         .padding(HubDesignSystem.Spacing.section)

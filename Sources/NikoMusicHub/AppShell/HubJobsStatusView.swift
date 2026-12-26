@@ -21,22 +21,7 @@ struct HubJobsStatusView: View {
     }
 
     private func singleJobRow(_ job: ShellJobStatus) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(job.displayLine)
-                .font(HubDesignSystem.Typography.micro())
-                .foregroundStyle(HubDesignSystem.Palette.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let cancelID = job.cancelActionID {
-                HubLabeledButton(
-                    icon: "stop.fill",
-                    label: ShellJobStatusCopy.cancel,
-                    style: .secondary,
-                    help: help(for: job)
-                ) {
-                    center.cancel(id: cancelID)
-                }
-            }
-        }
+        jobBlock(job, font: HubDesignSystem.Typography.micro())
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -70,27 +55,31 @@ struct HubJobsStatusView: View {
         .popover(isPresented: $showJobList, arrowEdge: .leading) {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(center.jobs) { job in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(job.displayLine)
-                            .font(HubDesignSystem.Typography.bodySmall())
-                            .foregroundStyle(HubDesignSystem.Palette.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let cancelID = job.cancelActionID {
-                            HubLabeledButton(
-                                icon: "stop.fill",
-                                label: ShellJobStatusCopy.cancel,
-                                style: .secondary,
-                                help: help(for: job)
-                            ) {
-                                center.cancel(id: cancelID)
-                            }
-                        }
-                    }
+                    jobBlock(job, font: HubDesignSystem.Typography.bodySmall())
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(12)
             .frame(width: 260)
+        }
+    }
+
+    private func jobBlock(_ job: ShellJobStatus, font: Font) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(job.displayLine)
+                .font(font)
+                .foregroundStyle(HubDesignSystem.Palette.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let cancelID = job.cancelActionID {
+                HubLabeledButton(
+                    icon: "stop.fill",
+                    label: ShellJobStatusCopy.cancel,
+                    style: .secondary,
+                    help: help(for: job)
+                ) {
+                    center.cancel(id: cancelID)
+                }
+            }
         }
     }
 

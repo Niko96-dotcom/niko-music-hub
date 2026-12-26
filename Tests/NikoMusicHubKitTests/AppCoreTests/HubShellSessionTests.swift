@@ -55,29 +55,29 @@ final class HubShellSessionTests: XCTestCase {
 
         session.setOutputInboxVisible(true)
         XCTAssertTrue(session.inboxUserWantsVisible)
-        XCTAssertTrue(session.inboxEffectiveVisible)
+        XCTAssertTrue(session.showOutputInbox)
         XCTAssertTrue(session.showToolSidebar)
         XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), true)
 
         session.applyWindowWidth(900)
-        XCTAssertFalse(session.inboxEffectiveVisible)
+        XCTAssertFalse(session.showOutputInbox)
         XCTAssertTrue(session.inboxUserWantsVisible)
         XCTAssertTrue(session.showToolSidebar)
         XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), true)
 
         session.applyWindowWidth(HubShellSession.compactInboxCollapseWidth)
-        XCTAssertTrue(session.inboxEffectiveVisible)
+        XCTAssertTrue(session.showOutputInbox)
         XCTAssertTrue(session.inboxUserWantsVisible)
         XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), true)
 
         session.applyWindowWidth(1280)
-        XCTAssertTrue(session.inboxEffectiveVisible)
+        XCTAssertTrue(session.showOutputInbox)
         XCTAssertTrue(session.inboxUserWantsVisible)
         XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), true)
 
         let reloaded = HubShellSession(preferences: store)
         XCTAssertTrue(reloaded.inboxUserWantsVisible)
-        XCTAssertTrue(reloaded.inboxEffectiveVisible)
+        XCTAssertTrue(reloaded.showOutputInbox)
         XCTAssertEqual(store.bool(forKey: HubShellSession.inboxVisibleKey), true)
     }
 

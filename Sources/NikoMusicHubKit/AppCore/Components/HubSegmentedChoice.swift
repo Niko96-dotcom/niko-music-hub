@@ -53,33 +53,31 @@ public struct HubSegmentedChoice<Value: Hashable>: View {
     }
 
     private func cell(_ option: Option) -> some View {
-        Group {
-                let selected = option.value == selection
-                Button {
-                    if !selected { selection = option.value }
-                } label: {
-                    Text(option.label)
-                        .font(HubDesignSystem.Typography.bodySmall())
-                        .foregroundStyle(HubDesignSystem.Palette.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: HubDesignSystem.Spacing.navRowHeight - 4)
-                        .background {
-                            if selected {
-                                // Mirrors the sidebar's selected row: flat Codex-quiet
-                                // pill (design contract §2/§4b).
-                                RoundedRectangle(cornerRadius: HubDesignSystem.Radius.row - 2, style: .continuous)
-                                    .fill(HubDesignSystem.Palette.selection)
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: HubDesignSystem.Radius.row - 2, style: .continuous))
+        let selected = option.value == selection
+        return Button {
+            if !selected { selection = option.value }
+        } label: {
+            Text(option.label)
+                .font(HubDesignSystem.Typography.bodySmall())
+                .foregroundStyle(HubDesignSystem.Palette.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity)
+                .frame(height: HubDesignSystem.Spacing.navRowHeight - 4)
+                .background {
+                    if selected {
+                        // Mirrors the sidebar's selected row: flat Codex-quiet
+                        // pill (design contract §2/§4b).
+                        RoundedRectangle(cornerRadius: HubDesignSystem.Radius.row - 2, style: .continuous)
+                            .fill(HubDesignSystem.Palette.selection)
+                    }
                 }
-                .buttonStyle(.plain)
-                .focusable()
-                .focusEffectDisabled()
-                .accessibilityAddTraits(selected ? [.isSelected] : [])
+                .contentShape(RoundedRectangle(cornerRadius: HubDesignSystem.Radius.row - 2, style: .continuous))
         }
+        .buttonStyle(.plain)
+        .focusable()
+        .focusEffectDisabled()
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 
