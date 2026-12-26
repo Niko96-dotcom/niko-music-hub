@@ -14,11 +14,7 @@ final class DownloaderMixedPlaylistIntegrationTests: XCTestCase {
         let outputDir = try makeTemporaryDirectory(prefix: "DownloaderMixedEmpty")
         defer { try? FileManager.default.removeItem(at: outputDir) }
 
-        let locator = HelperToolLocator(
-            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-            systemDirectories: [],
-            isExecutable: { $0 == "/fixture/yt-dlp" }
-        )
+        let locator = makeFixtureLocator { $0 == "/fixture/yt-dlp" }
         let versionRunner = SimulateTitleRunner(title: "Playlist Title")
         let helperProbe = HelperToolProbe(runner: versionRunner, referenceDate: YtDlpVersionPolicy.parseVersionDate("2026.09.27"), locator: locator)
         let jobRunner = JobRunner()

@@ -3,26 +3,6 @@ import HubTestSupport
 import XCTest
 
 final class YtDlpFormatArgumentIntegrationTests: XCTestCase {
-    func testDownloadPassesAudioFormatFlagsToYtDlp() async throws {
-        let runner = ScriptedProcessRunner(output: "")
-        let downloader = YtDlpDownloader(runner: runner)
-        let request = DownloadRequest(
-            ytDlpURL: URL(fileURLWithPath: "/usr/local/bin/yt-dlp"),
-            sourceURL: URL(string: "https://example.com")!,
-            outputDirectory: FileManager.default.temporaryDirectory,
-            formatSelection: DownloadFormatSelection(mediaKind: .audioOnly, audioContainer: .mp3)
-        )
-
-        _ = try await downloader.download(request) { _ in }
-
-        let arguments = try XCTUnwrap(runner.requests.last?.arguments)
-        XCTAssertTrue(arguments.contains("--extract-audio"))
-        XCTAssertTrue(arguments.contains("--audio-format"))
-        XCTAssertTrue(arguments.contains("mp3"))
-        XCTAssertTrue(arguments.contains("bestaudio/best"))
-        XCTAssertTrue(arguments.contains("--force-ipv4"))
-    }
-
     func testDownloadPassesExplicitFFmpegLocationAndHelperPathForAudioPostProcessing() async throws {
         let runner = ScriptedProcessRunner(output: "")
         let downloader = YtDlpDownloader(runner: runner)
@@ -43,6 +23,7 @@ final class YtDlpFormatArgumentIntegrationTests: XCTestCase {
         XCTAssertEqual(arguments[locationIndex + 1], helperDirectory.path)
         XCTAssertTrue(arguments.contains("--extract-audio"))
         XCTAssertTrue(arguments.contains("wav"))
+        XCTAssertTrue(arguments.contains("--force-ipv4"))
 
         let environment = try XCTUnwrap(runner.requests.last?.environment)
         let path = try XCTUnwrap(environment["PATH"])

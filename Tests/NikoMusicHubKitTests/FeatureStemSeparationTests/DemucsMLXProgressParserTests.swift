@@ -58,14 +58,5 @@ final class DemucsMLXProgressParserTests: XCTestCase {
 }
 
 private func fixtureURL(named name: String) throws -> URL {
-    let bundle = Bundle.module
-    guard let url = bundle.url(forResource: name, withExtension: "log") else {
-        throw TestError("Fixture \(name).log not found in bundle")
-    }
-    return url
-}
-
-private struct TestError: Error {
-    let message: String
-    init(_ message: String) { self.message = message }
+    try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "log"), "Fixture \(name).log not found in bundle")
 }

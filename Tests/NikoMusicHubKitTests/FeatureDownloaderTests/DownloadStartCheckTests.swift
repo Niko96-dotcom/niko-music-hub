@@ -145,11 +145,7 @@ private struct Fixture {
             probe: HelperToolProbe(
                 runner: runner,
                 referenceDate: YtDlpVersionPolicy.parseVersionDate("2026.09.27"),
-                locator: HelperToolLocator(
-                    managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-                    systemDirectories: [],
-                    isExecutable: { $0 == ytDlp.path }
-                )
+                locator: makeFixtureLocator { $0 == ytDlp.path }
             ),
             appSettings: appSettings
         )

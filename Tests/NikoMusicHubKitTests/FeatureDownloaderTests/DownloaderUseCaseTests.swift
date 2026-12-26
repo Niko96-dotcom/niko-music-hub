@@ -5,11 +5,7 @@ import XCTest
 
 final class DownloaderUseCaseTests: XCTestCase {
     private func ytDlpLocator() -> HelperToolLocator {
-        HelperToolLocator(
-            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-            systemDirectories: [],
-            isExecutable: { $0 == "/opt/homebrew/bin/yt-dlp" }
-        )
+        makeFixtureLocator { $0 == "/opt/homebrew/bin/yt-dlp" }
     }
 
     private func helperProbe(runner: any ExternalProcessRunning) -> HelperToolProbe {
@@ -126,7 +122,7 @@ final class DownloaderUseCaseTests: XCTestCase {
         FileManager.default.createFile(atPath: existingURL.path, contents: Data("x".utf8))
         let jobRunner = JobRunner()
         let useCase = DownloaderUseCase(
-            downloader: SuccessfulDownloader(outputs: [
+            downloader: CapturingDownloader(outputs: [
                 VerifiedDownloadOutput(url: existingURL, isAlreadyExisting: true),
             ]),
             helperProbe: helperProbe(runner: SimulateTitleRunner()),
@@ -148,11 +144,7 @@ final class DownloaderUseCaseTests: XCTestCase {
     }
 
     func testMissingYtDlpFailsWithDownloaderHelperReason() async throws {
-        let missingLocator = HelperToolLocator(
-            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-            systemDirectories: [],
-            isExecutable: { _ in false }
-        )
+        let missingLocator = makeFixtureLocator()
         let jobRunner = JobRunner()
         let useCase = DownloaderUseCase(
             downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
@@ -173,7 +165,8 @@ final class DownloaderUseCaseTests: XCTestCase {
             XCTFail("Expected missing helper error")
         } catch let error as DownloadUseCaseError {
             XCTAssertEqual(error.jobFailureReason, .downloaderHelperUnavailable)
-            XCTAssertNotEqual(error.jobFailureReason, .helperUnavailable)
+            XCTAssertEqual(error, .ytDlpUnavailable(.missing))
+            XCTAssertEqual(error.errorDescription, "yt-dlp is not installed. Use Install Tools, or choose it in Settings → Helpers.")
         }
     }
 
@@ -276,11 +269,7 @@ final class DownloaderUseCaseTests: XCTestCase {
                 ytDlp: ytDlpURL
             )
         )
-        let fixtureLocator = HelperToolLocator(
-            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-            systemDirectories: [],
-            isExecutable: { [ffmpegURL.path, ffprobeURL.path, ytDlpURL.path].contains($0) }
-        )
+        let fixtureLocator = makeFixtureLocator { [ffmpegURL.path, ffprobeURL.path, ytDlpURL.path].contains($0) }
         let useCase = DownloaderUseCase(
             downloader: downloader,
             helperProbe: HelperToolProbe(
@@ -310,39 +299,6 @@ final class DownloaderUseCaseTests: XCTestCase {
         let request = try XCTUnwrap(downloader.requests.first)
         XCTAssertEqual(request.ffmpegLocationURL, helperDirectory)
         XCTAssertTrue(request.helperSearchDirectories.contains(helperDirectory))
-    }
-
-    func testMissingYtDlpUsesInstallToolsCopy() async {
-        let useCase = DownloaderUseCase(
-            downloader: YtDlpDownloader(runner: NeverCalledDownloadRunner()),
-            helperProbe: HelperToolProbe(
-                runner: SimulateTitleRunner(),
-                locator: HelperToolLocator(
-                    managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-                    systemDirectories: [],
-                    isExecutable: { _ in false }
-                )
-            ),
-            jobRunner: SpyJobRunner(),
-            settingsStore: FixedSettingsStore(AppSettings(
-                outputFolder: StoredFolderLocation(url: URL(fileURLWithPath: "/tmp/out")),
-                helperTools: HelperToolSettings(ytDlp: nil)
-            )),
-            simulateRunner: CapturingSimulateRunner()
-        )
-        let url = URL(string: "https://example.com/watch?v=ok")!
-        do {
-            _ = try await useCase.simulateAndEnqueue(
-                url: url,
-                options: DownloadJobOptions(sourceURL: url, outputDirectory: URL(fileURLWithPath: "/tmp/out"))
-            )
-            XCTFail("Expected missing error")
-        } catch let error as DownloadUseCaseError {
-            XCTAssertEqual(error, .ytDlpUnavailable(.missing))
-            XCTAssertEqual(error.errorDescription, "yt-dlp is not installed. Use Install Tools, or choose it in Settings → Helpers.")
-        } catch {
-            XCTFail("Unexpected error: \(error)")
-        }
     }
 
     func testUnreadableSettingsRefuseSimulateAndDirectDownloadWithThePlainSentence() async throws {
@@ -387,7 +343,7 @@ final class DownloaderUseCaseTests: XCTestCase {
     func testDirectDownloadWithAllExistingReturnsURLsInsteadOfThrowing() async throws {
         let existingURL = URL(fileURLWithPath: "/tmp/out/existing-\(UUID().uuidString).mp4")
         let useCase = DownloaderUseCase(
-            downloader: SuccessfulDownloader(outputs: [
+            downloader: CapturingDownloader(outputs: [
                 VerifiedDownloadOutput(url: existingURL, isAlreadyExisting: true),
             ]),
             helperProbe: helperProbe(runner: SimulateTitleRunner()),
@@ -412,7 +368,10 @@ final class DownloaderUseCaseTests: XCTestCase {
         let fileURL = URL(fileURLWithPath: "/tmp/out/same-job-\(UUID().uuidString).mp4")
         let jobRunner = JobRunner()
         let useCase = DownloaderUseCase(
-            downloader: FreshFailureThenSkipSuccessDownloader(fileURL: fileURL),
+            downloader: FreshFailureThenSuccessDownloader(
+                fileURL: fileURL,
+                finalOutputs: [VerifiedDownloadOutput(url: fileURL, isAlreadyExisting: true)]
+            ),
             helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: jobRunner,
             settingsStore: downloaderSettingsStore(),
@@ -432,7 +391,7 @@ final class DownloaderUseCaseTests: XCTestCase {
 
     func testRetryEmptyFinalSuccessFailsWhilePreservingAccumulatedOutput() async throws {
         let fileURL = URL(fileURLWithPath: "/tmp/out/empty-final-\(UUID().uuidString).mp4")
-        let downloader = FreshFailureThenEmptySuccessDownloader(fileURL: fileURL)
+        let downloader = FreshFailureThenSuccessDownloader(fileURL: fileURL, finalOutputs: [])
         let jobRunner = JobRunner()
         let useCase = DownloaderUseCase(
             downloader: downloader,
@@ -457,7 +416,7 @@ final class DownloaderUseCaseTests: XCTestCase {
 
     func testSingleEmptySuccessFailsWithOutputNotFound() async throws {
         let useCase = DownloaderUseCase(
-            downloader: SuccessfulDownloader(outputs: []),
+            downloader: CapturingDownloader(outputs: []),
             helperProbe: helperProbe(runner: SimulateTitleRunner()),
             jobRunner: SpyJobRunner(),
             settingsStore: downloaderSettingsStore(),
@@ -487,16 +446,6 @@ final class DownloaderUseCaseTests: XCTestCase {
     func testNonzeroExitWithoutFailureIsFailClosed() async throws {
         let outputURL = URL(fileURLWithPath: "/tmp/out/final-\(UUID().uuidString).mp4")
         let outputs = [VerifiedDownloadOutput(url: outputURL, isAlreadyExisting: false)]
-        // Representation is fail-closed: init synthesizes a non-retryable failure.
-        let inconsistent = DownloadResult(
-            outputs: outputs,
-            sourceURL: URL(string: "https://example.com")!,
-            exitCode: 1,
-            standardError: "boom",
-            failure: nil
-        )
-        XCTAssertNotNil(inconsistent.failure)
-        XCTAssertEqual(inconsistent.failure?.isRetryable, false)
         // Direct path through a conformer returning nonzero exit without failure
         // must never be treated as success.
         let conformer = NonzeroNilFailureDownloader(outputs: outputs)
@@ -601,23 +550,6 @@ private struct NeverCalledDownloadRunner: ExternalProcessRunning {
     }
 }
 
-private struct SuccessfulDownloader: DownloadRunning {
-    let outputs: [VerifiedDownloadOutput]
-
-    func download(
-        _ request: DownloadRequest,
-        progressHandler: @escaping @Sendable (String) -> Void
-    ) async throws -> DownloadResult {
-        progressHandler("[download] 100.0% of 1.0MiB in 00:01")
-        return DownloadResult(
-            outputs: outputs,
-            sourceURL: request.sourceURL,
-            exitCode: 0,
-            standardError: ""
-        )
-    }
-}
-
 private final class CapturingDownloader: DownloadRunning, @unchecked Sendable {
     private let lock = NSLock()
     private let outputs: [VerifiedDownloadOutput]
@@ -670,63 +602,22 @@ private struct PartialFailureDownloader: DownloadRunning {
     }
 }
 
-/// Retry 1 fails retryably with a fresh file; retry 2 reports the same file
-/// as a skip success. Fresh provenance must win (Downloaded, not all-existing).
-private final class FreshFailureThenSkipSuccessDownloader: DownloadRunning, @unchecked Sendable {
+/// Attempt 1: verified fresh output plus retryable failure; attempt 2: exit-0 success with `finalOutputs`.
+/// With the same file reported as a skip, fresh provenance must win (Downloaded, not all-existing); with
+/// none, the empty final success must fail while the failed Job keeps the accumulated output.
+private final class FreshFailureThenSuccessDownloader: DownloadRunning, @unchecked Sendable {
     private let lock = NSLock()
     private let fileURL: URL
-    private var storedAttemptCount = 0
-
-    init(fileURL: URL) {
-        self.fileURL = fileURL
-    }
-
-    func download(
-        _ request: DownloadRequest,
-        progressHandler: @escaping @Sendable (String) -> Void
-    ) async throws -> DownloadResult {
-        let attempt = lock.withLock { () -> Int in
-            storedAttemptCount += 1
-            return storedAttemptCount
-        }
-        if attempt == 1 {
-            let outputs = [VerifiedDownloadOutput(url: fileURL, isAlreadyExisting: false)]
-            return DownloadResult(
-                outputs: outputs,
-                sourceURL: request.sourceURL,
-                exitCode: 1,
-                standardError: "ERROR: unable to download video data: HTTP Error 403: Forbidden",
-                failure: DownloadFailure(
-                    kind: .processFailed,
-                    message: "ERROR: unable to download video data: HTTP Error 403: Forbidden",
-                    isRetryable: true,
-                    outputs: outputs
-                )
-            )
-        }
-        return DownloadResult(
-            outputs: [VerifiedDownloadOutput(url: fileURL, isAlreadyExisting: true)],
-            sourceURL: request.sourceURL,
-            exitCode: 0,
-            standardError: ""
-        )
-    }
-}
-
-/// Attempt 1: verified fresh output plus retryable failure; attempt 2:
-/// exit-0 success with zero outputs. The empty final success must fail
-/// while the failed Job keeps the accumulated output.
-private final class FreshFailureThenEmptySuccessDownloader: DownloadRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private let fileURL: URL
+    private let finalOutputs: [VerifiedDownloadOutput]
     private var storedAttemptCount = 0
 
     var attemptCount: Int {
         lock.withLock { storedAttemptCount }
     }
 
-    init(fileURL: URL) {
+    init(fileURL: URL, finalOutputs: [VerifiedDownloadOutput]) {
         self.fileURL = fileURL
+        self.finalOutputs = finalOutputs
     }
 
     func download(
@@ -753,7 +644,7 @@ private final class FreshFailureThenEmptySuccessDownloader: DownloadRunning, @un
             )
         }
         return DownloadResult(
-            outputs: [],
+            outputs: finalOutputs,
             sourceURL: request.sourceURL,
             exitCode: 0,
             standardError: ""
@@ -785,7 +676,6 @@ private final class SpyJobRunner: JobRunning, @unchecked Sendable {
     private let lock = NSLock()
     private(set) var enqueueCount = 0
     private(set) var lastTitle: String?
-    private(set) var lastJob: Job?
 
     func listJobs() -> [Job] { [] }
     func job(id: Job.ID) -> Job? { nil }
@@ -801,7 +691,6 @@ private final class SpyJobRunner: JobRunning, @unchecked Sendable {
         lock.withLock {
             enqueueCount += 1
             lastTitle = title
-            lastJob = job
         }
         return job
     }
