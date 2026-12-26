@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Show a tempo and key you can trust on the song page. The app now listens to the whole bounce instead of its first seconds, and checks the result against the tempo and scale set in the project. In a test with 84 real bounces, 97 % of the tempos it heard were right; before it was 9 %. When it is not sure, it shows no line: expect a tempo for most songs and a key for about one in four. A value the project does not support is marked "(estimated)".
+- Select a song without downloading it: when a bounce is only in the cloud (Dropbox, iCloud Drive), the song page no longer fetches the whole file for its tempo, key and format. They appear once the file is on your Mac, for example after you play it.
 - Analyze BPM in the Output Inbox uses the same method, and says "No tempo" when it is not sure.
 
 ## 1.10.0 - 2026-12-22

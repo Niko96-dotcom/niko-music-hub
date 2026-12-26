@@ -53,6 +53,52 @@ final class ArchiveSongAnalysisModelTests: XCTestCase {
         XCTAssertGreaterThan(publishes, 0, "the view model forwards these publishes to the views")
     }
 
+    func testACloudOnlyMixdownIsAnalyzedOnlyOnceItIsOnThisMac() async throws {
+        let song = makeSong("Cloud")
+        let waiting = TestEvent(), arrived = TestEvent(), analyzed = TestEvent()
+        let model = ArchiveSongAnalysisModel(
+            processRunner: TestToolContext.make().processRunner,
+            mixdownAnalyzer: { _, _ in analyzed.signal(); return Self.sure },
+            waitUntilLocal: { url in
+                XCTAssertEqual(url.lastPathComponent, "mix.wav")
+                waiting.signal()
+                return (try? await arrived.wait("the download")) != nil
+            },
+            selectedSong: { song }
+        )
+
+        model.refreshMixdown(for: song)
+        try await waiting.wait("the wait for the file")
+        XCTAssertFalse(analyzed.hasHappened, "nothing reads the file while it is only in the cloud")
+        XCTAssertNil(model.mixdownAnalysis(for: song))
+
+        arrived.signal()
+        await model.mixdownTask?.value
+        XCTAssertEqual(model.mixdownAnalysis(for: song), Self.sure, "the song stayed selected, so nobody has to select it again")
+    }
+
+    func testLeavingASongWhoseMixdownIsInTheCloudEndsTheWaitWithoutReadingIt() async throws {
+        let song = makeSong("Cloud")
+        let waiting = TestEvent(), analyzed = TestEvent()
+        let model = ArchiveSongAnalysisModel(
+            processRunner: TestToolContext.make().processRunner,
+            mixdownAnalyzer: { _, _ in analyzed.signal(); return Self.sure },
+            waitUntilLocal: { url in
+                await CloudOnlyFile.waitUntilLocal(url, isCloudOnly: { _ in waiting.signal(); return true })
+            },
+            selectedSong: { song }
+        )
+
+        model.refreshMixdown(for: song)
+        let load = try XCTUnwrap(model.mixdownTask)
+        try await waiting.wait("the wait for the file")
+        model.clearForRootChange()
+        await load.value
+
+        XCTAssertFalse(analyzed.hasHappened)
+        XCTAssertTrue(model.mixdownAnalysisByCacheKey.isEmpty, "the next selection tries again")
+    }
+
     func testAnUnsureResultIsKeptAndShowsNoLine() async throws {
         let song = makeSong("Unsure")
         let runs = TestEvent()

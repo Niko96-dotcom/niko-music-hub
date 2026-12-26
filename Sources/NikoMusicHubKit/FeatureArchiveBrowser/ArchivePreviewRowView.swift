@@ -63,6 +63,8 @@ struct ArchivePreviewRowView: View {
         .task(id: "\(candidate.id)|\(candidate.modifiedAt.timeIntervalSince1970)") {
             audioDescription = nil
             let url = candidate.filePath
+            // Opening a file that is only in the cloud downloads it. Until it is here the row shows what the scan knows.
+            guard await CloudOnlyFile.waitUntilLocal(url) else { return }
             let result = await Task.detached(priority: .utility) {
                 guard let file = try? AVAudioFile(forReading: url) else { return nil as String? }
                 let format = file.fileFormat

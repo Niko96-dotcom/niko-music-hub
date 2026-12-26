@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 /// The tempo and key of a song, from its mixdown and its project. What the app is not sure of is `nil`.
@@ -29,7 +28,8 @@ public struct MixdownAnalysis: Equatable, Sendable {
     /// Reads the whole mixdown, which takes about half a second. `nil` when it cannot be read or the task was cancelled.
     public init?(mixdown: URL, project: URL? = nil) {
         guard let audio = MixdownAudio(url: mixdown) else { return nil }
-        let project = project.flatMap { Self.isOnThisMac($0) ? $0 : nil }
+        // Reading a project that lies only in the cloud would download it.
+        let project = project.flatMap { CloudOnlyFile.isCloudOnly($0) ? nil : $0 }
         let tempo = MixdownOnsets(audio).flatMap(MixdownTempo.init)
         let key = MixdownPitches(audio).flatMap(MixdownKey.init)
         self.init(tempo: tempo.flatMap { Self.finding($0, projectTempo: project.flatMap(ProjectTempoReader.tempo)) },
@@ -51,11 +51,5 @@ public struct MixdownAnalysis: Equatable, Sendable {
         let best = (projectKey.map(heard.considering) ?? heard).best
         guard best.probability >= MixdownKey.sureProbability else { return nil }
         return Finding(best.key, isConfirmedByProject: best.key == projectKey || best.key == projectKey?.relative)
-    }
-
-    /// Reading a project that lies only in the cloud would download it.
-    private static func isOnThisMac(_ url: URL) -> Bool {
-        var info = stat()
-        return stat(url.path, &info) == 0 && info.st_flags & UInt32(SF_DATALESS) == 0
     }
 }
