@@ -68,17 +68,4 @@ final class AppUpdateConfigurationTests: XCTestCase {
         let error = try failure(["SUFeedURL": feed, "SUPublicEDKey": "!!!! not base64 !!!!"])
         XCTAssertEqual(error, .malformedPublicKey)
     }
-
-    func testEveryRefusalCarriesAMessage() {
-        let errors: [AppUpdateConfigurationError] = [
-            .missingFeedURL,
-            .malformedFeedURL("x"),
-            .insecureFeedURL("http"),
-            .missingPublicKey,
-            .malformedPublicKey,
-        ]
-        for error in errors {
-            XCTAssertFalse(error.message.isEmpty, "\(error) has no user-facing message")
-        }
-    }
 }

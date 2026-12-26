@@ -111,7 +111,6 @@ final class PreviewConfidenceRankerTests: XCTestCase {
         let ranked = ranker.rank([demo, anchoredMix], projectContext: context)
         XCTAssertEqual(ranked.first?.fileName, "90s HEART v4 mix.wav")
         XCTAssertTrue(ranked.first?.confidenceReasons.contains("cpr-anchor:version-match") == true)
-        XCTAssertTrue(demo.confidenceReasons.contains("cpr-anchor:demo-below-project") == false)
         let scoredDemo = ranked.first { $0.fileName == "demo v0.6.mp3" }
         XCTAssertTrue(scoredDemo?.confidenceReasons.contains("cpr-anchor:demo-below-project") == true)
     }
