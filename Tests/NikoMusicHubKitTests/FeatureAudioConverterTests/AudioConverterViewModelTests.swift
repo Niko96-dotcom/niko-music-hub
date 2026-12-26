@@ -795,6 +795,7 @@ final class AudioConverterViewModelTests: XCTestCase {
             context: context,
             batchUseCase: BatchAudioConversionUseCase(
                 outputInboxStore: context.outputInbox.store,
+                maximumConcurrentFiles: 1,
                 converterFactory: { _ in converter }
             )
         )

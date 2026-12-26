@@ -19,15 +19,26 @@ public enum AudioConverterSettingsError: LocalizedError, Equatable, Sendable {
 public struct BatchAudioConversionUseCase: Sendable {
     private let outputInboxStore: any OutputInboxStore
     private let converterFactory: AudioConversionPipelineFactory
+    private let maximumConcurrentFiles: Int
+
+    /// Four files at once are about three times as fast as one by one. Eight gained little more in a measurement
+    /// and would take most cores from a DAW that plays meanwhile.
+    public static let defaultMaximumConcurrentFiles = 4
 
     public init(
         outputInboxStore: any OutputInboxStore,
+        maximumConcurrentFiles: Int = defaultMaximumConcurrentFiles,
         converterFactory: @escaping AudioConversionPipelineFactory
     ) {
+        precondition(maximumConcurrentFiles > 0)
         self.outputInboxStore = outputInboxStore
+        self.maximumConcurrentFiles = maximumConcurrentFiles
         self.converterFactory = converterFactory
     }
 
+    /// Converts up to `maximumConcurrentFiles` files at once. The outcomes come back in input order; files can
+    /// finish in another order.
+    ///
     /// Explicit-snapshot entry point. The output destination, the converter
     /// factory, and every `ConversionRequest` in the run use this one snapshot, so a
     /// durable settings change that lands mid-run cannot silently re-target
@@ -44,83 +55,104 @@ public struct BatchAudioConversionUseCase: Sendable {
         let destination = ToolOutputDestination(settings: settings)
         try destination.validate(destination.folder)
         let converter = converterFactory(settings)
-        var outcomes: [BatchAudioConversionOutcome] = []
+        let namer = OutputFileNamer()
+        let startedAt = Date()
+        var waiting = files.indices.map { (index: $0, nameKey: namer.collisionKey(for: files[$0].sourceURL)) }
+        var outcomes = [BatchAudioConversionOutcome?](repeating: nil, count: files.count)
+        var finishedCount = 0
 
-        for (index, file) in files.enumerated() {
-            if Task.isCancelled {
-                let outcome = unrunOutcome(for: file, status: .canceled, index: index, total: files.count)
-                outcomes.append(outcome)
-                progress?(outcome.update)
-                continue
-            }
-            if stopController.isStopRequested {
-                let outcome = unrunOutcome(for: file, status: .skipped, index: index, total: files.count)
-                outcomes.append(outcome)
-                progress?(outcome.update)
-                continue
-            }
-
-            progress?(BatchAudioConversionUpdate(
-                fileID: file.id,
-                status: .converting,
-                fileProgress: 0,
-                overallProgress: overallProgress(completed: index, total: files.count)
-            ))
-
-            let request = ConversionRequest(
-                sourceURL: file.sourceURL,
-                outputDirectory: destination.folder,
-                preset: settings.audioPreset,
-                sourceType: file.sourceType
+        // This loop alone reports progress and writes to the inbox; the child tasks only convert.
+        func finish(_ index: Int, _ status: BatchAudioConversionStatus, fileProgress: Double) {
+            finishedCount += 1
+            let outcome = BatchAudioConversionOutcome(
+                file: files[index],
+                status: status,
+                fileProgress: fileProgress,
+                overallProgress: Double(finishedCount) / Double(files.count)
             )
-
-            let outcome: BatchAudioConversionOutcome
-            do {
-                let result = try await converter.convert(request)
-                let status: BatchAudioConversionStatus
-                do {
-                    try addOutputInboxItem(for: file, result: result)
-                    status = .verified(result)
-                } catch {
-                    status = .verifiedWithHandoffWarning(
-                        result,
-                        message: handoffFailureMessage(for: error)
-                    )
-                }
-                outcome = BatchAudioConversionOutcome(
-                    file: file,
-                    status: status,
-                    fileProgress: 1,
-                    overallProgress: overallProgress(completed: index + 1, total: files.count)
-                )
-            } catch where error is CancellationError || Task.isCancelled {
-                outcome = unrunOutcome(for: file, status: .canceled, index: index, total: files.count)
-            } catch {
-                outcome = BatchAudioConversionOutcome(
-                    file: file,
-                    status: .failed(
-                        message: error.localizedDescription,
-                        category: failureCategory(for: error)
-                    ),
-                    fileProgress: 1,
-                    overallProgress: overallProgress(completed: index + 1, total: files.count)
-                )
-            }
-
-            outcomes.append(outcome)
+            outcomes[index] = outcome
             progress?(outcome.update)
         }
 
-        return outcomes
+        await withTaskGroup(of: (index: Int, result: Result<ConversionResult, any Error>).self) { group in
+            var nameKeysInFlight: [Int: String] = [:]
+            while true {
+                // A file that did not run: canceled with the run's Task, or skipped after "Stop After Current Files".
+                if Task.isCancelled || stopController.isStopRequested {
+                    let status: BatchAudioConversionStatus = Task.isCancelled ? .canceled : .skipped
+                    for file in waiting { finish(file.index, status, fileProgress: 0) }
+                    waiting = []
+                }
+                // In input order, except that a file waits while one with the same output name converts: the
+                // earlier file gets the plain name and the later one the next free number, as one by one.
+                while nameKeysInFlight.count < maximumConcurrentFiles,
+                      let next = waiting.firstIndex(where: { !nameKeysInFlight.values.contains($0.nameKey) }) {
+                    let (index, nameKey) = waiting.remove(at: next)
+                    nameKeysInFlight[index] = nameKey
+                    let file = files[index]
+                    progress?(BatchAudioConversionUpdate(
+                        fileID: file.id,
+                        status: .converting,
+                        fileProgress: 0,
+                        overallProgress: Double(finishedCount) / Double(files.count)
+                    ))
+                    let request = ConversionRequest(
+                        sourceURL: file.sourceURL,
+                        outputDirectory: destination.folder,
+                        preset: settings.audioPreset,
+                        sourceType: file.sourceType
+                    )
+                    group.addTask {
+                        do {
+                            return (index, .success(try await converter.convert(request)))
+                        } catch {
+                            return (index, .failure(Task.isCancelled ? CancellationError() : error))
+                        }
+                    }
+                }
+
+                guard let (index, result) = await group.next() else { break }
+                nameKeysInFlight[index] = nil
+                switch result {
+                case let .success(converted):
+                    let status: BatchAudioConversionStatus
+                    do {
+                        // The inbox sorts by date, so the files of a run keep their input order there.
+                        try addOutputInboxItem(
+                            for: files[index],
+                            result: converted,
+                            createdAt: startedAt.addingTimeInterval(Double(index) / 1000)
+                        )
+                        status = .verified(converted)
+                    } catch {
+                        status = .verifiedWithHandoffWarning(converted, message: handoffFailureMessage(for: error))
+                    }
+                    finish(index, status, fileProgress: 1)
+                case let .failure(error) where error is CancellationError:
+                    // Converters remove their temp output on cancellation, so nothing reaches the inbox.
+                    finish(index, .canceled, fileProgress: 0)
+                case let .failure(error):
+                    finish(
+                        index,
+                        .failed(message: error.localizedDescription, category: failureCategory(for: error)),
+                        fileProgress: 1
+                    )
+                }
+            }
+        }
+
+        return outcomes.compactMap { $0 }
     }
 
     private func addOutputInboxItem(
         for file: BatchAudioConversionFile,
-        result: ConversionResult
+        result: ConversionResult,
+        createdAt: Date
     ) throws {
         let item = OutputInboxItem(
             fileURL: result.outputURL,
             sourceToolID: .wavConverter,
+            createdAt: createdAt,
             status: .available,
             metadata: [
                 "sourceFile": file.sourceURL.path,
@@ -132,28 +164,6 @@ public struct BatchAudioConversionUseCase: Sendable {
             ]
         )
         try outputInboxStore.addItem(item)
-    }
-
-    /// A file that did not run: `.skipped` after Stop After This File, or `.canceled` when the
-    /// run's Task was canceled while the file was in flight or still queued. Converters remove
-    /// their temp output on cancellation, so nothing reaches the inbox.
-    private func unrunOutcome(
-        for file: BatchAudioConversionFile,
-        status: BatchAudioConversionStatus,
-        index: Int,
-        total: Int
-    ) -> BatchAudioConversionOutcome {
-        BatchAudioConversionOutcome(
-            file: file,
-            status: status,
-            fileProgress: 0,
-            overallProgress: overallProgress(completed: index + 1, total: total)
-        )
-    }
-
-    private func overallProgress(completed: Int, total: Int) -> Double {
-        guard total > 0 else { return 1 }
-        return Double(completed) / Double(total)
     }
 
     /// Semantic category from the thrown error case, never from message text.

@@ -156,6 +156,13 @@ public struct OutputFileNamer: Sendable {
         return candidate
     }
 
+    /// Two sources with different keys never get the same output name. Folded further than the file system does, so
+    /// some sources share a key without need.
+    func collisionKey(for sourceURL: URL) -> String {
+        Self.truncatedStem(sourceURL.deletingPathExtension().lastPathComponent)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
     /// UTF-8 bytes kept from the source stem. APFS allows 255 bytes per name, and the
     /// converters add about 75 bytes (preset suffix, counter, ".<UUID>.tmp.wav").
     static let maxStemBytes = 150

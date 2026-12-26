@@ -38,6 +38,7 @@ final class AudioConverterCancelTests: XCTestCase {
             context: context,
             batchUseCase: BatchAudioConversionUseCase(
                 outputInboxStore: inbox,
+                maximumConcurrentFiles: 1,
                 converterFactory: { _ in
                     FFmpegAudioConverter(
                         ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),

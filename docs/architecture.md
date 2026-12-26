@@ -104,7 +104,7 @@ Work that cannot be a job registers with `ShellJobStatusCenter.setExtraJob` unde
 
 | Source | Owner | Why it is not a job |
 | --- | --- | --- |
-| `converter` | WAV Converter | The jobs strip names the file in flight; the view model awaits the batch and offers Stop After This File. A job's title is fixed at `enqueue`. |
+| `converter` | WAV Converter | Up to four files convert at once; a file waits while another one with the same output name converts, so names are the same as one by one. The jobs strip names the first file in flight; the view model awaits the batch and offers Stop After Current Files. A job's title is fixed at `enqueue`. |
 | `audioRecorder` | Audio Recorder | A take runs until the person stops it and has its own Stop control. Registers unlisted; quit stops the take, which saves it. |
 | `downloadStart` | Downloader | The yt-dlp check and the title lookup run at the same time before `enqueue`, which needs both; the job covers the download. |
 | `helperInstall` | Set Up | Shell work of no tool; progress stays in Set Up. Unlisted. |

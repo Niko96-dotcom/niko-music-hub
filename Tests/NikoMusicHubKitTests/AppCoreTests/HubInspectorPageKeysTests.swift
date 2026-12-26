@@ -89,7 +89,7 @@ private final class EscapeFixture {
     }
 }
 
-/// The converter's "Stop After This File": enabled until it is asked for.
+/// The converter's "Stop After Current Files": enabled until it is asked for.
 @MainActor
 private final class SoftStopPage: ObservableObject {
     @Published private(set) var stopRequested: Bool
@@ -116,7 +116,7 @@ private struct SoftStopPageView: View {
             list: { EmptyView() },
             inspector: { EmptyView() },
             action: { Text("Convert") },
-            cancelKey: HubPageKey("Stop After This File", isEnabled: !page.stopRequested) { page.requestStop() }
+            cancelKey: HubPageKey("Stop After Current Files", isEnabled: !page.stopRequested) { page.requestStop() }
         )
         .onChange(of: page.stopRequested, initial: true) { page.rendered.signal() }
     }

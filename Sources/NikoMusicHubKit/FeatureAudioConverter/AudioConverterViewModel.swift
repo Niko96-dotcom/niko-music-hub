@@ -249,7 +249,7 @@ public final class AudioConverterViewModel: ObservableObject {
                 }
             )
             outcomes.forEach { apply($0.update) }
-            overallProgress = outcomes.last?.overallProgress ?? overallProgress
+            overallProgress = 1
             endConversionRun()
             applyDurableSettingsChange(context.appSettings.settings)
             let canceledCount = outcomes.filter { $0.status == .canceled }.count
@@ -302,7 +302,7 @@ public final class AudioConverterViewModel: ObservableObject {
         conversionTask = nil
     }
 
-    /// The pane's "Stop After This File": the file in flight finishes, the rest are skipped.
+    /// The pane's "Stop After Current Files": the files in flight finish, the rest are skipped.
     /// The controller's flag is not observed, so the view is told here: the button greys
     /// and the page's Esc key unbinds.
     public func requestStopAfterCurrent() {
@@ -311,7 +311,7 @@ public final class AudioConverterViewModel: ObservableObject {
         stopController.requestStopAfterCurrent()
     }
 
-    /// The shell jobs-row "Cancel": stops the file in flight now (its temp output is
+    /// The shell jobs-row "Cancel": stops the files in flight now (their temp output is
     /// removed) and cancels the rest. WAVs verified before the cancel are kept.
     public func cancelConversion() {
         guard isConverting, let conversionTask else { return }
@@ -764,8 +764,8 @@ public enum AudioConverterCopy {
     public static let genericFailure = "Couldn’t convert this file. It may be damaged or in an unusual format."
     public static let skipped = "Skipped"
     public static let canceled = "Canceled"
-    public static let stopAfterThisFile = "Stop After This File"
-    public static let stopAfterThisFileHelp = "Finishes the file that is converting, then skips the rest. Verified WAV files are kept."
+    public static let stopAfterCurrentFiles = "Stop After Current Files"
+    public static let stopAfterCurrentFilesHelp = "Finishes the files that are converting, then skips the rest. Verified WAV files are kept."
     public static let chooseFFmpeg = "Choose FFmpeg"
     public static let selectedFFmpegMissing = "FFmpeg isn’t where it used to be. Choose FFmpeg to find it again."
     public static let settingsUnreadable = "Settings couldn’t be read, so nothing was converted. Repair them in Settings, then try again."
