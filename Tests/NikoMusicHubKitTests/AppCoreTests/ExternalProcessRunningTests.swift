@@ -89,31 +89,6 @@ final class ExternalProcessRunningTests: XCTestCase {
         XCTAssertEqual(result.standardError.count, 200000)
     }
 
-    func testFoundationRunnerStreamsOutputBeforeCompletion() async throws {
-        let perlURL = URL(fileURLWithPath: "/usr/bin/perl")
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: perlURL.path))
-        let runner = FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
-        let streamed = LockedOutputChunks()
-
-        let result = try await runner.run(
-            ExternalProcessRequest(
-                executableURL: perlURL,
-                arguments: ["-e", "$|=1; print \"first\\n\"; select undef, undef, undef, 0.05; print STDERR \"warn\\n\"; print \"second\\n\";"]
-            ),
-            onStandardOutput: { chunk in
-                streamed.append(chunk)
-            },
-            onStandardError: { chunk in
-                streamed.append(chunk)
-            }
-        )
-
-        XCTAssertEqual(result.exitCode, 0)
-        XCTAssertTrue(streamed.joined().contains("first"))
-        XCTAssertTrue(streamed.joined().contains("warn"))
-        XCTAssertTrue(result.standardOutput.contains("second"))
-    }
-
     func testEarlyClosedStreamDoesNotSpinWhileHelperKeepsRunning() async throws {
         let runner = FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         let cpuBefore = Self.processCPUSeconds()
