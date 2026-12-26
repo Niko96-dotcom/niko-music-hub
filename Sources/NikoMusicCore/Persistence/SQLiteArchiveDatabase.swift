@@ -86,6 +86,31 @@ public final class SQLiteArchiveDatabase: @unchecked Sendable {
         }
     }
 
+    /// Asks macOS to load the database file into memory, and returns at once. The launch reads nearly all of it
+    /// (about 100 MB for 10,000 songs), and SQLite asks for it page by page: after a restart, or when the file
+    /// left the file cache, the board waited for some 25,000 small reads in a row.
+    ///
+    /// The descriptor stays open for the life of the process, so call this once, at launch: closing any
+    /// descriptor of a file drops every lock the process holds on it, SQLite's included.
+    public static func readAhead(_ databaseURL: URL) {
+        let descriptor = Darwin.open(databaseURL.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return }
+        // The requests themselves wait for free memory: up to 0.1 s on a busy Mac.
+        DispatchQueue.global(qos: .userInitiated).async {
+            var information = stat()
+            guard fstat(descriptor, &information) == 0 else { return }
+            // One request covers a part of the file only.
+            let step: off_t = 8 * 1024 * 1024
+            for offset in stride(from: 0, to: min(information.st_size, readAheadLimit), by: Int(step)) {
+                var request = radvisory(ra_offset: offset, ra_count: Int32(step))
+                guard fcntl(descriptor, F_RDADVISE, &request) == 0 else { return }
+            }
+        }
+    }
+
+    /// Four times the file of 10,000 songs. A larger one must not push other work out of memory.
+    private static let readAheadLimit: off_t = 512 * 1024 * 1024
+
     deinit {
         accessQueue.sync {
             if let connection {
