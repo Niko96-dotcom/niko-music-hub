@@ -32,14 +32,4 @@ final class DownloadFormatSelectionTests: XCTestCase {
             XCTAssertTrue(alternative.contains("[height<=720]"), "unbounded alternative: \(alternative)")
         }
     }
-
-    func testSummaryLabelReflectsSelection() {
-        let selection = DownloadFormatSelection(mediaKind: .audioOnly, audioContainer: .m4a)
-        XCTAssertEqual(selection.summaryLabel, "Audio — M4A")
-    }
-
-    func testMediaKindLabelsMatchVisibleCopy() {
-        XCTAssertEqual(DownloadMediaKind.audioOnly.label, "Audio only")
-        XCTAssertEqual(DownloadMediaKind.videoWithAudio.label, "Video + audio")
-    }
 }

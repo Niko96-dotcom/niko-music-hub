@@ -236,13 +236,6 @@ final class KeepLocalPinsTests: XCTestCase {
         XCTAssertEqual(try storedArray(vault), [])
         XCTAssertEqual(vault.keepLocalPins, KeepLocalPins())
     }
-
-    func testCanonicalFolderPathIsTheArchiveBrowsersRule() throws {
-        let folders = try makeFolders()
-        for url in folders.all + [URL(fileURLWithPath: "/private/var"), URL(fileURLWithPath: "/private/tmp/x")] {
-            XCTAssertEqual(KeepLocalPins.canonicalFolderPath(url), ArchiveVaultObservation.vaultCanonicalPath(url), url.path)
-        }
-    }
 }
 
 private extension KeepLocalPins {

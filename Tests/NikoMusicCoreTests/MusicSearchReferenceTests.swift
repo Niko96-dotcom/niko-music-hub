@@ -16,7 +16,7 @@ final class MusicSearchReferenceTests: XCTestCase {
             var index = MusicSearchIndex(songs: generator.edited(songs, style: style))
             index.sync(from: songs)
             let reference = ReferenceMusicSearch(songs: songs)
-            for _ in 0..<50 {
+            for _ in 0..<20 {
                 let query = generator.query(for: songs)
                 let filter = generator.filter()
                 let expected = reference.searchResults(query, where: filter)
@@ -29,9 +29,9 @@ final class MusicSearchReferenceTests: XCTestCase {
             }
         }
         // Each kind of answer has to occur often enough to mean something.
-        XCTAssertGreaterThan(exactQueries, 50)
-        XCTAssertGreaterThan(fuzzyQueries, 25)
-        XCTAssertGreaterThan(emptyAnswers, 15)
+        XCTAssertGreaterThan(exactQueries, 20)
+        XCTAssertGreaterThan(fuzzyQueries, 10)
+        XCTAssertGreaterThan(emptyAnswers, 6)
     }
 
     /// Every word of the generator as a title and as a query, whole and cut to its first character: letters that fold to

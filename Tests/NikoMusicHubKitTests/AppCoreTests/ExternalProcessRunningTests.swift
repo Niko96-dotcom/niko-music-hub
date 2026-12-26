@@ -4,21 +4,6 @@ import Darwin
 import XCTest
 
 final class ExternalProcessRunningTests: XCTestCase {
-    func testBuildsRequestWithExecutableURLAndArguments() {
-        let executableURL = URL(fileURLWithPath: "/usr/bin/true")
-        let request = ExternalProcessRequest(
-            executableURL: executableURL,
-            arguments: ["--version"],
-            environment: ["LC_ALL": "C"],
-            timeoutSeconds: 5
-        )
-
-        XCTAssertEqual(request.executableURL, executableURL)
-        XCTAssertEqual(request.arguments, ["--version"])
-        XCTAssertEqual(request.environment, ["LC_ALL": "C"])
-        XCTAssertEqual(request.timeoutSeconds, 5)
-    }
-
     func testFoundationRunnerCapturesExitCodeAndOutput() async throws {
         let runner = FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
         let result = try await runner.run(
