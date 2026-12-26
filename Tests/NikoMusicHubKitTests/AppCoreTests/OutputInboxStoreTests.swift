@@ -36,6 +36,35 @@ final class OutputInboxStoreTests: XCTestCase {
         XCTAssertEqual(merged.metadata["version"], "new")
     }
 
+    func testAnotherSpellingOfAStoredPathIsTheSameRow() throws {
+        func item(_ path: String, _ tool: HubTool = .wavConverter) -> OutputInboxItem {
+            OutputInboxItem(fileURL: URL(fileURLWithPath: path), sourceToolID: tool, status: .available)
+        }
+        for (stored, added) in [
+            ("/out/take.wav", "/out/./x/../take.wav"),
+            ("/out/./x/../take.wav", "/out/take.wav"),
+            ("/out/take/x/..", "/out/take/"),
+            ("/out/take/.", "/out/take/")
+        ] {
+            // Written as an older version could have stored it, not through the merge.
+            let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
+            try FileManager.default.createDirectory(
+                at: storeURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let first = item(stored)
+            try JSONEncoder().encode([first]).write(to: storeURL)
+            let store = JSONOutputInboxStore(storageURL: storeURL)
+
+            try store.addItem(item(added))
+            XCTAssertEqual(try store.listItems().map(\.id), [first.id], "\(stored) and \(added)")
+
+            try store.addItem(item("/elsewhere/take.wav"))
+            try store.addItem(item(added, .downloader))
+            XCTAssertEqual(try store.listItems().count, 3, "another folder or tool is another row")
+        }
+    }
+
     func testCorruptInboxJSONIsQuarantinedWithExactBytes() throws {
         let badBytes = Data("{not-json".utf8)
         let storeURL = InboxScratch.directory().appendingPathComponent("inbox.json")
