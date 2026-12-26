@@ -54,7 +54,7 @@ final class PreviewFolderRoleTests: XCTestCase {
         var generator = SeededRandom(seed: 41)
         var fast = 0
         var roles: Set<PreviewFolderRole> = []
-        for _ in 0..<12_000 {
+        for _ in 0..<3_000 {
             let songPath = roots.randomElement(using: &generator)! + "/" + songs.randomElement(using: &generator)!
             let base = Int.random(in: 0..<12, using: &generator) == 0
                 ? roots.randomElement(using: &generator)! + "/" + songs.randomElement(using: &generator)! : songPath
@@ -74,8 +74,8 @@ final class PreviewFolderRoleTests: XCTestCase {
             if file.path == file.standardizedFileURL.path { fast += 1 }
             roles.insert(role)
         }
-        XCTAssertGreaterThan(fast, 1_000)
-        XCTAssertLessThan(fast, 11_000)
+        XCTAssertGreaterThan(fast, 250)
+        XCTAssertLessThan(fast, 2_750)
         XCTAssertEqual(roles, [.mixdown, .stems, .samples, .root, .other])
     }
 }

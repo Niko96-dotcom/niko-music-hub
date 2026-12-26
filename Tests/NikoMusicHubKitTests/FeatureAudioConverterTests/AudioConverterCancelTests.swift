@@ -64,7 +64,6 @@ final class AudioConverterCancelTests: XCTestCase {
 
         // The file in flight never ends by itself, so only the cancel can end the run.
         try await waitUntil("the canceled run to end", on: viewModel) { !viewModel.isConverting }
-        XCTAssertFalse(viewModel.isConverting, "Cancel must not wait for the file in flight to finish")
         XCTAssertEqual(viewModel.rows.map(\.state), [.verified, .skipped, .skipped])
         XCTAssertEqual(viewModel.rows.map(\.statusText), [
             AudioConverterCopy.verified,

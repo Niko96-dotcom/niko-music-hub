@@ -126,21 +126,9 @@ final class ArchiveScanSwapRaceTests: XCTestCase {
     func testSongFolderSwappedForDifferentRealDirectoryIsDiscarded() throws {
         let fm = FileManager.default
         try Data("inside note".utf8).write(to: song.appendingPathComponent("notes.txt"))
-        let insideCPRDate = Date(timeIntervalSince1970: 1_700_000_000)
-        try fm.setAttributes(
-            [.modificationDate: insideCPRDate],
-            ofItemAtPath: song.appendingPathComponent("Song v1.cpr").path
-        )
         let replacement = base.appendingPathComponent("Replacement", isDirectory: true)
         try fm.createDirectory(at: replacement.appendingPathComponent("Mixdown"), withIntermediateDirectories: true)
-        let outsideMarker = "OUTSIDE-REPLACEMENT-\(UUID().uuidString)"
-        let outsideCPRDate = Date(timeIntervalSince1970: 1_800_000_000)
-        try Data(outsideMarker.utf8).write(to: replacement.appendingPathComponent("notes.txt"))
         try Data("placeholder".utf8).write(to: replacement.appendingPathComponent("Song v1.cpr"))
-        try fm.setAttributes(
-            [.modificationDate: outsideCPRDate],
-            ofItemAtPath: replacement.appendingPathComponent("Song v1.cpr").path
-        )
         try Self.wav(seconds: Self.outsideSeconds).write(to: replacement.appendingPathComponent("Mixdown/Song mix.wav"))
         try Self.wav(seconds: Self.outsideSeconds).write(to: replacement.appendingPathComponent("Song bounce.wav"))
         var scanner = MusicArchiveScanner()
@@ -157,20 +145,10 @@ final class ArchiveScanSwapRaceTests: XCTestCase {
         }
         let result = try scanner.scan(roots: [root])
         XCTAssertTrue(swapped)
-        guard let songResult = result.songs.first(where: { $0.originalFolderName == "Song" }) else {
-            return
-        }
-        for preview in songResult.previewCandidates {
-            XCTAssertNotEqual(
-                preview.durationSeconds, Self.outsideSeconds,
-                "read \(preview.filePath.path) from the swapped-in directory"
-            )
-        }
-        XCTAssertNotEqual(songResult.sidecarNotes, outsideMarker, "read notes from the swapped-in directory")
-        for version in songResult.projectVersions {
-            XCTAssertNotEqual(version.modifiedAt, outsideCPRDate, "read version from the swapped-in directory")
-        }
-        XCTFail("swapped-in real directory must be discarded, not returned as Song")
+        XCTAssertNil(
+            result.songs.first { $0.originalFolderName == "Song" },
+            "swapped-in real directory must be discarded, not returned as Song"
+        )
     }
 
     private func swapSongForLink() {

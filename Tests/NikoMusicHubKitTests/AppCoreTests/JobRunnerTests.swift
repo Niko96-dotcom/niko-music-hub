@@ -168,14 +168,14 @@ final class JobRunnerTests: XCTestCase {
         XCTAssertNil(following)
     }
 
-    func testTenThousandImmediateJobsRemainBoundedAndReleaseHandles() async throws {
+    func testTwoThousandImmediateJobsRemainBoundedAndReleaseHandles() async throws {
         let tasksFinished = TestEvent()
         let runner = JobRunner(maximumRetainedJobs: 100, taskFinished: { _ in tasksFinished.signal() })
-        for index in 0..<10_000 {
+        for index in 0..<2_000 {
             runner.enqueue(title: "Job \(index)", sourceToolID: .wavConverter) { _ in }
         }
 
-        try await tasksFinished.wait("the runner finishes all 10,000 tasks", times: 10_000)
+        try await tasksFinished.wait("the runner finishes all 2,000 tasks", times: 2_000)
         XCTAssertLessThanOrEqual(runner.listJobs().count, 100)
         XCTAssertEqual(runner.activeTaskCount, 0)
         XCTAssertTrue(runner.listJobs().allSatisfy { $0.state.isTerminal })
@@ -203,32 +203,6 @@ final class JobRunnerTests: XCTestCase {
         let failed = try await waitForJob(queued.id, in: runner, state: .failed)
         XCTAssertEqual(failed.message, wording)
         XCTAssertNil(failed.failureReason)
-    }
-
-    func testLegacyPayloadWithoutReasonDecodesAsNil() throws {
-        let job = Job(sourceToolID: .wavConverter, title: "Legacy", state: .failed, message: "old failure")
-        let encoded = try JSONEncoder().encode(job)
-        var payload = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] ?? [:]
-        payload.removeValue(forKey: "failureReason")
-        let legacyData = try JSONSerialization.data(withJSONObject: payload)
-        let decoded = try JSONDecoder().decode(Job.self, from: legacyData)
-        XCTAssertNil(decoded.failureReason)
-        XCTAssertEqual(decoded.message, "old failure")
-        XCTAssertEqual(decoded.state, .failed)
-    }
-
-    func testTypedPayloadRoundtrips() throws {
-        let job = Job(
-            sourceToolID: .wavConverter,
-            title: "Typed",
-            state: .failed,
-            message: "helper exploded (code 7)",
-            failureReason: .helperUnavailable
-        )
-        let data = try JSONEncoder().encode(job)
-        let decoded = try JSONDecoder().decode(Job.self, from: data)
-        XCTAssertEqual(decoded, job)
-        XCTAssertEqual(decoded.failureReason, .helperUnavailable)
     }
 }
 

@@ -462,8 +462,17 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         viewModel.metadata.updateAppNote(for: original, note: "Retain this note across the Vault lifecycle")
         let active = try XCTUnwrap(viewModel.songs.first)
 
-        // Create Backup Copy creates the generation before the later Done transition.
-        _ = try await runtime.archive(song: active, trigger: .backupCopy)
+        // Create Backup Copy creates the generation before the later Done transition. The recovery that the scan
+        // starts can still own the runtime; the app waits for its turn too (`waitForProjectVaultSlot`).
+        let deadline = ContinuousClock.now + .seconds(eventWaitTimeout)
+        while true {
+            do {
+                _ = try await runtime.archive(song: active, trigger: .backupCopy)
+                break
+            } catch ProjectVaultRuntimeError.mutationInProgress where ContinuousClock.now < deadline {
+                await Task.yield()
+            }
+        }
         await viewModel.vault.refreshProjectVaultSnapshots()
         viewModel.metadata.updateWorkflowStatus(for: active, status: .done)
         try await waitUntil("the archive confirmation", on: viewModel) { viewModel.vault.dialogs.pendingArchiveConfirmation != nil }
@@ -701,7 +710,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         )
         let dryRun = ArchiveVaultController.restoreCompletedMessage(dryRunOpen: true)
         XCTAssertEqual(dryRun, "Restored and verified in Active Projects. Dry run: not sent to a DAW.")
-        XCTAssertFalse(dryRun.contains("Sent to its DAW"))
     }
 
     func testPersistedVerifiedActiveReconstructsReadyToFreeSpaceAfterFreshViewModel() async throws {
@@ -777,11 +785,9 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(presentation.transferState, .awaitingProviderDurability)
         XCTAssertEqual(presentation.state, .archiving)
         XCTAssertEqual(presentation.statusLabel, "Waiting for upload")
-        XCTAssertFalse(presentation.statusLabel.contains("Archived"))
         XCTAssertNotEqual(presentation.primaryAction, .restoreAndOpen)
         XCTAssertEqual(ProjectVaultCardPresentation.transferStatusLabel(.awaitingProviderDurability), "Waiting for upload")
         XCTAssertEqual(ProjectVaultCardPresentation.transferStatusLabel(.promotingArchiveGeneration), "Finalizing Vault copy")
-        XCTAssertFalse(ProjectVaultCardPresentation.transferStatusLabel(.awaitingProviderDurability).contains("Archived"))
     }
 
     func testKeepLocalAndPauseSuppressReadyToFreeSpaceOffer() async throws {
@@ -803,7 +809,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(pinned.state, .keepLocal)
         XCTAssertEqual(pinned.primaryAction, .openInCubase)
         XCTAssertFalse(pinned.isReadyToFreeSpace)
-        XCTAssertNotEqual(pinned.primaryAction, .freeUpSpace)
 
         viewModel.vault.setProjectKeepLocal(false, for: readySong)
         await viewModel.vault.refreshProjectVaultSnapshots()
@@ -813,7 +818,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         viewModel.vault.refreshProjectVaultPresentationContext()
         let paused = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: readySong))
         XCTAssertFalse(paused.isReadyToFreeSpace)
-        XCTAssertNotEqual(paused.primaryAction, .freeUpSpace)
         XCTAssertEqual(paused.state, .active)
         XCTAssertEqual(paused.primaryAction, .openInCubase)
         XCTAssertFalse(paused.statusLabel.contains("Ready to free space"))

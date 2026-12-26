@@ -15,11 +15,8 @@ final class PreviewFilenameParserTests: XCTestCase {
             ("Song demmo MSTR.wav", .master), ("é-master-最终.wav", .master),
             ("Song sketch demo prod mix master.wav", .master)
         ]
-        // Repeated use exercises the shared expressions and all precedence branches.
-        for _ in 0..<3 {
-            for (name, expected) in cases {
-                XCTAssertEqual(PreviewProductionMaturity.detect(from: name), expected, name)
-            }
+        for (name, expected) in cases {
+            XCTAssertEqual(PreviewProductionMaturity.detect(from: name), expected, name)
         }
     }
 }

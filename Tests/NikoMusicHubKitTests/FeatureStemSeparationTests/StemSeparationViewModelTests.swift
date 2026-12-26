@@ -167,20 +167,41 @@ final class StemSeparationViewModelTests: XCTestCase {
         try await waitUntil("the four stems listed", on: vm.outputInbox) { vm.recentOutputs.count == 4 }
     }
 
-    func testCancelSeparation_stopsRunningJob() async throws {
-        let vm = makeViewModel()
-        let url = URL(fileURLWithPath: "/Users/music/song.wav")
-        _ = vm.handleDrop(urls: [url])
-
+    /// The pane's Cancel button: the backend blocks until it is canceled, so only
+    /// `cancelSeparation()` can end the run, and the job must end as canceled.
+    func testCancelSeparation_endsABlockedJobAsCanceled() async throws {
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nmh-stem-cancel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let settingsStore = stemSettingsStore()
+        settingsStore.settings.outputFolder = StoredFolderLocation(url: scratch)
+        let inbox = RecordingOutputInboxStore()
+        let runner = JobRunner()
+        let backend = BlockingAfterFirstStemBackend()
+        let context = ToolContext.testing(
+            settingsStore: settingsStore,
+            preferences: InMemoryPreferenceStore(),
+            outputInbox: OutputInboxModel(store: inbox),
+            jobRunner: runner,
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
+            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+        )
+        let service = StemSeparationService(backend: backend, outputInboxStore: inbox, jobRunner: runner)
+        let vm = StemSeparationViewModel(context: context, service: service)
+        _ = vm.handleDrop(urls: [scratch.appendingPathComponent("song.wav")])
         vm.startSeparation()
-        let id = vm.currentJobID
-        XCTAssertNotNil(id)
+        let jobID = try XCTUnwrap(vm.currentJobID)
+        try await backend.wroteStem.wait("the backend parked after its first stem")
+        XCTAssertTrue(vm.isRunning)
 
         vm.cancelSeparation()
 
         try await waitUntil("the canceled separation's end", on: vm) { !vm.isRunning }
-
-        XCTAssertTrue(vm.statusMessage.contains("Canceled") || vm.errorMessage != nil || vm.statusMessage.contains("complete"))
+        XCTAssertEqual(runner.job(id: jobID)?.state, .canceled)
+        XCTAssertEqual(vm.statusMessage, "Canceled.")
+        XCTAssertNil(vm.errorMessage)
     }
 
     /// Esc / ⌘. (HubCancelCommands) route a stem job through ShellJobStatusCenter to

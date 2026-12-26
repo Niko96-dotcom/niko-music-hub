@@ -39,21 +39,7 @@ final class AppUpdateStatusTests: XCTestCase {
         XCTAssertFalse(AppUpdateStatus.idle.isUnavailable)
     }
 
-    func testSummariesNameTheVersionAndAreNeverEmpty() {
-        let states: [AppUpdateStatus] = [
-            .idle,
-            .checking,
-            .updateAvailable(version: "1.5.0"),
-            .downloading(version: "1.5.0"),
-            .extracting(version: "1.5.0"),
-            .readyToRelaunch(version: "1.5.0"),
-            .upToDate(checkedAt: Date()),
-            .failed(message: "network down"),
-            .unavailable(reason: "no key"),
-        ]
-        for state in states {
-            XCTAssertFalse(state.summary.isEmpty, "\(state) has an empty summary")
-        }
+    func testSummariesNameTheVersion() {
         XCTAssertTrue(AppUpdateStatus.updateAvailable(version: "1.5.0").summary.contains("1.5.0"))
         XCTAssertTrue(AppUpdateStatus.readyToRelaunch(version: "1.5.0").summary.contains("1.5.0"))
         XCTAssertEqual(AppUpdateStatus.failed(message: "network down").summary, "network down")

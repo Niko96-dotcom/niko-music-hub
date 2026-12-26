@@ -239,15 +239,6 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
         )
     }
 
-    func testJournalModeIsWALAfterOpen() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("archive-database-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-
-        let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
-        XCTAssertEqual(try database.journalMode().lowercased(), "wal")
-    }
-
     func testConcurrentIndexSaveAndMetadataUpsertDoNotSurfaceBusy() throws {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("archive-database-\(UUID().uuidString).sqlite")

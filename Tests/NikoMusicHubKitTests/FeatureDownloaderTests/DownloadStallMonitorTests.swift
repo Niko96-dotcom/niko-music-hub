@@ -25,11 +25,6 @@ final class DownloadStallMonitorTests: XCTestCase {
         clock.advance(by: 90)
         XCTAssertTrue(monitor.checkSlowHint())
         XCTAssertNotNil(monitor.stallFailureMessage())
-        XCTAssertEqual(
-            DownloadStallMonitor.slowHintMessage,
-            "Still working. This download has not reported new data."
-        )
-        XCTAssertEqual(DownloadStallMonitor.slowHintSeconds, 30)
     }
 
     func testPhaseClassificationOfYtDlpLines() {

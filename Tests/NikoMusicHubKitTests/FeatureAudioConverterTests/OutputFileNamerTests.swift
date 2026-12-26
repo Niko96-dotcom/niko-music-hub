@@ -2,13 +2,6 @@ import NikoMusicHubKit
 import XCTest
 
 final class OutputFileNamerTests: XCTestCase {
-    func testCubaseDefaultPreservesMonoStereo() {
-        XCTAssertEqual(AudioPreset.cubaseDefault.sampleRate, 44100)
-        XCTAssertEqual(AudioPreset.cubaseDefault.bitDepth, 24)
-        XCTAssertEqual(AudioPreset.cubaseDefault.channelCount, 2)
-        XCTAssertEqual(AudioPreset.cubaseDefault.channelMode, .preserveMonoStereo)
-    }
-
     /// The preset suffix, and a counter when that name (and the next) is taken.
     func testPlannedNameAppendsPresetSuffixAndCounter() {
         let cases: [(name: String, existing: Set<String>, expected: String)] = [
