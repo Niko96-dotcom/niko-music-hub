@@ -129,7 +129,7 @@ final class ArchiveIncrementalStormTests: XCTestCase {
         )
         let update = try await coordinator.applyIncrementalFilesystemUpdate(
             changedPaths: changedPaths, roots: [archive.root], existingSongs: existing,
-            collaborators: [], priorDiagnostics: nil
+            existingDetailsRevision: coordinator.detailsRevision, collaborators: [], priorDiagnostics: nil
         )
         return update?.songs ?? existing
     }

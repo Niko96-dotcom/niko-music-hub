@@ -359,10 +359,16 @@ struct ArchiveCatalogCoordinator {
         )
     }
 
+    /// Take it together with the songs handed to `applyIncrementalFilesystemUpdate`: an edit after that moment,
+    /// also one during the folder scan, moves it, and `accept` then merges the batch again.
+    var detailsRevision: UInt64 { integrity.revision }
+
+    /// `existingDetailsRevision` is the `detailsRevision` from the moment `existingSongs` were taken.
     func applyIncrementalFilesystemUpdate(
         changedPaths: [URL],
         roots: [URL],
         existingSongs: [Song],
+        existingDetailsRevision: UInt64,
         collaborators: [Collaborator],
         priorDiagnostics: ArchiveScanDiagnostics?
     ) async throws -> IncrementalFilesystemApplyResult? {
@@ -386,7 +392,6 @@ struct ArchiveCatalogCoordinator {
             changedPaths: changedPaths,
             roots: roots
         )
-        let revision = integrity.revision
         return await Task.detached(priority: .userInitiated) {
             let scannedSongs = SongCatalogDeduplicator.uniqueByID(Self.mergeIncrementalScan(
                 existing: existingSongs,
@@ -416,7 +421,8 @@ struct ArchiveCatalogCoordinator {
                 persistenceWarning: withMetadata.persistenceWarning,
                 metadataLoad: withMetadata.metadataLoad,
                 detailsSource: .init(
-                    scannedSongs: scannedSongs, affectedSongIDs: incremental.affectedSongIDs, revision: revision
+                    scannedSongs: scannedSongs, affectedSongIDs: incremental.affectedSongIDs,
+                    revision: existingDetailsRevision
                 )
             )
         }.value
@@ -427,7 +433,7 @@ struct ArchiveCatalogCoordinator {
     ///
     /// A batch whose song details were read before an edit would show the old values, and the next edit of
     /// that song writes every field and so would overwrite the first edit in the store. When anything was
-    /// written since the read, the details are read and merged again here, where no edit can come between.
+    /// written since the batch began, the details are read and merged again here, where no edit can come between.
     /// `current` are the songs on screen: one the batch did not read again keeps what an edit did to it, such
     /// as the version chosen anew after a manual choice was taken back, which its stored details do not name.
     func accept(

@@ -412,6 +412,7 @@ final class ArchiveScanOrchestrator {
             let changedSnapshot = changedPaths
             let rootsSnapshot = request.roots
             let existingSnapshot = host.scannedSongs
+            let detailsRevision = catalogSnapshot.detailsRevision
             let collaboratorsSnapshot = host.collaborators
             let priorSnapshot = host.scanDiagnostics
             let operationTask = Task { @MainActor () throws -> ArchiveCatalogCoordinator.IncrementalFilesystemApplyResult? in
@@ -419,6 +420,7 @@ final class ArchiveScanOrchestrator {
                     changedPaths: changedSnapshot,
                     roots: rootsSnapshot,
                     existingSongs: existingSnapshot,
+                    existingDetailsRevision: detailsRevision,
                     collaborators: collaboratorsSnapshot,
                     priorDiagnostics: priorSnapshot
                 )

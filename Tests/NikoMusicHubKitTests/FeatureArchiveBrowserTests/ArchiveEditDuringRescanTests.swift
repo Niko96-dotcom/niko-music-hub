@@ -27,8 +27,19 @@ final class ArchiveEditDuringRescanTests: XCTestCase {
     }
 
     /// Taking a manual choice back picks the version again on screen; the stored details name no version then.
-    func testManualChoiceTakenBackDuringARescanOfAnotherSongStaysTakenBack() async throws {
-        let (model, watcher, store, song) = try await makeModel()
+    func testManualChoiceTakenBackAfterARescanOfAnotherSongReadTheDetailsStaysTakenBack() async throws {
+        try await assertManualChoiceStaysTakenBack { store, _, takeBack in store.afterNextLoad(takeBack) }
+    }
+
+    func testManualChoiceTakenBackWhileFoldersOfAnotherSongAreScannedStaysTakenBack() async throws {
+        try await assertManualChoiceStaysTakenBack { _, scanStart, takeBack in scanStart.action = takeBack }
+    }
+
+    private func assertManualChoiceStaysTakenBack(
+        during schedule: (EditDuringLoadStore, ScanStart, @escaping @MainActor @Sendable () -> Void) -> Void
+    ) async throws {
+        let scanStart = ScanStart()
+        let (model, watcher, store, song) = try await makeModel(scanStart: scanStart)
         try await rescan(model, watcher: watcher, song: song)
         let other = song.deletingLastPathComponent().appendingPathComponent("Song B", isDirectory: true)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
@@ -42,8 +53,11 @@ final class ArchiveEditDuringRescanTests: XCTestCase {
         try model.setManualMainCPR(for: songA(), versionID: manual.id)
         XCTAssertEqual(try songA().effectiveLatestProject?.id, manual.id)
 
-        store.afterNextLoad {
-            if let song = try? songA() { model.revertCPRToAuto(for: song) }
+        var takenBack = false
+        schedule(store, scanStart) {
+            guard let song = try? songA() else { return }
+            model.revertCPRToAuto(for: song)
+            takenBack = true
         }
         let saved = other.appendingPathComponent("Song B-02.cpr")
         try Data("fixture".utf8).write(to: saved)
@@ -51,6 +65,7 @@ final class ArchiveEditDuringRescanTests: XCTestCase {
         try await model.waitForQueuedScanDrains()
 
         XCTAssertEqual(model.songs.first { $0.originalFolderName == "Song B" }?.projectVersions.count, 2, "the rescan was applied")
+        XCTAssertTrue(takenBack)
         XCTAssertEqual(try songA().cprSelectionMode, .auto)
         XCTAssertEqual(try songA().effectiveLatestProject?.id, automatic.id)
     }
@@ -72,7 +87,9 @@ final class ArchiveEditDuringRescanTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeModel() async throws -> (ArchiveLibraryStore, TestArchiveRootWatcher, EditDuringLoadStore, URL) {
+    private func makeModel(
+        scanStart: ScanStart = ScanStart()
+    ) async throws -> (ArchiveLibraryStore, TestArchiveRootWatcher, EditDuringLoadStore, URL) {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-edit-during-rescan-\(UUID().uuidString)", isDirectory: true)
         let song = root.appendingPathComponent("Song A", isDirectory: true)
@@ -88,7 +105,8 @@ final class ArchiveEditDuringRescanTests: XCTestCase {
         let watcher = TestArchiveRootWatcher()
         let store = EditDuringLoadStore()
         let model = ArchiveLibraryStore(
-            context: context, songMetadataStore: store, archiveRootWatcher: watcher
+            context: context, songMetadataStore: store, archiveRootWatcher: watcher, scanOverride: nil,
+            incrementalOperationHold: { scanStart.run() }
         )
         try await waitUntil("the launch scan applied", on: model) { model.songs.count == 1 && !model.isScanning }
         return (model, watcher, store, song)
@@ -99,6 +117,18 @@ final class ArchiveEditDuringRescanTests: XCTestCase {
         try Data("fixture".utf8).write(to: saved)
         watcher.simulateFilesystemChange(paths: [saved])
         try await model.waitForQueuedScanDrains()
+    }
+}
+
+/// Runs an action once when the folder scan of a file change begins: after the batch took the songs on screen.
+@MainActor
+private final class ScanStart {
+    var action: (@MainActor @Sendable () -> Void)?
+
+    func run() {
+        let next = action
+        action = nil
+        next?()
     }
 }
 
