@@ -28,17 +28,6 @@ public struct StoredArchiveRoot: Equatable, Codable, Sendable {
     public var url: URL {
         URL(fileURLWithPath: path, isDirectory: true)
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case path
-        case securityScopedBookmark
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        path = try container.decode(String.self, forKey: .path)
-        securityScopedBookmark = try container.decodeIfPresent(Data.self, forKey: .securityScopedBookmark)
-    }
 }
 
 public struct VaultSettings: Equatable, Codable, Sendable {

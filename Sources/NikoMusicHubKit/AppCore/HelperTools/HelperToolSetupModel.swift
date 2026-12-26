@@ -356,8 +356,6 @@ public final class HelperToolSetupModel: ObservableObject {
                bundle.tools.contains(where: { helperHealth.probing.contains($0) }) {
                 do {
                     try await helperHealth.waitForProbes(of: bundle.tools)
-                } catch is CancellationError {
-                    break
                 } catch {
                     break
                 }

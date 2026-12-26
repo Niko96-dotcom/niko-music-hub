@@ -129,10 +129,6 @@ public struct SongTitleResolver: Sendable {
         return !stem.isEmpty && folder.compare(stem, options: .caseInsensitive) == .orderedSame
     }
 
-    public func displayTitle(fromFolderName folderName: String, mainPreview: PreviewCandidate?) -> String {
-        displayTitle(fromFolderName: folderName, mainPreview: mainPreview, projectVersions: [])
-    }
-
     func inferredTitle(fromPreviewFileName fileName: String) -> String? {
         var stem = (fileName as NSString).deletingPathExtension
         stem = Self.shortVersionLabel.replacingMatches(in: stem, with: "")
@@ -234,15 +230,8 @@ public struct SongTitleResolver: Sendable {
         let stemWordCount = words.filter { Self.stemOnlyTokenSet.contains($0) }.count
         let nonStemWordCount = words.count - stemWordCount
 
-        if words.count >= 3, nonStemWordCount >= 1 {
+        if words.count >= 2, nonStemWordCount >= 1 {
             return false
-        }
-        if words.count == 2, nonStemWordCount >= 1 {
-            return false
-        }
-
-        if words.count == 1, Self.stemOnlyTokenSet.contains(words[0]) {
-            return true
         }
 
         if stemWordCount == words.count {

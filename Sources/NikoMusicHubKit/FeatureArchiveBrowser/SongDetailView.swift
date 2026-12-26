@@ -218,7 +218,7 @@ struct SongDetailView: View {
                 .foregroundStyle(HubDesignSystem.Palette.textSecondary)
                 .lineLimit(2)
         }
-        .frame(minHeight: HubToolLayout.headerMinHeight, alignment: .topLeading)
+        .frame(minHeight: HubToolLayout.headerHeight, alignment: .topLeading)
     }
 
     /// Rare actions live behind the header ellipsis instead of loose controls

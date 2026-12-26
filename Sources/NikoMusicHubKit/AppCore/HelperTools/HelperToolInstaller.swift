@@ -252,116 +252,33 @@ public actor HelperToolInstaller {
             try installExecutable(from: ytStaged, to: ytStagedBin)
         }
 
-        try Task.checkCancellation()
-        progress(HelperInstallProgress(phase: "Downloading FFmpeg", fractionCompleted: ytEnd))
-        let ffmpegZipStaged = staging.appendingPathComponent("ffmpeg.zip", isDirectory: false)
-        _ = try await downloader.download(pins.ffmpeg.url, to: ffmpegZipStaged) { value in
-            let sub = value ?? 0
-            progress(HelperInstallProgress(
-                phase: "Downloading FFmpeg",
-                fractionCompleted: ytEnd + (ffmpegEnd - ytEnd) * min(max(sub, 0), 1)
-            ))
-        }
-        try Task.checkCancellation()
-        try verifyFile(at: ffmpegZipStaged, expectedHex: pins.ffmpeg.sha256, displayName: "FFmpeg")
-        try Task.checkCancellation()
-        let ffmpegUnzipDir = staging.appendingPathComponent("unzipped-ffmpeg", isDirectory: true)
-        try fileManager.createDirectory(at: ffmpegUnzipDir, withIntermediateDirectories: true)
-        let ffmpegDittoResult = try await processRunner.run(ExternalProcessRequest(
-            executableURL: URL(fileURLWithPath: "/usr/bin/ditto"),
-            arguments: ["-x", "-k", ffmpegZipStaged.path, ffmpegUnzipDir.path],
-            timeoutSeconds: 120
-        ))
-        if ffmpegDittoResult.exitCode != 0 {
-            throw HelperInstallError.extractFailed(verificationDetail(
-                tool: "FFmpeg",
-                standardError: ffmpegDittoResult.standardError
-            ))
-        }
-        try Task.checkCancellation()
-        let ffmpegExtracted = ffmpegUnzipDir.appendingPathComponent("ffmpeg", isDirectory: false)
-        guard fileManager.fileExists(atPath: ffmpegExtracted.path) else {
-            throw HelperInstallError.extractFailed("FFmpeg")
-        }
-        try installExecutable(
-            from: ffmpegExtracted,
-            to: stagingBin.appendingPathComponent(HelperTool.ffmpeg.executableName, isDirectory: false)
+        try await installZippedTool(
+            pins.ffmpeg, tool: .ffmpeg, staging: staging, stagingBin: stagingBin,
+            from: ytEnd, to: ffmpegEnd, progress: progress
         )
-
-        try Task.checkCancellation()
-        progress(HelperInstallProgress(phase: "Downloading ffprobe", fractionCompleted: ffmpegEnd))
-        let ffprobeZipStaged = staging.appendingPathComponent("ffprobe.zip", isDirectory: false)
-        _ = try await downloader.download(pins.ffprobe.url, to: ffprobeZipStaged) { value in
-            let sub = value ?? 0
-            progress(HelperInstallProgress(
-                phase: "Downloading ffprobe",
-                fractionCompleted: ffmpegEnd + (ffprobeEnd - ffmpegEnd) * min(max(sub, 0), 1)
-            ))
-        }
-        try Task.checkCancellation()
-        try verifyFile(at: ffprobeZipStaged, expectedHex: pins.ffprobe.sha256, displayName: "ffprobe")
-        try Task.checkCancellation()
-        let ffprobeUnzipDir = staging.appendingPathComponent("unzipped-ffprobe", isDirectory: true)
-        try fileManager.createDirectory(at: ffprobeUnzipDir, withIntermediateDirectories: true)
-        let ffprobeDittoResult = try await processRunner.run(ExternalProcessRequest(
-            executableURL: URL(fileURLWithPath: "/usr/bin/ditto"),
-            arguments: ["-x", "-k", ffprobeZipStaged.path, ffprobeUnzipDir.path],
-            timeoutSeconds: 120
-        ))
-        if ffprobeDittoResult.exitCode != 0 {
-            throw HelperInstallError.extractFailed(verificationDetail(
-                tool: "ffprobe",
-                standardError: ffprobeDittoResult.standardError
-            ))
-        }
-        try Task.checkCancellation()
-        let ffprobeExtracted = ffprobeUnzipDir.appendingPathComponent("ffprobe", isDirectory: false)
-        guard fileManager.fileExists(atPath: ffprobeExtracted.path) else {
-            throw HelperInstallError.extractFailed("ffprobe")
-        }
-        try installExecutable(
-            from: ffprobeExtracted,
-            to: stagingBin.appendingPathComponent(HelperTool.ffprobe.executableName, isDirectory: false)
+        try await installZippedTool(
+            pins.ffprobe, tool: .ffprobe, staging: staging, stagingBin: stagingBin,
+            from: ffmpegEnd, to: ffprobeEnd, progress: progress
         )
 
         try Task.checkCancellation()
         progress(HelperInstallProgress(phase: "Checking tools", fractionCompleted: ffprobeEnd))
-        let ytResult = try await processRunner.run(ExternalProcessRequest(
-            executableURL: ytStagedBin,
-            arguments: ["--version"],
-            timeoutSeconds: 120
-        ))
-        if ytResult.exitCode != 0 {
-            throw HelperInstallError.verificationFailed(verificationDetail(
-                tool: "yt-dlp",
-                standardError: ytResult.standardError
+        let checks: [(tool: HelperTool, argument: String, timeoutSeconds: TimeInterval)] = [
+            (.ytDlp, "--version", 120), (.ffmpeg, "-version", 30), (.ffprobe, "-version", 30),
+        ]
+        for check in checks {
+            try Task.checkCancellation()
+            let result = try await processRunner.run(ExternalProcessRequest(
+                executableURL: stagingBin.appendingPathComponent(check.tool.executableName, isDirectory: false),
+                arguments: [check.argument],
+                timeoutSeconds: check.timeoutSeconds
             ))
-        }
-        try Task.checkCancellation()
-        let ffmpegBin = stagingBin.appendingPathComponent(HelperTool.ffmpeg.executableName, isDirectory: false)
-        let ffmpegResult = try await processRunner.run(ExternalProcessRequest(
-            executableURL: ffmpegBin,
-            arguments: ["-version"],
-            timeoutSeconds: 30
-        ))
-        if ffmpegResult.exitCode != 0 {
-            throw HelperInstallError.verificationFailed(verificationDetail(
-                tool: "FFmpeg",
-                standardError: ffmpegResult.standardError
-            ))
-        }
-        try Task.checkCancellation()
-        let ffprobeBin = stagingBin.appendingPathComponent(HelperTool.ffprobe.executableName, isDirectory: false)
-        let ffprobeResult = try await processRunner.run(ExternalProcessRequest(
-            executableURL: ffprobeBin,
-            arguments: ["-version"],
-            timeoutSeconds: 30
-        ))
-        if ffprobeResult.exitCode != 0 {
-            throw HelperInstallError.verificationFailed(verificationDetail(
-                tool: "ffprobe",
-                standardError: ffprobeResult.standardError
-            ))
+            if result.exitCode != 0 {
+                throw HelperInstallError.verificationFailed(verificationDetail(
+                    tool: check.tool.displayName,
+                    standardError: result.standardError
+                ))
+            }
         }
 
         try Task.checkCancellation()
@@ -383,6 +300,52 @@ public actor HelperToolInstaller {
         )
 
         progress(HelperInstallProgress(phase: "Done", fractionCompleted: 1))
+    }
+
+    /// Downloads one pinned zip, checks it, extracts the tool of the same name and stages it in `stagingBin`.
+    private func installZippedTool(
+        _ pin: PinnedDownload,
+        tool: HelperTool,
+        staging: URL,
+        stagingBin: URL,
+        from start: Double,
+        to end: Double,
+        progress: @escaping @Sendable (HelperInstallProgress) -> Void
+    ) async throws {
+        let name = tool.displayName
+        let fileName = tool.executableName
+        try Task.checkCancellation()
+        progress(HelperInstallProgress(phase: "Downloading \(name)", fractionCompleted: start))
+        let zipStaged = staging.appendingPathComponent("\(fileName).zip", isDirectory: false)
+        _ = try await downloader.download(pin.url, to: zipStaged) { value in
+            let sub = value ?? 0
+            progress(HelperInstallProgress(
+                phase: "Downloading \(name)",
+                fractionCompleted: start + (end - start) * min(max(sub, 0), 1)
+            ))
+        }
+        try Task.checkCancellation()
+        try verifyFile(at: zipStaged, expectedHex: pin.sha256, displayName: name)
+        try Task.checkCancellation()
+        let unzipDir = staging.appendingPathComponent("unzipped-\(fileName)", isDirectory: true)
+        try fileManager.createDirectory(at: unzipDir, withIntermediateDirectories: true)
+        let dittoResult = try await processRunner.run(ExternalProcessRequest(
+            executableURL: URL(fileURLWithPath: "/usr/bin/ditto"),
+            arguments: ["-x", "-k", zipStaged.path, unzipDir.path],
+            timeoutSeconds: 120
+        ))
+        if dittoResult.exitCode != 0 {
+            throw HelperInstallError.extractFailed(verificationDetail(
+                tool: name,
+                standardError: dittoResult.standardError
+            ))
+        }
+        try Task.checkCancellation()
+        let extracted = unzipDir.appendingPathComponent(fileName, isDirectory: false)
+        guard fileManager.fileExists(atPath: extracted.path) else {
+            throw HelperInstallError.extractFailed(name)
+        }
+        try installExecutable(from: extracted, to: stagingBin.appendingPathComponent(fileName, isDirectory: false))
     }
 
     // MARK: - Stem Separation

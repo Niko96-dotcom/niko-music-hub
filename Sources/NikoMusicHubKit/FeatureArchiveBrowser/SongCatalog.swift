@@ -44,9 +44,7 @@ struct SongCatalog: Sendable {
             baseline[index] = song
         } else {
             baseline.append(song)
-            baseline.sort {
-                $0.effectiveDisplayTitle.localizedCaseInsensitiveCompare($1.effectiveDisplayTitle) == .orderedAscending
-            }
+            baseline = ArchiveBrowseSortMode.sort(baseline, mode: .titleAZ)
         }
         return baseline
     }

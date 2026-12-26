@@ -9,15 +9,7 @@ public enum OutputHandoff {
         _ item: OutputInboxItem,
         fileManager: FileManager = .default
     ) -> Bool {
-        revealableURL(for: item, fileManager: fileManager) != nil
-    }
-
-    /// Returns true when the output can be opened from the inbox.
-    public static func isOpenable(
-        _ item: OutputInboxItem,
-        fileManager: FileManager = .default
-    ) -> Bool {
-        isRevealable(item, fileManager: fileManager)
+        handoffURL(for: item, downloaderExtensions: downloaderRevealExtensions, fileManager: fileManager) != nil
     }
 
     /// Returns the verified file URL to expose through NSItemProvider.
@@ -25,16 +17,7 @@ public enum OutputHandoff {
         for item: OutputInboxItem,
         fileManager: FileManager = .default
     ) -> URL? {
-        guard item.status == .available else { return nil }
-        guard fileExists(at: item.fileURL, fileManager: fileManager) else { return nil }
-
-        let ext = item.fileURL.pathExtension.lowercased()
-        if item.tool == .downloader {
-            guard downloaderDragExtensions.contains(ext) else { return nil }
-            return item.fileURL
-        }
-
-        return verifiedWAVURL(for: item, fileManager: fileManager)
+        handoffURL(for: item, downloaderExtensions: downloaderDragExtensions, fileManager: fileManager)
     }
 
     /// Builds a drag provider that preserves the original filename in Finder.
@@ -45,30 +28,17 @@ public enum OutputHandoff {
         return provider
     }
 
-    private static func revealableURL(
+    private static func handoffURL(
         for item: OutputInboxItem,
+        downloaderExtensions: Set<String>,
         fileManager: FileManager
     ) -> URL? {
         guard item.status == .available else { return nil }
         guard fileExists(at: item.fileURL, fileManager: fileManager) else { return nil }
 
         let ext = item.fileURL.pathExtension.lowercased()
-        if item.tool == .downloader {
-            guard downloaderRevealExtensions.contains(ext) else { return nil }
-            return item.fileURL
-        }
-
-        return verifiedWAVURL(for: item, fileManager: fileManager)
-    }
-
-    private static func verifiedWAVURL(
-        for item: OutputInboxItem,
-        fileManager: FileManager
-    ) -> URL? {
-        guard item.fileURL.pathExtension.lowercased() == "wav" else {
-            return nil
-        }
-        return item.fileURL
+        let isHandoffFormat = item.tool == .downloader ? downloaderExtensions.contains(ext) : ext == "wav"
+        return isHandoffFormat ? item.fileURL : nil
     }
 
     private static func fileExists(

@@ -37,14 +37,13 @@ struct HubHelpCommands: Commands {
     }
 }
 
-/// In-app Help catalog (NMH-014). Identifiers, menu titles, section copy, and anchors.
+/// In-app Help catalog (NMH-014). Identifiers, menu titles, and section copy.
 /// No Help Book / `CFBundleHelpBookName` — the Help window is the documentation.
 struct HubHelpTopic: Hashable, Identifiable, Sendable {
     let id: String
     let menuTitle: String
     let heading: String
     let body: String
-    let anchor: String
 }
 
 enum HubHelpTopics {
@@ -55,32 +54,28 @@ enum HubHelpTopics {
         id: "archive-roots",
         menuTitle: "Archive Roots",
         heading: "Archive roots",
-        body: "Choose the folders that contain Cubase or Ableton projects. Niko Music Hub scans them read-only unless you confirm a Project Vault transfer.",
-        anchor: "archive-roots"
+        body: "Choose the folders that contain Cubase or Ableton projects. Niko Music Hub scans them read-only unless you confirm a Project Vault transfer."
     )
 
     static let helperTools = HubHelpTopic(
         id: "helper-tools",
         menuTitle: "Helper Tools",
         heading: "Helper tools",
-        body: "Downloader needs yt-dlp and FFmpeg. Stem Separation needs demucs-mlx. Choose Help → Set Up Helper Tools… to install them in one step; they go into the app's own folder. To use copies you installed yourself, set their paths in Settings → Helpers.",
-        anchor: "helper-tools"
+        body: "Downloader needs yt-dlp and FFmpeg. Stem Separation needs demucs-mlx. Choose Help → Set Up Helper Tools… to install them in one step; they go into the app's own folder. To use copies you installed yourself, set their paths in Settings → Helpers."
     )
 
     static let projectVault = HubHelpTopic(
         id: "project-vault",
         menuTitle: "Project Vault",
         heading: "Project Vault",
-        body: "Archive Now copies a project to the vault, verifies it, then deletes the Active folder after you confirm. Create Backup Copy verifies a copy and keeps Active. Restore & Open never overwrites an existing Active folder.",
-        anchor: "project-vault"
+        body: "Archive Now copies a project to the vault, verifies it, then deletes the Active folder after you confirm. Create Backup Copy verifies a copy and keeps Active. Restore & Open never overwrites an existing Active folder."
     )
 
     static let outputInbox = HubHelpTopic(
         id: "output-inbox",
         menuTitle: "Output Inbox",
         heading: "Output Inbox",
-        body: "Exports, recordings, downloads, and stems appear in the Output Inbox. Reveal in Finder from that pane or the tool shelf.",
-        anchor: "output-inbox"
+        body: "Exports, recordings, downloads, and stems appear in the Output Inbox. Reveal in Finder from that pane or the tool shelf."
     )
 
     static let all: [HubHelpTopic] = [
@@ -122,7 +117,7 @@ struct HubHelpWindow: View {
                                 .textSelection(.enabled)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .id(topic.anchor)
+                        .id(topic.id)
                     }
                 }
                 .padding(24)
@@ -138,7 +133,7 @@ struct HubHelpWindow: View {
     }
 
     private func scroll(using proxy: ScrollViewProxy) {
-        let destination = routing.requestedTopic?.anchor ?? HubHelpTopics.all.first?.anchor
+        let destination = routing.requestedTopic?.id ?? HubHelpTopics.all.first?.id
         guard let destination else { return }
         DispatchQueue.main.async {
             proxy.scrollTo(destination, anchor: .top)

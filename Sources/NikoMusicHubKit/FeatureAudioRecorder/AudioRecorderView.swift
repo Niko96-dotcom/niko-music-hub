@@ -434,7 +434,7 @@ public struct AudioRecorderView: View {
                 )
             case .dismiss:
                 viewModel.dismissError()
-            case .openHubSettingsHelpers, .installHelperTools, .chooseToolPath, .openTerminal, .clearHistory:
+            case .installHelperTools, .chooseToolPath, .clearHistory:
                 break
             }
         }

@@ -58,11 +58,7 @@ public enum ArchiveBrowseSortMode: String, CaseIterable, Sendable, Codable {
 
     private static func rankWithRemainder(_ songs: [Song], ranked: [Song]) -> [Song] {
         let rankedIDs = Set(ranked.map(\.id))
-        let remainder = songs
-            .filter { !rankedIDs.contains($0.id) }
-            .sorted {
-                $0.effectiveDisplayTitle.localizedCaseInsensitiveCompare($1.effectiveDisplayTitle) == .orderedAscending
-            }
-        return ranked + remainder
+        let remainder = songs.filter { !rankedIDs.contains($0.id) }
+        return ranked + sort(remainder, mode: .titleAZ)
     }
 }

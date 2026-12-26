@@ -102,14 +102,7 @@ public struct HubLabeledButton: View {
     }
 
     private func updateHover(_ hovering: Bool) {
-        let duration = HubDesignSystem.Motion.duration(.short, reduceMotion: reduceMotion)
-        if duration == 0 {
-            isHovered = hovering
-        } else {
-            withAnimation(.easeInOut(duration: duration)) {
-                isHovered = hovering
-            }
-        }
+        HubDesignSystem.Motion.animate(reduceMotion: reduceMotion) { isHovered = hovering }
     }
 }
 

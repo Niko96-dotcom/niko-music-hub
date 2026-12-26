@@ -2,8 +2,7 @@ import SwiftUI
 
 /// The single semantic surface primitive (DEPTH-03) — the one place a Hub surface's material,
 /// fill, quiet edge, and elevation are composed. Every bounded surface in the
-/// app resolves through here: `HubCard`, the deprecated `hubLiquid*`/`hubGlass*` adapters (they
-/// delegate to `hubCard` → here), chips, fields, and the translucent chrome columns. Change the
+/// app resolves through here: `hubCard`, chips, fields, and the translucent chrome columns. Change the
 /// look here and the whole app inherits it — no per-view depth formulas (that was the old,
 /// scattered approach this refactor removes).
 ///
@@ -209,8 +208,7 @@ enum HubSurfaceFill {
 }
 
 public extension View {
-    /// Apply a semantic Hub surface (the DEPTH-03 primitive). Prefer this over the deprecated
-    /// `hubLiquid*` / `hubGlass*` adapters for new code.
+    /// Apply a semantic Hub surface (the DEPTH-03 primitive).
     func hubSurface(
         _ level: HubSurfaceLevel,
         state: HubDesignSystem.ControlState = .normal,
@@ -220,44 +218,16 @@ public extension View {
     }
 }
 
-/// Semantic card surface — the replacement for `hubLiquidCard()`.
-///
-/// Used ONLY for genuinely bounded objects per IA-08 (drop target, focused audio player,
-/// warning, compact job/result group). The default section is unboxed.
-///
-/// Opaque semantic fill through `HubSurface`. Liquid Glass is chrome-only
-/// (`hubChromeMaterial` on macOS 26). The old `hubLiquidCard()` adapter and its
-/// `HubLiquidGlass.swift` file are already deleted — this is the only card surface.
-struct HubCard: ViewModifier {
-    private let cornerRadius: CGFloat
-    private let state: HubDesignSystem.ControlState
-
-    init(
-        cornerRadius: CGFloat = HubDesignSystem.Radius.card,
-        state: HubDesignSystem.ControlState = .normal
-    ) {
-        self.cornerRadius = cornerRadius
-        self.state = state
-    }
-
-    func body(content: Content) -> some View {
-        // Thin delegate over the unified `HubSurface` primitive (DEPTH-03): fill + sheen +
-        // light-catching edge + elevation all live in one place now, so every consumer of
-        // `hubCard()` (and the deprecated `hubLiquid*`/`hubGlass*` adapters that delegate here)
-        // inherits the same premium depth.
-        content.hubSurface(.card, state: state, cornerRadius: cornerRadius)
-    }
-}
-
 public extension View {
-    /// Semantic card modifier — the replacement for `hubLiquidCard()`.
+    /// Semantic card surface.
     ///
     /// Used ONLY for bounded objects per IA-08 (drop target, focused audio player,
     /// warning, compact job/result group). The default section is unboxed.
+    /// Opaque semantic fill through `HubSurface`; Liquid Glass is chrome-only (`hubChromeMaterial` on macOS 26).
     func hubCard(
         cornerRadius: CGFloat = HubDesignSystem.Radius.card,
         state: HubDesignSystem.ControlState = .normal
     ) -> some View {
-        modifier(HubCard(cornerRadius: cornerRadius, state: state))
+        hubSurface(.card, state: state, cornerRadius: cornerRadius)
     }
 }

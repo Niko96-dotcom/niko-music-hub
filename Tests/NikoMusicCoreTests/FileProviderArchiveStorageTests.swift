@@ -110,7 +110,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
         ]])
         let downloader = StubFileProviderDownloader()
         let service = SystemFileProviderArchiveService(system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
-        let before = try await service.currentLocality(root: root, expectedItems: [item])
+        let before = try await service.currentLocality(expectedItems: [item])
         XCTAssertEqual(before, .materializationRequired)
         try await service.materialize(root: root, expectedItems: [item])
         XCTAssertEqual(downloader.requestedURLs, [item.url])
@@ -238,7 +238,6 @@ final class FileProviderArchiveStorageTests: XCTestCase {
 
         do {
             _ = try await service.currentLocality(
-                root: root,
                 expectedItems: [
                     .init(url: expected, expectedType: .regularFile, expectedByteCount: 42),
                 ]
@@ -313,7 +312,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
             system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
 
         do {
-            _ = try await service.currentLocality(root: root, expectedItems: [item])
+            _ = try await service.currentLocality(expectedItems: [item])
             XCTFail("same-path size growth must fail before locality is trusted")
         } catch {
             XCTAssertEqual(error as? FileProviderArchiveStorageError, .expectedFileSizeMismatch(item.url, expected: 42, actual: 43))
@@ -335,7 +334,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
             system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
 
         do {
-            _ = try await service.currentLocality(root: root, expectedItems: [item])
+            _ = try await service.currentLocality(expectedItems: [item])
             XCTFail("file-to-directory replacement must fail before locality is trusted")
         } catch {
             XCTAssertEqual(error as? FileProviderArchiveStorageError, .expectedItemMismatch)
@@ -365,7 +364,7 @@ final class FileProviderArchiveStorageTests: XCTestCase {
             let service = SystemFileProviderArchiveService(
                 system: .stub(promisedMetadata: coordinator.metadata, downloader: downloader))
             do {
-                _ = try await service.currentLocality(root: root, expectedItems: [item])
+                _ = try await service.currentLocality(expectedItems: [item])
                 XCTFail("invalid promised metadata must fail closed: \(outcome)")
             } catch {}
             XCTAssertTrue(downloader.requestedURLs.isEmpty)
@@ -417,7 +416,6 @@ final class FileProviderArchiveStorageTests: XCTestCase {
 
         do {
             _ = try await service.currentLocality(
-                root: root,
                 expectedItems: [
                     .init(url: expected, expectedType: .regularFile, expectedByteCount: 42),
                 ]

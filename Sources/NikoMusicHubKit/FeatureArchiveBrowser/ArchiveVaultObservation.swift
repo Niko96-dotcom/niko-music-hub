@@ -481,7 +481,7 @@ final class ArchiveVaultObservation: ObservableObject {
             originalFolderName: originalName,
             displayTitle: title.isEmpty ? originalName : title,
             projectVersions: versions,
-            latestCPR: detector.latestCPR(from: versions),
+            latestCPR: detector.latestProject(from: versions),
             virtualTitle: metadata?.virtualTitle,
             aliases: metadata?.aliases ?? [],
             appNote: metadata?.appNote,

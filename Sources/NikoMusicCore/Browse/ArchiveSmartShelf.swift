@@ -51,11 +51,7 @@ public enum ArchiveShelfRanker {
 
     /// Songs assigned to a collaborator, ordered by title.
     public static func byCollaborator(_ songs: [Song], collaboratorID: String) -> [Song] {
-        songs
-            .filter { $0.collaboratorIDs.contains(collaboratorID) }
-            .sorted {
-                $0.effectiveDisplayTitle.localizedCaseInsensitiveCompare($1.effectiveDisplayTitle) == .orderedAscending
-            }
+        ArchiveBrowseSortMode.sort(songs.filter { $0.collaboratorIDs.contains(collaboratorID) }, mode: .titleAZ)
     }
 
     /// Days without CPR activity before an unfinished song counts as quiet.
