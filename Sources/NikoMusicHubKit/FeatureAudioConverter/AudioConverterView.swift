@@ -28,8 +28,8 @@ public struct AudioConverterView: View {
                 viewModel.startConversion()
             },
             // Esc asks for the soft stop. Edit ▸ Cancel, ⌘. and the jobs strip stop
-            // the file in flight now.
-            cancelKey: HubPageKey(AudioConverterCopy.stopAfterThisFile, isEnabled: viewModel.canRequestStopAfterCurrent) {
+            // the files in flight now.
+            cancelKey: HubPageKey(AudioConverterCopy.stopAfterCurrentFiles, isEnabled: viewModel.canRequestStopAfterCurrent) {
                 viewModel.requestStopAfterCurrent()
             }
         )
@@ -356,9 +356,9 @@ public struct AudioConverterView: View {
             if viewModel.isConverting {
                 HubLabeledButton(
                     icon: "stop.fill",
-                    label: AudioConverterCopy.stopAfterThisFile,
+                    label: AudioConverterCopy.stopAfterCurrentFiles,
                     style: .ghost,
-                    help: AudioConverterCopy.stopAfterThisFileHelp,
+                    help: AudioConverterCopy.stopAfterCurrentFilesHelp,
                     isEnabled: viewModel.canRequestStopAfterCurrent,
                     expands: true
                 ) {
@@ -398,7 +398,7 @@ public struct AudioConverterView: View {
                 ? AudioConverterCopy.verifiedWithHandoffWarning
                 : AudioConverterCopy.verified
         case .failed, .unsupported, .skipped:
-            // A skipped row says "Skipped" (Stop After This File) or "Canceled"; the view model decides.
+            // A skipped row says "Skipped" (Stop After Current Files) or "Canceled"; the view model decides.
             return row.statusText
         }
     }

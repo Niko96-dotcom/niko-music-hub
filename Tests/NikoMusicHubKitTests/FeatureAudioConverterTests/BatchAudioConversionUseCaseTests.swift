@@ -28,7 +28,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
             stopController: StopAfterCurrentController()
         )
 
-        XCTAssertEqual(converter.requests.map(\.sourceURL), [missingHelperFile.sourceURL, nativeFile.sourceURL])
+        XCTAssertEqual(Set(converter.requests.map(\.sourceURL)), [missingHelperFile.sourceURL, nativeFile.sourceURL])
         XCTAssertEqual(outcomes.count, 2)
         XCTAssertEqual(
             outcomes[0].status,
@@ -61,7 +61,8 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         let useCase = makeUseCase(
             directory: directory,
             inbox: RecordingOutputInboxStore(),
-            converter: converter
+            converter: converter,
+            maximumConcurrentFiles: 1
         )
 
         let outcomes = try await useCase.convert(
@@ -80,6 +81,138 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         )
         XCTAssertEqual(outcomes[1].status, .skipped)
         XCTAssertEqual(outcomes[2].status, .skipped)
+    }
+
+    /// Files finish in reverse order here; everything the user can see keeps the input order.
+    func testFilesConvertFourAtATimeAndKeepTheInputOrder() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = (1...6).map { makeBatchFile(named: "Song \($0).wav", type: .wav, in: directory) }
+        let started = files.map { _ in TestEvent() }
+        let release = files.map { _ in TestEvent() }
+        let converter = RecordingConverter { request in
+            let index = files.firstIndex { $0.sourceURL == request.sourceURL }!
+            started[index].signal()
+            await release[index].parkUntilSignaled()
+            return makeResult(for: request, converterPath: .native)
+        }
+        let inbox = RecordingOutputInboxStore()
+        let updates = UpdateLog()
+        let useCase = makeUseCase(directory: directory, inbox: inbox, converter: converter)
+
+        let run = Task {
+            try await useCase.convert(files: files, settings: Self.settings(in: directory),
+                                      stopController: StopAfterCurrentController(), progress: { updates.append($0) })
+        }
+        for index in 0..<4 { try await started[index].wait("file \(index + 1) to start") }
+        release[3].signal()
+        try await started[4].wait("file 5 to take the free place")
+        XCTAssertEqual(converter.requests.count, 5)
+        release[4].signal()
+        try await started[5].wait("file 6 to start")
+        for index in [5, 2, 1, 0] { release[index].signal() }
+        let outcomes = try await run.value
+
+        XCTAssertEqual(outcomes.map(\.file), files)
+        XCTAssertTrue(outcomes.allSatisfy { if case .verified = $0.status { true } else { false } })
+        XCTAssertEqual(
+            inbox.items.sorted { $0.createdAt < $1.createdAt }.map { $0.metadata["sourceFile"] },
+            files.map(\.sourceURL.path)
+        )
+        let progress = updates.values.map(\.overallProgress)
+        XCTAssertEqual(progress, progress.sorted(), "progress never goes back")
+        XCTAssertEqual(progress.last, 1)
+        XCTAssertEqual(updates.values.count, 12)
+        var inFlight = 0
+        let inFlightCounts = updates.values.map { update -> Int in
+            inFlight += update.status == .converting ? 1 : -1
+            return inFlight
+        }
+        XCTAssertEqual(inFlightCounts.max(), 4)
+    }
+
+    /// Several sources with one name: the same names for the same sources, and the same bytes, as one by one.
+    func testNamesAndBytesAreTheSameAsOneByOne() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var files: [BatchAudioConversionFile] = []
+        for (folder, name, rate) in [
+            ("a", "Take", 44_100), ("b", "Take", 48_000), ("c", "TAKE", 96_000), ("a", "Other", 48_000), ("d", "Take", 88_200),
+        ] {
+            let parent = directory.appendingPathComponent(folder, isDirectory: true)
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            let url = parent.appendingPathComponent("\(name).wav")
+            try TestWAV.write(to: url, sampleRate: rate, bitDepth: 24, channelCount: 2)
+            files.append(BatchAudioConversionFile(sourceURL: url, sourceType: .wav))
+        }
+
+        var results: [[(name: String, bytes: Data)]] = []
+        for width in [1, 4] {
+            let output = directory.appendingPathComponent("out \(width)", isDirectory: true)
+            let useCase = makeUseCase(directory: output, inbox: RecordingOutputInboxStore(),
+                                      converter: NativeAudioConverter(), maximumConcurrentFiles: width)
+            let outcomes = try await useCase.convert(files: files, settings: Self.settings(in: output),
+                                                     stopController: StopAfterCurrentController())
+            results.append(try outcomes.map { outcome in
+                guard case let .verified(result) = outcome.status else {
+                    throw AudioConversionError.conversionFailed("width \(width): \(outcome.status)")
+                }
+                return (result.outputURL.lastPathComponent, try Data(contentsOf: result.outputURL))
+            })
+        }
+        XCTAssertEqual(results[0].map(\.name), results[1].map(\.name))
+        XCTAssertEqual(results[0].map(\.bytes), results[1].map(\.bytes))
+        XCTAssertEqual(Set(results[1].map(\.name)).count, files.count)
+    }
+
+    func testStopFinishesEveryFileInFlightAndSkipsTheRest() async throws {
+        try await assertEndOfRun(expected: [.verified, .verified, .skipped, .skipped]) { controller, _ in
+            controller.requestStopAfterCurrent()
+        }
+    }
+
+    func testCancelEndsEveryFileInFlightAndTheRest() async throws {
+        try await assertEndOfRun(expected: [.canceled, .canceled, .canceled, .canceled]) { _, run in run.cancel() }
+    }
+
+    private enum End: Equatable { case verified, skipped, canceled, other }
+
+    private func assertEndOfRun(
+        expected: [End],
+        end: (StopAfterCurrentController, Task<[BatchAudioConversionOutcome], any Error>) -> Void,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = (1...4).map { makeBatchFile(named: "Song \($0).wav", type: .wav, in: directory) }
+        let started = TestEvent()
+        let release = TestEvent()
+        let converter = RecordingConverter { request in
+            started.signal()
+            await release.parkUntilSignaled()
+            try Task.checkCancellation()
+            return makeResult(for: request, converterPath: .native)
+        }
+        let inbox = RecordingOutputInboxStore()
+        let useCase = makeUseCase(directory: directory, inbox: inbox, converter: converter, maximumConcurrentFiles: 2)
+        let controller = StopAfterCurrentController()
+        let run = Task {
+            try await useCase.convert(files: files, settings: Self.settings(in: directory), stopController: controller)
+        }
+        try await started.wait("the first two files to start", times: 2)
+        end(controller, run)
+        release.signal()
+        let ends = try await run.value.map { outcome -> End in
+            switch outcome.status {
+            case .verified: .verified
+            case .skipped: .skipped
+            case .canceled: .canceled
+            default: .other
+            }
+        }
+        XCTAssertEqual(ends, expected, file: file, line: line)
+        XCTAssertEqual(converter.requests.count, 2, "no file starts after the end was asked for", file: file, line: line)
+        XCTAssertEqual(inbox.items.count, expected.filter { $0 == .verified }.count, file: file, line: line)
     }
 
     func testOnlyVerifiedOutputsAreAddedToInbox() async throws {
@@ -193,10 +326,12 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
     private func makeUseCase(
         directory: URL,
         inbox: RecordingOutputInboxStore,
-        converter: RecordingConverter
+        converter: any AudioConverting,
+        maximumConcurrentFiles: Int = BatchAudioConversionUseCase.defaultMaximumConcurrentFiles
     ) -> BatchAudioConversionUseCase {
         BatchAudioConversionUseCase(
             outputInboxStore: inbox,
+            maximumConcurrentFiles: maximumConcurrentFiles,
             converterFactory: { _ in converter }
         )
     }
@@ -222,4 +357,13 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
+}
+
+/// `@unchecked`: `stored` is read and written only under `lock`.
+private final class UpdateLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [BatchAudioConversionUpdate] = []
+
+    var values: [BatchAudioConversionUpdate] { lock.withLock { stored } }
+    func append(_ update: BatchAudioConversionUpdate) { lock.withLock { stored.append(update) } }
 }
