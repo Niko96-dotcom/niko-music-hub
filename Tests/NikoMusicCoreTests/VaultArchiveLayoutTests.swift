@@ -246,14 +246,14 @@ private struct PortableArchiveFixture {
     /// record as the journal held it there.
     func crash(at window: VaultTransferCrashWindow, retrying failed: VaultTransferRecord) async throws -> VaultTransferRecord {
         let store = self.store
-        let capture = PortableCrashCapture()
+        let capture = VaultCrashCapture<VaultTransferRecord>()
         let engine = try self.engine(crash: { observed, record in
             guard observed == window else { return }
-            capture.record = try store.record(id: record.id)
+            capture.value = try store.record(id: record.id)
             throw VaultTransferInterruption()
         })
         _ = await engine.retryRecoverableTransfer(id: failed.id)
-        return try XCTUnwrap(capture.record, "the retry never reached \(window)")
+        return try XCTUnwrap(capture.value, "the retry never reached \(window)")
     }
 
     func assertLaunchTwiceLeavesTheFailure(_ crashed: VaultTransferRecord) async throws {
@@ -287,16 +287,6 @@ private struct PortableArchiveFixture {
         record.error = VaultTransferError(origin: .verifyingArchiveStaging, reason: .integrityMismatch, message: "provider rewrote a name")
         try store.save(record)
         return record
-    }
-}
-
-private final class PortableCrashCapture: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: VaultTransferRecord?
-
-    var record: VaultTransferRecord? {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue } }
     }
 }
 

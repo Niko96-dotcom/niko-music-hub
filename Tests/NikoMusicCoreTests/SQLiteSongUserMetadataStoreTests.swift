@@ -1,3 +1,4 @@
+import CoreTestSupport
 import NikoMusicCore
 import SQLite3
 import XCTest
@@ -178,17 +179,6 @@ final class SQLiteSongUserMetadataStoreTests: XCTestCase {
         XCTAssertEqual(try store.loadAll()["/tmp/good"]?.virtualTitle, "Good Edited")
     }
 
-    private func executeSQL(_ sql: String, databaseURL: URL) throws {
-        var db: OpaquePointer?
-        guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
-            throw SQLiteTestError.open
-        }
-        defer { sqlite3_close(db) }
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw SQLiteTestError.exec
-        }
-    }
-
     private func querySingleText(_ sql: String, databaseURL: URL) throws -> String? {
         var db: OpaquePointer?
         guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
@@ -203,11 +193,6 @@ final class SQLiteSongUserMetadataStoreTests: XCTestCase {
         guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
         guard let cString = sqlite3_column_text(statement, 0) else { return nil }
         return String(cString: cString)
-    }
-
-    private enum SQLiteTestError: Error {
-        case open
-        case exec
     }
 }
 
@@ -241,21 +226,5 @@ final class SQLiteSongUserMetadataLoadReportTests: XCTestCase {
             Set(report.corruptSongIDs),
             ["/tmp/bad-aliases", "/tmp/bad-ignored", "/tmp/bad-collaborators", "/tmp/bad-cpr"]
         )
-    }
-
-    private func executeSQL(_ sql: String, databaseURL: URL) throws {
-        var db: OpaquePointer?
-        guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
-            throw SQLiteReportTestError.open
-        }
-        defer { sqlite3_close(db) }
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw SQLiteReportTestError.exec
-        }
-    }
-
-    private enum SQLiteReportTestError: Error {
-        case open
-        case exec
     }
 }

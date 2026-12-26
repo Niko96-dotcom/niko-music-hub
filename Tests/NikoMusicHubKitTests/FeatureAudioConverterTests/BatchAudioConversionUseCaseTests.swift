@@ -1,4 +1,5 @@
 import NikoMusicHubKit
+import CoreTestSupport
 import HubTestSupport
 import NikoMusicCore
 import XCTest
@@ -131,11 +132,11 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
             let converter = RecordingConverter { request in
                 makeResult(for: request, converterPath: .native)
             }
-            let factoryCalls = VaultOffCallCounter()
+            let factoryCalls = TestEvent()
             let useCase = BatchAudioConversionUseCase(
                 outputInboxStore: inbox,
                 converterFactory: { _ in
-                    factoryCalls.increment()
+                    factoryCalls.signal()
                     return converter
                 }
             )
@@ -153,7 +154,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
             }
 
             XCTAssertEqual(converter.requests.count, 0, destination.label)
-            XCTAssertEqual(factoryCalls.value, 0, destination.label)
+            XCTAssertEqual(factoryCalls.count, 0, destination.label)
             XCTAssertEqual(inbox.items.count, 0, destination.label)
             XCTAssertEqual(try fixture.archiveSnapshot(), before, destination.label)
         }

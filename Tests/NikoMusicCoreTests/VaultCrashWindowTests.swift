@@ -1051,15 +1051,11 @@ private final class TransferCrashFixture {
         at window: VaultTransferCrashWindow,
         _ operation: (LocalVaultTransferEngine) async throws -> Void
     ) async throws -> VaultTransferRecord {
-        let capture = VaultCrashCapture<VaultTransferRecord>()
-        let store = self.store
-        let engine = try self.engine(crash: { observed, record in
-            guard observed == window else { return }
-            capture.value = try store.record(id: record.id)
-            throw VaultTransferInterruption()
-        })
-        do { try await operation(engine) } catch is VaultTransferInterruption {}
-        return try XCTUnwrap(capture.value, "engine A never reached \(window)")
+        try await stopped(at: window, operation) { stop in
+            try self.engine(crash: { observed, record in
+                if observed == window { try stop(record) }
+            })
+        }
     }
 
     /// Like `crash(at:)`, at a phase fault point.
@@ -1067,13 +1063,24 @@ private final class TransferCrashFixture {
         atPhase point: VaultTransferFaultPoint,
         _ operation: (LocalVaultTransferEngine) async throws -> Void
     ) async throws -> VaultTransferRecord {
+        try await stopped(at: point, operation) { stop in
+            try self.engine(fault: { observed, record in
+                if observed == point { try stop(record) }
+            })
+        }
+    }
+
+    private func stopped(
+        at point: Any,
+        _ operation: (LocalVaultTransferEngine) async throws -> Void,
+        makeEngine: (@escaping @Sendable (VaultTransferRecord) throws -> Void) throws -> LocalVaultTransferEngine
+    ) async throws -> VaultTransferRecord {
         let capture = VaultCrashCapture<VaultTransferRecord>()
         let store = self.store
-        let engine = try self.engine(fault: { observed, record in
-            guard observed == point else { return }
+        let engine = try makeEngine { record in
             capture.value = try store.record(id: record.id)
             throw VaultTransferInterruption()
-        })
+        }
         do { try await operation(engine) } catch is VaultTransferInterruption {}
         return try XCTUnwrap(capture.value, "engine A never reached \(point)")
     }
@@ -1360,16 +1367,6 @@ private final class RestoreCrashFixture {
     func assertEdgesWereObserved(file: StaticString = #filePath, line: UInt = #line) {
         let unobserved = Set(store.restoreEdges).subtracting(VaultObservedEdges.restore)
         XCTAssertTrue(unobserved.isEmpty, "edges nobody observed: \(unobserved)", file: file, line: line)
-    }
-}
-
-private final class VaultCrashCapture<Value: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: Value?
-
-    var value: Value? {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue } }
     }
 }
 

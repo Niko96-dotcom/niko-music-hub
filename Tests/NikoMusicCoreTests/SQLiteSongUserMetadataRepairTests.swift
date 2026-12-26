@@ -1,3 +1,4 @@
+import CoreTestSupport
 import NikoMusicCore
 import SQLite3
 import XCTest
@@ -32,20 +33,5 @@ final class SQLiteSongUserMetadataRepairTests: XCTestCase {
             .appendingPathComponent("song-metadata-repair-\(UUID().uuidString).sqlite")
         addTeardownBlock { try? FileManager.default.removeItem(at: databaseURL) }
         return (try SQLiteSongUserMetadataStore(databaseURL: databaseURL), databaseURL)
-    }
-
-    private func executeSQL(_ sql: String, databaseURL: URL) throws {
-        var db: OpaquePointer?
-        guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
-            throw RepairTestError.sqlite
-        }
-        defer { sqlite3_close(db) }
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw RepairTestError.sqlite
-        }
-    }
-
-    private enum RepairTestError: Error {
-        case sqlite
     }
 }
