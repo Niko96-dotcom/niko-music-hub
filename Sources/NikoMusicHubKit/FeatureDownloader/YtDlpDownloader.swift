@@ -100,21 +100,15 @@ struct DownloadResult: Equatable, Sendable {
 }
 
 enum DownloadError: LocalizedError, Equatable, Sendable {
-    case missingYtDlp
     case failed(DownloadFailure)
     case outputNotFound
-    case cancelled
 
     var errorDescription: String? {
         switch self {
-        case .missingYtDlp:
-            return DownloaderCopy.ytDlpMissing
         case let .failed(failure):
             return failure.message
         case .outputNotFound:
             return "No output files found after download."
-        case .cancelled:
-            return "Download was cancelled."
         }
     }
 }
@@ -418,7 +412,7 @@ struct YtDlpDownloader: DownloadRunning {
                     failure.outputs = salvaged
                 }
                 return DownloadError.failed(failure)
-            case .missingYtDlp, .outputNotFound, .cancelled:
+            case .outputNotFound:
                 return downloadError
             }
         }

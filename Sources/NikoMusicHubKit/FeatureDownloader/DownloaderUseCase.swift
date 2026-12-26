@@ -228,13 +228,13 @@ final class DownloaderUseCase: DownloaderUseCaseRunning, Sendable {
                     outputTemplate: options.fileNameTemplate,
                     formatSelection: options.formatSelection,
                     ffmpegLocationURL: DownloaderHelperToolResolver.ffmpegLocationURL(settings: settings.helperTools, locator: locator),
-                    helperSearchDirectories: DownloaderHelperToolResolver.helperSearchDirectories(settings: settings.helperTools, locator: locator),
+                    helperSearchDirectories: locator.searchDirectories(settings: settings.helperTools),
                     playlistMode: options.playlistMode
                 )
 
                 let result = try await downloader.download(request) { line in
                     progress.log(line)
-                    if let progressPct = Self.parseProgress(from: line) {
+                    if let progressPct = DownloaderProgressParsing.parseNormalizedProgress(from: line) {
                         progress.update(progress: progressPct, message: nil)
                     }
                 }
@@ -315,15 +315,7 @@ final class DownloaderUseCase: DownloaderUseCaseRunning, Sendable {
                     throw error
                 }
                 let normalized: Error
-                if let downloadError = error as? DownloadError,
-                   case let .failed(failure) = downloadError {
-                    accumulated = Self.mergingAccumulated(accumulated, with: failure.outputs)
-                    Self.publishVerifiedOutputs(accumulated, progress: progress)
-                    var merged = failure
-                    merged.outputs = accumulated
-                    normalized = DownloadUseCaseError.failed(merged)
-                } else if let useCaseError = error as? DownloadUseCaseError,
-                          case let .failed(failure) = useCaseError {
+                if let failure = Self.failure(of: error) {
                     accumulated = Self.mergingAccumulated(accumulated, with: failure.outputs)
                     Self.publishVerifiedOutputs(accumulated, progress: progress)
                     var merged = failure
@@ -393,10 +385,6 @@ final class DownloaderUseCase: DownloaderUseCaseRunning, Sendable {
         }
     }
 
-    static func parseProgress(from line: String) -> Double? {
-        DownloaderProgressParsing.parseNormalizedProgress(from: line)
-    }
-
     /// Unreadable settings refuse the download with a plain sentence instead of
     /// the decoding error; the helper and output paths are never guessed.
     private func loadSettingsForDownload() throws -> AppSettings {
@@ -414,17 +402,18 @@ final class DownloaderUseCase: DownloaderUseCaseRunning, Sendable {
         if error is CancellationError {
             return false
         }
-        if let useCaseError = error as? DownloadUseCaseError {
-            if case let .failed(failure) = useCaseError {
-                return failure.isRetryable
-            }
-            return false
+        return failure(of: error)?.isRetryable ?? false
+    }
+
+    /// The typed failure an adapter or this use case threw, if it is one.
+    private static func failure(of error: Error) -> DownloadFailure? {
+        if let downloadError = error as? DownloadError, case let .failed(failure) = downloadError {
+            return failure
         }
-        if let downloadError = error as? DownloadError,
-           case let .failed(failure) = downloadError {
-            return failure.isRetryable
+        if let useCaseError = error as? DownloadUseCaseError, case let .failed(failure) = useCaseError {
+            return failure
         }
-        return false
+        return nil
     }
 
     static func fallbackJobTitle(for url: URL) -> String {

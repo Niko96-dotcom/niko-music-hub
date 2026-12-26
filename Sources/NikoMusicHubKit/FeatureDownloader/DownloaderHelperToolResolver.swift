@@ -3,20 +3,9 @@ import Foundation
 enum DownloaderHelperToolResolver {
     static func ffmpegLocationURL(
         settings: HelperToolSettings,
-        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
         locator: HelperToolLocator
     ) -> URL? {
-        _ = fileExists
-        return locator.resolve(.ffmpeg, settings: settings)?.deletingLastPathComponent()
-    }
-
-    static func helperSearchDirectories(
-        settings: HelperToolSettings,
-        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
-        locator: HelperToolLocator
-    ) -> [URL] {
-        _ = fileExists
-        return locator.searchDirectories(settings: settings)
+        locator.resolve(.ffmpeg, settings: settings)?.deletingLastPathComponent()
     }
 
     static func processEnvironment(
@@ -39,11 +28,9 @@ enum DownloaderHelperToolResolver {
     static func processEnvironment(
         settings: HelperToolSettings,
         base: [String: String] = ProcessInfo.processInfo.environment,
-        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
         locator: HelperToolLocator
     ) -> [String: String]? {
-        _ = fileExists
-        return locator.processEnvironment(settings: settings, base: base)
+        locator.processEnvironment(settings: settings, base: base)
     }
 
     private static func appendUnique(_ directory: URL, to directories: inout [URL]) {

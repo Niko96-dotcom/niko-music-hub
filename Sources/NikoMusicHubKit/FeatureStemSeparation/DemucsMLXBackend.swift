@@ -92,8 +92,6 @@ public final class DemucsMLXBackend: StemSeparationBackend, @unchecked Sendable 
                 backendRequest: request,
                 settings: helperSettings
             )
-        } catch DemucsMLXCommandBuilderError.missingExecutable {
-            return .failed(message: StemSeparationHelperCopy.missingBody, reason: .helperUnavailable)
         } catch {
             return .failed(message: StemSeparationHelperCopy.missingBody, reason: .helperUnavailable)
         }
@@ -179,10 +177,6 @@ public final class DemucsMLXBackend: StemSeparationBackend, @unchecked Sendable 
         }
     }
 
-    static func redactPaths(in text: String) -> String {
-        DiagnosticsPathRedactor.redactPathsInText(text)
-    }
-
     /// Traceback header, frame and caret lines never name the cause.
     static func isTracebackFrameLine(_ line: String) -> Bool {
         line.hasPrefix("File \"")
@@ -263,9 +257,7 @@ private final class DemucsProgressTracker: @unchecked Sendable {
             if phase == Self.downloading, parsed != nil, message == Self.separating {
                 // Bare percentages after "Downloading" belong to the download until a
                 // lower value starts the next progress bar.
-                if let parsed, parsed < maxReported {
-                    message = Self.separating
-                } else {
+                if let parsed, !(parsed < maxReported) {
                     message = Self.downloading
                 }
             }

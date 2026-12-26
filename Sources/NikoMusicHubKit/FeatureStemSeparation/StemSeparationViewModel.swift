@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import NikoMusicCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -260,7 +261,7 @@ public final class StemSeparationViewModel: ObservableObject {
             ?? lines.first { !DemucsMLXBackend.isTracebackFrameLine($0) }
             ?? lines.first
             ?? message.trimmingCharacters(in: .whitespacesAndNewlines)
-        let limited = String(DemucsMLXBackend.redactPaths(in: cause).prefix(200))
+        let limited = String(DiagnosticsPathRedactor.redactPathsInText(cause).prefix(200))
         return "demucs-mlx could not start: \(limited)"
     }
 
