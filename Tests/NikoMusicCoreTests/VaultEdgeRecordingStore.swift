@@ -244,3 +244,14 @@ final class VaultMutationLog: @unchecked Sendable {
         lock.withLock { storedOperations.append("\(operation) \(url.lastPathComponent)") }
     }
 }
+
+/// A value a crash or fault hook captured on the engine's thread, read back by the test.
+final class VaultCrashCapture<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value?
+
+    var value: Value? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}

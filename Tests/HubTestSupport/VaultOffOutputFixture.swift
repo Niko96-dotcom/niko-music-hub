@@ -2,14 +2,6 @@ import NikoMusicHubKit
 import Foundation
 import NikoMusicCore
 
-package final class VaultOffCallCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    package var value: Int { lock.withLock { count } }
-    package init() {}
-    package func increment() { lock.withLock { count += 1 } }
-}
-
 /// B-002 fixture: Vault configured (Active + Archive roots) but switched OFF, plus a
 /// retained generation with a fixture file whose bytes must never change.
 package struct VaultOffOutputFixture {

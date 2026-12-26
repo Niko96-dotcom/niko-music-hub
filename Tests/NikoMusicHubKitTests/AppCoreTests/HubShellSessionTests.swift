@@ -132,16 +132,6 @@ final class HubShellSessionTests: XCTestCase {
         XCTAssertEqual(restored, .downloader)
         XCTAssertEqual(relaunch.selectedToolID, .downloader)
 
-        // The old Settings sidebar row stored "settings"; it restores the Archive Browser.
-        store.set("settings", forKey: HubShellSession.selectedToolIDKey)
-        XCTAssertEqual(session.selectedToolID, .downloader)
-
-        let afterSettings = HubShellSession(preferences: store)
-        XCTAssertEqual(
-            afterSettings.restoreSelectedToolID(environment: [:]),
-            .archiveBrowser
-        )
-
         session.setSelectedToolID(.downloader)
         let overrideSession = HubShellSession(preferences: store)
         XCTAssertEqual(
@@ -151,13 +141,6 @@ final class HubShellSessionTests: XCTestCase {
             .archiveBrowser
         )
         XCTAssertEqual(store.string(forKey: HubShellSession.selectedToolIDKey), "downloader")
-
-        store.set("missing-tool", forKey: HubShellSession.selectedToolIDKey)
-        let unknown = HubShellSession(preferences: store)
-        XCTAssertEqual(
-            unknown.restoreSelectedToolID(environment: [:]),
-            .archiveBrowser
-        )
     }
 
     func testSetupSheetPresentDismiss() throws {

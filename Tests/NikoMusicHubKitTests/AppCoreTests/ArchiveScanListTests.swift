@@ -56,17 +56,7 @@ final class ArchiveScanListTests: XCTestCase {
 }
 
 private struct StubResolver: SecurityScopedBookmarkResolving {
-    var locations: [Data: URL] = [:]
-
-    init(_ locations: [Data: URL] = [:]) {
-        self.locations = locations
-    }
-
     func resolveBookmark(_ data: Data) throws -> URL {
-        guard let url = locations[data] else { throw SecurityScopedBookmarkError.staleBookmark }
-        return url
+        throw SecurityScopedBookmarkError.staleBookmark
     }
-}
-
-private extension Array {
 }

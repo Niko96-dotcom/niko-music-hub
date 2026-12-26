@@ -684,7 +684,7 @@ final class HelperToolInstallerTests: XCTestCase {
         signer: String = TestYtDlpSigner.fingerprint
     ) {
         let ytData = Data("fake-yt-dlp-binary".utf8)
-        let sums = Data("\(sha256Hex(Data("other".utf8)))  yt-dlp.exe\n\(sha256Hex(ytData))  yt-dlp_macos\n".utf8)
+        let sums = Data("\(HelperToolPins.hex(Data("other".utf8)))  yt-dlp.exe\n\(HelperToolPins.hex(ytData))  yt-dlp_macos\n".utf8)
         downloader.serve(text: TestYtDlpSigner.releaseJSON(tag: tag), for: HelperToolDownloadSources.ytDlpLatestRelease)
         downloader.serve(data: sumsAsServed?(sums) ?? sums, for: Self.ytDlpFile("SHA2-256SUMS", tag: tag))
         downloader.serve(data: TestYtDlpSigner.signature(of: sums, issuer: signer), for: Self.ytDlpFile("SHA2-256SUMS.sig", tag: tag))
@@ -702,10 +702,6 @@ final class HelperToolInstallerTests: XCTestCase {
             .appendingPathComponent("HelperToolInstallerTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
-    }
-
-    private func sha256Hex(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     private func assertNoStagingLeft(managedRoot: URL, file: StaticString = #filePath, line: UInt = #line) {
@@ -739,10 +735,8 @@ private final class FakeDownloader: HelperDownloading, @unchecked Sendable {
     private let lock = NSLock()
     private var dataByURL: [String: Data] = [:]
     private var textByURL: [String: String] = [:]
-    private var finalByURL: [String: URL] = [:]
     private var hanging: Set<String> = []
     private var downloadRequestsStorage: [URL] = []
-    private var textRequestsStorage: [URL] = []
     /// Signalled when a download of a hanging link starts to hang.
     let hangStarted = TestEvent()
 
@@ -750,12 +744,9 @@ private final class FakeDownloader: HelperDownloading, @unchecked Sendable {
         lock.withLock { downloadRequestsStorage }
     }
 
-    func serve(data: Data, for url: URL, finalURL: URL? = nil) {
+    func serve(data: Data, for url: URL) {
         lock.withLock {
             dataByURL[url.absoluteString] = data
-            if let finalURL {
-                finalByURL[url.absoluteString] = finalURL
-            }
         }
     }
 
@@ -795,13 +786,10 @@ private final class FakeDownloader: HelperDownloading, @unchecked Sendable {
         )
         try payload.write(to: destinationFile)
         progress(1.0)
-        return lock.withLock { finalByURL[url.absoluteString] } ?? url
+        return url
     }
 
     func fetchText(_ url: URL) async throws -> String {
-        lock.withLock {
-            textRequestsStorage.append(url)
-        }
         if let text = lock.withLock({ textByURL[url.absoluteString] }) {
             return text
         }

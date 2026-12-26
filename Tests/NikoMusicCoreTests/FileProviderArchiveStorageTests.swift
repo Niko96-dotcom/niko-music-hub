@@ -786,14 +786,8 @@ private final class SequencedPromisedMetadataCoordinator: @unchecked Sendable {
         }
     }
 
-    struct Request {
-        let url: URL
-        let options: NSFileCoordinator.ReadingOptions
-    }
-
     private let lock = NSLock()
     private var outcomesByPath: [String: [Outcome]]
-    private var storedRequests: [Request] = []
 
     init(outcomesByPath: [String: [Outcome]]) {
         self.outcomesByPath = outcomesByPath
@@ -804,7 +798,6 @@ private final class SequencedPromisedMetadataCoordinator: @unchecked Sendable {
         options: NSFileCoordinator.ReadingOptions
     ) throws -> FileProviderPromisedItemMetadata {
         try lock.withLock {
-            storedRequests.append(.init(url: url, options: options))
             guard var outcomes = outcomesByPath[url.path], !outcomes.isEmpty else {
                 throw FileProviderArchiveStorageError.lookupUnavailable
             }
