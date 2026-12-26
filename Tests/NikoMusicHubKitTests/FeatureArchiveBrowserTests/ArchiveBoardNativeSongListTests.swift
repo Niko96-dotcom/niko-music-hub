@@ -418,6 +418,38 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
         }
     }
 
+    /// The rows stay in the window behind a song detail. A pointer that left a card meanwhile must not leave its
+    /// hover there, and the other cards keep their views.
+    func testTheReturningBoardBuildsOnlyTheCardThePointerLeftAgain() throws {
+        let fixture = makeFixture()
+        defer { fixture.window.close() }
+        // Far from the real pointer, which decides about one more card.
+        fixture.window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let table = try XCTUnwrap(fixture.list.documentView as? NSTableView)
+        settle(fixture)
+        @MainActor func show(_ visible: Bool) {
+            fixture.list.apply(ArchiveBoardNativeSongList(
+                songs: fixture.songs, selectedSongID: nil, vaultPresentations: [:], vaultActivity: [:],
+                viewModel: fixture.model, dropLayout: fixture.layout, colorScheme: .light, reduceMotion: true,
+                isBoardVisible: visible
+            ), animated: false)
+            settle(fixture)
+        }
+        func cell(_ row: Int) -> ArchiveBoardCardCell? { table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ArchiveBoardCardCell }
+        let hosts = (0..<4).map { cell($0)?.subviews.first }
+        let frames = (0..<4).map { fixture.layout.frame(for: fixture.songs[$0].id) }
+
+        show(false)
+        cell(1)?.hover.isInside = true
+        show(true)
+
+        XCTAssertEqual(cell(1)?.hover.isInside, false)
+        XCTAssertEqual((0..<4).map { cell($0)?.subviews.first === hosts[$0] }, [true, false, true, true])
+        XCTAssertEqual(cell(1)?.subviews.count, 1)
+        XCTAssertEqual(cell(1)?.displayedContent?.card.song, fixture.songs[1])
+        XCTAssertEqual((0..<4).map { fixture.layout.frame(for: fixture.songs[$0].id) }, frames)
+    }
+
     /// A song joins as the first card while the lane is scrolled down by less than a card.
     func testARowThatJoinsAboveNearTheTopLeavesNoGap() throws {
         let added = Song(folderPath: URL(fileURLWithPath: "/fixture-only/Added"), originalFolderName: "Added", displayTitle: "Added")

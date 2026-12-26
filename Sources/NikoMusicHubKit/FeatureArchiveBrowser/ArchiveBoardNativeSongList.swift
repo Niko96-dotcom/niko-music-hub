@@ -138,6 +138,10 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
             contentView.scroll(to: contentView.constrainBoundsRect(top).origin)
             reflectScrolledClipView(contentView)
         }
+        // The rows stay in the window behind a song detail, so nothing tells them where the pointer went.
+        if !wasBoardVisible && next.isBoardVisible {
+            DispatchQueue.main.async { [weak self] in self?.renewCardsAtPointer() }
+        }
         wasBoardVisible = next.isBoardVisible
         let nextIDs = next.songs.map(\.id)
         let oldIDs = old?.songs.map(\.id) ?? []
@@ -258,6 +262,22 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
             if contentChanged { changedHeights.insert(row) }
         }
         if !changedHeights.isEmpty { table.noteHeightOfRows(withIndexesChanged: changedHeights) }
+    }
+
+    /// Builds the card the pointer left behind the detail and the one it rests on now again, as when the board
+    /// was put back into the window: the first has no hover any more, the second gets it without a mouse move.
+    private func renewCardsAtPointer() {
+        guard let input, let window else { return }
+        let pointer = table.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let pointed = table.visibleRect.contains(pointer) ? table.row(at: pointer) : -1
+        table.enumerateAvailableRowViews { _, row in
+            guard input.songs.indices.contains(row),
+                  let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ArchiveBoardCardCell,
+                  row == pointed || cell.hover.isInside else { return }
+            cell.dropHost()
+            cell.setCard(card(at: row), colorScheme: input.colorScheme, interaction: interaction,
+                         width: table.tableColumns[0].width, reduceMotion: input.reduceMotion)
+        }
     }
 
     /// Refreshes the realized rows whose transport state changed: the song loaded before and after,
@@ -582,6 +602,14 @@ final class ArchiveBoardCardCell: NSTableCellView {
     private func mustRebuild(for card: ArchiveBoardSongCard) -> Bool {
         guard let shown = displayedContent?.card, shown.song.id != card.song.id else { return false }
         return hover.isInside || shown.isMarked || card.isMarked
+    }
+
+    /// Ends the card's views with all they hold; the next `setCard` builds new ones.
+    func dropHost() {
+        host?.view.removeFromSuperview()
+        host = nil
+        heightConstraint = nil
+        hover.isInside = false
     }
 
     override func layout() {

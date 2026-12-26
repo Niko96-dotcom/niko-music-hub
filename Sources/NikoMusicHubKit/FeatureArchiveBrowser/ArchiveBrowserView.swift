@@ -266,6 +266,9 @@ private struct ArchiveBrowserPage: View {
                             .padding(.top, HubToolLayout.topPadding)
                             .padding(.bottom, HubToolLayout.bottomPadding)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            // One layer for the whole board. Without it the opacity goes to every lane by itself, which
+                            // takes the lanes and their cards out of the window and back on each open and close.
+                            .compositingGroup()
                             .opacity(showsBoard ? 1 : 0)
                             .allowsHitTesting(showsBoard)
                             .accessibilityHidden(!showsBoard)
