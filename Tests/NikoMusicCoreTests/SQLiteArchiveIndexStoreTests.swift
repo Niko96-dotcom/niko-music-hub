@@ -42,6 +42,23 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
         XCTAssertEqual(stored, expected)
     }
 
+    /// Asked for on every launch, the first one included, when there is no database yet.
+    func testReadAheadLeavesAMissingDatabaseMissingAndAnExistingOneReadable() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("read-ahead-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let databaseURL = folder.appendingPathComponent("archive-index.sqlite")
+        SQLiteArchiveDatabase.readAhead(databaseURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: databaseURL.path))
+
+        let snapshot = ArchiveIndexSnapshot(roots: ["/Music"], songs: [], scannedAt: Date(timeIntervalSince1970: 1_000))
+        try SQLiteArchiveIndexStore(databaseURL: databaseURL).save(snapshot)
+        SQLiteArchiveDatabase.readAhead(databaseURL)
+        let store = try SQLiteArchiveIndexStore(databaseURL: databaseURL)
+        XCTAssertEqual(try store.loadLatest()?.roots, ["/Music"])
+        try store.save(ArchiveIndexSnapshot(roots: ["/Music", "/More"], songs: [], scannedAt: snapshot.scannedAt))
+        XCTAssertEqual(try store.loadLatest()?.roots, ["/Music", "/More"])
+    }
+
     func testLoadLatestWhenEmptyReturnsNil() throws {
         let databaseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("archive-index-\(UUID().uuidString).sqlite")

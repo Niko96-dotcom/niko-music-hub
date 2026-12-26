@@ -64,6 +64,7 @@ struct AppComposition {
         )
         var persistenceIssues: [PersistenceIssue] = []
         let archiveDatabaseURL = AppPaths.archiveIndexStoreURL(runtime: runtime)
+        SQLiteArchiveDatabase.readAhead(archiveDatabaseURL)
         let archiveDatabase: SQLiteArchiveDatabase? = Self.makeSQLiteStore(
             id: "archive-database",
             title: "Archive database unavailable",
