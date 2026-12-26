@@ -68,10 +68,10 @@ public enum VaultFolders {
         [generationsName, stagingName].contains(name.lowercased())
     }
 
-    /// Any `.niko-` name (staging, recovery and any later app folder): never a
-    /// restore destination or part of one.
+    /// Any `.niko-` name (staging, recovery and any later app folder), case-insensitive
+    /// like the volume: never a restore destination or part of one.
     public static func isReservedInActiveRoot(_ component: String) -> Bool {
-        component.hasPrefix(reservedActivePrefix)
+        component.lowercased().hasPrefix(reservedActivePrefix)
     }
 
     /// Whether `url`, after symlinks resolve, lies in a reserved folder of
