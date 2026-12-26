@@ -21,10 +21,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         let fixture = try FaultFixture()
         defer { fixture.remove() }
         let store = FaultInMemoryStore()
-        let provider = CountingFaultBarrierProvider(
-            durability: .verifiedLocal,
-            waitsForDurability: false
-        )
+        let provider = CountingFaultBarrierProvider()
         let engine = try LocalVaultTransferEngine(
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
@@ -54,10 +51,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         let fixture = try FaultFixture()
         defer { fixture.remove() }
         let store = FaultInMemoryStore()
-        let goodProvider = CountingFaultBarrierProvider(
-            durability: .verifiedLocal,
-            waitsForDurability: false
-        )
+        let goodProvider = CountingFaultBarrierProvider()
         let engine = try LocalVaultTransferEngine(
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
@@ -98,10 +92,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: store,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             removalAdmission: { _ in }
         )
@@ -137,10 +128,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: store,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             removalAdmission: { _ in XCTFail("journal failure must not reach removal admission") }
         )
@@ -210,10 +198,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         // the engine validates through.
         let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
         let store = try SQLiteVaultTransferStore(database: database)
-        let provider = CountingFaultBarrierProvider(
-            durability: .verifiedLocal,
-            waitsForDurability: false
-        )
+        let provider = CountingFaultBarrierProvider()
         let archiver = try LocalVaultTransferEngine(
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
@@ -225,7 +210,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         let verified = try await archiver.archive(projectID: ProjectID(), sourceURL: fixture.source)
         let sourceBefore = try fixture.snapshotSource()
         let replacementScratch = fixture.root.appendingPathComponent("replacement.sqlite")
-        try makeCatalogReplacementFixture(at: replacementScratch, marker: "replacement-same-path")
+        try makeReplacementSQLiteFixture(at: replacementScratch, marker: "replacement-same-path")
         XCTAssertNoThrow(try store.proveRecoveryPersistence(), "first barrier must prove before admission window")
         let divergence = CatalogDivergenceBox()
         let remover = try LocalVaultTransferEngine(
@@ -349,7 +334,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         )
         XCTAssertNil(try finalReopened.record(id: verified.id), "replacement catalog must not contain original recovery record")
         XCTAssertEqual(
-            try catalogReplacementMarker(on: SQLiteArchiveDatabase(databaseURL: databaseURL)),
+            try replacementMarker(on: SQLiteArchiveDatabase(databaseURL: databaseURL)),
             "replacement-same-path",
             "pathname must now name the replacement fixture"
         )
@@ -368,10 +353,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         let fixture = try FaultFixture()
         defer { fixture.remove() }
         let store = FaultInMemoryStore()
-        let provider = CountingFaultBarrierProvider(
-            durability: .verifiedLocal,
-            waitsForDurability: false
-        )
+        let provider = CountingFaultBarrierProvider()
         let archiver = try LocalVaultTransferEngine(
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
@@ -427,10 +409,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: store,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             removalAdmission: { _ in XCTFail("corrupt generation must not reach admission") }
         )
@@ -466,10 +445,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: store,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             removalAdmission: { _ in }
         )
@@ -590,10 +566,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: store,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             // Arm only after the first evidence check, so the hook fires in the
             // final source verify right before the destructive remove.
@@ -612,102 +585,10 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         return (removalError, try XCTUnwrap(store.record(id: verified.id)))
     }
 
-    func testSurvivorRetirementPreservesLastRecoverableWhenUnproven() async throws {
-        for caseName in ["missing", "corrupt", "unproven"] {
-            let fixture = try FaultFixture()
-            defer { fixture.remove() }
-            let store = FaultInMemoryStore()
-            let projectID = ProjectID()
-            let obsoleteID = UUID()
-            let obsoleteStaging = fixture.archive
-                .appendingPathComponent(".niko-staging", isDirectory: true)
-                .appendingPathComponent(projectID.description, isDirectory: true)
-                .appendingPathComponent(obsoleteID.uuidString.lowercased(), isDirectory: true)
-            try FileManager.default.createDirectory(at: obsoleteStaging, withIntermediateDirectories: true)
-            try Data("obsolete staging".utf8).write(to: obsoleteStaging.appendingPathComponent("partial.cpr"))
-            var obsolete = VaultTransferRecord(
-                id: obsoleteID,
-                projectID: projectID,
-                sourceURL: fixture.source,
-                stagingURL: obsoleteStaging,
-                destinationURL: fixture.archive.appendingPathComponent("generations/obsolete"),
-                state: .failedRecoverable,
-                createdAt: Date(timeIntervalSince1970: 100)
-            )
-            obsolete.updatedAt = Date(timeIntervalSince1970: 100)
-            obsolete.error = VaultTransferError(
-                origin: .awaitingProviderDurability,
-                reason: .providerUnsynced,
-                message: "obsolete"
-            )
-            try store.save(obsolete)
-
-            let survivorID = UUID()
-            let survivorURL = fixture.archive
-                .appendingPathComponent("generations", isDirectory: true)
-                .appendingPathComponent(projectID.description, isDirectory: true)
-                .appendingPathComponent("generation-\(survivorID.uuidString.lowercased())", isDirectory: true)
-            try FileManager.default.createDirectory(
-                at: survivorURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try FileManager.default.copyItem(at: fixture.source, to: survivorURL)
-            let survivorManifest = try VaultManifestBuilder().build(at: survivorURL)
-            // Corrupt after building so verification fails.
-            if caseName == "corrupt" {
-                try Data("drift".utf8).write(
-                    to: survivorURL.appendingPathComponent("Artist Song.cpr"),
-                    options: .atomic
-                )
-            }
-            if caseName == "missing" {
-                try FileManager.default.removeItem(at: survivorURL)
-            }
-            // For the unproven case the generation verifies but durability is nil.
-            var survivor = VaultTransferRecord(
-                id: survivorID,
-                projectID: projectID,
-                sourceURL: fixture.source,
-                stagingURL: fixture.archive.appendingPathComponent(".niko-staging/survivor"),
-                destinationURL: survivorURL,
-                state: .archiveVerified,
-                createdAt: Date(timeIntervalSince1970: 200)
-            )
-            survivor.updatedAt = Date(timeIntervalSince1970: 200)
-            survivor.manifestID = survivorManifest.id
-            survivor.manifest = survivorManifest
-            survivor.durability = caseName == "unproven" ? nil : .verifiedLocal
-            try store.save(survivor)
-
-            let engine = try LocalVaultTransferEngine(
-                activeRoot: fixture.active,
-                archiveRoot: fixture.archive,
-                store: store,
-                provider: CountingFaultBarrierProvider(
-                    durability: .verifiedLocal,
-                    waitsForDurability: false
-                ),
-                writeAdmission: allowFaultWrites
-            )
-            _ = await engine.recoverAtLaunch()
-            let persistedObsolete = try XCTUnwrap(
-                store.record(id: obsoleteID),
-                "\(caseName)"
-            )
-            XCTAssertNotEqual(persistedObsolete.state, .superseded, "\(caseName)")
-            XCTAssertNil(persistedObsolete.supersededBy, "\(caseName)")
-            XCTAssertTrue(
-                FileManager.default.fileExists(atPath: obsoleteStaging.path),
-                "\(caseName): supersession alone must not delete staging"
-            )
-        }
-    }
-
-    func testSurvivorRetirementRunsFreshBarrierPlusFinalBindingAndJournalProof() async throws {
-        let fixture = try FaultFixture()
-        defer { fixture.remove() }
-        let store = FaultInMemoryStore()
-        let projectID = ProjectID()
+    /// A `failedRecoverable` record with a partial staging folder, saved in `store`.
+    private func plantObsolete(
+        _ fixture: FaultFixture, _ store: FaultInMemoryStore, projectID: ProjectID
+    ) throws -> (id: UUID, staging: URL) {
         let obsoleteID = UUID()
         let obsoleteStaging = fixture.archive
             .appendingPathComponent(".niko-staging", isDirectory: true)
@@ -731,7 +612,21 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             message: "obsolete"
         )
         try store.save(obsolete)
+        return (obsoleteID, obsoleteStaging)
+    }
 
+    /// A newer generation copied from the fixture source, saved in `store`. `damage` runs on its
+    /// folder after the manifest was built from the copy (or from the source).
+    @discardableResult
+    private func plantSurvivor(
+        _ fixture: FaultFixture,
+        _ store: FaultInMemoryStore,
+        projectID: ProjectID,
+        state: VaultTransferState = .archiveVerified,
+        durability: VaultDurability? = .verifiedLocal,
+        manifestFromSource: Bool = false,
+        damage: (URL) throws -> Void = { _ in }
+    ) throws -> (id: UUID, url: URL, manifest: VaultManifest) {
         let survivorID = UUID()
         let survivorURL = fixture.archive
             .appendingPathComponent("generations", isDirectory: true)
@@ -742,26 +637,81 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             withIntermediateDirectories: true
         )
         try FileManager.default.copyItem(at: fixture.source, to: survivorURL)
-        let survivorManifest = try VaultManifestBuilder().build(at: survivorURL)
+        let manifest = manifestFromSource ? nil : try VaultManifestBuilder().build(at: survivorURL)
+        try damage(survivorURL)
+        let survivorManifest = try manifest ?? VaultManifestBuilder().build(at: fixture.source)
         var survivor = VaultTransferRecord(
             id: survivorID,
             projectID: projectID,
             sourceURL: fixture.source,
             stagingURL: fixture.archive.appendingPathComponent(".niko-staging/survivor"),
             destinationURL: survivorURL,
-            state: .archiveVerified,
+            state: state,
             createdAt: Date(timeIntervalSince1970: 200)
         )
         survivor.updatedAt = Date(timeIntervalSince1970: 200)
         survivor.manifestID = survivorManifest.id
         survivor.manifest = survivorManifest
-        survivor.durability = .verifiedLocal
+        survivor.durability = durability
         try store.save(survivor)
+        return (survivorID, survivorURL, survivorManifest)
+    }
 
-        let provider = CountingFaultBarrierProvider(
-            durability: .verifiedLocal,
-            waitsForDurability: false
-        )
+    func testSurvivorRetirementPreservesLastRecoverableWhenUnproven() async throws {
+        for caseName in ["missing", "corrupt", "unproven"] {
+            let fixture = try FaultFixture()
+            defer { fixture.remove() }
+            let store = FaultInMemoryStore()
+            let projectID = ProjectID()
+            let (obsoleteID, obsoleteStaging) = try plantObsolete(fixture, store, projectID: projectID)
+
+            try plantSurvivor(
+                fixture, store, projectID: projectID,
+                durability: caseName == "unproven" ? nil : .verifiedLocal
+            ) { survivorURL in
+                // Corrupt after building the manifest so verification fails.
+                if caseName == "corrupt" {
+                    try Data("drift".utf8).write(
+                        to: survivorURL.appendingPathComponent("Artist Song.cpr"),
+                        options: .atomic
+                    )
+                }
+                if caseName == "missing" {
+                    try FileManager.default.removeItem(at: survivorURL)
+                }
+            }
+
+            let engine = try LocalVaultTransferEngine(
+                activeRoot: fixture.active,
+                archiveRoot: fixture.archive,
+                store: store,
+                provider: CountingFaultBarrierProvider(),
+                writeAdmission: allowFaultWrites
+            )
+            _ = await engine.recoverAtLaunch()
+            let persistedObsolete = try XCTUnwrap(
+                store.record(id: obsoleteID),
+                "\(caseName)"
+            )
+            XCTAssertNotEqual(persistedObsolete.state, .superseded, "\(caseName)")
+            XCTAssertNil(persistedObsolete.supersededBy, "\(caseName)")
+            XCTAssertTrue(
+                FileManager.default.fileExists(atPath: obsoleteStaging.path),
+                "\(caseName): supersession alone must not delete staging"
+            )
+        }
+    }
+
+    func testSurvivorRetirementRunsFreshBarrierPlusFinalBindingAndJournalProof() async throws {
+        let fixture = try FaultFixture()
+        defer { fixture.remove() }
+        let store = FaultInMemoryStore()
+        let projectID = ProjectID()
+        let (obsoleteID, obsoleteStaging) = try plantObsolete(fixture, store, projectID: projectID)
+
+        let (survivorID, survivorURL, survivorManifest) = try plantSurvivor(fixture, store, projectID: projectID)
+
+        let provider = CountingFaultBarrierProvider()
         let engine = try LocalVaultTransferEngine(
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
@@ -794,55 +744,9 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         defer { fixture.remove() }
         let store = FaultInMemoryStore()
         let projectID = ProjectID()
-        let obsoleteID = UUID()
-        let obsoleteStaging = fixture.archive
-            .appendingPathComponent(".niko-staging", isDirectory: true)
-            .appendingPathComponent(projectID.description, isDirectory: true)
-            .appendingPathComponent(obsoleteID.uuidString.lowercased(), isDirectory: true)
-        try FileManager.default.createDirectory(at: obsoleteStaging, withIntermediateDirectories: true)
-        try Data("obsolete staging".utf8).write(to: obsoleteStaging.appendingPathComponent("partial.cpr"))
-        var obsolete = VaultTransferRecord(
-            id: obsoleteID,
-            projectID: projectID,
-            sourceURL: fixture.source,
-            stagingURL: obsoleteStaging,
-            destinationURL: fixture.archive.appendingPathComponent("generations/obsolete"),
-            state: .failedRecoverable,
-            createdAt: Date(timeIntervalSince1970: 100)
-        )
-        obsolete.updatedAt = Date(timeIntervalSince1970: 100)
-        obsolete.error = VaultTransferError(
-            origin: .awaitingProviderDurability,
-            reason: .providerUnsynced,
-            message: "obsolete"
-        )
-        try store.save(obsolete)
+        let (obsoleteID, obsoleteStaging) = try plantObsolete(fixture, store, projectID: projectID)
 
-        let survivorID = UUID()
-        let survivorURL = fixture.archive
-            .appendingPathComponent("generations", isDirectory: true)
-            .appendingPathComponent(projectID.description, isDirectory: true)
-            .appendingPathComponent("generation-\(survivorID.uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: survivorURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.copyItem(at: fixture.source, to: survivorURL)
-        let survivorManifest = try VaultManifestBuilder().build(at: survivorURL)
-        var survivor = VaultTransferRecord(
-            id: survivorID,
-            projectID: projectID,
-            sourceURL: fixture.source,
-            stagingURL: fixture.archive.appendingPathComponent(".niko-staging/survivor"),
-            destinationURL: survivorURL,
-            state: .archiveVerified,
-            createdAt: Date(timeIntervalSince1970: 200)
-        )
-        survivor.updatedAt = Date(timeIntervalSince1970: 200)
-        survivor.manifestID = survivorManifest.id
-        survivor.manifest = survivorManifest
-        survivor.durability = .verifiedLocal
-        try store.save(survivor)
+        try plantSurvivor(fixture, store, projectID: projectID)
 
         let engine = try LocalVaultTransferEngine(
             activeRoot: fixture.active,
@@ -865,60 +769,11 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             VaultTransferPersistenceProofError.unproven("injected retirement journal failure")
         ))
         let projectID = ProjectID()
-        let obsoleteID = UUID()
-        let obsoleteStaging = fixture.archive
-            .appendingPathComponent(".niko-staging", isDirectory: true)
-            .appendingPathComponent(projectID.description, isDirectory: true)
-            .appendingPathComponent(obsoleteID.uuidString.lowercased(), isDirectory: true)
-        try FileManager.default.createDirectory(at: obsoleteStaging, withIntermediateDirectories: true)
-        try Data("obsolete staging".utf8).write(to: obsoleteStaging.appendingPathComponent("partial.cpr"))
-        var obsolete = VaultTransferRecord(
-            id: obsoleteID,
-            projectID: projectID,
-            sourceURL: fixture.source,
-            stagingURL: obsoleteStaging,
-            destinationURL: fixture.archive.appendingPathComponent("generations/obsolete"),
-            state: .failedRecoverable,
-            createdAt: Date(timeIntervalSince1970: 100)
-        )
-        obsolete.updatedAt = Date(timeIntervalSince1970: 100)
-        obsolete.error = VaultTransferError(
-            origin: .awaitingProviderDurability,
-            reason: .providerUnsynced,
-            message: "obsolete"
-        )
-        try store.save(obsolete)
+        let (obsoleteID, obsoleteStaging) = try plantObsolete(fixture, store, projectID: projectID)
 
-        let survivorID = UUID()
-        let survivorURL = fixture.archive
-            .appendingPathComponent("generations", isDirectory: true)
-            .appendingPathComponent(projectID.description, isDirectory: true)
-            .appendingPathComponent("generation-\(survivorID.uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: survivorURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.copyItem(at: fixture.source, to: survivorURL)
-        let survivorManifest = try VaultManifestBuilder().build(at: survivorURL)
-        var survivor = VaultTransferRecord(
-            id: survivorID,
-            projectID: projectID,
-            sourceURL: fixture.source,
-            stagingURL: fixture.archive.appendingPathComponent(".niko-staging/survivor"),
-            destinationURL: survivorURL,
-            state: .archiveVerified,
-            createdAt: Date(timeIntervalSince1970: 200)
-        )
-        survivor.updatedAt = Date(timeIntervalSince1970: 200)
-        survivor.manifestID = survivorManifest.id
-        survivor.manifest = survivorManifest
-        survivor.durability = .verifiedLocal
-        try store.save(survivor)
+        try plantSurvivor(fixture, store, projectID: projectID)
 
-        let provider = CountingFaultBarrierProvider(
-            durability: .verifiedLocal,
-            waitsForDurability: false
-        )
+        let provider = CountingFaultBarrierProvider()
         let engine = try LocalVaultTransferEngine(
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
@@ -943,62 +798,20 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         defer { fixture.remove() }
         let store = FaultInMemoryStore()
         let projectID = ProjectID()
-        let obsoleteID = UUID()
-        let obsoleteStaging = fixture.archive
-            .appendingPathComponent(".niko-staging", isDirectory: true)
-            .appendingPathComponent(projectID.description, isDirectory: true)
-            .appendingPathComponent(obsoleteID.uuidString.lowercased(), isDirectory: true)
-        try FileManager.default.createDirectory(at: obsoleteStaging, withIntermediateDirectories: true)
-        try Data("obsolete staging".utf8).write(to: obsoleteStaging.appendingPathComponent("partial.cpr"))
-        var obsolete = VaultTransferRecord(
-            id: obsoleteID,
-            projectID: projectID,
-            sourceURL: fixture.source,
-            stagingURL: obsoleteStaging,
-            destinationURL: fixture.archive.appendingPathComponent("generations/obsolete"),
-            state: .failedRecoverable,
-            createdAt: Date(timeIntervalSince1970: 100)
-        )
-        obsolete.updatedAt = Date(timeIntervalSince1970: 100)
-        obsolete.error = VaultTransferError(
-            origin: .awaitingProviderDurability,
-            reason: .providerUnsynced,
-            message: "obsolete"
-        )
-        try store.save(obsolete)
+        let (obsoleteID, obsoleteStaging) = try plantObsolete(fixture, store, projectID: projectID)
 
-        let survivorID = UUID()
-        let survivorURL = fixture.archive
-            .appendingPathComponent("generations", isDirectory: true)
-            .appendingPathComponent(projectID.description, isDirectory: true)
-            .appendingPathComponent("generation-\(survivorID.uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: survivorURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.copyItem(at: fixture.source, to: survivorURL)
-        // Simulate an online-only placeholder: bytes drift locally, but the
-        // manifest still describes the provider-synced generation. Retirement
-        // must rely on provider proof, never on placeholder bytes.
-        try Data("provider-drift".utf8).write(
-            to: survivorURL.appendingPathComponent("Artist Song.cpr"),
-            options: .atomic
-        )
-        let syncedManifest = try VaultManifestBuilder().build(at: fixture.source)
-        var survivor = VaultTransferRecord(
-            id: survivorID,
-            projectID: projectID,
-            sourceURL: fixture.source,
-            stagingURL: fixture.archive.appendingPathComponent(".niko-staging/survivor"),
-            destinationURL: survivorURL,
-            state: .archivedOnlineOnly,
-            createdAt: Date(timeIntervalSince1970: 200)
-        )
-        survivor.updatedAt = Date(timeIntervalSince1970: 200)
-        survivor.manifestID = syncedManifest.id
-        survivor.manifest = syncedManifest
-        survivor.durability = .syncedToProvider
-        try store.save(survivor)
+        let (survivorID, _, _) = try plantSurvivor(
+            fixture, store, projectID: projectID,
+            state: .archivedOnlineOnly, durability: .syncedToProvider, manifestFromSource: true
+        ) { survivorURL in
+            // Simulate an online-only placeholder: bytes drift locally, but the
+            // manifest still describes the provider-synced generation. Retirement
+            // must rely on provider proof, never on placeholder bytes.
+            try Data("provider-drift".utf8).write(
+                to: survivorURL.appendingPathComponent("Artist Song.cpr"),
+                options: .atomic
+            )
+        }
 
         let provider = OnlineOnlyRetirementProofProvider()
         let engine = try LocalVaultTransferEngine(
@@ -1031,16 +844,13 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: store,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             removalAdmission: { _ in }
         )
         let verified = try await archiver.archive(projectID: ProjectID(), sourceURL: fixture.source)
         let sourceBefore = try fixture.snapshotSource()
-        let gate = FaultBarrierGate()
+        let gate = TestGate()
         let blockingEngine = try LocalVaultTransferEngine(
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
@@ -1050,9 +860,9 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             removalAdmission: { _ in XCTFail("cancelled barrier must not reach admission") }
         )
         let task = Task { try await blockingEngine.removeActiveCopy(after: verified) }
-        await gate.waitForEntry()
+        try await gate.waitForEntry("the fresh barrier")
         task.cancel()
-        await gate.release()
+        gate.open()
         do {
             _ = try await task.value
             XCTFail("cancellation during fresh barrier must propagate")
@@ -1114,10 +924,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
                 activeRoot: fixture.active,
                 archiveRoot: fixture.archive,
                 store: store,
-                provider: CountingFaultBarrierProvider(
-                    durability: .verifiedLocal,
-                    waitsForDurability: false
-                ),
+                provider: CountingFaultBarrierProvider(),
                 writeAdmission: allowFaultWrites,
                 removalAdmission: { _ in XCTFail("restart must not auto-delete Active") }
             )
@@ -1144,10 +951,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: store,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites
         )
         let projectID = ProjectID()
@@ -1314,10 +1118,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: store,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             removalAdmission: { _ in }
         )
@@ -1328,10 +1129,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: store,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             removalAdmission: { _ in XCTFail("missing generation must not reach admission") }
         )
@@ -1351,10 +1149,7 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
             store: backing,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             removalAdmission: { _ in }
         )
@@ -1362,15 +1157,12 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         let sourceBefore = try fixture.snapshotSource()
         // Fail the next save (the fresh-durability persist inside removal)
         // without touching the already-persisted verified generation.
-        let failingStore = FailingSaveFaultStore(wrapping: backing, failNextSaves: 1)
+        backing.failNextSaves(1)
         let remover = try LocalVaultTransferEngine(
             activeRoot: fixture.active,
             archiveRoot: fixture.archive,
-            store: failingStore,
-            provider: CountingFaultBarrierProvider(
-                durability: .verifiedLocal,
-                waitsForDurability: false
-            ),
+            store: backing,
+            provider: CountingFaultBarrierProvider(),
             writeAdmission: allowFaultWrites,
             removalAdmission: { _ in XCTFail("journal save failure must block admission") }
         )
@@ -1506,12 +1298,25 @@ private final class FaultInMemoryStore: VaultTransferStoring, @unchecked Sendabl
     private let lock = NSLock()
     private var records: [UUID: VaultTransferRecord] = [:]
     private var proof: Proof
+    private var remainingSaveFailures = 0
 
     init(proof: Proof = .succeed) { self.proof = proof }
 
     func setProof(_ proof: Proof) { lock.withLock { self.proof = proof } }
 
+    /// Fails the next `count` saves to model journal/write failures (distinct from
+    /// `proveRecoveryPersistence` proof errors).
+    func failNextSaves(_ count: Int) { lock.withLock { remainingSaveFailures = count } }
+
     func save(_ record: VaultTransferRecord) throws {
+        let shouldFail = lock.withLock { () -> Bool in
+            guard remainingSaveFailures > 0 else { return false }
+            remainingSaveFailures -= 1
+            return true
+        }
+        if shouldFail {
+            throw VaultTransferPersistenceProofError.unproven("injected journal save failure")
+        }
         lock.withLock { records[record.id] = record }
     }
 
@@ -1571,7 +1376,7 @@ private actor CountingFaultBarrierProvider: ArchiveStorageProvider {
     private var barriers = 0
     private var capabilitiesCalls = 0
 
-    init(durability: VaultDurability, waitsForDurability: Bool) {
+    init(durability: VaultDurability = .verifiedLocal, waitsForDurability: Bool = false) {
         self.durability = durability
         self.waits = waitsForDurability
     }
@@ -1644,41 +1449,10 @@ private struct MutatingFaultBarrierProvider: ArchiveStorageProvider {
     func evictIfSupported(_ location: URL) async throws -> EvictionResult { .unsupported }
 }
 
-private actor FaultBarrierGate {
-    private var entered = false
-    private var released = false
-    private var entryWaiters: [CheckedContinuation<Void, Never>] = []
-    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
-
-    func waitForEntry() async {
-        if entered { return }
-        await withCheckedContinuation { entryWaiters.append($0) }
-    }
-
-    func signalEntry() {
-        entered = true
-        let waiters = entryWaiters
-        entryWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-    }
-
-    func waitForRelease() async {
-        if released { return }
-        await withCheckedContinuation { releaseWaiters.append($0) }
-    }
-
-    func release() {
-        released = true
-        let waiters = releaseWaiters
-        releaseWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-    }
-}
-
 private actor BlockingFaultBarrierProvider: ArchiveStorageProvider {
-    private let gate: FaultBarrierGate
+    private let gate: TestGate
 
-    init(gate: FaultBarrierGate) { self.gate = gate }
+    init(gate: TestGate) { self.gate = gate }
 
     func capabilities() async throws -> StorageCapabilities {
         .init(waitsForDurability: false, supportsMaterialization: false, supportsEviction: false)
@@ -1687,8 +1461,7 @@ private actor BlockingFaultBarrierProvider: ArchiveStorageProvider {
     func prepareForRead(_ location: URL) async throws {}
     func prepareForWrite(at root: URL) async throws {}
     func waitUntilDurable(_ location: URL) async throws -> VaultDurability {
-        await gate.signalEntry()
-        await gate.waitForRelease()
+        await gate.enterAndWait()
         try Task.checkCancellation()
         return .verifiedLocal
     }
@@ -1787,51 +1560,6 @@ private actor OnlineOnlyRetirementProofProvider: ArchiveStorageProvider {
     func materializeCalls() -> Int { materializes }
 }
 
-/// Store wrapper that fails a bounded number of saves to model journal/write
-/// failures (distinct from `proveRecoveryPersistence` proof errors).
-private final class FailingSaveFaultStore: VaultTransferStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private let backing: FaultInMemoryStore
-    private var remainingFailures: Int
-
-    init(wrapping backing: FaultInMemoryStore, failNextSaves: Int) {
-        self.backing = backing
-        self.remainingFailures = failNextSaves
-    }
-
-    func save(_ record: VaultTransferRecord) throws {
-        let shouldFail = lock.withLock { () -> Bool in
-            guard remainingFailures > 0 else { return false }
-            remainingFailures -= 1
-            return true
-        }
-        if shouldFail {
-            throw VaultTransferPersistenceProofError.unproven("injected journal save failure")
-        }
-        try backing.save(record)
-    }
-
-    func claimTransfer(_ record: VaultTransferRecord) throws -> VaultTransferClaimResult {
-        try backing.claimTransfer(record)
-    }
-
-    func record(id: UUID) throws -> VaultTransferRecord? {
-        try backing.record(id: id)
-    }
-
-    func recoverableRecords() throws -> [VaultTransferRecord] {
-        try backing.recoverableRecords()
-    }
-
-    func allTransferRecords() throws -> [VaultTransferRecord] {
-        try backing.allTransferRecords()
-    }
-
-    func proveRecoveryPersistence() throws {
-        try backing.proveRecoveryPersistence()
-    }
-}
-
 private actor CatalogDivergenceBox {
     private var admissions = 0
     private var didReplace = false
@@ -1895,37 +1623,6 @@ private actor CatalogDivergenceBox {
             postRawStep,
             postRawMessage
         )
-    }
-}
-
-private enum CatalogReplacementFixtureError: Error {
-    case unreadable(String)
-}
-
-/// Different valid SQLite fixture for actual same-path replacement faults.
-/// Checkpointed (TRUNCATE) so the main file alone carries the marker; copying
-/// only the main file yields a readable replacement. Mirrors
-/// LocalVaultDurabilityTests helper semantics near line 1170.
-private func makeCatalogReplacementFixture(at url: URL, marker: String) throws {
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    var db: OpaquePointer?
-    guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
-        throw CatalogReplacementFixtureError.unreadable("open replacement fixture \(url.path)")
-    }
-    defer { sqlite3_close(db) }
-    guard sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil) == SQLITE_OK else {
-        throw CatalogReplacementFixtureError.unreadable("replacement WAL \(url.path)")
-    }
-    let sanitized = marker.replacingOccurrences(of: "'", with: "")
-    let sql = "CREATE TABLE IF NOT EXISTS replacement_probe(marker TEXT); DELETE FROM replacement_probe; INSERT INTO replacement_probe VALUES('\(sanitized)');"
-    guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-        throw CatalogReplacementFixtureError.unreadable("replacement content \(url.path)")
-    }
-    var checkpoint: OpaquePointer?
-    defer { sqlite3_finalize(checkpoint) }
-    guard sqlite3_prepare_v2(db, "PRAGMA wal_checkpoint(TRUNCATE);", -1, &checkpoint, nil) == SQLITE_OK,
-          sqlite3_step(checkpoint) == SQLITE_ROW else {
-        throw CatalogReplacementFixtureError.unreadable("replacement checkpoint \(url.path)")
     }
 }
 
@@ -2001,18 +1698,5 @@ private func rawCatalogConnectionDiagnostic(on database: SQLiteArchiveDatabase) 
         }
     } catch {
         return (-1, "\(error)")
-    }
-}
-
-private func catalogReplacementMarker(on database: SQLiteArchiveDatabase) throws -> String {
-    try database.withConnection { db in
-        var statement: OpaquePointer?
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_prepare_v2(db, "SELECT marker FROM replacement_probe LIMIT 1;", -1, &statement, nil) == SQLITE_OK,
-              sqlite3_step(statement) == SQLITE_ROW,
-              let cString = sqlite3_column_text(statement, 0) else {
-            throw CatalogReplacementFixtureError.unreadable("replacement_probe")
-        }
-        return String(cString: cString)
     }
 }

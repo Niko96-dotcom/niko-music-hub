@@ -181,15 +181,8 @@ final class LocalVaultDurabilityTests: XCTestCase {
         // Fake (not remove-then-rewrite) so the original inode stays
         // allocated and cannot be reused flakily; path matching is normalized
         // for the `/var` vs `/private/var` spelling split so the fault fires.
-        let seam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: { url in durabilityTestURLsMatch(url, victim) ? realInode &+ 1 : try live.inodeOf(url) },
-            filesystemTypeOf: live.filesystemTypeOf,
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: live.synchronize,
-            drainDeviceQueue: live.drainDeviceQueue,
-            checkCancellation: live.checkCancellation
-        )
+        var seam = LocalVaultFlushSeam.live
+        seam.inodeOf = { url in durabilityTestURLsMatch(url, victim) ? realInode &+ 1 : try live.inodeOf(url) }
         let before = try snapshot(tree.files)
 
         do {
@@ -209,15 +202,8 @@ final class LocalVaultDurabilityTests: XCTestCase {
         defer { remove(tree) }
         let live = LocalVaultFlushSeam.live
         let realInode = try live.inodeOf(tree.projectDir)
-        let seam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: { url in durabilityTestURLsMatch(url, tree.projectDir) ? realInode &+ 1 : try live.inodeOf(url) },
-            filesystemTypeOf: live.filesystemTypeOf,
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: live.synchronize,
-            drainDeviceQueue: live.drainDeviceQueue,
-            checkCancellation: live.checkCancellation
-        )
+        var seam = LocalVaultFlushSeam.live
+        seam.inodeOf = { url in durabilityTestURLsMatch(url, tree.projectDir) ? realInode &+ 1 : try live.inodeOf(url) }
         let before = try snapshot(tree.files)
 
         do {
@@ -255,7 +241,7 @@ final class LocalVaultDurabilityTests: XCTestCase {
         XCTAssertEqual(try snapshot(tree.files), before, "recoverable bytes must be preserved")
     }
 
-    func testSingleTerminalDrainAfterAllSyncsAndSyncFailureSkipsDrain() throws {
+    func testSingleTerminalDrainAfterAllSyncs() throws {
         let tree = try makeTree()
         defer { remove(tree) }
         // Success: exactly one drain, on the root, after every sync.
@@ -270,37 +256,6 @@ final class LocalVaultDurabilityTests: XCTestCase {
         let lastSync = successNormalized.lastIndex(where: { $0.hasPrefix("sync ") }) ?? -1
         let drainIndex = successNormalized.firstIndex(of: durabilitySyncEvent(kind: "drain dir", url: tree.archiveRoot)) ?? Int.max
         XCTAssertLessThan(lastSync, drainIndex)
-
-        // File sync failure: no terminal drain, fail-closed with bytes kept.
-        let victim = try XCTUnwrap(tree.files.first)
-        let failureLog = FlushLog()
-        let live = LocalVaultFlushSeam.live
-        let failingSeam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: live.inodeOf,
-            filesystemTypeOf: live.filesystemTypeOf,
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: { _, url, isDirectory in
-                failureLog.append("sync \(isDirectory ? "dir" : "file") \(url.path)")
-                if durabilityTestURLsMatch(url, victim) {
-                    throw LocalVaultDurabilityBarrierError.fileFlushFailed(url, errno: EIO)
-                }
-            },
-            drainDeviceQueue: { _, url, isDirectory in failureLog.append("drain \(isDirectory ? "dir" : "file") \(url.path)") },
-            checkCancellation: live.checkCancellation
-        )
-        let before = try snapshot(tree.files)
-        do {
-            try LocalVaultDurabilityBarrier(archiveRoot: tree.archiveRoot, seam: failingSeam).makeDurable(at: tree.generation)
-            XCTFail("file sync failure must not claim durability")
-        } catch let error as LocalVaultDurabilityBarrierError {
-            guard case .fileFlushFailed(let actual, let errno) = error, durabilityTestURLsMatch(actual, victim), errno == EIO else {
-                XCTFail("expected fileFlushFailed \(victim.path) EIO, got \(error)")
-                return
-            }
-        }
-        XCTAssertFalse(failureLog.events.contains(where: { $0.hasPrefix("drain ") }), "failed sync must skip the terminal drain")
-        XCTAssertEqual(try snapshot(tree.files), before, "recoverable bytes must be preserved")
     }
 
 
@@ -374,16 +329,8 @@ final class LocalVaultDurabilityTests: XCTestCase {
     func testUnsupportedFilesystemFailsClosedWithClearReason() throws {
         let tree = try makeTree()
         defer { remove(tree) }
-        let live = LocalVaultFlushSeam.live
-        let seam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: live.inodeOf,
-            filesystemTypeOf: { _ in "nfs" },
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: live.synchronize,
-            drainDeviceQueue: live.drainDeviceQueue,
-            checkCancellation: live.checkCancellation
-        )
+        var seam = LocalVaultFlushSeam.live
+        seam.filesystemTypeOf = { _ in "nfs" }
         let before = try snapshot(tree.files)
 
         do {
@@ -403,15 +350,8 @@ final class LocalVaultDurabilityTests: XCTestCase {
         let live = LocalVaultFlushSeam.live
         let rootDevice = try live.deviceIDOf(tree.archiveRoot)
         let victim = try XCTUnwrap(tree.files.first)
-        let seam = LocalVaultFlushSeam(
-            deviceIDOf: { url in durabilityTestURLsMatch(url, victim) ? rootDevice &+ 1 : try live.deviceIDOf(url) },
-            inodeOf: live.inodeOf,
-            filesystemTypeOf: live.filesystemTypeOf,
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: live.synchronize,
-            drainDeviceQueue: live.drainDeviceQueue,
-            checkCancellation: live.checkCancellation
-        )
+        var seam = LocalVaultFlushSeam.live
+        seam.deviceIDOf = { url in durabilityTestURLsMatch(url, victim) ? rootDevice &+ 1 : try live.deviceIDOf(url) }
         let before = try snapshot(tree.files)
 
         do {
@@ -433,21 +373,14 @@ final class LocalVaultDurabilityTests: XCTestCase {
         defer { remove(tree) }
         let victim = try XCTUnwrap(tree.files.first)
         let log = FlushLog()
-        let live = LocalVaultFlushSeam.live
-        let seam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: live.inodeOf,
-            filesystemTypeOf: live.filesystemTypeOf,
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: { _, url, isDirectory in
-                log.append("sync \(isDirectory ? "dir" : "file") \(url.path)")
-                if durabilityTestURLsMatch(url, victim) {
-                    throw LocalVaultDurabilityBarrierError.fileFlushFailed(url, errno: EIO)
-                }
-            },
-            drainDeviceQueue: { _, url, isDirectory in log.append("drain \(isDirectory ? "dir" : "file") \(url.path)") },
-            checkCancellation: live.checkCancellation
-        )
+        var seam = LocalVaultFlushSeam.live
+        seam.synchronize = { _, url, isDirectory in
+            log.append("sync \(isDirectory ? "dir" : "file") \(url.path)")
+            if durabilityTestURLsMatch(url, victim) {
+                throw LocalVaultDurabilityBarrierError.fileFlushFailed(url, errno: EIO)
+            }
+        }
+        seam.drainDeviceQueue = { _, url, isDirectory in log.append("drain \(isDirectory ? "dir" : "file") \(url.path)") }
         let before = try snapshot(tree.files)
 
         do {
@@ -466,21 +399,13 @@ final class LocalVaultDurabilityTests: XCTestCase {
     func testFullSyncFailureIsNotDowngradedToPlainSyncSuccess() throws {
         let tree = try makeTree()
         defer { remove(tree) }
-        let live = LocalVaultFlushSeam.live
-        let seam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: live.inodeOf,
-            filesystemTypeOf: live.filesystemTypeOf,
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: live.synchronize,
-            drainDeviceQueue: { _, url, _ in
-                // Every fsync already succeeded; the single terminal drain on
-                // the archive root must still refuse durability rather than
-                // downgrade to plain-sync success.
-                throw LocalVaultDurabilityBarrierError.fullSyncFailed(url, errno: EIO)
-            },
-            checkCancellation: live.checkCancellation
-        )
+        var seam = LocalVaultFlushSeam.live
+        seam.drainDeviceQueue = { _, url, _ in
+            // Every fsync already succeeded; the single terminal drain on
+            // the archive root must still refuse durability rather than
+            // downgrade to plain-sync success.
+            throw LocalVaultDurabilityBarrierError.fullSyncFailed(url, errno: EIO)
+        }
         let before = try snapshot(tree.files)
 
         do {
@@ -498,21 +423,15 @@ final class LocalVaultDurabilityTests: XCTestCase {
     func testFilesystemTypeDriftAtDrainFailsClosedAsUnsupported() throws {
         let tree = try makeTree()
         defer { remove(tree) }
-        let live = LocalVaultFlushSeam.live
         let drainLog = FlushLog()
         // Start-of-run qualification sees a supported volume, but the drain
         // descriptor itself reports an unqualified type: the terminal drain
         // must fail closed with `unsupportedFilesystem`, never
         // `.verifiedLocal`, and must not run the device drain.
-        let seam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: live.inodeOf,
-            filesystemTypeOf: { _ in "apfs" },
-            filesystemTypeOfDescriptor: { _, _ in "exfat" },
-            synchronize: live.synchronize,
-            drainDeviceQueue: { _, url, isDirectory in drainLog.append("drain \(isDirectory ? "dir" : "file") \(url.path)") },
-            checkCancellation: live.checkCancellation
-        )
+        var seam = LocalVaultFlushSeam.live
+        seam.filesystemTypeOf = { _ in "apfs" }
+        seam.filesystemTypeOfDescriptor = { _, _ in "exfat" }
+        seam.drainDeviceQueue = { _, url, isDirectory in drainLog.append("drain \(isDirectory ? "dir" : "file") \(url.path)") }
         let before = try snapshot(tree.files)
 
         do {
@@ -569,20 +488,12 @@ final class LocalVaultDurabilityTests: XCTestCase {
     func testDirectoryFlushFailureNeverClaimsDurability() throws {
         let tree = try makeTree()
         defer { remove(tree) }
-        let live = LocalVaultFlushSeam.live
-        let seam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: live.inodeOf,
-            filesystemTypeOf: live.filesystemTypeOf,
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: { _, url, isDirectory in
-                if isDirectory, durabilityTestURLsMatch(url, tree.generation) {
-                    throw LocalVaultDurabilityBarrierError.directoryFlushFailed(url, errno: EIO)
-                }
-            },
-            drainDeviceQueue: live.drainDeviceQueue,
-            checkCancellation: live.checkCancellation
-        )
+        var seam = LocalVaultFlushSeam.live
+        seam.synchronize = { _, url, isDirectory in
+            if isDirectory, durabilityTestURLsMatch(url, tree.generation) {
+                throw LocalVaultDurabilityBarrierError.directoryFlushFailed(url, errno: EIO)
+            }
+        }
         let before = try snapshot(tree.files)
 
         do {
@@ -602,17 +513,9 @@ final class LocalVaultDurabilityTests: XCTestCase {
     func testCancelledBarrierPropagatesCancellationWithoutClaimingDurability() throws {
         let tree = try makeTree()
         defer { remove(tree) }
-        let live = LocalVaultFlushSeam.live
         let canceller = CancellationCounter(limit: 2)
-        let seam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: live.inodeOf,
-            filesystemTypeOf: live.filesystemTypeOf,
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: live.synchronize,
-            drainDeviceQueue: live.drainDeviceQueue,
-            checkCancellation: { try canceller.check() }
-        )
+        var seam = LocalVaultFlushSeam.live
+        seam.checkCancellation = { try canceller.check() }
         let before = try snapshot(tree.files)
 
         XCTAssertThrowsError(try LocalVaultDurabilityBarrier(archiveRoot: tree.archiveRoot, seam: seam).makeDurable(at: tree.generation)) { error in
@@ -654,20 +557,12 @@ final class LocalVaultDurabilityTests: XCTestCase {
     func testLocalFolderProviderBarrierFailureThrowsPreservingBytes() async throws {
         let tree = try makeTree()
         defer { remove(tree) }
-        let live = LocalVaultFlushSeam.live
-        let failingSeam = LocalVaultFlushSeam(
-            deviceIDOf: live.deviceIDOf,
-            inodeOf: live.inodeOf,
-            filesystemTypeOf: live.filesystemTypeOf,
-            filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-            synchronize: live.synchronize,
-            drainDeviceQueue: { descriptor, url, isDirectory in
-                _ = descriptor
-                _ = isDirectory
-                throw LocalVaultDurabilityBarrierError.fullSyncFailed(url, errno: EIO)
-            },
-            checkCancellation: live.checkCancellation
-        )
+        var failingSeam = LocalVaultFlushSeam.live
+        failingSeam.drainDeviceQueue = { descriptor, url, isDirectory in
+            _ = descriptor
+            _ = isDirectory
+            throw LocalVaultDurabilityBarrierError.fullSyncFailed(url, errno: EIO)
+        }
         let storage = LocalFolderArchiveStorage(root: tree.archiveRoot, fileManager: .default, flushSeam: failingSeam)
         let before = try snapshot(tree.files)
 
@@ -750,6 +645,32 @@ final class LocalVaultDurabilityTests: XCTestCase {
         XCTAssertNoThrow(try reopened.proveRecoveryPersistence())
     }
 
+    private func makeAwaitingRecord(root: URL, createdAt seconds: TimeInterval) -> VaultTransferRecord {
+        VaultTransferRecord(
+            projectID: ProjectID(),
+            sourceURL: root.appendingPathComponent("active/project"),
+            stagingURL: root.appendingPathComponent("archive/.niko-staging/project"),
+            destinationURL: root.appendingPathComponent("archive/generations/project"),
+            state: .awaitingProviderDurability,
+            createdAt: Date(timeIntervalSince1970: seconds)
+        )
+    }
+
+    /// Copies the checkpointed main file aside and proves the copy carries `record`.
+    private func preserveOriginal(
+        root: URL, databaseURL: URL, record: VaultTransferRecord, before stage: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws -> URL {
+        let preservedURL = root.appendingPathComponent("preserved-original.sqlite")
+        try FileManager.default.copyItem(at: databaseURL, to: preservedURL)
+        let preservedPrecheck = try SQLiteVaultTransferStore(database: SQLiteArchiveDatabase(databaseURL: preservedURL))
+        XCTAssertEqual(
+            try preservedPrecheck.record(id: record.id), record,
+            "preservation source must carry original evidence before \(stage)", file: file, line: line
+        )
+        return preservedURL
+    }
+
     func testRecoveryPersistenceJournalSyncFailureFailsClosedPreservingRecords() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("local-vault-durability-journal-\(UUID().uuidString)", isDirectory: true)
@@ -757,14 +678,7 @@ final class LocalVaultDurabilityTests: XCTestCase {
         let databaseURL = root.appendingPathComponent("archive-index.sqlite")
         let liveDatabase = try SQLiteArchiveDatabase(databaseURL: databaseURL)
         let store = try SQLiteVaultTransferStore(database: liveDatabase)
-        let record = VaultTransferRecord(
-            projectID: ProjectID(),
-            sourceURL: root.appendingPathComponent("active/project"),
-            stagingURL: root.appendingPathComponent("archive/.niko-staging/project"),
-            destinationURL: root.appendingPathComponent("archive/generations/project"),
-            state: .awaitingProviderDurability,
-            createdAt: Date(timeIntervalSince1970: 300)
-        )
+        let record = makeAwaitingRecord(root: root, createdAt: 300)
         try store.save(record)
         // Scoped seam: fail the journal/file sync deterministically so the
         // engine consumer can prove fail-closed handling without touching real
@@ -798,14 +712,7 @@ final class LocalVaultDurabilityTests: XCTestCase {
         let databaseURL = root.appendingPathComponent("archive-index.sqlite")
         let database = try SQLiteArchiveDatabase(databaseURL: databaseURL)
         let store = try SQLiteVaultTransferStore(database: database)
-        let record = VaultTransferRecord(
-            projectID: ProjectID(),
-            sourceURL: root.appendingPathComponent("active/project"),
-            stagingURL: root.appendingPathComponent("archive/.niko-staging/project"),
-            destinationURL: root.appendingPathComponent("archive/generations/project"),
-            state: .awaitingProviderDurability,
-            createdAt: Date(timeIntervalSince1970: 400)
-        )
+        let record = makeAwaitingRecord(root: root, createdAt: 400)
         try store.save(record)
         XCTAssertNoThrow(try database.proveRecoveryPersistence(), "normal connection must prove before replacement")
         // Independent known original evidence before replacement: the
@@ -813,10 +720,7 @@ final class LocalVaultDurabilityTests: XCTestCase {
         // so copying the main file preserves a readable retained location.
         // This copy (not the live connection, whose pathname is about to be
         // replaced) is the meaningful preservation claim.
-        let preservedURL = root.appendingPathComponent("preserved-original.sqlite")
-        try FileManager.default.copyItem(at: databaseURL, to: preservedURL)
-        let preservedPrecheck = try SQLiteVaultTransferStore(database: SQLiteArchiveDatabase(databaseURL: preservedURL))
-        XCTAssertEqual(try preservedPrecheck.record(id: record.id), record, "preservation source must carry original evidence before replacement")
+        let preservedURL = try preserveOriginal(root: root, databaseURL: databaseURL, record: record, before: "replacement")
 
         // Different valid SQLite fixture at a scratch path: same-path
         // replacement keeps `sqlite3_db_filename` identical while the live
@@ -857,22 +761,12 @@ final class LocalVaultDurabilityTests: XCTestCase {
         let databaseURL = root.appendingPathComponent("archive-index.sqlite")
         let liveDatabase = try SQLiteArchiveDatabase(databaseURL: databaseURL)
         let store = try SQLiteVaultTransferStore(database: liveDatabase)
-        let record = VaultTransferRecord(
-            projectID: ProjectID(),
-            sourceURL: root.appendingPathComponent("active/project"),
-            stagingURL: root.appendingPathComponent("archive/.niko-staging/project"),
-            destinationURL: root.appendingPathComponent("archive/generations/project"),
-            state: .awaitingProviderDurability,
-            createdAt: Date(timeIntervalSince1970: 500)
-        )
+        let record = makeAwaitingRecord(root: root, createdAt: 500)
         try store.save(record)
         XCTAssertNoThrow(try liveDatabase.proveRecoveryPersistence(), "live connection must checkpoint before preservation")
         // Independent known original evidence before the injected mutation:
         // checkpointed main file copied to a safe relocated fixture.
-        let preservedURL = root.appendingPathComponent("preserved-original.sqlite")
-        try FileManager.default.copyItem(at: databaseURL, to: preservedURL)
-        let preservedPrecheck = try SQLiteVaultTransferStore(database: SQLiteArchiveDatabase(databaseURL: preservedURL))
-        XCTAssertEqual(try preservedPrecheck.record(id: record.id), record, "preservation source must carry original evidence before mutation")
+        let preservedURL = try preserveOriginal(root: root, databaseURL: databaseURL, record: record, before: "mutation")
         let fixtureURL = root.appendingPathComponent("replacement.sqlite")
         try makeReplacementSQLiteFixture(at: fixtureURL, marker: "replacement-checkpoint")
 
@@ -925,21 +819,11 @@ final class LocalVaultDurabilityTests: XCTestCase {
         let databaseURL = root.appendingPathComponent("archive-index.sqlite")
         let liveDatabase = try SQLiteArchiveDatabase(databaseURL: databaseURL)
         let store = try SQLiteVaultTransferStore(database: liveDatabase)
-        let record = VaultTransferRecord(
-            projectID: ProjectID(),
-            sourceURL: root.appendingPathComponent("active/project"),
-            stagingURL: root.appendingPathComponent("archive/.niko-staging/project"),
-            destinationURL: root.appendingPathComponent("archive/generations/project"),
-            state: .awaitingProviderDurability,
-            createdAt: Date(timeIntervalSince1970: 600)
-        )
+        let record = makeAwaitingRecord(root: root, createdAt: 600)
         try store.save(record)
         XCTAssertNoThrow(try liveDatabase.proveRecoveryPersistence(), "live connection must checkpoint before preservation")
         // Independent known original evidence before the injected mutation.
-        let preservedURL = root.appendingPathComponent("preserved-original.sqlite")
-        try FileManager.default.copyItem(at: databaseURL, to: preservedURL)
-        let preservedPrecheck = try SQLiteVaultTransferStore(database: SQLiteArchiveDatabase(databaseURL: preservedURL))
-        XCTAssertEqual(try preservedPrecheck.record(id: record.id), record, "preservation source must carry original evidence before mutation")
+        let preservedURL = try preserveOriginal(root: root, databaseURL: databaseURL, record: record, before: "mutation")
         let fixtureURL = root.appendingPathComponent("replacement.sqlite")
         try makeReplacementSQLiteFixture(at: fixtureURL, marker: "replacement-sync")
 
@@ -994,20 +878,10 @@ final class LocalVaultDurabilityTests: XCTestCase {
         let databaseURL = root.appendingPathComponent("archive-index.sqlite")
         let liveDatabase = try SQLiteArchiveDatabase(databaseURL: databaseURL)
         let store = try SQLiteVaultTransferStore(database: liveDatabase)
-        let record = VaultTransferRecord(
-            projectID: ProjectID(),
-            sourceURL: root.appendingPathComponent("active/project"),
-            stagingURL: root.appendingPathComponent("archive/.niko-staging/project"),
-            destinationURL: root.appendingPathComponent("archive/generations/project"),
-            state: .awaitingProviderDurability,
-            createdAt: Date(timeIntervalSince1970: 650)
-        )
+        let record = makeAwaitingRecord(root: root, createdAt: 650)
         try store.save(record)
         XCTAssertNoThrow(try liveDatabase.proveRecoveryPersistence(), "live connection must checkpoint before preservation")
-        let preservedURL = root.appendingPathComponent("preserved-original.sqlite")
-        try FileManager.default.copyItem(at: databaseURL, to: preservedURL)
-        let preservedPrecheck = try SQLiteVaultTransferStore(database: SQLiteArchiveDatabase(databaseURL: preservedURL))
-        XCTAssertEqual(try preservedPrecheck.record(id: record.id), record, "preservation source must carry original evidence before mutation")
+        let preservedURL = try preserveOriginal(root: root, databaseURL: databaseURL, record: record, before: "mutation")
         let fixtureURL = root.appendingPathComponent("replacement.sqlite")
         try makeReplacementSQLiteFixture(at: fixtureURL, marker: "replacement-restore")
 
@@ -1101,14 +975,7 @@ final class LocalVaultDurabilityTests: XCTestCase {
             .appendingPathComponent("local-vault-durability-store-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SQLiteVaultTransferStore(databaseURL: root.appendingPathComponent("vault.sqlite"))
-        let record = VaultTransferRecord(
-            projectID: ProjectID(),
-            sourceURL: root.appendingPathComponent("active/project"),
-            stagingURL: root.appendingPathComponent("archive/.niko-staging/project"),
-            destinationURL: root.appendingPathComponent("archive/generations/project"),
-            state: .awaitingProviderDurability,
-            createdAt: Date(timeIntervalSince1970: 100)
-        )
+        let record = makeAwaitingRecord(root: root, createdAt: 100)
         try store.save(record)
         XCTAssertEqual(try store.record(id: record.id), record)
     }
@@ -1138,32 +1005,6 @@ final class LocalVaultDurabilityTests: XCTestCase {
         }
     }
 
-    /// Different valid SQLite fixture used for actual same-path replacement
-    /// faults. Checkpointed (TRUNCATE) so the main file alone carries the
-    /// marker; copying only the main file yields a readable replacement.
-    private func makeReplacementSQLiteFixture(at url: URL, marker: String) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var db: OpaquePointer?
-        guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
-            throw DurabilityPragmaError.unreadable("open replacement fixture \(url.path)")
-        }
-        defer { sqlite3_close(db) }
-        guard sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil) == SQLITE_OK else {
-            throw DurabilityPragmaError.unreadable("replacement WAL \(url.path)")
-        }
-        let sanitized = marker.replacingOccurrences(of: "'", with: "")
-        let sql = "CREATE TABLE IF NOT EXISTS replacement_probe(marker TEXT); DELETE FROM replacement_probe; INSERT INTO replacement_probe VALUES('\(sanitized)');"
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw DurabilityPragmaError.unreadable("replacement content \(url.path)")
-        }
-        var checkpoint: OpaquePointer?
-        defer { sqlite3_finalize(checkpoint) }
-        guard sqlite3_prepare_v2(db, "PRAGMA wal_checkpoint(TRUNCATE);", -1, &checkpoint, nil) == SQLITE_OK,
-              sqlite3_step(checkpoint) == SQLITE_ROW else {
-            throw DurabilityPragmaError.unreadable("replacement checkpoint \(url.path)")
-        }
-    }
-
     /// Actual same-path replacement: remove the target main file (plus stale
     /// `-wal`/`-shm`) while the original connection stays open to the old
     /// inode, then copy the fixture main file to the same pathname (new
@@ -1174,18 +1015,44 @@ final class LocalVaultDurabilityTests: XCTestCase {
         try FileManager.default.removeItem(at: target)
         try FileManager.default.copyItem(at: fixture, to: target)
     }
+}
 
-    private func replacementMarker(on database: SQLiteArchiveDatabase) throws -> String {
-        try database.withConnection { db in
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(db, "SELECT marker FROM replacement_probe LIMIT 1;", -1, &statement, nil) == SQLITE_OK,
-                  sqlite3_step(statement) == SQLITE_ROW,
-                  let cString = sqlite3_column_text(statement, 0) else {
-                throw DurabilityPragmaError.unreadable("replacement_probe")
-            }
-            return String(cString: cString)
+/// Different valid SQLite fixture used for actual same-path replacement
+/// faults. Checkpointed (TRUNCATE) so the main file alone carries the
+/// marker; copying only the main file yields a readable replacement.
+func makeReplacementSQLiteFixture(at url: URL, marker: String) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    var db: OpaquePointer?
+    guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
+        throw DurabilityPragmaError.unreadable("open replacement fixture \(url.path)")
+    }
+    defer { sqlite3_close(db) }
+    guard sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil) == SQLITE_OK else {
+        throw DurabilityPragmaError.unreadable("replacement WAL \(url.path)")
+    }
+    let sanitized = marker.replacingOccurrences(of: "'", with: "")
+    let sql = "CREATE TABLE IF NOT EXISTS replacement_probe(marker TEXT); DELETE FROM replacement_probe; INSERT INTO replacement_probe VALUES('\(sanitized)');"
+    guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+        throw DurabilityPragmaError.unreadable("replacement content \(url.path)")
+    }
+    var checkpoint: OpaquePointer?
+    defer { sqlite3_finalize(checkpoint) }
+    guard sqlite3_prepare_v2(db, "PRAGMA wal_checkpoint(TRUNCATE);", -1, &checkpoint, nil) == SQLITE_OK,
+          sqlite3_step(checkpoint) == SQLITE_ROW else {
+        throw DurabilityPragmaError.unreadable("replacement checkpoint \(url.path)")
+    }
+}
+
+func replacementMarker(on database: SQLiteArchiveDatabase) throws -> String {
+    try database.withConnection { db in
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, "SELECT marker FROM replacement_probe LIMIT 1;", -1, &statement, nil) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW,
+              let cString = sqlite3_column_text(statement, 0) else {
+            throw DurabilityPragmaError.unreadable("replacement_probe")
         }
+        return String(cString: cString)
     }
 }
 
@@ -1249,20 +1116,14 @@ private func durabilitySyncEvent(kind: String, url: URL) -> String {
 }
 
 private func recordingSeam(log: FlushLog) -> LocalVaultFlushSeam {
-    let live = LocalVaultFlushSeam.live
-    return LocalVaultFlushSeam(
-        deviceIDOf: live.deviceIDOf,
-        inodeOf: live.inodeOf,
-        filesystemTypeOf: live.filesystemTypeOf,
-        filesystemTypeOfDescriptor: live.filesystemTypeOfDescriptor,
-        synchronize: { _, url, isDirectory in
-            log.append("sync \(isDirectory ? "dir" : "file") \(url.path)")
-        },
-        drainDeviceQueue: { _, url, isDirectory in
-            log.append("drain \(isDirectory ? "dir" : "file") \(url.path)")
-        },
-        checkCancellation: live.checkCancellation
-    )
+    var seam = LocalVaultFlushSeam.live
+    seam.synchronize = { _, url, isDirectory in
+        log.append("sync \(isDirectory ? "dir" : "file") \(url.path)")
+    }
+    seam.drainDeviceQueue = { _, url, isDirectory in
+        log.append("drain \(isDirectory ? "dir" : "file") \(url.path)")
+    }
+    return seam
 }
 
 private enum DurabilityPragmaError: Error {
