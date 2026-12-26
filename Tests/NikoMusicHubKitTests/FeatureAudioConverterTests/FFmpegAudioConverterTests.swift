@@ -59,42 +59,6 @@ final class FFmpegAudioConverterTests: XCTestCase {
         XCTAssertEqual(result.outputURL.lastPathComponent, "Source File - 44100Hz 24bit.wav")
     }
 
-    func testUsesSixteenBitPCMCodec() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let sourceURL = directory.appendingPathComponent("Source File.wav")
-        let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
-        try writeTestWAV(to: sourceURL, sampleRate: 44100, bitDepth: 16, channelCount: 1)
-        var preset = AudioPreset.cubaseDefault
-        preset.bitDepth = 16
-
-        let runner = ScriptedProcessRunner { request in
-            try writeTestWAV(
-                to: URL(fileURLWithPath: request.arguments.last ?? ""),
-                sampleRate: 44100,
-                bitDepth: 16,
-                channelCount: 1
-            )
-            return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
-        }
-        let converter = FFmpegAudioConverter(
-            ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
-            runner: runner
-        )
-
-        _ = try await converter.convert(
-            ConversionRequest(
-                sourceURL: sourceURL,
-                outputDirectory: outputDirectory,
-                preset: preset,
-                sourceType: .wav
-            )
-        )
-
-        XCTAssertEqual(runner.requests.first?.arguments.dropLast().last, "pcm_s16le")
-    }
-
     func testNonZeroExitThrowsConversionError() async throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -165,130 +129,96 @@ final class FFmpegAudioConverterTests: XCTestCase {
         XCTAssertFalse(try outputDirectoryContainsTemporaryWAV(outputDirectory))
     }
 
-    func testUsesThirtyTwoBitPCMCodecForThePresetTheConverterOffers() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
+    func testUsesTheMatchingPCMCodecForEachBitDepthTheConverterOffers() async throws {
+        for (bitDepth, codec) in [(16, "pcm_s16le"), (32, "pcm_s32le")] {
+            let directory = try makeTemporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
 
-        let sourceURL = directory.appendingPathComponent("Source File.wav")
-        let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
-        try writeTestWAV(to: sourceURL, sampleRate: 44100, bitDepth: 16, channelCount: 1)
-        var preset = AudioPreset.cubaseDefault
-        preset.bitDepth = 32
+            let sourceURL = directory.appendingPathComponent("Source File.wav")
+            let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
+            try writeTestWAV(to: sourceURL, sampleRate: 44100, bitDepth: 16, channelCount: 1)
+            var preset = AudioPreset.cubaseDefault
+            preset.bitDepth = bitDepth
 
-        let runner = ScriptedProcessRunner { request in
-            try writeTestWAV(
-                to: URL(fileURLWithPath: request.arguments.last ?? ""),
-                sampleRate: 44100,
-                bitDepth: 32,
-                channelCount: 1
+            let runner = ScriptedProcessRunner { request in
+                try writeTestWAV(
+                    to: URL(fileURLWithPath: request.arguments.last ?? ""),
+                    sampleRate: 44100,
+                    bitDepth: bitDepth,
+                    channelCount: 1
+                )
+                return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
+            }
+            let converter = FFmpegAudioConverter(
+                ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
+                runner: runner
             )
-            return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
+
+            let result = try await converter.convert(
+                ConversionRequest(
+                    sourceURL: sourceURL,
+                    outputDirectory: outputDirectory,
+                    preset: preset,
+                    sourceType: .wav
+                )
+            )
+
+            XCTAssertEqual(runner.requests.first?.arguments.dropLast().last, codec)
+            XCTAssertEqual(result.spec.bitDepth, bitDepth)
         }
-        let converter = FFmpegAudioConverter(
-            ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
-            runner: runner
-        )
-
-        let result = try await converter.convert(
-            ConversionRequest(
-                sourceURL: sourceURL,
-                outputDirectory: outputDirectory,
-                preset: preset,
-                sourceType: .wav
-            )
-        )
-
-        XCTAssertEqual(runner.requests.first?.arguments.dropLast().last, "pcm_s32le")
-        XCTAssertEqual(result.spec.bitDepth, 32)
     }
 
     func testPreserveMonoStereoProbesFFmpegWhenNativeCannotReadSource() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let cases: [(name: String, probeLine: String, channels: UInt32)] = [
+            ("Mono Source", "44100 Hz, mono, fltp", 1),
+            ("Quad Source", "48000 Hz, quad, fltp", 2),
+        ]
+        for testCase in cases {
+            let directory = try makeTemporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
 
-        let sourceURL = directory.appendingPathComponent("Mono Source.mp3")
-        let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
-        try Data("source".utf8).write(to: sourceURL)
-        let runner = ScriptedProcessRunner { request in
-            if request.arguments.last == sourceURL.path {
-                return ExternalProcessResult(
-                    exitCode: 1,
-                    standardOutput: "",
-                    standardError: "Input #0, mp3, from 'Mono Source.mp3':\n  Stream #0:0: Audio: mp3, 44100 Hz, mono, fltp"
+            let sourceURL = directory.appendingPathComponent("\(testCase.name).mp3")
+            let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
+            try Data("source".utf8).write(to: sourceURL)
+            let runner = ScriptedProcessRunner { request in
+                if request.arguments.last == sourceURL.path {
+                    return ExternalProcessResult(
+                        exitCode: 1,
+                        standardOutput: "",
+                        standardError: "Input #0, mp3, from '\(testCase.name).mp3':\n  Stream #0:0: Audio: mp3, \(testCase.probeLine)"
+                    )
+                }
+
+                try writeTestWAV(
+                    to: URL(fileURLWithPath: request.arguments.last ?? ""),
+                    sampleRate: 44100,
+                    bitDepth: 24,
+                    channelCount: testCase.channels
                 )
+                return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
             }
-
-            try writeTestWAV(
-                to: URL(fileURLWithPath: request.arguments.last ?? ""),
-                sampleRate: 44100,
-                bitDepth: 24,
-                channelCount: 1
+            let converter = FFmpegAudioConverter(
+                ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
+                runner: runner
             )
-            return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
-        }
-        let converter = FFmpegAudioConverter(
-            ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
-            runner: runner
-        )
 
-        let result = try await converter.convert(
-            ConversionRequest(
-                sourceURL: sourceURL,
-                outputDirectory: outputDirectory,
-                preset: .cubaseDefault,
-                sourceType: .mp3
-            )
-        )
-
-        XCTAssertEqual(runner.requests.count, 2)
-        XCTAssertEqual(runner.requests[0].arguments, ["-hide_banner", "-nostdin", "-i", sourceURL.path])
-        let channelArgumentIndex = try XCTUnwrap(runner.requests[1].arguments.firstIndex(of: "-ac"))
-        XCTAssertEqual(runner.requests[1].arguments[channelArgumentIndex + 1], "1")
-        XCTAssertEqual(result.spec.channelCount, 1)
-    }
-
-    func testPreserveMonoStereoTreatsOtherFFmpegLayoutAsStereo() async throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let sourceURL = directory.appendingPathComponent("Quad Source.mp3")
-        let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
-        try Data("source".utf8).write(to: sourceURL)
-        let runner = ScriptedProcessRunner { request in
-            if request.arguments.last == sourceURL.path {
-                return ExternalProcessResult(
-                    exitCode: 1,
-                    standardOutput: "",
-                    standardError: "Input #0, mp3, from 'Quad Source.mp3':\n  Stream #0:0: Audio: aac (LC), 48000 Hz, quad, fltp"
+            let result = try await converter.convert(
+                ConversionRequest(
+                    sourceURL: sourceURL,
+                    outputDirectory: outputDirectory,
+                    preset: .cubaseDefault,
+                    sourceType: .mp3
                 )
-            }
-
-            try writeTestWAV(
-                to: URL(fileURLWithPath: request.arguments.last ?? ""),
-                sampleRate: 44100,
-                bitDepth: 24,
-                channelCount: 2
             )
-            return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
+
+            XCTAssertEqual(runner.requests.count, 2, testCase.name)
+            XCTAssertEqual(
+                runner.requests[0].arguments, ["-hide_banner", "-nostdin", "-i", sourceURL.path], testCase.name
+            )
+            let channelArgumentIndex = try XCTUnwrap(runner.requests[1].arguments.firstIndex(of: "-ac"))
+            XCTAssertEqual(runner.requests[1].arguments[channelArgumentIndex + 1], "\(testCase.channels)", testCase.name)
+            XCTAssertEqual(result.spec.channelCount, Int(testCase.channels), testCase.name)
         }
-        let converter = FFmpegAudioConverter(
-            ffmpegURL: URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
-            runner: runner
-        )
-
-        let result = try await converter.convert(
-            ConversionRequest(
-                sourceURL: sourceURL,
-                outputDirectory: outputDirectory,
-                preset: .cubaseDefault,
-                sourceType: .mp3
-            )
-        )
-
-        XCTAssertEqual(runner.requests.count, 2)
-        let channelArgumentIndex = try XCTUnwrap(runner.requests[1].arguments.firstIndex(of: "-ac"))
-        XCTAssertEqual(runner.requests[1].arguments[channelArgumentIndex + 1], "2")
-        XCTAssertEqual(result.spec.channelCount, 2)
     }
 
     private func outputDirectoryContainsTemporaryWAV(_ outputDirectory: URL) throws -> Bool {

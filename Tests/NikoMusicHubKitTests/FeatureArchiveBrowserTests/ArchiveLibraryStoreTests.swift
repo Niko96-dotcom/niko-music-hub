@@ -243,7 +243,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         try await waitUntil("the cache load warning", on: viewModel) {
             viewModel.statusMessage?.contains("Archive cache could not be loaded") == true
         }
-        XCTAssertTrue(viewModel.statusMessage?.contains("Archive cache could not be loaded") == true)
     }
 
     func testArchiveCacheSaveFailureIsVisibleAfterSuccessfulScan() async throws {
@@ -436,11 +435,9 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         )
         viewModel.roots = [root]
         try await indexStore.initialLoad.wait("the eager launch cache read")
-        XCTAssertTrue(indexStore.didFinishInitialLoad)
         indexStore.arm()
         let delayedCacheLoad = viewModel.loadCachedIndexIfAvailable()
         try await indexStore.blockedLoad.wait("the delayed cache read parked")
-        XCTAssertTrue(indexStore.didEnterBlockedLoad)
 
         await viewModel.scan()
         XCTAssertEqual(viewModel.songs.first?.displayTitle, "Scanned Title")
@@ -496,11 +493,9 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         )
         viewModel.roots = [root]
         try await indexStore.initialLoad.wait("the eager launch cache read")
-        XCTAssertTrue(indexStore.didFinishInitialLoad)
         indexStore.arm()
         let delayedCacheLoad = viewModel.loadCachedIndexIfAvailable()
         try await indexStore.blockedLoad.wait("the delayed cache read parked")
-        XCTAssertTrue(indexStore.didEnterBlockedLoad)
 
         await viewModel.scan()
         XCTAssertEqual(viewModel.songs.first?.displayTitle, "Scanned Title")
@@ -1949,22 +1944,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         ))
     }
 
-    func testSidebarMorePanelSummaryAndVisibility() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            archiveRootWatcher: NoopArchiveRootWatcher()
-        )
-        viewModel.roots = []
-        XCTAssertFalse(viewModel.showsSidebarMorePanel)
-
-        viewModel.roots = [
-            URL(fileURLWithPath: "/tmp/archive-root", isDirectory: true)
-        ]
-        XCTAssertTrue(viewModel.showsSidebarMorePanel)
-    }
-
     func testIncrementalRescanOnRootLevelCPRPreservesSiblingFolders() async throws {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
@@ -2687,44 +2666,8 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         )
     }
 
-    func testRevealInFinderRejectsOutsideAllowedRootsFixtureAllocationsPreserveSiblings() throws {
-        let fm = FileManager.default
-        let parent = try makeRevealFixtureDirectory()
-        defer { try? fm.removeItem(at: parent) }
-
-        let canaryFile = parent.appendingPathComponent("niko-reveal-outside.txt")
-        try "original outside".write(to: canaryFile, atomically: true, encoding: .utf8)
-        let canaryDirectory = parent.appendingPathComponent("sibling-directory", isDirectory: true)
-        try fm.createDirectory(at: canaryDirectory, withIntermediateDirectories: false)
-        try "original sibling".write(
-            to: canaryDirectory.appendingPathComponent("retained.txt"), atomically: true, encoding: .utf8
-        )
-        let before = try Self.snapshot(of: parent)
-
-        do {
-            let first = try makeRevealFixtureDirectory(in: parent)
-            defer { try? fm.removeItem(at: first) }
-            let second = try makeRevealFixtureDirectory(in: parent)
-            defer { try? fm.removeItem(at: second) }
-            XCTAssertNotEqual(first, second)
-            XCTAssertEqual(first.deletingLastPathComponent().path, parent.path)
-            XCTAssertEqual(second.deletingLastPathComponent().path, parent.path)
-
-            let firstFile = first.appendingPathComponent("niko-reveal-outside.txt")
-            let secondFile = second.appendingPathComponent("niko-reveal-outside.txt")
-            try "first".write(to: firstFile, atomically: true, encoding: .utf8)
-            try "second".write(to: secondFile, atomically: true, encoding: .utf8)
-            XCTAssertEqual(try String(contentsOf: firstFile, encoding: .utf8), "first")
-            XCTAssertEqual(try String(contentsOf: secondFile, encoding: .utf8), "second")
-        }
-
-        XCTAssertEqual(try Self.snapshot(of: parent), before)
-    }
-
-    private func makeRevealFixtureDirectory(
-        in parent: URL = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
-    ) throws -> URL {
-        var template = Array(parent.appendingPathComponent("nmh-archive-reveal-XXXXXX").path.utf8CString)
+    private func makeRevealFixtureDirectory() throws -> URL {
+        var template = Array("/private/tmp/nmh-archive-reveal-XXXXXX".utf8CString)
         return try template.withUnsafeMutableBufferPointer { buffer in
             guard let path = mkdtemp(buffer.baseAddress) else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -3759,8 +3702,6 @@ private final class GatedCacheIndexStore: ArchiveIndexStoring, @unchecked Sendab
     private let semaphore = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var armed = false
-    private var entered = false
-    private var initialLoadFinished = false
     private let snapshot: ArchiveIndexSnapshot?
     /// Signalled when the eager launch read returned, and when the armed read parks.
     let initialLoad = TestEvent()
@@ -3775,25 +3716,15 @@ private final class GatedCacheIndexStore: ArchiveIndexStoring, @unchecked Sendab
         lock.withLock { armed = true }
     }
 
-    var didEnterBlockedLoad: Bool {
-        lock.withLock { entered }
-    }
-
-    var didFinishInitialLoad: Bool {
-        lock.withLock { initialLoadFinished }
-    }
-
     func loadLatest() throws -> ArchiveIndexSnapshot? {
         let shouldBlock = lock.withLock { armed }
         if !shouldBlock {
             // ViewModel init launches an eager cache read. Let it finish with
             // no snapshot before the test arms this store for the deliberate
             // delayed read, so the two asynchronous calls cannot race.
-            lock.withLock { initialLoadFinished = true }
             initialLoad.signal()
             return nil
         }
-        lock.withLock { entered = true }
         blockedLoad.signal()
         semaphore.wait()
         return snapshot

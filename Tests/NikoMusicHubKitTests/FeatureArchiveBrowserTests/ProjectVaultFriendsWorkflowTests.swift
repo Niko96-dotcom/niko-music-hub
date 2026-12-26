@@ -702,7 +702,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         )
         let dryRun = ArchiveVaultController.restoreCompletedMessage(dryRunOpen: true)
         XCTAssertEqual(dryRun, "Restored and verified in Active Projects. Dry run: not sent to a DAW.")
-        XCTAssertFalse(dryRun.contains("Sent to its DAW"))
     }
 
     func testPersistedVerifiedActiveReconstructsReadyToFreeSpaceAfterFreshViewModel() async throws {
@@ -778,11 +777,9 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(presentation.transferState, .awaitingProviderDurability)
         XCTAssertEqual(presentation.state, .archiving)
         XCTAssertEqual(presentation.statusLabel, "Waiting for upload")
-        XCTAssertFalse(presentation.statusLabel.contains("Archived"))
         XCTAssertNotEqual(presentation.primaryAction, .restoreAndOpen)
         XCTAssertEqual(ProjectVaultCardPresentation.transferStatusLabel(.awaitingProviderDurability), "Waiting for upload")
         XCTAssertEqual(ProjectVaultCardPresentation.transferStatusLabel(.promotingArchiveGeneration), "Finalizing Vault copy")
-        XCTAssertFalse(ProjectVaultCardPresentation.transferStatusLabel(.awaitingProviderDurability).contains("Archived"))
     }
 
     func testKeepLocalAndPauseSuppressReadyToFreeSpaceOffer() async throws {
@@ -804,7 +801,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         XCTAssertEqual(pinned.state, .keepLocal)
         XCTAssertEqual(pinned.primaryAction, .openInCubase)
         XCTAssertFalse(pinned.isReadyToFreeSpace)
-        XCTAssertNotEqual(pinned.primaryAction, .freeUpSpace)
 
         viewModel.vault.setProjectKeepLocal(false, for: readySong)
         await viewModel.vault.refreshProjectVaultSnapshots()
@@ -814,7 +810,6 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
         viewModel.vault.refreshProjectVaultPresentationContext()
         let paused = try XCTUnwrap(viewModel.vault.projectVaultPresentation(for: readySong))
         XCTAssertFalse(paused.isReadyToFreeSpace)
-        XCTAssertNotEqual(paused.primaryAction, .freeUpSpace)
         XCTAssertEqual(paused.state, .active)
         XCTAssertEqual(paused.primaryAction, .openInCubase)
         XCTAssertFalse(paused.statusLabel.contains("Ready to free space"))
