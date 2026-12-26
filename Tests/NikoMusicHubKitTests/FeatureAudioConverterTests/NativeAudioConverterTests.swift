@@ -9,12 +9,7 @@ final class NativeAudioConverterTests: XCTestCase {
 
         let sourceURL = directory.appendingPathComponent("Short Source.wav")
         let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
-        try writeTestWAV(
-            to: sourceURL,
-            sampleRate: 48000,
-            bitDepth: 16,
-            channelCount: 2
-        )
+        try writeNoise(to: sourceURL, settings: pcm(48_000, 16, 2), frameCount: 2_048)
 
         let converter = NativeAudioConverter()
         let result = try await converter.convert(
@@ -74,17 +69,6 @@ final class NativeAudioConverterTests: XCTestCase {
     func testBufferSizeDoesNotChangeTheOutput() async throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        func pcm(_ sampleRate: Double, _ bitDepth: Int, _ channels: Int, isFloat: Bool = false) -> [String: Any] {
-            [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: channels,
-                AVLinearPCMBitDepthKey: bitDepth,
-                AVLinearPCMIsFloatKey: isFloat,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false
-            ]
-        }
         let sources: [(name: String, settings: [String: Any])] = [
             ("stereo16.wav", pcm(44_100, 16, 2)),
             ("mono24.wav", pcm(48_000, 24, 1)),
@@ -125,6 +109,18 @@ final class NativeAudioConverterTests: XCTestCase {
                 }
             }
         }
+    }
+
+    private func pcm(_ sampleRate: Double, _ bitDepth: Int, _ channels: Int, isFloat: Bool = false) -> [String: Any] {
+        [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: bitDepth,
+            AVLinearPCMIsFloatKey: isFloat,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
     }
 
     private func writeNoise(to url: URL, settings: [String: Any], frameCount: AVAudioFrameCount) throws {
@@ -196,61 +192,6 @@ final class NativeAudioConverterTests: XCTestCase {
             includingPropertiesForKeys: nil
         )
         .contains { $0.lastPathComponent.hasSuffix(".tmp.wav") }
-    }
-
-    private func writeTestWAV(
-        to url: URL,
-        sampleRate: Int,
-        bitDepth: Int,
-        channelCount: AVAudioChannelCount
-    ) throws {
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: Double(sampleRate),
-            AVNumberOfChannelsKey: Int(channelCount),
-            AVLinearPCMBitDepthKey: bitDepth,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false
-        ]
-        let file = try AVAudioFile(forWriting: url, settings: settings)
-        let frameCount: AVAudioFrameCount = 2_048
-        guard let buffer = AVAudioPCMBuffer(
-            pcmFormat: file.processingFormat,
-            frameCapacity: frameCount
-        ) else {
-            XCTFail("Could not create source audio buffer")
-            return
-        }
-
-        buffer.frameLength = frameCount
-        fill(buffer)
-        try file.write(from: buffer)
-    }
-
-    private func fill(_ buffer: AVAudioPCMBuffer) {
-        let frameLength = Int(buffer.frameLength)
-        let channelCount = Int(buffer.format.channelCount)
-
-        if let channels = buffer.floatChannelData {
-            for channel in 0..<channelCount {
-                for frame in 0..<frameLength {
-                    channels[channel][frame] = Float(frame % 64) / 64.0
-                }
-            }
-        } else if let channels = buffer.int16ChannelData {
-            for channel in 0..<channelCount {
-                for frame in 0..<frameLength {
-                    channels[channel][frame] = Int16(frame % Int(Int16.max))
-                }
-            }
-        } else if let channels = buffer.int32ChannelData {
-            for channel in 0..<channelCount {
-                for frame in 0..<frameLength {
-                    channels[channel][frame] = Int32(frame % Int(Int16.max))
-                }
-            }
-        }
     }
 
     private func makeTemporaryDirectory() throws -> URL {

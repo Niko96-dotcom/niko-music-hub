@@ -10,10 +10,10 @@ final class FFmpegAudioConverterTests: XCTestCase {
 
         let sourceURL = directory.appendingPathComponent("Source File.wav")
         let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
-        try writeTestWAV(to: sourceURL, sampleRate: 44100, bitDepth: 16, channelCount: 2)
+        try TestWAV.write(to: sourceURL, sampleRate: 44100, bitDepth: 16, channelCount: 2)
 
         let runner = ScriptedProcessRunner { request in
-            try writeTestWAV(
+            try TestWAV.write(
                 to: URL(fileURLWithPath: request.arguments.last ?? ""),
                 sampleRate: 44100,
                 bitDepth: 24,
@@ -101,7 +101,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
         let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
         try Data("source".utf8).write(to: sourceURL)
         let runner = ScriptedProcessRunner { request in
-            try writeTestWAV(
+            try TestWAV.write(
                 to: URL(fileURLWithPath: request.arguments.last ?? ""),
                 sampleRate: 44100,
                 bitDepth: 24,
@@ -136,12 +136,12 @@ final class FFmpegAudioConverterTests: XCTestCase {
 
             let sourceURL = directory.appendingPathComponent("Source File.wav")
             let outputDirectory = directory.appendingPathComponent("out", isDirectory: true)
-            try writeTestWAV(to: sourceURL, sampleRate: 44100, bitDepth: 16, channelCount: 1)
+            try TestWAV.write(to: sourceURL, sampleRate: 44100, bitDepth: 16, channelCount: 1)
             var preset = AudioPreset.cubaseDefault
             preset.bitDepth = bitDepth
 
             let runner = ScriptedProcessRunner { request in
-                try writeTestWAV(
+                try TestWAV.write(
                     to: URL(fileURLWithPath: request.arguments.last ?? ""),
                     sampleRate: 44100,
                     bitDepth: bitDepth,
@@ -189,7 +189,7 @@ final class FFmpegAudioConverterTests: XCTestCase {
                     )
                 }
 
-                try writeTestWAV(
+                try TestWAV.write(
                     to: URL(fileURLWithPath: request.arguments.last ?? ""),
                     sampleRate: 44100,
                     bitDepth: 24,
@@ -238,60 +238,5 @@ final class FFmpegAudioConverterTests: XCTestCase {
             .appendingPathComponent("OutsideCubaseHubTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
-    }
-}
-
-private func writeTestWAV(
-    to url: URL,
-    sampleRate: Int,
-    bitDepth: Int,
-    channelCount: AVAudioChannelCount
-) throws {
-    let settings: [String: Any] = [
-        AVFormatIDKey: kAudioFormatLinearPCM,
-        AVSampleRateKey: Double(sampleRate),
-        AVNumberOfChannelsKey: Int(channelCount),
-        AVLinearPCMBitDepthKey: bitDepth,
-        AVLinearPCMIsFloatKey: false,
-        AVLinearPCMIsBigEndianKey: false,
-        AVLinearPCMIsNonInterleaved: false
-    ]
-    let file = try AVAudioFile(forWriting: url, settings: settings)
-    let frameCount: AVAudioFrameCount = 512
-    guard let buffer = AVAudioPCMBuffer(
-        pcmFormat: file.processingFormat,
-        frameCapacity: frameCount
-    ) else {
-        XCTFail("Could not create test WAV buffer")
-        return
-    }
-
-    buffer.frameLength = frameCount
-    fill(buffer)
-    try file.write(from: buffer)
-}
-
-private func fill(_ buffer: AVAudioPCMBuffer) {
-    let frameLength = Int(buffer.frameLength)
-    let channelCount = Int(buffer.format.channelCount)
-
-    if let channels = buffer.floatChannelData {
-        for channel in 0..<channelCount {
-            for frame in 0..<frameLength {
-                channels[channel][frame] = Float(frame % 32) / 32.0
-            }
-        }
-    } else if let channels = buffer.int16ChannelData {
-        for channel in 0..<channelCount {
-            for frame in 0..<frameLength {
-                channels[channel][frame] = Int16(frame % Int(Int16.max))
-            }
-        }
-    } else if let channels = buffer.int32ChannelData {
-        for channel in 0..<channelCount {
-            for frame in 0..<frameLength {
-                channels[channel][frame] = Int32(frame % Int(Int16.max))
-            }
-        }
     }
 }

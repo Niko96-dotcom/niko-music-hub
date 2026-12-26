@@ -16,7 +16,7 @@ final class AudioConverterCancelTests: XCTestCase {
         let second = directory.appendingPathComponent("Second.wav")
         let third = directory.appendingPathComponent("Third.wav")
         for url in [first, second, third] {
-            try writeTestWAV(to: url, bitDepth: 16)
+            try TestWAV.write(to: url, sampleRate: 44_100, bitDepth: 16, channelCount: 2)
         }
 
         let secondStarted = TestEvent()
@@ -29,7 +29,7 @@ final class AudioConverterCancelTests: XCTestCase {
                 secondStarted.signal()
                 try await runUntilCancelled()
             }
-            try writeTestWAV(to: outputURL, bitDepth: 24)
+            try TestWAV.write(to: outputURL, sampleRate: 44_100, bitDepth: 24, channelCount: 2)
             return ExternalProcessResult(exitCode: 0, standardOutput: "", standardError: "")
         }
         let inbox = RecordingOutputInboxStore()
@@ -88,7 +88,7 @@ final class AudioConverterCancelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let source = directory.appendingPathComponent("Long.wav")
         let outputFolder = directory.appendingPathComponent("out", isDirectory: true)
-        try writeTestWAV(to: source, bitDepth: 16)
+        try TestWAV.write(to: source, sampleRate: 44_100, bitDepth: 16, channelCount: 2)
         // Stand-in "ffmpeg": starts the temp output, then keeps running like a long file.
         let fakeFFmpeg = directory.appendingPathComponent("ffmpeg")
         try """
@@ -143,7 +143,7 @@ final class AudioConverterCancelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let source = directory.appendingPathComponent("Long.wav")
         let outputFolder = directory.appendingPathComponent("out", isDirectory: true)
-        try writeTestWAV(to: source, bitDepth: 16, frameCount: 44_100)
+        try TestWAV.write(to: source, sampleRate: 44_100, bitDepth: 16, channelCount: 2, frameCount: 44_100)
         let request = ConversionRequest(
             sourceURL: source,
             outputDirectory: outputFolder,
@@ -219,29 +219,4 @@ final class AudioConverterCancelTests: XCTestCase {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
-}
-
-private func writeTestWAV(to url: URL, bitDepth: Int, frameCount: AVAudioFrameCount = 512) throws {
-    let settings: [String: Any] = [
-        AVFormatIDKey: kAudioFormatLinearPCM,
-        AVSampleRateKey: 44100.0,
-        AVNumberOfChannelsKey: 2,
-        AVLinearPCMBitDepthKey: bitDepth,
-        AVLinearPCMIsFloatKey: false,
-        AVLinearPCMIsBigEndianKey: false,
-        AVLinearPCMIsNonInterleaved: false
-    ]
-    let file = try AVAudioFile(forWriting: url, settings: settings)
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount) else {
-        throw CocoaError(.fileWriteUnknown)
-    }
-    buffer.frameLength = frameCount
-    if let channels = buffer.floatChannelData {
-        for channel in 0..<Int(buffer.format.channelCount) {
-            for frame in 0..<Int(frameCount) {
-                channels[channel][frame] = Float(frame % 32) / 32.0
-            }
-        }
-    }
-    try file.write(from: buffer)
 }

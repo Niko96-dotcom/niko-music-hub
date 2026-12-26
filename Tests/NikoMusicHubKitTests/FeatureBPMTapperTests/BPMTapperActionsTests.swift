@@ -168,6 +168,11 @@ final class BPMTapperActionsTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(viewModel.displayedBPM), 120.0, accuracy: 0.001)
         XCTAssertEqual(viewModel.tapCount, 2)
         XCTAssertEqual(try fixture.store.listEntries(), [])
+        XCTAssertEqual(
+            fixture.preferences.data(forKey: fixture.store.corruptBackupKey),
+            Data("{not-json".utf8),
+            "confirmed Clear must preserve the exact malformed bytes"
+        )
     }
 
     // B1: a new Save backs up the bad bytes, then succeeds on fresh history.
@@ -214,28 +219,6 @@ final class BPMTapperActionsTests: XCTestCase {
         viewModel.resetTaps()
         XCTAssertEqual(viewModel.errorText, BPMTapperViewModel.corruptHistoryMessage)
         XCTAssertTrue(viewModel.hasCorruptHistory)
-    }
-
-    func testClearHistoryFromCorruptionBacksUpBadBytes() throws {
-        let fixture = CorruptHistoryFixture()
-        let viewModel = BPMTapperViewModel(
-            historyStore: fixture.store,
-            clipboard: FakeClipboard()
-        )
-        tap120BPM(on: viewModel)
-        XCTAssertThrowsError(try viewModel.loadHistory())
-
-        viewModel.clearHistory()
-
-        XCTAssertNil(viewModel.errorText)
-        XCTAssertFalse(viewModel.hasCorruptHistory)
-        XCTAssertEqual(
-            fixture.preferences.data(forKey: fixture.store.corruptBackupKey),
-            Data("{not-json".utf8),
-            "confirmed Clear must preserve the exact malformed bytes"
-        )
-        XCTAssertEqual(try XCTUnwrap(viewModel.displayedBPM), 120.0, accuracy: 0.001)
-        XCTAssertEqual(viewModel.tapCount, 2)
     }
 
     func testSaveWithFailedCorruptBackupKeepsCorruptHistoryMessage() {

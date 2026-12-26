@@ -137,38 +137,17 @@ final class SystemAudioTapInputLayoutTests: XCTestCase {
 }
 
 /// What a session handed to its callbacks.
-private final class DeliveryRecord: @unchecked Sendable {
-    struct Snapshot {
-        var pcm = 0
-        var structural = 0
-        var channels: AVAudioChannelCount = 0
-        var frames: AVAudioFrameCount = 0
-        var bytes: Int64 = 0
-        var sawNonZero = false
-        var generations: Set<Int> = []
-    }
-
-    private let lock = NSLock()
-    private var value = Snapshot()
-    /// Signals each buffer handed to `onPCM`, after the snapshot counts it.
+private struct DeliveryRecord {
+    /// Signals each buffer handed to `onPCM`.
     let pcmDelivered = TestEvent()
 
     var callbacks: RecorderBackendCallbacks {
         RecorderBackendCallbacks(
-            onPCM: { [self] generation, format, buffer, bytes in
-                let nonZero = RecorderPCMWriterPipeline.storesNonZeroSample(buffer, bitDepth: 24)
-                lock.withLock {
-                    value.pcm += 1
-                    value.channels = format.channelCount
-                    value.frames = buffer.frameLength
-                    value.bytes = bytes
-                    value.sawNonZero = value.sawNonZero || nonZero
-                    value.generations.insert(generation)
-                }
+            onPCM: { [pcmDelivered] _, _, _, _ in
                 pcmDelivered.signal()
                 return true
             },
-            onStructuralNoData: { [self] _ in lock.withLock { value.structural += 1 } },
+            onStructuralNoData: { _ in },
             onMetadata: { _ in },
             onRouteChange: {}
         )

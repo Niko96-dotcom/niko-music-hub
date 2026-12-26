@@ -829,14 +829,3 @@ final class AudioConverterViewModelTests: XCTestCase {
         return url
     }
 }
-
-private func makeResult(for request: ConversionRequest) -> ConversionResult {
-    ConversionResult(
-        sourceURL: request.sourceURL,
-        outputURL: request.outputDirectory
-            .appendingPathComponent(request.sourceURL.deletingPathExtension().lastPathComponent)
-            .appendingPathExtension("wav"),
-        spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: 2),
-        converterPath: .native
-    )
-}

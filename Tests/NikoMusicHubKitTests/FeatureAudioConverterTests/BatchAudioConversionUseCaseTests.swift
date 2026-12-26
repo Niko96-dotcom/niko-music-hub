@@ -222,18 +222,3 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         return directory
     }
 }
-
-private func makeResult(
-    for request: ConversionRequest,
-    converterPath: AudioConverterPath,
-    channelCount: Int = 2
-) -> ConversionResult {
-    ConversionResult(
-        sourceURL: request.sourceURL,
-        outputURL: request.outputDirectory
-            .appendingPathComponent(request.sourceURL.deletingPathExtension().lastPathComponent)
-            .appendingPathExtension("wav"),
-        spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: channelCount),
-        converterPath: converterPath
-    )
-}
