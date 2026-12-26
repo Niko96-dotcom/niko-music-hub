@@ -17,46 +17,22 @@ public enum AudioConverterSettingsError: LocalizedError, Equatable, Sendable {
 }
 
 public struct BatchAudioConversionUseCase: Sendable {
-    private let settingsStore: any SettingsStore
     private let outputInboxStore: any OutputInboxStore
     private let converterFactory: AudioConversionPipelineFactory
 
     public init(
-        settingsStore: any SettingsStore,
         outputInboxStore: any OutputInboxStore,
         converterFactory: @escaping AudioConversionPipelineFactory
     ) {
-        self.settingsStore = settingsStore
         self.outputInboxStore = outputInboxStore
         self.converterFactory = converterFactory
-    }
-
-    public func convert(
-        files: [BatchAudioConversionFile],
-        stopController: StopAfterCurrentController,
-        progress: BatchAudioConversionProgressHandler? = nil
-    ) async throws -> [BatchAudioConversionOutcome] {
-        guard !files.isEmpty else { return [] }
-        let settings: AppSettings
-        do {
-            settings = try settingsStore.loadSettings()
-        } catch {
-            throw AudioConverterSettingsError.unreadable
-        }
-        return try await convert(
-            files: files,
-            settings: settings,
-            stopController: stopController,
-            progress: progress
-        )
     }
 
     /// Explicit-snapshot entry point. The output destination, the converter
     /// factory, and every `ConversionRequest` in the run use this one snapshot, so a
     /// durable settings change that lands mid-run cannot silently re-target
     /// the remaining files. Callers holding durable truth at admission (the
-    /// converter pane) pass it here; direct callers keep the loading overload
-    /// above for compatibility.
+    /// converter pane) pass it here.
     public func convert(
         files: [BatchAudioConversionFile],
         settings: AppSettings,
@@ -72,13 +48,13 @@ public struct BatchAudioConversionUseCase: Sendable {
 
         for (index, file) in files.enumerated() {
             if Task.isCancelled {
-                let outcome = canceledOutcome(for: file, index: index, total: files.count)
+                let outcome = unrunOutcome(for: file, status: .canceled, index: index, total: files.count)
                 outcomes.append(outcome)
                 progress?(outcome.update)
                 continue
             }
             if stopController.isStopRequested {
-                let outcome = skippedOutcome(for: file, index: index, total: files.count)
+                let outcome = unrunOutcome(for: file, status: .skipped, index: index, total: files.count)
                 outcomes.append(outcome)
                 progress?(outcome.update)
                 continue
@@ -118,12 +94,12 @@ public struct BatchAudioConversionUseCase: Sendable {
                     overallProgress: overallProgress(completed: index + 1, total: files.count)
                 )
             } catch where error is CancellationError || Task.isCancelled {
-                outcome = canceledOutcome(for: file, index: index, total: files.count)
+                outcome = unrunOutcome(for: file, status: .canceled, index: index, total: files.count)
             } catch {
                 outcome = BatchAudioConversionOutcome(
                     file: file,
                     status: .failed(
-                        message: failureMessage(for: error),
+                        message: error.localizedDescription,
                         category: failureCategory(for: error)
                     ),
                     fileProgress: 1,
@@ -158,29 +134,18 @@ public struct BatchAudioConversionUseCase: Sendable {
         try outputInboxStore.addItem(item)
     }
 
-    private func skippedOutcome(
+    /// A file that did not run: `.skipped` after Stop After This File, or `.canceled` when the
+    /// run's Task was canceled while the file was in flight or still queued. Converters remove
+    /// their temp output on cancellation, so nothing reaches the inbox.
+    private func unrunOutcome(
         for file: BatchAudioConversionFile,
+        status: BatchAudioConversionStatus,
         index: Int,
         total: Int
     ) -> BatchAudioConversionOutcome {
         BatchAudioConversionOutcome(
             file: file,
-            status: .skipped,
-            fileProgress: 0,
-            overallProgress: overallProgress(completed: index + 1, total: total)
-        )
-    }
-
-    /// The file was in flight or still queued when the run's Task was canceled.
-    /// Converters remove their temp output on cancellation, so nothing reaches the inbox.
-    private func canceledOutcome(
-        for file: BatchAudioConversionFile,
-        index: Int,
-        total: Int
-    ) -> BatchAudioConversionOutcome {
-        BatchAudioConversionOutcome(
-            file: file,
-            status: .canceled,
+            status: status,
             fileProgress: 0,
             overallProgress: overallProgress(completed: index + 1, total: total)
         )
@@ -191,21 +156,13 @@ public struct BatchAudioConversionUseCase: Sendable {
         return Double(completed) / Double(total)
     }
 
-    private func failureMessage(for error: Error) -> String {
-        if let localizedError = error as? LocalizedError,
-           let description = localizedError.errorDescription {
-            return description
-        }
-        return error.localizedDescription
-    }
-
     /// Semantic category from the thrown error case, never from message text.
     private func failureCategory(for error: Error) -> AudioConversionFailureCategory? {
         (error as? AudioConversionError)?.failureCategory
     }
 
     private func handoffFailureMessage(for error: Error) -> String {
-        "Verified WAV ready, but Output Inbox could not save the handoff. \(failureMessage(for: error))"
+        "Verified WAV ready, but Output Inbox could not save the handoff. \(error.localizedDescription)"
     }
 }
 

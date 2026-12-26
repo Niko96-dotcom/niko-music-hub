@@ -115,11 +115,8 @@ private struct ArchiveSelectedSongActions {
 
     func openProject() {
         guard let song = viewModel.page.selectedSong else { return }
-        do {
-            try viewModel.fileAccess.openLatestCPR(for: song)
-        } catch {
-            // openError already set inside openLatestCPR
-        }
+        // openError is already set inside openLatestCPR.
+        try? viewModel.fileAccess.openLatestCPR(for: song)
     }
 
     func revealInFinder() {
@@ -512,9 +509,6 @@ private struct ArchiveBrowserPage: View {
         }
     }
 
-    /// Fullscreen detail reached from the board — back returns to the board.
-    /// The content column is width-capped and centered so a wide window reads
-    /// as one calm reading column instead of content pinned to the left edge.
     /// The restore sheet shows while a restore request waits; a system dismiss closes it.
     private var restoreRequestBinding: Binding<ProjectVaultRestoreRequest?> {
         Binding(
@@ -551,18 +545,6 @@ private struct ArchiveBrowserPage: View {
             .padding(.top, HubToolLayout.topPadding)
             .padding(.bottom, HubToolLayout.bottomPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else {
-            // Selection vanished (rescan/filter) — fall back to the board.
-            ArchiveBoardView(
-                viewModel: viewModel,
-                projectionCache: boardProjectionCache,
-                onChooseRoot: chooseRoot,
-                keyboardFocus: $keyboardFocus
-            )
-                .padding(.horizontal, HubToolLayout.horizontalPadding)
-                .padding(.top, HubToolLayout.topPadding)
-                .padding(.bottom, HubToolLayout.bottomPadding)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 

@@ -29,10 +29,8 @@ final class DownloaderHelperToolResolverTests: XCTestCase {
             ffmpeg: URL(fileURLWithPath: "/custom/bin/ffmpeg"),
             ytDlp: URL(fileURLWithPath: "/custom/bin/yt-dlp")
         )
-        let directories = DownloaderHelperToolResolver.helperSearchDirectories(
-            settings: settings,
-            locator: locator(executables: ["/custom/bin/yt-dlp", "/custom/bin/ffmpeg"])
-        )
+        let directories = locator(executables: ["/custom/bin/yt-dlp", "/custom/bin/ffmpeg"])
+            .searchDirectories(settings: settings)
         let paths = Set(directories.map(\.path))
         XCTAssertTrue(paths.contains("/custom/bin"))
         XCTAssertTrue(paths.contains("/fixture/bin"))

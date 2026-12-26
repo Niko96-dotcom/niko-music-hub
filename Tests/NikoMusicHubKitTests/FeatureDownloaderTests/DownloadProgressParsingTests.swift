@@ -34,6 +34,6 @@ final class DownloadProgressParsingTests: XCTestCase {
     }
 
     func testParseNormalizedProgressFromNIKOProgressMarker() {
-        XCTAssertEqual(DownloaderUseCase.parseProgress(from: "NIKO_PROGRESS: 45.2%") ?? -1, 0.452, accuracy: 0.0001)
+        XCTAssertEqual(DownloaderProgressParsing.parseNormalizedProgress(from: "NIKO_PROGRESS: 45.2%") ?? -1, 0.452, accuracy: 0.0001)
     }
 }

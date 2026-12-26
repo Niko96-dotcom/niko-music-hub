@@ -89,11 +89,8 @@ public struct ConversionResult: Equatable, Sendable {
 public enum AudioConversionError: LocalizedError, Equatable, Sendable {
     case unsupportedSourceType(URL)
     case sourceFileMissing(URL)
-    case unreadableSource(URL)
-    case outputDirectoryUnavailable(URL)
     case unsupportedBitDepth(Int)
     case missingFFmpeg(message: String)
-    case outputSpecMismatch(expected: WAVOutputSpec, actual: WAVOutputSpec)
     case conversionFailed(String)
     case verificationFailed(String)
 
@@ -103,16 +100,10 @@ public enum AudioConversionError: LocalizedError, Equatable, Sendable {
             return "\(url.lastPathComponent) is not a supported audio file."
         case let .sourceFileMissing(url):
             return "Source file does not exist: \(url.path)"
-        case let .unreadableSource(url):
-            return "Source file could not be opened: \(url.path)"
-        case let .outputDirectoryUnavailable(url):
-            return "Output folder is unavailable: \(url.path)"
         case let .unsupportedBitDepth(bitDepth):
             return "\(bitDepth)-bit WAV output is not supported."
         case let .missingFFmpeg(message):
             return message
-        case let .outputSpecMismatch(expected, actual):
-            return "Expected \(expected.sampleRate)Hz \(expected.bitDepth)bit \(expected.channelCount)ch WAV, got \(actual.sampleRate)Hz \(actual.bitDepth)bit \(actual.channelCount)ch."
         case let .conversionFailed(reason):
             return "Audio conversion failed: \(reason)"
         case let .verificationFailed(reason):
@@ -129,10 +120,7 @@ public enum AudioConversionError: LocalizedError, Equatable, Sendable {
             return .verificationFailed
         case .unsupportedSourceType,
              .sourceFileMissing,
-             .unreadableSource,
-             .outputDirectoryUnavailable,
              .unsupportedBitDepth,
-             .outputSpecMismatch,
              .conversionFailed:
             return nil
         }

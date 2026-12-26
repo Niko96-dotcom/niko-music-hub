@@ -243,40 +243,38 @@ public final class CoreAudioTapAdapter: @unchecked Sendable, AudioCapturePort {
     }
 
     public func stopRecording() async throws -> RecorderResult {
-        while true {
-            let action = stateLock.withLock { () -> StopAction in
-                switch state {
-                case .idle:
-                    return .noRecording
-                case let .starting(context, _):
-                    state = .starting(context, autoStopRequested: true)
-                    return .cancelStart(context)
-                case let .recording(context):
-                    return .awaitStop(beginStopLocked(context: context).task)
-                case let .stopping(_, flight):
-                    return .awaitStop(flight.task)
-                case let .completed(result):
-                    return .returnCompleted(result)
-                case let .failed(error):
-                    state = .idle
-                    return .returnFailure(error)
-                }
+        let action = stateLock.withLock { () -> StopAction in
+            switch state {
+            case .idle:
+                return .noRecording
+            case let .starting(context, _):
+                state = .starting(context, autoStopRequested: true)
+                return .cancelStart(context)
+            case let .recording(context):
+                return .awaitStop(beginStopLocked(context: context).task)
+            case let .stopping(_, flight):
+                return .awaitStop(flight.task)
+            case let .completed(result):
+                return .returnCompleted(result)
+            case let .failed(error):
+                state = .idle
+                return .returnFailure(error)
             }
+        }
 
-            switch action {
-            case let .cancelStart(context):
-                await context.session.cancelStart()
-                await context.waitUntilStartFinishes()
-                throw CancellationError()
-            case let .awaitStop(task):
-                return try await task.value
-            case let .returnCompleted(result):
-                return result
-            case let .returnFailure(error):
-                throw error
-            case .noRecording:
-                throw RecorderError.apiError("No active recording")
-            }
+        switch action {
+        case let .cancelStart(context):
+            await context.session.cancelStart()
+            await context.waitUntilStartFinishes()
+            throw CancellationError()
+        case let .awaitStop(task):
+            return try await task.value
+        case let .returnCompleted(result):
+            return result
+        case let .returnFailure(error):
+            throw error
+        case .noRecording:
+            throw RecorderError.apiError("No active recording")
         }
     }
 
@@ -334,9 +332,6 @@ public final class CoreAudioTapAdapter: @unchecked Sendable, AudioCapturePort {
     private func mapRecordingError(_ error: Error) -> RecorderError {
         if let error = error as? RecorderError {
             return error
-        }
-        if let error = error as? SystemAudioTapError {
-            return RecorderError.apiError(error.localizedDescription)
         }
         return RecorderError.apiError(error.localizedDescription)
     }

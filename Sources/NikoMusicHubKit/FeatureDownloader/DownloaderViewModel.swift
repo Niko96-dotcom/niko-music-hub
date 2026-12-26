@@ -12,20 +12,6 @@ public enum DownloadState: Equatable {
     /// yt-dlp cannot run: missing, outdated or broken. The card follows the status.
     case ytDlpUnavailable(HelperToolStatus)
     case failed(String)
-
-    public static func == (lhs: DownloadState, rhs: DownloadState) -> Bool {
-        switch (lhs, rhs) {
-        case (.idle, .idle): return true
-        case (.checkingURL, .checkingURL): return true
-        case (.readyToDownload, .readyToDownload): return true
-        case (.downloading, .downloading): return true
-        case (.completed, .completed): return true
-        case (.canceled, .canceled): return true
-        case let (.ytDlpUnavailable(lhsStatus), .ytDlpUnavailable(rhsStatus)): return lhsStatus == rhsStatus
-        case let (.failed(lhsMsg), .failed(rhsMsg)): return lhsMsg == rhsMsg
-        default: return false
-        }
-    }
 }
 
 @MainActor

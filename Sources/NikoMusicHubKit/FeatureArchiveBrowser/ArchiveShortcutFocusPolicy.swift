@@ -8,7 +8,7 @@ import SwiftUI
 enum ArchiveShortcutFocusPolicy {
     static func allowsSongShortcuts(archiveFocused: Bool, firstResponder: NSResponder?) -> Bool {
         guard archiveFocused, let firstResponder else { return false }
-        return !(firstResponder is NSTextView) && !(firstResponder is NSTextField)
+        return !Self.isTextEditing(firstResponder)
     }
 
     static func allowsSongShortcuts(archiveFocused: Bool) -> Bool {
@@ -25,11 +25,7 @@ enum ArchiveShortcutFocusPolicy {
         // NSApp is nil in plain XCTest hosts — never force-unwrap.
         guard let window = NSApp?.keyWindow ?? NSApp?.mainWindow else { return }
         let first = window.firstResponder
-        let needsClaim =
-            first == nil
-            || first is NSTextView
-            || first is NSTextField
-            || first is NSSearchField
+        let needsClaim = first == nil || Self.isTextEditing(first)
         if needsClaim {
             _ = window.makeFirstResponder(window.contentView)
         }
@@ -110,7 +106,7 @@ enum ArchiveShortcutFocusPolicy {
     }
 
     static func isTextEditing(_ responder: NSResponder?) -> Bool {
-        responder is NSTextView || responder is NSTextField || responder is NSSearchField
+        responder is NSTextView || responder is NSTextField
     }
 
     @MainActor

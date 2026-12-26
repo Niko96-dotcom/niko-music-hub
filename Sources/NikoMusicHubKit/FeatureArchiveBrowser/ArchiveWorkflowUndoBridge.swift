@@ -179,7 +179,7 @@ final class ArchiveWorkflowUndoBridgeView: NSView {
             // Scrub its registrations from the old window manager first so a
             // later window undo cannot revert this pane while another tool
             // shows (the shell keeps panes mounted and only flips isActive).
-            self.viewModel?.metadata.unbindWindowUndoManager()
+            self.viewModel?.metadata.bindWindowUndoManager(nil)
         }
         self.viewModel = viewModel
         self.isActive = isActive
@@ -222,7 +222,7 @@ final class ArchiveWorkflowUndoBridgeView: NSView {
         // so a later window undo cannot revert this pane (or cancel a Project
         // Vault transfer) while another tool shows. Only our target is
         // removed; other targets (e.g. text editing) are left intact.
-        viewModel?.metadata.unbindWindowUndoManager()
+        viewModel?.metadata.bindWindowUndoManager(nil)
     }
 
     /// Primary native route: bind the window's EXISTING undo manager (when
@@ -234,7 +234,7 @@ final class ArchiveWorkflowUndoBridgeView: NSView {
         if isActive, let windowManager = window?.undoManager {
             viewModel.metadata.bindWindowUndoManager(windowManager)
         } else {
-            viewModel.metadata.unbindWindowUndoManager()
+            viewModel.metadata.bindWindowUndoManager(nil)
         }
     }
 
@@ -263,7 +263,7 @@ final class ArchiveWorkflowUndoBridgeView: NSView {
     private func detachFromStaleWindow() {
         if attachedWindow != nil { detach() }
         chainResponder.hostWindow = nil
-        viewModel?.metadata.unbindWindowUndoManager()
+        viewModel?.metadata.bindWindowUndoManager(nil)
     }
 }
 

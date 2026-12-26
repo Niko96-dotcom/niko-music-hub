@@ -28,7 +28,7 @@ final class DownloadProgressActivityTests: XCTestCase {
         for line in Array(repeating: "NIKO_PROGRESS:  0.1%", count: 5) + Array(repeating: "NIKO_PROGRESS:  N/A%", count: 5) {
             clock.advance(by: DownloadStallMonitor.stallWindowSeconds - 1)
             monitor.recordActivity(line: line)
-            XCTAssertFalse(monitor.checkStalled())
+            XCTAssertNil(monitor.stallFailureMessage())
         }
     }
 

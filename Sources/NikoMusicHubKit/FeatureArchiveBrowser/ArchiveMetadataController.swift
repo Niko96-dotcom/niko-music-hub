@@ -147,13 +147,6 @@ final class ArchiveMetadataController: ObservableObject {
         boundWindowUndoManager = manager
     }
 
-    func unbindWindowUndoManager() {
-        if let old = boundWindowUndoManager {
-            old.removeAllActions(withTarget: undoTarget)
-        }
-        boundWindowUndoManager = nil
-    }
-
     // MARK: - Notes edits (normalized once, single atomic commit)
 
     func updateVirtualTitle(for song: Song, title: String) {
@@ -202,17 +195,8 @@ final class ArchiveMetadataController: ObservableObject {
         for song: Song,
         virtualTitle: String,
         aliasesText: String,
-        appNote: String
-    ) -> MetadataCommitOutcome {
-        applySongNotes(for: song, virtualTitle: virtualTitle, aliasesText: aliasesText, appNote: appNote, registerUndo: true)
-    }
-
-    private func applySongNotes(
-        for song: Song,
-        virtualTitle: String,
-        aliasesText: String,
         appNote: String,
-        registerUndo: Bool
+        registerUndo: Bool = true
     ) -> MetadataCommitOutcome {
         let trimmedTitle = virtualTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNote = appNote.trimmingCharacters(in: .whitespacesAndNewlines)

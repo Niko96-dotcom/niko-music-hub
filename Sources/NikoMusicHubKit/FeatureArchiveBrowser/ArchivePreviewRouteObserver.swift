@@ -25,14 +25,6 @@ import Foundation
 ///   headphones in also pausing is the documented trade-off.
 @MainActor
 final class ArchivePreviewRouteObserver {
-    /// Reason for a route change. Only unplug-like disappearances pause.
-    enum RouteChangeReason: Equatable, Sendable {
-        /// Output device disappeared (headphone unplug). Pauses playback.
-        case oldDeviceUnavailable
-        /// Any other route event. Ignored; playback continues.
-        case other
-    }
-
     private weak var player: ArchivePreviewPlayer?
     private let notificationCenter: NotificationCenter
     private var configurationObservation: AnyCancellable?
@@ -56,10 +48,10 @@ final class ArchivePreviewRouteObserver {
         if installation == nil {
             configurationObservation = notificationCenter.publisher(for: Notification.Name.AVAudioEngineConfigurationChange)
                 .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.handleRouteChange(.oldDeviceUnavailable) }
+                .sink { [weak self] _ in self?.handleRouteChange() }
             let outputChanged: @Sendable () -> Void = { [weak self] in
                 Task { @MainActor [weak self] in
-                    self?.handleRouteChange(.oldDeviceUnavailable)
+                    self?.handleRouteChange()
                 }
             }
             installation = Task { [weak self, listenerQueue] in
@@ -77,8 +69,7 @@ final class ArchivePreviewRouteObserver {
     }
 
     /// Test hook and signal entry point. Pauses on unplug; never clears the session.
-    func handleRouteChange(_ reason: RouteChangeReason) {
-        guard reason == .oldDeviceUnavailable else { return }
+    func handleRouteChange() {
         player?.pause()
     }
 

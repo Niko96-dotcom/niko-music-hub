@@ -80,8 +80,6 @@ final class ProjectVaultOperationCoordinator: ObservableObject {
     /// Drain hook (recovery scheduling) after the last operation finishes.
     var onQueueDrained: (@MainActor () async -> Void)?
 
-    init() {}
-
     /// `queueTask`/`retryTasks` are Sendable task handles and `Task.cancel()`
     /// is thread-safe, so `deinit` cancels them directly with no
     /// actor-isolated method call. When the owning view model releases this
@@ -344,14 +342,6 @@ final class ProjectVaultOperationCoordinator: ObservableObject {
     func cancelPendingRetry(for songID: String) {
         retryTasks.removeValue(forKey: songID)?.cancel()
         retryAttemptCounts.removeValue(forKey: songID)
-    }
-
-    /// Record a successful transfer: the retry budget and any capacity
-    /// postponement are released.
-    func noteSuccessfulTransfer(for songID: String) {
-        retryTasks.removeValue(forKey: songID)?.cancel()
-        retryAttemptCounts.removeValue(forKey: songID)
-        capacityPostponedSongIDs.remove(songID)
     }
 
     func noteCapacityPostponed(songID: String) {

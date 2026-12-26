@@ -75,13 +75,10 @@ public struct AudioConversionPipeline: AudioConverting, Sendable {
 
         switch conversionError {
         case .unsupportedSourceType,
-             .unreadableSource,
-             .outputSpecMismatch,
              .conversionFailed,
              .verificationFailed:
             return true
         case .sourceFileMissing,
-             .outputDirectoryUnavailable,
              .unsupportedBitDepth,
              .missingFFmpeg:
             return false

@@ -18,7 +18,7 @@ final class ArchivePreviewRouteObserverTests: XCTestCase {
         session.audition(song: fixture.song, openSong: {})
         try await ready(session.player)
         XCTAssertTrue(session.isPlaying, "Precondition: fixture preview is playing before the route change")
-        session.routeObserver?.handleRouteChange(.oldDeviceUnavailable)
+        session.routeObserver?.handleRouteChange()
         XCTAssertFalse(session.isPlaying)
         XCTAssertFalse(session.player.playbackIntentActive)
         XCTAssertNotNil(session.preview, "Unplug pauses; it must not clear the persistent session")

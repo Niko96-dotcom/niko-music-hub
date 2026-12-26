@@ -202,7 +202,7 @@ public struct ProjectVaultRecoveryService: Sendable {
         let supportDirectory = supportBase
             .appendingPathComponent("Isolated", isDirectory: true)
             .appendingPathComponent(sanitizedPathComponent(suiteName), isDirectory: true)
-        if isSymlink(at: supportDirectory) {
+        if ProjectVaultRecoveryBundle.isSymlink(at: supportDirectory) {
             throw ProjectVaultRecoveryBundle.BundleError
                 .recoveryDestinationOccupied(
                     "symlink destination refused: \(supportDirectory.path)"
@@ -237,23 +237,18 @@ public struct ProjectVaultRecoveryService: Sendable {
         // read-only DB integrity) before staging anything, and refuses an
         // occupied destination without touching it. Bundle originals are never
         // modified.
-        let staged: ProjectVaultRecoveryBundle.RecoveryImportResult
-        do {
-            staged = try ProjectVaultRecoveryBundle.importBundle(
-                from: bundleURL,
-                to: supportDirectory
-            )
-        } catch {
-            // Backend removes only its own staged files on failure; the owned
-            // directory is removed only while still empty.
-            throw error
-        }
+        // It removes only its own staged files on failure; the owned
+        // directory is removed only while still empty.
+        let staged = try ProjectVaultRecoveryBundle.importBundle(
+            from: bundleURL,
+            to: supportDirectory
+        )
         var ownedFiles: [URL] = [staged.databaseURL]
         var completed = false
         defer {
             if !completed {
                 for owned in ownedFiles {
-                    if !isSymlink(at: owned) {
+                    if !ProjectVaultRecoveryBundle.isSymlink(at: owned) {
                         try? FileManager.default.removeItem(at: owned)
                     }
                 }
@@ -271,7 +266,7 @@ public struct ProjectVaultRecoveryService: Sendable {
             recoveredDatabaseFileName,
             isDirectory: false
         )
-        if FileManager.default.fileExists(atPath: finalDatabaseURL.path) || isSymlink(at: finalDatabaseURL) {
+        if FileManager.default.fileExists(atPath: finalDatabaseURL.path) || ProjectVaultRecoveryBundle.isSymlink(at: finalDatabaseURL) {
             throw ProjectVaultRecoveryServiceError.recoveryDestinationOccupied(finalDatabaseURL.path)
         }
         do {
@@ -317,10 +312,6 @@ public struct ProjectVaultRecoveryService: Sendable {
             databaseURL: finalDatabaseURL,
             settings: staged.settings
         )
-    }
-
-    private static func isSymlink(at url: URL) -> Bool {
-        (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil
     }
 
     /// Same sanitization `AppComposition` applies to isolated suite directory

@@ -66,10 +66,6 @@ struct SongDetailView: View {
         return [folder, application].compactMap { $0 }.joined(separator: " · ")
     }
 
-    private var rankedPreviews: [PreviewCandidate] {
-        liveSong.previewCandidates
-    }
-
     private var mainPreviewCandidate: PreviewCandidate? {
         guard let id = liveSong.mainPreviewCandidateID else { return nil }
         return liveSong.previewCandidates.first(where: { $0.id == id })
@@ -578,13 +574,13 @@ struct SongDetailView: View {
 
     @ViewBuilder
     private var alternatePreviewsSection: some View {
-        let alternates = ArchivePreviewCandidateFilter.candidates(rankedPreviews, matching: previewFilter)
-        let folderLabels = ArchivePreviewCandidateFilter.folderLabels(for: rankedPreviews, relativeTo: liveSong.folderPath)
+        let alternates = ArchivePreviewCandidateFilter.candidates(liveSong.previewCandidates, matching: previewFilter)
+        let folderLabels = ArchivePreviewCandidateFilter.folderLabels(for: liveSong.previewCandidates, relativeTo: liveSong.folderPath)
         let page = ArchivePreviewCandidatePagination.page(
             from: alternates,
             requestedIndex: previewCandidatePage
         )
-        if rankedPreviews.isEmpty {
+        if liveSong.previewCandidates.isEmpty {
             Text("No previews").foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: HubDesignSystem.Spacing.controlGap) {
@@ -719,9 +715,6 @@ struct SongDetailView: View {
 
     // MARK: - Actions
 
-    /// NMH-048: autosave unsaved title/aliases/note drafts for the previous
-    /// song before replacing the fields with the next song, then reset the
-    /// per-song workspace state.
     private func setCollaborator(_ collaborator: Collaborator, isOn: Bool) {
         var ids = liveSong.collaboratorIDs
         if isOn {

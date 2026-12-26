@@ -7,7 +7,6 @@ public enum RecordingDisplayState: Equatable {
     case incompatibleMacOS(version: String)
     case starting
     case recording
-    case reconnecting
     case stopping
     case error(RecorderError)
 
@@ -122,7 +121,7 @@ public final class AudioRecorderViewModel: ObservableObject {
 
     public var isCaptureActive: Bool {
         switch recordingState {
-        case .starting, .recording, .reconnecting:
+        case .starting, .recording:
             true
         default:
             false
@@ -272,8 +271,7 @@ public final class AudioRecorderViewModel: ObservableObject {
                     currentLevel = level
                 }
 
-                if !Task.isCancelled,
-                   recordingState == .recording || recordingState == .reconnecting {
+                if !Task.isCancelled, recordingState == .recording {
                     // The recording task already holds self; a separate task keeps
                     // stopRecording from awaiting the task it runs in.
                     Task { @MainActor in
@@ -294,10 +292,6 @@ public final class AudioRecorderViewModel: ObservableObject {
     }
 
     public func stopRecording() async {
-        await stopRecording(awaitingCurrentTask: true)
-    }
-
-    private func stopRecording(awaitingCurrentTask: Bool) async {
         guard isCaptureActive else { return }
         let wasStarting = recordingState == .starting
         stoppingBeforeCapture = wasStarting
@@ -308,16 +302,12 @@ public final class AudioRecorderViewModel: ObservableObject {
         do {
             let result = try await capturePort.stopRecording()
             taskToAwait?.cancel()
-            if awaitingCurrentTask {
-                await taskToAwait?.value
-            }
+            await taskToAwait?.value
             recordingTask = nil
             try await finalizeRecording(result)
         } catch is CancellationError {
             taskToAwait?.cancel()
-            if awaitingCurrentTask {
-                await taskToAwait?.value
-            }
+            await taskToAwait?.value
             recordingTask = nil
             currentLevel = nil
             if wasStarting {
@@ -329,16 +319,12 @@ public final class AudioRecorderViewModel: ObservableObject {
         } catch let recorderError as RecorderError {
             // The take stays registered for quit until its task has unwound (ADR-019).
             taskToAwait?.cancel()
-            if awaitingCurrentTask {
-                await taskToAwait?.value
-            }
+            await taskToAwait?.value
             recordingTask = nil
             presentFailure(recorderError)
         } catch {
             taskToAwait?.cancel()
-            if awaitingCurrentTask {
-                await taskToAwait?.value
-            }
+            await taskToAwait?.value
             recordingTask = nil
             presentFailure(RecorderError.verificationFailed(error.localizedDescription))
         }
@@ -346,7 +332,7 @@ public final class AudioRecorderViewModel: ObservableObject {
 
     private static func isActive(_ state: RecordingDisplayState) -> Bool {
         switch state {
-        case .starting, .recording, .reconnecting, .stopping: true
+        case .starting, .recording, .stopping: true
         default: false
         }
     }

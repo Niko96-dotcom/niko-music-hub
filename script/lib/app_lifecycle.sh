@@ -13,30 +13,6 @@ NMH_ROOT_DIR="$(cd "$NMH_SCRIPT_DIR/.." && pwd)"
 
 # MARK: Release constants
 
-nmh_json_value() {
-  /usr/bin/python3 - "$1" "$2" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as handle:
-    value = json.load(handle)
-for component in sys.argv[2].split("."):
-    value = value[int(component)] if isinstance(value, list) else value[component]
-if isinstance(value, bool):
-    print("true" if value else "false")
-elif value is None:
-    print("")
-elif isinstance(value, (dict, list)):
-    print(json.dumps(value, sort_keys=True))
-else:
-    print(value)
-PY
-}
-
-nmh_json_lint() {
-  /usr/bin/python3 -m json.tool "$1" >/dev/null
-}
-
 nmh_release_version() {
   local version_file="${NMH_VERSION_FILE:-$NMH_ROOT_DIR/VERSION}" version
   [[ -f "$version_file" ]] || { echo "missing canonical VERSION file: $version_file" >&2; return 1; }
@@ -182,23 +158,6 @@ nmh_bundle_id() {
       ;;
   esac
   printf '%s\n' "$bundle_id"
-}
-
-nmh_git_commit() { git -C "$NMH_ROOT_DIR" rev-parse HEAD; }
-nmh_git_short_commit() { git -C "$NMH_ROOT_DIR" rev-parse --short=12 HEAD; }
-nmh_git_build_number() { git -C "$NMH_ROOT_DIR" rev-list --count HEAD; }
-
-# Resolve any commit-ish (full/short SHA, HEAD, ref, historical commit) to its
-# canonical full SHA, verifying it is an actual commit object (not blob/tree).
-# Rejects missing objects before any evidence is trusted. Uses --verify with
-# end-of-options safe input so option-like values cannot escape.
-nmh_resolve_commit() {
-  local input="${1:?missing commit}" full=""
-  full="$(git -C "$NMH_ROOT_DIR" rev-parse --verify --end-of-options "$input^{commit}" 2>/dev/null)" || {
-    echo "unknown commit object: $input" >&2
-    return 1
-  }
-  printf '%s\n' "$full"
 }
 
 # The strict E2E gate reads the app's window through accessibility, which macOS
@@ -402,7 +361,6 @@ path.write_bytes(plistlib.dumps(info))
 PY
   nmh_write_entitlements "$target_dir/fixture.entitlements" || return 1
   nmh_sign_bundle - "$NMH_ISOLATED_APP_BUNDLE" "$NMH_ISOLATED_APP_BUNDLE/Contents/Frameworks/Sparkle.framework" "$target_dir/fixture.entitlements" || return 1
-  NMH_ISOLATED_SETTINGS_SUITE="$suite"
 }
 
 # Forget a throwaway settings suite completely: `defaults delete` only empties the domain, and the
@@ -558,8 +516,6 @@ PLIST
 
 nmh_build_bundle() {
   cd "$NMH_ROOT_DIR"
-  # A later isolated copy must clone the new build rather than reuse an older fixture copy.
-  unset NMH_ISOLATED_SETTINGS_SUITE
 
   local build_dir build_binary
   # NOTE: --show-bin-path only PRINTS the path — it does not compile. Build first,

@@ -79,7 +79,7 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
         do {
             let processTap = try createProcessTap()
             tapID = processTap.id
-            let outputDevice = try readDefaultSystemOutputDevice()
+            let outputDevice = try hal.readDefaultSystemOutputDevice()
             anchorDeviceID = outputDevice.id
             aggregateDeviceID = try createAggregateDevice(
                 tapUID: processTap.uid,
@@ -208,10 +208,6 @@ final class SystemAudioProcessTapSession: @unchecked Sendable, RecorderCaptureBa
             throw SystemAudioTapError.osStatus(status, context: "Could not read \(device) input streams")
         }
         return channels
-    }
-
-    private func readDefaultSystemOutputDevice() throws -> (id: AudioObjectID, uid: String) {
-        try hal.readDefaultSystemOutputDevice()
     }
 
     private func installIOProc(deviceID: AudioObjectID) throws {

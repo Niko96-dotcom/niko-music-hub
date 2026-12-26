@@ -118,10 +118,6 @@ final class DownloadStallMonitor: @unchecked Sendable {
         }
     }
 
-    func checkStalled() -> Bool {
-        stallFailureMessage() != nil
-    }
-
     /// The failure message when the current phase has been silent past its
     /// window, else nil. Phase and silence are read together.
     func stallFailureMessage() -> String? {

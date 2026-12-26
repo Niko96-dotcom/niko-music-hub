@@ -124,20 +124,9 @@ public enum StemRole: String, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
 
-    public var typicalFileNames: [String] {
-        [rawValue, "\(rawValue)_1", "\(rawValue).stem"]
-    }
-
     public static func role(for filename: String) -> StemRole? {
         let lowercased = filename.lowercased()
-        for role in StemRole.allCases {
-            for name in role.typicalFileNames {
-                if lowercased.hasPrefix(name) {
-                    return role
-                }
-            }
-        }
-        return nil
+        return StemRole.allCases.first { lowercased.hasPrefix($0.rawValue) }
     }
 }
 

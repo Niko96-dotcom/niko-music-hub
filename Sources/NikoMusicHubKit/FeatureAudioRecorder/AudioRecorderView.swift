@@ -69,16 +69,14 @@ public struct AudioRecorderView: View {
     @ViewBuilder
     private var saveConfirmationBanner: some View {
         if viewModel.showSaveConfirmation, let url = viewModel.lastRecordedURL {
-            VStack(alignment: .leading, spacing: HubDesignSystem.Spacing.inlineGap) {
-                // Narrow-main-column adaptation: at the 1020pt minimum width
-                // the recorder column is ~300pt, so the wide row reports its
-                // genuine unconstrained ideal (fixedSize labels/buttons) and
-                // ViewThatFits falls through to the stacked arrangement
-                // instead of crushing the text and wrapping buttons tall.
-                ViewThatFits(in: .horizontal) {
-                    saveBannerWideRow(for: url)
-                    saveBannerNarrowStack(for: url)
-                }
+            // Narrow-main-column adaptation: at the 1020pt minimum width
+            // the recorder column is ~300pt, so the wide row reports its
+            // genuine unconstrained ideal (fixedSize labels/buttons) and
+            // ViewThatFits falls through to the stacked arrangement
+            // instead of crushing the text and wrapping buttons tall.
+            ViewThatFits(in: .horizontal) {
+                saveBannerWideRow(for: url)
+                saveBannerNarrowStack(for: url)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -225,58 +223,55 @@ public struct AudioRecorderView: View {
     }
 
     private var controlSection: some View {
-        ZStack {
-            Button {
-                toggleRecording()
-            } label: {
-                HStack(spacing: 8) {
-                    if viewModel.isCaptureActive {
-                        Circle()
-                            .fill(HubDesignSystem.Palette.danger)
-                            .frame(width: 10, height: 10)
-                            .animation(
-                                reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true),
-                                value: viewModel.isRecording
-                            )
-                    }
-                    Label(
-                        viewModel.isCaptureActive ? "Stop" : "Record",
-                        systemImage: viewModel.isCaptureActive ? "stop.fill" : "record.circle"
-                    )
-                    .font(HubDesignSystem.Typography.body())
-                    .fontWeight(.semibold)
+        Button {
+            toggleRecording()
+        } label: {
+            HStack(spacing: 8) {
+                if viewModel.isCaptureActive {
+                    Circle()
+                        .fill(HubDesignSystem.Palette.danger)
+                        .frame(width: 10, height: 10)
+                        .animation(
+                            reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true),
+                            value: viewModel.isRecording
+                        )
                 }
-                .foregroundStyle(HubDesignSystem.Palette.canvas)
-                .frame(maxWidth: .infinity)
-                .frame(height: HubDesignSystem.Size.buttonMinHeight)
-                .padding(.horizontal, 12)
-                .contentShape(Rectangle())
+                Label(
+                    viewModel.isCaptureActive ? "Stop" : "Record",
+                    systemImage: viewModel.isCaptureActive ? "stop.fill" : "record.circle"
+                )
+                .font(HubDesignSystem.Typography.body())
+                .fontWeight(.semibold)
             }
-            .buttonStyle(.plain)
-            // NMH-142 (K11): FKA pattern from the BPM tap pad (NMH-029) — Tab
-            // lands here with a visible ring, Space toggles recording. Handling the
-            // key consumes it so the Button does not fire twice.
-            .focusable()
-            .focusEffectDisabled()
-            .focused($recordButtonFocused)
-            .onKeyPress(.space) {
-                guard isActiveTool else { return .ignored }
-                return .handledAfterViewUpdate { toggleRecording() }
-            }
-            .background {
-                RoundedRectangle(cornerRadius: HubDesignSystem.Radius.button, style: .continuous)
-                    .fill(viewModel.isCaptureActive ? HubDesignSystem.Palette.danger : HubDesignSystem.Palette.indicator)
-            }
-            .overlay {
-                if recordButtonFocused {
-                    RoundedRectangle(cornerRadius: HubDesignSystem.Radius.button, style: .continuous)
-                        .strokeBorder(HubDesignSystem.Palette.focus, lineWidth: 2)
-                }
-            }
-            .disabled(viewModel.recordingState == .stopping)
-            .accessibilityLabel(viewModel.isCaptureActive ? "Stop recording" : "Start recording")
-
+            .foregroundStyle(HubDesignSystem.Palette.canvas)
+            .frame(maxWidth: .infinity)
+            .frame(height: HubDesignSystem.Size.buttonMinHeight)
+            .padding(.horizontal, 12)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        // NMH-142 (K11): FKA pattern from the BPM tap pad (NMH-029) — Tab
+        // lands here with a visible ring, Space toggles recording. Handling the
+        // key consumes it so the Button does not fire twice.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($recordButtonFocused)
+        .onKeyPress(.space) {
+            guard isActiveTool else { return .ignored }
+            return .handledAfterViewUpdate { toggleRecording() }
+        }
+        .background {
+            RoundedRectangle(cornerRadius: HubDesignSystem.Radius.button, style: .continuous)
+                .fill(viewModel.isCaptureActive ? HubDesignSystem.Palette.danger : HubDesignSystem.Palette.indicator)
+        }
+        .overlay {
+            if recordButtonFocused {
+                RoundedRectangle(cornerRadius: HubDesignSystem.Radius.button, style: .continuous)
+                    .strokeBorder(HubDesignSystem.Palette.focus, lineWidth: 2)
+            }
+        }
+        .disabled(viewModel.recordingState == .stopping)
+        .accessibilityLabel(viewModel.isCaptureActive ? "Stop recording" : "Start recording")
     }
 
     /// Shared Record/Stop toggle for the capsule Button action and the FKA
@@ -570,8 +565,6 @@ public struct AudioRecorderView: View {
             return "Starting…"
         case .recording:
             return "Recording…"
-        case .reconnecting:
-            return "Reconnecting audio…"
         case .stopping:
             return "Stopping…"
         case .error(let error):
@@ -585,7 +578,7 @@ public struct AudioRecorderView: View {
             return HubDesignSystem.Palette.textSecondary
         case .permissionNeeded, .incompatibleMacOS:
             return HubDesignSystem.Colors.warning
-        case .starting, .reconnecting:
+        case .starting:
             return HubDesignSystem.Colors.warning
         case .recording, .stopping:
             return HubDesignSystem.Colors.success

@@ -273,7 +273,6 @@ struct ArchiveCatalogCoordinator {
                 diagnostics: diagnostics,
                 statusMessage: statusMessage,
                 scannedAt: scannedAt,
-                shouldPersistUserMetadata: false,
                 persistenceWarning: persistenceWarning,
                 announceCompletion: false
             )
@@ -285,13 +284,6 @@ struct ArchiveCatalogCoordinator {
         let diagnostics: ArchiveScanDiagnostics
         let statusMessage: String
         let scannedAt: Date
-        /// Retained for source compatibility. Always false: scans never write
-        /// song metadata values (P0 data-loss fix — a whole-catalog scan-time upsert
-        /// overwrote stored titles/notes/status whenever the metadata load
-        /// failed, and blocked the main actor on a full-table write). User
-        /// edits persist single rows via `persistUserMetadata`. The separate legacy
-        /// loose-project key migration moves raw rows atomically, without editing values.
-        let shouldPersistUserMetadata: Bool
         /// Non-nil when the metadata load behind this scan was degraded
         /// (unreadable store or corrupt rows). Nothing was overwritten.
         let persistenceWarning: String?
@@ -303,7 +295,6 @@ struct ArchiveCatalogCoordinator {
             diagnostics: ArchiveScanDiagnostics,
             statusMessage: String,
             scannedAt: Date,
-            shouldPersistUserMetadata: Bool = false,
             persistenceWarning: String? = nil,
             announceCompletion: Bool = false
         ) {
@@ -311,7 +302,6 @@ struct ArchiveCatalogCoordinator {
             self.diagnostics = diagnostics
             self.statusMessage = statusMessage
             self.scannedAt = scannedAt
-            self.shouldPersistUserMetadata = shouldPersistUserMetadata
             self.persistenceWarning = persistenceWarning
             self.announceCompletion = announceCompletion
         }
@@ -330,13 +320,12 @@ struct ArchiveCatalogCoordinator {
             globalWarnings: result.globalWarnings,
             skippedEntries: result.skippedEntries
         )
-        let built = buildDiagnostics(result: mergedResult, roots: roots, scannedAt: scannedAt)
+        let built = ArchiveScanDiagnosticsBuilder.build(result: mergedResult, roots: roots, scannedAt: scannedAt)
         return CatalogScanApplyResult(
             songs: merged.songs,
             diagnostics: built,
             statusMessage: built.compactSummaryLine,
             scannedAt: scannedAt,
-            shouldPersistUserMetadata: false,
             persistenceWarning: merged.persistenceWarning,
             announceCompletion: true
         )
@@ -385,7 +374,7 @@ struct ArchiveCatalogCoordinator {
             globalWarnings: incremental.result.globalWarnings,
             skippedEntries: incremental.result.skippedEntries
         )
-        let built = buildDiagnostics(result: mergedResult, roots: roots, scannedAt: scannedAt)
+        let built = ArchiveScanDiagnosticsBuilder.build(result: mergedResult, roots: roots, scannedAt: scannedAt)
         return IncrementalFilesystemApplyResult(
             songs: withMetadata.songs,
             diagnostics: ArchiveScanDiagnosticsBuilder.mergeIncremental(
@@ -521,23 +510,6 @@ struct ArchiveCatalogCoordinator {
         return !relative.contains("/") && ProjectFileFormat(url: URL(fileURLWithPath: path)) != nil
     }
 
-    func buildDiagnostics(
-        result: ScanResult,
-        roots: [URL],
-        scannedAt: Date
-    ) -> ArchiveScanDiagnostics {
-        ArchiveScanDiagnosticsBuilder.build(
-            result: result,
-            roots: roots,
-            scannedAt: scannedAt
-        )
-    }
-
-    /// Merge with integrity reporting. A throwing store yields an empty merge
-    /// plus "Song details could not be read; nothing was overwritten." A store
-    /// reporting corrupt rows merges the good rows and names the corrupt ones.
-    /// Either way nothing is written back: scans never persist metadata, so a
-    /// degraded load can never clobber stored titles/notes/status.
     /// Fail-closed edit gate (M1). Non-nil when an explicit edit for `songID`
     /// must be refused without touching SQLite: either the last metadata load
     /// failed (all in-memory values are incomplete) or this row is known
@@ -576,6 +548,11 @@ struct ArchiveCatalogCoordinator {
         return SongMetadataIntegrityCopy.corrupt(corrupt.map { integrity.name(for: $0) })
     }
 
+    /// Merge with integrity reporting. A throwing store yields an empty merge
+    /// plus "Song details could not be read; nothing was overwritten." A store
+    /// reporting corrupt rows merges the good rows and names the corrupt ones.
+    /// Either way nothing is written back: scans never persist metadata, so a
+    /// degraded load can never clobber stored titles/notes/status.
     func mergeUserMetadataWithReport(
         into scanned: [Song],
         collaborators: [Collaborator]

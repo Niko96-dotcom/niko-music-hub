@@ -323,10 +323,7 @@ final class ArchiveVaultObservation: ObservableObject {
         }
         if let transfer = snapshot.transfer {
             snapshotsByPath[Self.vaultCanonicalPath(transfer.sourceURL)] = snapshot
-            let terminalStates: Set<VaultTransferState> = [
-                .archiveVerified, .archivedLocal, .archivedOnlineOnly,
-            ]
-            if !terminalStates.contains(transfer.state)
+            if !VaultTransferOwnershipPolicy.isVerifiedTerminal(transfer.state)
                 || context?.generationReviewResolver?
                     .isBoundGenerationPath(
                         transfer.destinationURL,
@@ -378,11 +375,7 @@ final class ArchiveVaultObservation: ObservableObject {
         }
         return snapshots.filter { snapshot in
             guard let transfer = snapshot.transfer else { return false }
-            let isVerifiedTerminal = [
-                VaultTransferState.archiveVerified,
-                .archivedLocal,
-                .archivedOnlineOnly,
-            ].contains(transfer.state)
+            let isVerifiedTerminal = VaultTransferOwnershipPolicy.isVerifiedTerminal(transfer.state)
             let isDestructiveRecoveryHandle = transfer.state == .recoveryRequired
                 && (transfer.error?.origin == .removingActiveCopy
                     || transfer.error?.origin == .evictingProviderCache)
@@ -591,11 +584,8 @@ final class ArchiveVaultObservation: ObservableObject {
         let isDestinationPath = songPath == vaultCanonicalPath(transfer.destinationURL)
         guard isSourcePath || isDestinationPath else { return false }
 
-        let terminalDestinationBlocks = isDestinationPath && [
-            VaultTransferState.archiveVerified,
-            .archivedLocal,
-            .archivedOnlineOnly,
-        ].contains(transfer.state)
+        let terminalDestinationBlocks = isDestinationPath
+            && VaultTransferOwnershipPolicy.isVerifiedTerminal(transfer.state)
         let restoreBlocks = snapshot.restore.map {
             $0.failureReason == .archiveTransferBindingUnavailable
                 || $0.failureReason == .activeDestinationIntegrityMismatch
@@ -705,11 +695,8 @@ final class ArchiveVaultObservation: ObservableObject {
                 }
                 return restore
             }
-            let terminalStates: Set<VaultTransferState> = [
-                .archiveVerified, .archivedLocal, .archivedOnlineOnly,
-            ]
             let hasBoundTerminalGeneration = snapshot.transfer.map { transfer in
-                terminalStates.contains(transfer.state)
+                VaultTransferOwnershipPolicy.isVerifiedTerminal(transfer.state)
                     && context.generationReviewResolver?.isBoundGenerationPath(
                         transfer.destinationURL,
                         projectID: transfer.projectID,
@@ -717,7 +704,7 @@ final class ArchiveVaultObservation: ObservableObject {
                     ) == true
             } ?? false
             let hasUnsafeTransferGeneration = snapshot.transfer.map { transfer in
-                terminalStates.contains(transfer.state) && !hasBoundTerminalGeneration
+                VaultTransferOwnershipPolicy.isVerifiedTerminal(transfer.state) && !hasBoundTerminalGeneration
             } ?? false
             if hasBoundTerminalGeneration,
                let transfer = snapshot.transfer,

@@ -341,32 +341,26 @@ public struct DownloaderView: View {
 
     private func helperSection(status: HelperToolStatus) -> some View {
         StandardErrorCard(card: Self.helperCard(for: status)) { action in
-            switch action {
-            case .tryAgain:
-                viewModel.retryHelperSetup()
-            case .installHelperTools:
-                context.router.requestHelperToolSetup()
-            case .chooseToolPath:
-                viewModel.chooseYtDlpPath()
-            default:
-                break
-            }
+            handle(action, tryAgain: { viewModel.retryHelperSetup() })
         }
     }
 
     private func errorSection(message: String) -> some View {
-        let card = Self.errorCard(for: message)
-        return StandardErrorCard(card: card) { action in
-            switch action {
-            case .tryAgain:
-                viewModel.retryAfterFailure()
-            case .installHelperTools:
-                context.router.requestHelperToolSetup()
-            case .chooseToolPath:
-                viewModel.chooseYtDlpPath()
-            default:
-                break
-            }
+        StandardErrorCard(card: Self.errorCard(for: message)) { action in
+            handle(action, tryAgain: { viewModel.retryAfterFailure() })
+        }
+    }
+
+    private func handle(_ action: AppErrorCard.RecoveryActionType, tryAgain: () -> Void) {
+        switch action {
+        case .tryAgain:
+            tryAgain()
+        case .installHelperTools:
+            context.router.requestHelperToolSetup()
+        case .chooseToolPath:
+            viewModel.chooseYtDlpPath()
+        default:
+            break
         }
     }
 

@@ -569,8 +569,7 @@ final class ProjectVaultFriendsWorkflowTests: XCTestCase {
                 songs: viewModel.scannedSongs,
                 diagnostics: try XCTUnwrap(viewModel.scanDiagnostics),
                 statusMessage: "Fixture scan update",
-                scannedAt: Date(),
-                shouldPersistUserMetadata: false
+                scannedAt: Date()
             ),
             roots: viewModel.roots
         )

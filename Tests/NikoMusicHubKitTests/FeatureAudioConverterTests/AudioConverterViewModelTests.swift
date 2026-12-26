@@ -794,7 +794,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         return AudioConverterViewModel(
             context: context,
             batchUseCase: BatchAudioConversionUseCase(
-                settingsStore: context.settingsStore,
                 outputInboxStore: context.outputInbox.store,
                 converterFactory: { _ in converter }
             )

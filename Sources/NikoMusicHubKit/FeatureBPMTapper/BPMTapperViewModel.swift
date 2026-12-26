@@ -1,21 +1,12 @@
 import AppKit
 import Foundation
 
-public enum BPMTapperStatusKind: Equatable, Sendable {
-    case idle
-    case waitingForSecondTap
-    case firstEstimate
-    case stableEstimate
-    case longPauseReset
-    case outlierIgnored
-}
-
 @MainActor
 public final class BPMTapperViewModel: ObservableObject {
     @Published public private(set) var rawBPM: Double?
     @Published public private(set) var tapCount: Int
     @Published public private(set) var statusText: String
-    @Published public private(set) var statusKind: BPMTapperStatusKind
+    @Published public private(set) var statusKind: TempoEstimatorStatus
     @Published public private(set) var hasStartedRun: Bool
     @Published public private(set) var adjustment: BPMAdjustment = .original
     @Published public private(set) var historyEntries: [BPMHistoryEntry] = []
@@ -127,7 +118,7 @@ public final class BPMTapperViewModel: ObservableObject {
 
     public func copyDisplayedBPM() {
         guard let displayedBPM else { return }
-        clipboard.copyPlainNumber(formatBPM(displayedBPM))
+        clipboard.copyPlainNumber(Self.formattedBPM(displayedBPM))
         copyConfirmation = "BPM copied"
         copiedHistoryEntryID = nil
         saveConfirmation = nil
@@ -171,7 +162,7 @@ public final class BPMTapperViewModel: ObservableObject {
     }
 
     public func copySavedBPM(_ entry: BPMHistoryEntry) {
-        clipboard.copyPlainNumber(formatBPM(entry.bpm))
+        clipboard.copyPlainNumber(Self.formattedBPM(entry.bpm))
         copyConfirmation = "BPM copied"
         copiedHistoryEntryID = entry.id
         saveConfirmation = nil
@@ -246,29 +237,20 @@ public final class BPMTapperViewModel: ObservableObject {
     }
 
     private func applyStatus(from status: TempoEstimatorStatus) {
+        statusKind = status
         switch status {
         // Idle/stable carry no fact the readout does not already show (empty
         // status hides the header line); only transitions earn a line.
-        case .idle:
+        case .idle, .waitingForSecondTap, .stableEstimate:
             statusText = ""
-            statusKind = .idle
-        case .waitingForSecondTap:
-            statusText = ""
-            statusKind = .waitingForSecondTap
         case .firstEstimate:
             statusText = "First estimate — keep tapping"
-            statusKind = .firstEstimate
-        case .stableEstimate:
-            statusText = ""
-            statusKind = .stableEstimate
         case .longPauseReset:
             statusText = "New tap run started"
-            statusKind = .longPauseReset
         case .outlierIgnored:
             // The estimator leaves the tap out and the readout keeps its value;
             // a person tapping along does not need to be told.
             statusText = ""
-            statusKind = .outlierIgnored
         }
     }
 
@@ -282,10 +264,6 @@ public final class BPMTapperViewModel: ObservableObject {
         if !hasCorruptHistory {
             errorText = nil
         }
-    }
-
-    private func formatBPM(_ bpm: Double) -> String {
-        Self.formattedBPM(bpm)
     }
 
     /// Decoded history values are not range-checked, so guard the `Int`

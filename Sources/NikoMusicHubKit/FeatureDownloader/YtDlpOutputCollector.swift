@@ -53,7 +53,6 @@ final class YtDlpOutputCollector: @unchecked Sendable {
     private var candidatePathSet: Set<String> = []
     private var freshCandidatePaths: Set<String> = []
     private var alreadyExistingCandidatePaths: Set<String> = []
-    private var didReportCandidateLimit = false
     private var didExceedCandidateLimit = false
 
     init(
@@ -182,8 +181,7 @@ final class YtDlpOutputCollector: @unchecked Sendable {
                 freshCandidatePaths.insert(key)
             }
         }
-        if reachedCandidateLimit, !didReportCandidateLimit {
-            didReportCandidateLimit = true
+        if reachedCandidateLimit, !didExceedCandidateLimit {
             didExceedCandidateLimit = true
             progressHandler("Output path detection limit reached; additional paths were ignored.")
         }

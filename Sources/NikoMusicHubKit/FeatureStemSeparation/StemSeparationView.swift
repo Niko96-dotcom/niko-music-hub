@@ -114,36 +114,23 @@ public struct StemSeparationView: View {
 
     private var fileIntakeContent: some View {
         ViewThatFits(in: .horizontal) {
-            fileWideRow
-            fileCompactRow
+            fileRow(isCompact: false)
+            fileRow(isCompact: true)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Drop an audio file or choose a file to separate")
         .accessibilityHint("Accepts WAV, AIFF, MP3, M4A, or FLAC.")
     }
 
-    /// Wide file route: description flexes, buttons keep intrinsic width.
+    /// One file route in two widths: the description flexes (the compact one has a
+    /// concise empty-state title) and the buttons keep intrinsic width.
     /// `fixedSize(horizontal:)` on the buttons keeps the horizontal candidate
-    /// honest — it only fits when the full labels fit without wrapping.
-    private var fileWideRow: some View {
+    /// honest, since it only fits when the full labels fit without wrapping, and
+    /// the basename truncates instead of the buttons wrapping. The full format hint
+    /// stays in the visible caption and in the outer accessibility label/hint.
+    private func fileRow(isCompact: Bool) -> some View {
         HStack(spacing: HubDesignSystem.Spacing.inlineGap) {
-            fileDescription(isCompact: false)
-            chooseFileButton
-                .fixedSize(horizontal: true, vertical: false)
-            if viewModel.droppedFileURL != nil {
-                clearFileButton
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-        }
-    }
-
-    /// Compact file route: same single row with a concise empty-state title.
-    /// Buttons stay fixed-size so the basename truncates instead of the
-    /// buttons wrapping; the full format hint stays in the visible caption
-    /// and in the outer accessibility label/hint.
-    private var fileCompactRow: some View {
-        HStack(spacing: HubDesignSystem.Spacing.inlineGap) {
-            fileDescription(isCompact: true)
+            fileDescription(isCompact: isCompact)
             chooseFileButton
                 .fixedSize(horizontal: true, vertical: false)
             if viewModel.droppedFileURL != nil {

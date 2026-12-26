@@ -47,8 +47,6 @@ final class ArchiveVaultDialogsModel: ObservableObject {
     /// queued and no recovery is scheduled for the exiting app to cut off.
     private(set) var stoppedForQuit = false
 
-    init() {}
-
     /// `Task.cancel()` is thread-safe, so `deinit` cancels the capture directly.
     deinit {
         captureTask?.cancel()

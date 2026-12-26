@@ -290,8 +290,7 @@ public struct ProjectVaultCardPresentation: Equatable, Sendable {
             return
         }
         if let restore, restore.completedAt == nil, restore.error != nil,
-           restore.failureReason == nil,
-           restore.phase != .superseded {
+           restore.failureReason == nil {
             reviewAction = nil
             retryRestoreID = restore.id
             state = .needsAttention

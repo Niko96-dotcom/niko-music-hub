@@ -55,7 +55,7 @@ write_minimal_wav() {
   local seconds="${2:-0.1}"
   mkdir -p "$(dirname "$path")"
   /usr/bin/python3 - "$path" "$seconds" <<'PY'
-import struct, sys, wave
+import sys, wave
 path = sys.argv[1]
 seconds = float(sys.argv[2])
 # 1 kHz, 8-bit unsigned, mono: a long duration costs few bytes. 0x80 is silence for unsigned 8-bit PCM.
@@ -66,6 +66,13 @@ with wave.open(path, "w") as w:
     w.setframerate(1000)
     w.writeframes(b"\x80" * frames)
 PY
+}
+
+# Minimal MP3-like placeholder bytes for ranking tests (not a real decode target).
+write_placeholder_mp3() {
+  mkdir -p "$(dirname "$1")"
+  printf 'ID3' >"$1"
+  head -c 128 /dev/zero >>"$1"
 }
 
 write_placeholder_cpr() {
@@ -99,13 +106,7 @@ write_minimal_wav "$FIXTURE_ROOT/Preview Ranking Lab/Mixdown/Lab Song v3 mix.wav
 write_minimal_wav "$FIXTURE_ROOT/Preview Ranking Lab/Mixdown/Lab Song v2 mix.wav" 200
 write_minimal_wav "$FIXTURE_ROOT/Preview Ranking Lab/Mixdown/Lab Song v5 instr.wav" 200
 write_minimal_wav "$FIXTURE_ROOT/Preview Ranking Lab/Mixdown/Lab Song mix.mp3" 200
-/usr/bin/python3 - "$FIXTURE_ROOT/Preview Ranking Lab/Mixdown/Lab Song mix.mp3" <<'PY'
-import struct, sys
-path = sys.argv[1]
-# Minimal MP3-like placeholder bytes for ranking tests (not a real decode target).
-with open(path, "wb") as f:
-    f.write(b"ID3" + b"\x00" * 128)
-PY
+write_placeholder_mp3 "$FIXTURE_ROOT/Preview Ranking Lab/Mixdown/Lab Song mix.mp3"
 write_minimal_wav "$FIXTURE_ROOT/Preview Ranking Lab/Mixdown/Lab Song short clip.wav" 5
 
 # Equal Score Duration Tiebreak — same ranking signals except duration (tiebreak, not score bump)
@@ -122,12 +123,7 @@ write_minimal_wav "$FIXTURE_ROOT/Equal Score Version Tiebreak/Mixdown/Tie Song v
 # (non-wav placeholders skip duration reader so scores stay equal)
 write_placeholder_cpr "$FIXTURE_ROOT/Equal Score Extension Tiebreak/Equal Score Extension Tiebreak.cpr"
 write_minimal_wav "$FIXTURE_ROOT/Equal Score Extension Tiebreak/Mixdown/Tie Song mix.flac" 200
-/usr/bin/python3 - "$FIXTURE_ROOT/Equal Score Extension Tiebreak/Mixdown/Tie Song mix.mp3" <<'PY'
-import struct, sys
-path = sys.argv[1]
-with open(path, "wb") as f:
-    f.write(b"ID3" + b"\x00" * 128)
-PY
+write_placeholder_mp3 "$FIXTURE_ROOT/Equal Score Extension Tiebreak/Mixdown/Tie Song mix.mp3"
 
 # 90s Rave — maturity ladder: master beats session bounce; display title from preview
 write_placeholder_cpr "$FIXTURE_ROOT/90s Rave/90s Rave.cpr"

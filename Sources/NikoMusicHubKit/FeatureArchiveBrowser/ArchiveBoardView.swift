@@ -95,7 +95,7 @@ struct ArchiveBoardView: View {
         } trailing: {
             ArchiveBoardSearchField(
                 input: viewModel.browse.searchInput,
-                onEdit: { query in handleSearchEdit(query) },
+                onEdit: { viewModel.browse.setSearchQuery($0) },
                 isDisabled: viewModel.songs.isEmpty,
                 keyboardFocus: $keyboardFocus
             )
@@ -130,14 +130,6 @@ struct ArchiveBoardView: View {
     private func claimBoardKeyboardFocus() {
         ArchiveShortcutFocusPolicy.claimArchiveKeyFocus()
         keyboardFocus = .archive
-    }
-
-    private func handleSearchEdit(_ query: String) {
-        if query.isEmpty {
-            viewModel.browse.clearSearch()
-        } else {
-            viewModel.browse.setSearchQuery(query)
-        }
     }
 }
 

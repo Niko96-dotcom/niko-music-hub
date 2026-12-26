@@ -9,7 +9,7 @@ final class DownloadStallMonitorTests: XCTestCase {
         clock.advance(by: 119)
         monitor.recordActivity()
         clock.advance(by: 119)
-        XCTAssertFalse(monitor.checkStalled())
+        XCTAssertNil(monitor.stallFailureMessage())
     }
 
     func testSlowHintAfter30Seconds() {
@@ -18,13 +18,13 @@ final class DownloadStallMonitorTests: XCTestCase {
         monitor.recordActivity()
         clock.advance(by: 29)
         XCTAssertFalse(monitor.checkSlowHint())
-        XCTAssertFalse(monitor.checkStalled())
+        XCTAssertNil(monitor.stallFailureMessage())
         clock.advance(by: 1)
         XCTAssertTrue(monitor.checkSlowHint())
-        XCTAssertFalse(monitor.checkStalled())
+        XCTAssertNil(monitor.stallFailureMessage())
         clock.advance(by: 90)
         XCTAssertTrue(monitor.checkSlowHint())
-        XCTAssertTrue(monitor.checkStalled())
+        XCTAssertNotNil(monitor.stallFailureMessage())
     }
 
     func testPhaseClassificationOfYtDlpLines() {

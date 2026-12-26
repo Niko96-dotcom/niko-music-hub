@@ -97,7 +97,6 @@ enum RecordingOutputFile {
         // segments can never resolve against the CWD.
         var base = filename
         while base.hasSuffix(".") { base.removeLast() }
-        guard !base.isEmpty else { return "\(filename).wav" }
         if base.lowercased().hasSuffix(".wav") {
             return base
         }
@@ -124,8 +123,6 @@ enum RecordingOutputFile {
         if lastDot == filename.startIndex { return "" }
         let after = filename.index(after: lastDot)
         guard after != filename.endIndex else { return "" }
-        // Basenames carry no `/`, but stay lexical if one ever appears.
-        if filename[after...].contains("/") { return "" }
         return String(filename[after...])
     }
 
