@@ -72,7 +72,7 @@ struct OutputInboxInspectorView: View {
 
     private var headerBlock: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HubPageHeader("Output Inbox", statusText: displayPath(outputFolder), statusColor: HubDesignSystem.Palette.textTertiary) {
+            HubPageHeader("Output Inbox", statusText: HumanFriendlyPath.display(outputFolder), statusColor: HubDesignSystem.Palette.textTertiary) {
                 borderlessFolderButton
             }
             if let settingsError {
@@ -152,10 +152,6 @@ struct OutputInboxInspectorView: View {
         }
     }
 
-    private func displayPath(_ url: URL) -> String {
-        HumanFriendlyPath.display(url)
-    }
-
     @ViewBuilder
     private func itemRow(_ item: OutputInboxItem) -> some View {
         let card = itemCard(item)
@@ -189,7 +185,8 @@ struct OutputInboxInspectorView: View {
     private func itemCard(_ item: OutputInboxItem) -> some View {
         let isHovered = hoveredItemID == item.id
         let revealable = OutputHandoff.isRevealable(item)
-        let openable = OutputHandoff.isOpenable(item)
+        // Open and Reveal need the same ready file.
+        let openable = revealable
         // The inbox is a narrow rail: the file identity owns the first line and the
         // actions sit on their own line beneath it. Squeezing name + Reveal + Open
         // onto one line collapsed the filename to zero width at rail width.

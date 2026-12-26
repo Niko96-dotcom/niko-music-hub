@@ -417,6 +417,16 @@ public enum HubDesignSystem {
         public static func duration(_ tier: DurationTier, reduceMotion: Bool) -> Double {
             reduceMotion ? 0 : tier.rawValue
         }
+
+        /// Runs `body` inside a short ease-in-out animation, or at once when Reduce Motion is on.
+        public static func animate(reduceMotion: Bool, _ body: () -> Void) {
+            let duration = Self.duration(.short, reduceMotion: reduceMotion)
+            if duration == 0 {
+                body()
+            } else {
+                withAnimation(.easeInOut(duration: duration), body)
+            }
+        }
     }
 
     // MARK: - Control State (DS-05)

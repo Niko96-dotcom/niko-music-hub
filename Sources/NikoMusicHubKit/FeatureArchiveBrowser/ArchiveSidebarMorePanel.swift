@@ -107,14 +107,7 @@ struct ArchiveSidebarMorePanel: View {
     }
 
     private func animateDisclosure(_ updates: @escaping () -> Void) {
-        let duration = HubDesignSystem.Motion.duration(.short, reduceMotion: reduceMotion)
-        if duration == 0 {
-            updates()
-        } else {
-            withAnimation(.easeInOut(duration: duration)) {
-                updates()
-            }
-        }
+        HubDesignSystem.Motion.animate(reduceMotion: reduceMotion, updates)
     }
 
     /// NMH-057: deep-link to the Vault Settings pane. The router holds the

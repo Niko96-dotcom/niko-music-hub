@@ -3,12 +3,10 @@ import Foundation
 public struct AppBuildIdentity: Equatable, Sendable {
     public let marketingVersion: String?
     public let buildID: String?
-    public let sourceCommit: String?
 
     public init(infoDictionary: [String: Any]) {
         marketingVersion = Self.nonEmptyString(infoDictionary["CFBundleShortVersionString"])
         buildID = Self.nonEmptyString(infoDictionary["NMHBuildID"])
-        sourceCommit = Self.nonEmptyString(infoDictionary["NMHSourceCommit"])
     }
 
     public init(bundle: Bundle = .main) {

@@ -28,15 +28,7 @@ public enum WAVOutputVerificationError: LocalizedError, Equatable, Sendable {
 }
 
 public struct WAVOutputVerifier: Sendable {
-    private let fileExists: @Sendable (String) -> Bool
-
-    public init(
-        fileExists: @escaping @Sendable (String) -> Bool = {
-            FileManager.default.fileExists(atPath: $0)
-        }
-    ) {
-        self.fileExists = fileExists
-    }
+    public init() {}
 
     public func verify(
         url: URL,
@@ -57,7 +49,7 @@ public struct WAVOutputVerifier: Sendable {
         url: URL,
         expectedSpec: WAVOutputSpec
     ) throws -> (file: AVAudioFile, spec: WAVOutputSpec) {
-        guard fileExists(url.path) else {
+        guard FileManager.default.fileExists(atPath: url.path) else {
             throw WAVOutputVerificationError.missingFile(url)
         }
 

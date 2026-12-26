@@ -18,10 +18,6 @@ public final class AppUpdateController: NSObject, ObservableObject {
     private var controller: SPUStandardUpdaterController?
     private var canCheckObservation: NSKeyValueObservation?
 
-    /// Version string of the update the current session is working on. Cleared
-    /// at the end of every cycle so a finished install cannot leave a stale
-    /// "update available" banner behind.
-    private var sessionVersion: String?
     private let updatesLogger = HubLogging.logger(category: .updates)
 
     public convenience override init() {
@@ -109,8 +105,6 @@ public final class AppUpdateController: NSObject, ObservableObject {
     }
 
     private func finishCycle(error: Error?) {
-        sessionVersion = nil
-
         guard let error = error as NSError? else {
             status = Self.statusAfterCleanCycle(current: status)
             updatesLogger.info("Update check result: cycle ended without error")
@@ -148,7 +142,6 @@ extension AppUpdateController: SPUUpdaterDelegate {
         let version = item.displayVersionString
         HubLogging.logger(category: .updates).info("Update check result: available version=\(version, privacy: .public)")
         MainActor.assumeIsolated {
-            sessionVersion = version
             status = .updateAvailable(version: version)
         }
     }
@@ -160,7 +153,6 @@ extension AppUpdateController: SPUUpdaterDelegate {
     ) {
         let version = item.displayVersionString
         MainActor.assumeIsolated {
-            sessionVersion = version
             status = .downloading(version: version)
         }
     }

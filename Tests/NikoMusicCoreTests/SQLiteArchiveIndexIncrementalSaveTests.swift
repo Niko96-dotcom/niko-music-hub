@@ -206,7 +206,7 @@ final class SQLiteArchiveIndexIncrementalSaveTests: XCTestCase {
         let loaded = try XCTUnwrap(try store.loadLatest()).songs
         let rescanned = try scan()
         XCTAssertEqual(rescanned, loaded)
-        XCTAssertTrue(rescanned.songsDiffering(from: Dictionary(uniqueKeysWithValues: loaded.map { ($0.id, $0) })).isEmpty)
+        XCTAssertTrue(rescanned.songsDiffering { id in loaded.first { $0.id == id } }.isEmpty)
         let diff = try XCTUnwrap(SongRowDiff(known: loaded, next: rescanned))
         XCTAssertEqual([diff.changedIndices.count, diff.movedIndices.count, diff.removedIDs.count], [0, 0, 0], "no song is encoded again")
         XCTAssertEqual(try rowsWritten(relaunched) { try store.save(snapshot(rescanned)) }, 1, "only the meta row (scan date) is written")

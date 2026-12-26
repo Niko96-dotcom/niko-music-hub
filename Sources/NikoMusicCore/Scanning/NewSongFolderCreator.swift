@@ -120,9 +120,10 @@ public enum NewSongFolderCreator {
 
         if let template = request.templateFolder {
             do {
-                try copyTemplate(
-                    from: template,
+                try copyDirectoryContents(
+                    from: template.standardizedFileURL,
                     into: stagingFolder,
+                    relativePath: "",
                     fileManager: fileManager,
                     copyFailureInjector: copyFailureInjector
                 )
@@ -176,7 +177,7 @@ public enum NewSongFolderCreator {
             throw CreationError.finalizationFailed
         }
 
-        let latest = cprDetector.latestCPR(from: versions)
+        let latest = cprDetector.latestProject(from: versions)
         var song = Song(
             folderPath: songFolder,
             originalFolderName: trimmed,
@@ -197,21 +198,6 @@ public enum NewSongFolderCreator {
     private static func isSafeFolderName(_ name: String) -> Bool {
         guard !name.hasPrefix(".") else { return false }
         return name.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:")) == nil
-    }
-
-    private static func copyTemplate(
-        from template: URL,
-        into songFolder: URL,
-        fileManager: FileManager,
-        copyFailureInjector: CopyFailureInjector?
-    ) throws {
-        try copyDirectoryContents(
-            from: template.standardizedFileURL,
-            into: songFolder,
-            relativePath: "",
-            fileManager: fileManager,
-            copyFailureInjector: copyFailureInjector
-        )
     }
 
     private static func copyDirectoryContents(

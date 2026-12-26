@@ -16,7 +16,7 @@ struct ToolSidebarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
 
-    var context: ToolContext? = nil
+    let context: ToolContext
     @Binding var selectedToolID: HubTool?
     @ObservedObject var jobStatusCenter: ShellJobStatusCenter
 
@@ -48,15 +48,13 @@ struct ToolSidebarView: View {
 
             settingsRow
 
-            if context != nil {
-                sidebarCaption("Status")
-                if !jobStatusCenter.jobs.isEmpty {
-                    HubJobsStatusView(center: jobStatusCenter)
-                        .padding(.bottom, 8)
-                }
-                helperHealthRow
-                    .padding(.bottom, 12)
+            sidebarCaption("Status")
+            if !jobStatusCenter.jobs.isEmpty {
+                HubJobsStatusView(center: jobStatusCenter)
+                    .padding(.bottom, 8)
             }
+            helperHealthRow
+                .padding(.bottom, 12)
         }
         .padding(.horizontal, 12)
         .padding(.top, HubToolLayout.topPadding)
@@ -96,7 +94,7 @@ struct ToolSidebarView: View {
         // Same 30pt title row inside the 56pt band as HubPageHeader, so the
         // app name and the page title share one keyline.
         .frame(height: HubDesignSystem.Size.iconButtonSize)
-        .frame(minHeight: HubToolLayout.headerMinHeight, alignment: .top)
+        .frame(minHeight: HubToolLayout.headerHeight, alignment: .top)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Niko Music Hub \(appVersionLabel)")
     }
@@ -212,28 +210,20 @@ struct ToolSidebarView: View {
         .accessibilityLabel("Helper tools status")
         .accessibilityHint("Shows whether yt-dlp, FFmpeg, and demucs-mlx are ready.")
         .popover(isPresented: $showHelperHealth, arrowEdge: .leading) {
-            if let context {
-                HelperToolsHealthStrip(
-                    context: context,
-                    onInstallTools: {
-                        showHelperHealth = false
-                        context.router.requestHelperToolSetup()
-                    }
-                )
-                .frame(width: 240)
-                .padding(12)
-            }
+            HelperToolsHealthStrip(
+                context: context,
+                onInstallTools: {
+                    showHelperHealth = false
+                    context.router.requestHelperToolSetup()
+                }
+            )
+            .frame(width: 240)
+            .padding(12)
         }
     }
 
     private func updateHover(_ hovering: Bool, row: Row) {
         let next: Row? = hovering ? row : (hoveredRow == row ? nil : hoveredRow)
-        if reduceMotion {
-            hoveredRow = next
-        } else {
-            withAnimation(.easeInOut(duration: HubDesignSystem.Motion.duration(.short, reduceMotion: reduceMotion))) {
-                hoveredRow = next
-            }
-        }
+        HubDesignSystem.Motion.animate(reduceMotion: reduceMotion) { hoveredRow = next }
     }
 }

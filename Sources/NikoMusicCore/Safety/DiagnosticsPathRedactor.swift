@@ -11,9 +11,6 @@ public enum DiagnosticsPathRedactor {
         let standardizedPath = (path as NSString).standardizingPath
         guard isHomeOrDescendant(standardizedPath, home: standardizedHome) else { return path }
         let suffix = standardizedPath.dropFirst(standardizedHome.count)
-        if suffix.isEmpty {
-            return "~"
-        }
         return "~" + suffix
     }
 

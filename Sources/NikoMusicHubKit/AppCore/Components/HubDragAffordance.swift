@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Small grip shown on draggable cards (output inbox, converter rows).
 struct HubDragAffordance: View {
-
     var body: some View {
         Image(systemName: "line.3.horizontal")
             .font(.system(size: 14, weight: .bold))
@@ -15,11 +14,9 @@ struct HubDragAffordance: View {
 }
 
 public extension View {
-    func hubDragAffordance(visible: Bool = true) -> some View {
+    func hubDragAffordance() -> some View {
         overlay(alignment: .topTrailing) {
-            if visible {
-                HubDragAffordance()
-            }
+            HubDragAffordance()
         }
     }
 }

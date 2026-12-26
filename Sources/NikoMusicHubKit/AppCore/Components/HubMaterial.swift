@@ -112,7 +112,6 @@ public struct HubShellBackground: View {
             // column its own opaque canvas, so this base only shows at the column
             // seams: keep it a plain opaque canvas (no second window-wide material).
             HubDesignSystem.Palette.canvas
-                .opacity(shellOpacity)
             LinearGradient(
                 colors: [
                     Color(HubDynamicColor(light: Color.black.opacity(0.05), dark: Color.white.opacity(0.022))),
@@ -125,10 +124,6 @@ public struct HubShellBackground: View {
         }
         .ignoresSafeArea()
     }
-
-    /// Window-base veil: opaque. Since the title row lives inside the columns
-    /// (no full-width strip), nothing refracts through this base any more.
-    private var shellOpacity: Double { 1 }
 }
 
 /// Sidebar / nav row selection — the sidebar selection primitive (restyled, NOT deprecated).

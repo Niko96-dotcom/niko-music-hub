@@ -1,18 +1,13 @@
 import SwiftUI
 
-/// NMH-042: single poster for VoiceOver announcements and layout changes so
-/// call sites do not duplicate availability guards.
+/// NMH-042: single poster for VoiceOver announcements and layout changes.
 enum HubAccessibilityAnnouncer {
     static func announce(_ message: String) {
-        if #available(macOS 14, *) {
-            AccessibilityNotification.Announcement(message).post()
-        }
+        AccessibilityNotification.Announcement(message).post()
     }
 
     static func layoutChanged() {
-        if #available(macOS 14, *) {
-            AccessibilityNotification.LayoutChanged().post()
-        }
+        AccessibilityNotification.LayoutChanged().post()
     }
 }
 

@@ -83,16 +83,8 @@ public struct HubChoiceChips<Value: Hashable>: View {
     }
 
     private func updateHover(_ value: Value, hovering: Bool) {
-        let duration = HubDesignSystem.Motion.duration(.short, reduceMotion: reduceMotion)
-        let apply = {
+        HubDesignSystem.Motion.animate(reduceMotion: reduceMotion) {
             hoveredValue = hovering ? value : (hoveredValue == value ? nil : hoveredValue)
-        }
-        if duration == 0 {
-            apply()
-        } else {
-            withAnimation(.easeInOut(duration: duration)) {
-                apply()
-            }
         }
     }
 }

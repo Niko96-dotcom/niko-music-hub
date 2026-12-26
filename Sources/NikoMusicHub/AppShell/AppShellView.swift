@@ -88,7 +88,7 @@ struct AppShellView: View {
                         .layoutPriority(1)
                         .background(HubDesignSystem.Palette.canvas)
 
-                    if shellSession.inboxEffectiveVisible {
+                    if shellSession.showOutputInbox {
                         shellDivider
                         OutputInboxInspectorView(context: context)
                             .padding(.top, columnTopInset)
@@ -125,13 +125,13 @@ struct AppShellView: View {
             // subscription, so state set before appearance would be silently dropped.
             applyPendingTool()
             if router.revealOutputInbox {
-                setOutputInboxVisible(true)
+                shellSession.setOutputInboxVisible(true)
                 router.clearRevealOutputInbox()
             }
             if router.openSettingsPane != nil {
                 openSettings()
             }
-            applyHelperSetupRequest(router.helperSetupRequest)
+            shellSession.presentSetup(forRequest: router.helperSetupRequest)
         }
         .sheet(isPresented: Binding(
             get: { shellSession.isSetupPresented },
@@ -150,7 +150,7 @@ struct AppShellView: View {
         }
         .onChange(of: router.revealOutputInbox) { _, reveal in
             if reveal {
-                setOutputInboxVisible(true)
+                shellSession.setOutputInboxVisible(true)
                 router.clearRevealOutputInbox()
             }
         }
@@ -163,7 +163,7 @@ struct AppShellView: View {
             openSettings()
         }
         .onChange(of: router.helperSetupRequest) { _, request in
-            applyHelperSetupRequest(request)
+            shellSession.presentSetup(forRequest: request)
         }
         .background {
             GeometryReader { proxy in
@@ -235,19 +235,11 @@ struct AppShellView: View {
         }
     }
 
-    private func setOutputInboxVisible(_ visible: Bool) {
-        shellSession.setOutputInboxVisible(visible)
-    }
-
     /// The router keeps a requested tool until this window takes it, so a request
     /// made while the window was closed is shown once, when it appears.
     private func applyPendingTool() {
         guard let tool = router.takePendingTool() else { return }
         selectTool(tool)
-    }
-
-    private func applyHelperSetupRequest(_ request: UInt64) {
-        shellSession.presentSetup(forRequest: request)
     }
 
     private func chooseSetupArchiveFolder() {

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct StandardErrorCard: View {
     let card: AppErrorCard
-    var onRecovery: ((AppErrorCard.RecoveryActionType) -> Void)? = nil
+    let onRecovery: (AppErrorCard.RecoveryActionType) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: HubDesignSystem.Spacing.controlGap) {
@@ -55,43 +55,19 @@ struct StandardErrorCard: View {
             style: style,
             role: action.style == .destructive ? .destructive : nil
         ) {
-            executeRecovery(action.action)
+            onRecovery(action.action)
         }
     }
 
     private func recoveryIcon(for action: AppErrorCard.RecoveryActionType) -> String {
         switch action {
         case .openSystemSettings: return "gear"
-        case .openHubSettingsHelpers: return "wrench.and.screwdriver"
         case .installHelperTools: return "arrow.down.circle"
         case .tryAgain: return "arrow.clockwise"
         case .clearHistory: return "trash"
         case .dismiss: return "xmark"
         case .chooseToolPath: return "folder"
         case .revealInFinder: return "folder"
-        case .openTerminal: return "terminal"
-        }
-    }
-
-    private func executeRecovery(_ action: AppErrorCard.RecoveryActionType) {
-        // A caller-supplied handler owns every action; the built-in side
-        // effects below run only when no handler is given, so one click
-        // never opens System Settings or Terminal twice.
-        if let onRecovery {
-            onRecovery(action)
-            return
-        }
-        switch action {
-        case .openSystemSettings:
-            SystemPrivacySettings.openSystemAudioRecordingSettings()
-        case .openHubSettingsHelpers, .installHelperTools:
-            // In-app Settings → Helpers / Set Up sheet. Feature views pass `onRecovery`;
-            // this case must not open System Settings privacy URLs.
-            break
-        case .tryAgain, .dismiss, .chooseToolPath, .revealInFinder, .clearHistory:
-            break
-        case .openTerminal:
-            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
         }
     }
 }
