@@ -287,6 +287,7 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
             changedPaths: [cpr],
             roots: [root],
             existingSongs: [song],
+            existingDetailsRevision: coordinator.detailsRevision,
             collaborators: [],
             priorDiagnostics: nil
         )

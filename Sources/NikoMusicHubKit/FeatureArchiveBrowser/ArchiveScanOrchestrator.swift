@@ -412,6 +412,7 @@ final class ArchiveScanOrchestrator {
             let changedSnapshot = changedPaths
             let rootsSnapshot = request.roots
             let existingSnapshot = host.scannedSongs
+            let detailsRevision = catalogSnapshot.detailsRevision
             let collaboratorsSnapshot = host.collaborators
             let priorSnapshot = host.scanDiagnostics
             let operationTask = Task { @MainActor () throws -> ArchiveCatalogCoordinator.IncrementalFilesystemApplyResult? in
@@ -419,6 +420,7 @@ final class ArchiveScanOrchestrator {
                     changedPaths: changedSnapshot,
                     roots: rootsSnapshot,
                     existingSongs: existingSnapshot,
+                    existingDetailsRevision: detailsRevision,
                     collaborators: collaboratorsSnapshot,
                     priorDiagnostics: priorSnapshot
                 )
@@ -448,8 +450,8 @@ final class ArchiveScanOrchestrator {
 
             // The metadata load behind a discarded batch never reaches the edit
             // gate: only an accepted batch's songs become the ones edits merge into.
-            host.catalog.recordMetadataLoad(update.metadataLoad)
-            host.applyCatalogScanUpdate(update.catalogApplyResult, roots: request.roots)
+            let accepted = host.catalog.accept(update, current: host.scannedSongs, collaborators: host.collaborators)
+            host.applyCatalogScanUpdate(accepted, roots: request.roots)
             host.diagnostics.log(.info, "Incremental archive rescan updated \(update.incrementalSongCount) song(s)")
         } catch is CancellationError {
             return

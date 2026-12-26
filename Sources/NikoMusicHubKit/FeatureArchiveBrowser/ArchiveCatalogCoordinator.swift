@@ -16,9 +16,19 @@ final class SongMetadataIntegrityState: @unchecked Sendable {
     private var loadFailed = false
     /// User-facing names (display title, else folder name) for warning copy.
     private var names: [String: String] = [:]
+    private var detailsRevision: UInt64 = 0
+
+    /// Grows with every write of song details and every change of the edit gate. Details read off the main
+    /// actor are current only while it stands where it stood before the read.
+    var revision: UInt64 { lock.withLock { detailsRevision } }
+
+    func recordWrite() {
+        lock.withLock { detailsRevision &+= 1 }
+    }
 
     func recordLoadSuccess(corruptSongIDs: [String], names newNames: [String: String] = [:]) {
         lock.withLock {
+            detailsRevision &+= 1
             corruptIDs = Set(corruptSongIDs)
             unverifiedIDs.removeAll()
             loadFailed = false
@@ -27,7 +37,10 @@ final class SongMetadataIntegrityState: @unchecked Sendable {
     }
 
     func recordLoadFailure() {
-        lock.withLock { loadFailed = true }
+        lock.withLock {
+            detailsRevision &+= 1
+            loadFailed = true
+        }
     }
 
     func record(_ outcome: SongMetadataLoadOutcome) {
@@ -41,17 +54,22 @@ final class SongMetadataIntegrityState: @unchecked Sendable {
 
     func recordCorrupt(songIDs: [String], names newNames: [String: String] = [:]) {
         lock.withLock {
+            detailsRevision &+= 1
             corruptIDs.formUnion(songIDs)
             names.merge(newNames) { _, latest in latest }
         }
     }
 
     func clearCorrupt(songIDs: some Sequence<String>) {
-        lock.withLock { corruptIDs.subtract(songIDs) }
+        lock.withLock {
+            detailsRevision &+= 1
+            corruptIDs.subtract(songIDs)
+        }
     }
 
     func recordUnverified(songID: String, name: String) {
         lock.withLock {
+            detailsRevision &+= 1
             unverifiedIDs.insert(songID)
             names[songID] = name
         }
@@ -249,16 +267,26 @@ struct ArchiveCatalogCoordinator {
     }
 
     struct IncrementalFilesystemApplyResult: Sendable {
-        let songs: [Song]
+        var songs: [Song]
         let diagnostics: ArchiveScanDiagnostics
         let incrementalSongCount: Int
         let firstUpdatedTitle: String?
         let scannedAt: Date
         /// Metadata-load degradation observed while merging (never a persist request).
-        let persistenceWarning: String?
-        /// Not yet recorded: the orchestrator passes it to `recordMetadataLoad`
-        /// only after its discard and root-generation guards accept the batch.
-        let metadataLoad: SongMetadataLoadOutcome?
+        var persistenceWarning: String?
+        /// Not yet recorded: `accept` records it once the orchestrator's discard
+        /// and root-generation guards let the batch through.
+        var metadataLoad: SongMetadataLoadOutcome?
+        let detailsSource: DetailsSource
+
+        /// What the song details in `songs` were merged from, so `accept` can tell that they are still
+        /// current and merge them again when they are not.
+        struct DetailsSource: Sendable {
+            let scannedSongs: [Song]
+            /// The songs this batch read again; the others are as they were when it began.
+            let affectedSongIDs: Set<String>
+            let revision: UInt64
+        }
 
         var statusMessage: String {
             if incrementalSongCount == 1, let firstUpdatedTitle {
@@ -331,10 +359,16 @@ struct ArchiveCatalogCoordinator {
         )
     }
 
+    /// Take it together with the songs handed to `applyIncrementalFilesystemUpdate`: an edit after that moment,
+    /// also one during the folder scan, moves it, and `accept` then merges the batch again.
+    var detailsRevision: UInt64 { integrity.revision }
+
+    /// `existingDetailsRevision` is the `detailsRevision` from the moment `existingSongs` were taken.
     func applyIncrementalFilesystemUpdate(
         changedPaths: [URL],
         roots: [URL],
         existingSongs: [Song],
+        existingDetailsRevision: UInt64,
         collaborators: [Collaborator],
         priorDiagnostics: ArchiveScanDiagnostics?
     ) async throws -> IncrementalFilesystemApplyResult? {
@@ -351,43 +385,76 @@ struct ArchiveCatalogCoordinator {
             return nil
         }
 
-        // A batch that touches song folders or root entries can stat every existing song
-        // folder — keep the merge off the main actor (slow/external volumes make each stat visible).
+        // Everything here grows with the catalog, not with the batch, so it stays off the main actor: the
+        // stats of a batch that touches root entries (slow on external volumes), the read and merge of all
+        // song details, and the diagnostics. An edit can land meanwhile; `accept` notices it by the revision.
         let unaffectedSongFoldersMayHaveMoved = ArchiveSongFolderResolver.mayMoveSongFolders(
             changedPaths: changedPaths,
             roots: roots
         )
-        let merged = await Task.detached(priority: .userInitiated) { [result = incremental.result, affectedSongIDs = incremental.affectedSongIDs] in
-            Self.mergeIncrementalScan(
+        return await Task.detached(priority: .userInitiated) {
+            let scannedSongs = SongCatalogDeduplicator.uniqueByID(Self.mergeIncrementalScan(
                 existing: existingSongs,
-                incremental: result,
-                affectedSongIDs: affectedSongIDs,
+                incremental: incremental.result,
+                affectedSongIDs: incremental.affectedSongIDs,
                 unaffectedSongFoldersMayHaveMoved: unaffectedSongFoldersMayHaveMoved
+            ))
+            // The orchestrator can still discard this batch, so the load outcome
+            // goes back to it instead of reopening edits here (ENG-03).
+            let withMetadata = mergeUserMetadataDeferringIntegrity(into: scannedSongs, collaborators: collaborators)
+            let mergedResult = ScanResult(
+                songs: withMetadata.songs,
+                globalWarnings: incremental.result.globalWarnings,
+                skippedEntries: incremental.result.skippedEntries
+            )
+            let built = ArchiveScanDiagnosticsBuilder.build(result: mergedResult, roots: roots, scannedAt: scannedAt)
+            return IncrementalFilesystemApplyResult(
+                songs: withMetadata.songs,
+                diagnostics: ArchiveScanDiagnosticsBuilder.mergeIncremental(
+                    prior: priorDiagnostics,
+                    built: built,
+                    rescanned: incremental.resolution
+                ),
+                incrementalSongCount: incremental.result.songs.count,
+                firstUpdatedTitle: incremental.result.songs.first?.displayTitle,
+                scannedAt: scannedAt,
+                persistenceWarning: withMetadata.persistenceWarning,
+                metadataLoad: withMetadata.metadataLoad,
+                detailsSource: .init(
+                    scannedSongs: scannedSongs, affectedSongIDs: incremental.affectedSongIDs,
+                    revision: existingDetailsRevision
+                )
             )
         }.value
-        let uniqueMerged = SongCatalogDeduplicator.uniqueByID(merged)
-        // The orchestrator can still discard this batch, so the load outcome
-        // goes back to it instead of reopening edits here (ENG-03).
-        let withMetadata = mergeUserMetadataDeferringIntegrity(into: uniqueMerged, collaborators: collaborators)
-        let mergedResult = ScanResult(
-            songs: withMetadata.songs,
-            globalWarnings: incremental.result.globalWarnings,
-            skippedEntries: incremental.result.skippedEntries
-        )
-        let built = ArchiveScanDiagnosticsBuilder.build(result: mergedResult, roots: roots, scannedAt: scannedAt)
-        return IncrementalFilesystemApplyResult(
-            songs: withMetadata.songs,
-            diagnostics: ArchiveScanDiagnosticsBuilder.mergeIncremental(
-                prior: priorDiagnostics,
-                built: built,
-                rescanned: incremental.resolution
-            ),
-            incrementalSongCount: incremental.result.songs.count,
-            firstUpdatedTitle: incremental.result.songs.first?.displayTitle,
-            scannedAt: scannedAt,
-            persistenceWarning: withMetadata.persistenceWarning,
-            metadataLoad: withMetadata.metadataLoad
-        )
+    }
+
+    /// Takes a batch the orchestrator lets through: records its metadata load in the edit gate and returns
+    /// what to apply, in one step on the main actor.
+    ///
+    /// A batch whose song details were read before an edit would show the old values, and the next edit of
+    /// that song writes every field and so would overwrite the first edit in the store. When anything was
+    /// written since the batch began, the details are read and merged again here, where no edit can come between.
+    /// `current` are the songs on screen: one the batch did not read again keeps what an edit did to it, such
+    /// as the version chosen anew after a manual choice was taken back, which its stored details do not name.
+    func accept(
+        _ update: IncrementalFilesystemApplyResult,
+        current: [Song],
+        collaborators: [Collaborator]
+    ) -> CatalogScanApplyResult {
+        var update = update
+        if update.detailsSource.revision != integrity.revision {
+            let source = update.detailsSource
+            let currentByID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let songs = source.scannedSongs.map { song in
+                source.affectedSongIDs.contains(song.id) ? song : currentByID[song.id] ?? song
+            }
+            let merged = mergeUserMetadataDeferringIntegrity(into: songs, collaborators: collaborators)
+            update.songs = merged.songs
+            update.persistenceWarning = merged.persistenceWarning
+            update.metadataLoad = merged.metadataLoad
+        }
+        recordMetadataLoad(update.metadataLoad)
+        return update.catalogApplyResult
     }
 
     func performIncrementalScanDetached(
@@ -570,7 +637,7 @@ struct ArchiveCatalogCoordinator {
 
     /// Merge without touching the edit gate; the caller records `metadataLoad`
     /// once the result is known to be applied.
-    func mergeUserMetadataDeferringIntegrity(
+    nonisolated func mergeUserMetadataDeferringIntegrity(
         into scanned: [Song],
         collaborators: [Collaborator]
     ) -> (songs: [Song], persistenceWarning: String?, metadataLoad: SongMetadataLoadOutcome?) {
@@ -607,7 +674,7 @@ struct ArchiveCatalogCoordinator {
     }
 
     /// Tolerant full read, shared by every metadata merge.
-    private func loadMetadataReport(
+    private nonisolated func loadMetadataReport(
         _ store: any SongUserMetadataStoring,
         songs: [Song] = []
     ) -> Result<SongUserMetadataLoadReport, any Error> {
@@ -619,7 +686,7 @@ struct ArchiveCatalogCoordinator {
 
     /// `scannedTitleOnly` ignores in-memory title edits (an edit the store
     /// just refused must not become the song's name in the warning).
-    private static func names(for songs: [Song], ids: [String], scannedTitleOnly: Bool = false) -> [String: String] {
+    private nonisolated static func names(for songs: [Song], ids: [String], scannedTitleOnly: Bool = false) -> [String: String] {
         guard !ids.isEmpty else { return [:] }
         let wanted = Set(ids)
         var names: [String: String] = [:]
@@ -686,6 +753,7 @@ struct ArchiveCatalogCoordinator {
             result.failedSongIDs = songIDs
             return result
         }
+        integrity.recordWrite()
         var cleared = Set<SongUserMetadataListColumn>()
         var attempted: [String] = []
         for songID in songIDs {
@@ -884,6 +952,7 @@ struct ArchiveCatalogCoordinator {
         var persistWarning: String?
         if !allowed.isEmpty {
             let items = allowed.map { SongUserMetadata.from(song: $0) }
+            integrity.recordWrite()
             do {
                 try songMetadataStore.upsertAll(items)
             } catch let corrupt as SongUserMetadataCorruptRowError {

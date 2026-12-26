@@ -34,7 +34,8 @@ final class RootLevelSongCatalogTests: XCTestCase {
         let original = try XCTUnwrap(initial.songs.first)
         try write(v4, at: 2000)
         let update = try await coordinator.applyIncrementalFilesystemUpdate(
-            changedPaths: [v4], roots: [archive], existingSongs: initial.songs, collaborators: [], priorDiagnostics: nil)
+            changedPaths: [v4], roots: [archive], existingSongs: initial.songs,
+            existingDetailsRevision: coordinator.detailsRevision, collaborators: [], priorDiagnostics: nil)
         let changed = try XCTUnwrap(update)
         XCTAssertNil(changed.persistenceWarning)
         XCTAssertEqual(changed.songs.count, 1)
