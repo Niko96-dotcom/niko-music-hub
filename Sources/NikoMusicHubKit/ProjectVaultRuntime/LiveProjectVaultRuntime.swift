@@ -338,7 +338,7 @@ extension LiveProjectVaultRuntime {
         let configuration = try configuration()
         let keepLocalPins = try settingsStore.loadSettings().vault.keepLocalPins
         var entries = try catalogStore.loadEntries()
-        _ = reconcileActiveLocationAvailability(in: &entries, configuration: configuration)
+        reconcileActiveLocationAvailability(in: &entries, configuration: configuration)
         let transfers: [VaultTransferRecord]
         let restores: [VaultRestoreRecord]
         do {
@@ -452,8 +452,7 @@ extension LiveProjectVaultRuntime {
     private func reconcileActiveLocationAvailability(
         in entries: inout [ProjectCatalogEntry],
         configuration: Configuration
-    ) -> Bool {
-        var changed = false
+    ) {
         for entryIndex in entries.indices {
             for locationIndex in entries[entryIndex].record.locations.indices {
                 let location = entries[entryIndex].record.locations[locationIndex]
@@ -470,11 +469,9 @@ extension LiveProjectVaultRuntime {
                 ) && isDirectory.boolValue ? .local : .missing
                 if location.availability != availability {
                     entries[entryIndex].record.locations[locationIndex].availability = availability
-                    changed = true
                 }
             }
         }
-        return changed
     }
 
     private func safeActiveLocationURL(relativePath: String, activeRoot: URL) -> URL? {
@@ -534,7 +531,7 @@ extension LiveProjectVaultRuntime {
         let engine = makeRestoreEngine(
             configuration,
             provider: archiveProvider(root: configuration.archive.url),
-            writeAdmission: makeWriteAdmission(settings: settings)
+            writeAdmission: makeWriteAdmission()
         )
         let relativePath = destinationRelativePath ?? snapshot.transfer?.sourceURL.lastPathComponent
             ?? snapshot.record.canonicalTitle
@@ -589,7 +586,7 @@ extension LiveProjectVaultRuntime {
         let engine = makeRestoreEngine(
             configuration,
             provider: archiveProvider(root: configuration.archive.url),
-            writeAdmission: makeWriteAdmission(settings: settings)
+            writeAdmission: makeWriteAdmission()
         )
         // Fail closed before any materialization or DAW open: pin the known
         // intended Active destination first. A settings-write failure aborts
@@ -658,10 +655,7 @@ extension LiveProjectVaultRuntime {
     /// Metadata-only: the Vault generation, catalog rows, and song metadata
     /// are untouched, and workflow status never changes here.
     func persistRestoredKeepLocal(projectID: ProjectID, destinationURL: URL) {
-        let project = KeepLocalPins.Project(projectIDs: [projectID], folders: [destinationURL])
-        try? settingsStore.updateSettings { settings in
-            settings.vault.keepLocalPins.pin(project)
-        }
+        try? persistRestoredKeepLocalThrowing(projectID: projectID, destinationURL: destinationURL)
     }
 
     /// Throwing pre-materialization pin. Must run before any copy/promote/DAW
@@ -672,6 +666,12 @@ extension LiveProjectVaultRuntime {
         let project = KeepLocalPins.Project(projectIDs: [projectID], folders: [destinationURL])
         try settingsStore.updateSettings { settings in
             settings.vault.keepLocalPins.pin(project)
+        }
+    }
+
+    private func pinProjectIdentityOnly(_ projectID: ProjectID) throws {
+        try settingsStore.updateSettings { settings in
+            settings.vault.keepLocalPins.pin(KeepLocalPins.Project(projectIDs: [projectID]))
         }
     }
 
@@ -720,9 +720,7 @@ extension LiveProjectVaultRuntime {
         if let destination = safeRestoreDestinationURL(relativePath: relativePath, activeRoot: activeRoot) {
             try persistRestoredKeepLocalThrowing(projectID: projectID, destinationURL: destination)
         } else {
-            try settingsStore.updateSettings { settings in
-                settings.vault.keepLocalPins.pin(KeepLocalPins.Project(projectIDs: [projectID]))
-            }
+            try pinProjectIdentityOnly(projectID)
         }
     }
 
@@ -732,9 +730,7 @@ extension LiveProjectVaultRuntime {
         if let safe = safeContainedRestoreDestination(destinationURL, activeRoot: activeRoot) {
             try persistRestoredKeepLocalThrowing(projectID: projectID, destinationURL: safe)
         } else {
-            try settingsStore.updateSettings { settings in
-                settings.vault.keepLocalPins.pin(KeepLocalPins.Project(projectIDs: [projectID]))
-            }
+            try pinProjectIdentityOnly(projectID)
         }
     }
 
@@ -846,7 +842,7 @@ extension LiveProjectVaultRuntime {
         let recovery = try makeTransferEngine(
             configuration,
             provider: provider,
-            writeAdmission: makeWriteAdmission(settings: settings),
+            writeAdmission: makeWriteAdmission(),
             removalAdmission: { record in
                 let current = try store.loadSettings()
                 guard current.vault.isEnabled else { throw ProjectVaultRuntimeError.disabled }
@@ -867,7 +863,7 @@ extension LiveProjectVaultRuntime {
         let restore = makeRestoreEngine(
             configuration,
             provider: provider,
-            writeAdmission: makeWriteAdmission(settings: settings)
+            writeAdmission: makeWriteAdmission()
         )
         do {
             let record = try await restore.restoreAndOpen(
@@ -899,7 +895,7 @@ extension LiveProjectVaultRuntime {
         let engine = try makeTransferEngine(
             configuration,
             provider: archiveProvider(root: configuration.archive.url),
-            writeAdmission: makeWriteAdmission(settings: settings)
+            writeAdmission: makeWriteAdmission()
         )
         guard let retried = await engine.retryRecoverableTransfer(id: failed.id) else {
             throw ProjectVaultRuntimeError.unavailable
@@ -965,12 +961,12 @@ extension LiveProjectVaultRuntime {
         if let transferEngine = try? makeTransferEngine(
             configuration,
             provider: provider,
-            writeAdmission: makeWriteAdmission(settings: settings)
+            writeAdmission: makeWriteAdmission()
         ) { _ = await transferEngine.recoverAtLaunch() }
         let restoreEngine = makeRestoreEngine(
             configuration,
             provider: provider,
-            writeAdmission: makeWriteAdmission(settings: settings)
+            writeAdmission: makeWriteAdmission()
         )
         _ = await restoreEngine.recoverAtLaunch()
     }

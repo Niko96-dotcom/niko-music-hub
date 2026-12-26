@@ -288,11 +288,10 @@ extension LiveProjectVaultRuntime {
             writeAdmission = makeBoundWriteAdmission(
                 authorization: authorization,
                 song: song,
-                trigger: trigger,
-                settings: settings
+                trigger: trigger
             )
         } else {
-            writeAdmission = makeWriteAdmission(settings: settings)
+            writeAdmission = makeWriteAdmission()
         }
         let removalAdmission: LocalVaultTransferEngine.RemovalAdmission
         if let authorization {
@@ -596,7 +595,7 @@ extension LiveProjectVaultRuntime {
 // MARK: - Admissions
 
 extension LiveProjectVaultRuntime {
-    func makeWriteAdmission(settings _: AppSettings) -> LocalVaultTransferEngine.WriteAdmission {
+    func makeWriteAdmission() -> LocalVaultTransferEngine.WriteAdmission {
         let capacityProbe = self.capacityProbe
         let settingsStore = self.settingsStore
         return { request, operation in
@@ -631,8 +630,7 @@ extension LiveProjectVaultRuntime {
     func makeBoundWriteAdmission(
         authorization: ProjectVaultArchiveAuthorization,
         song: Song,
-        trigger: ProjectVaultArchiveTrigger,
-        settings _: AppSettings
+        trigger: ProjectVaultArchiveTrigger
     ) -> LocalVaultTransferEngine.WriteAdmission {
         let capacityProbe = self.capacityProbe
         let settingsStore = self.settingsStore

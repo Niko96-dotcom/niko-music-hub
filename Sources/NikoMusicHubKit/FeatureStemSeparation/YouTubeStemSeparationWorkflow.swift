@@ -27,14 +27,11 @@ struct YtDlpYouTubeAudioDownloader: YouTubeAudioDownloading {
             retries: 3
         )
         let outputURLs = try await useCase.download(url: sourceURL, options: options, progress: progress)
-        guard let audioURL = outputURLs.first(where: Self.isSupportedAudioFile) ?? outputURLs.first else {
+        let isAudio: (URL) -> Bool = { StemSeparationViewModel.allowedDropExtensions.contains($0.pathExtension.lowercased()) }
+        guard let audioURL = outputURLs.first(where: isAudio) ?? outputURLs.first else {
             throw DownloadUseCaseError.outputNotFound
         }
         return audioURL
-    }
-
-    private static func isSupportedAudioFile(_ url: URL) -> Bool {
-        ["wav", "aiff", "aif", "mp3", "m4a", "flac"].contains(url.pathExtension.lowercased())
     }
 }
 

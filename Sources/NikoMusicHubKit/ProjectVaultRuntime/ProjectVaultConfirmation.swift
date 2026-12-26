@@ -92,9 +92,7 @@ public enum ProjectVaultConfirmationCopy: Sendable {
     /// Footer line for a Done whose song Keep Local pins: no backup runs.
     public static let doneKeepLocalMessage = "Marked Done. Keep Local is on for this song, so it gets no backup."
 
-    public static func workflowDoneChoiceTitle(willRemoveActiveCopy: Bool) -> String {
-        willRemoveActiveCopy ? "Move to Done?" : "Move to Done?"
-    }
+    public static let workflowDoneChoiceTitle = "Move to Done?"
 
     /// Choice message for the Done confirmation. States the Done commit, where
     /// a backup goes, and what happens to the folder on this Mac. Removal

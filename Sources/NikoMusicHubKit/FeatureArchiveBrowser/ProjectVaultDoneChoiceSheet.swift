@@ -99,11 +99,7 @@ struct ProjectVaultDoneChoiceSheet: View {
 
     @ViewBuilder
     private func workflowDoneContent(_ pending: ProjectVaultArchiveConfirmation) -> some View {
-        Text(
-            ProjectVaultConfirmationCopy.workflowDoneChoiceTitle(
-                willRemoveActiveCopy: pending.willRemoveActiveCopy
-            )
-        )
+        Text(ProjectVaultConfirmationCopy.workflowDoneChoiceTitle)
         .font(HubDesignSystem.Typography.sectionTitle())
         .foregroundStyle(HubDesignSystem.Palette.textPrimary)
         .fixedSize(horizontal: false, vertical: true)
