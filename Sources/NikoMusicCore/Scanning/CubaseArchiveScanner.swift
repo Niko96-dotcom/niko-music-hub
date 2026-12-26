@@ -205,12 +205,7 @@ public struct MusicArchiveScanner: Sendable {
         }
 
         try Task.checkCancellation()
-        songs.sort { $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending }
-        skippedEntries.sort {
-            let kindOrder = $0.kind.rawValue.localizedCaseInsensitiveCompare($1.kind.rawValue)
-            if kindOrder != .orderedSame { return kindOrder == .orderedAscending }
-            return $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending
-        }
+        Self.sortForCatalog(&songs, &skippedEntries)
         let result = ScanResult(
             songs: songs,
             globalWarnings: globalWarnings,
@@ -266,7 +261,7 @@ public struct MusicArchiveScanner: Sendable {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            let unusablePath = (error as? ScanError)?.isSongBaseFailure == true ? folder.standardizedFileURL.path : nil
+            let unusablePath = error is ScanError ? folder.standardizedFileURL.path : nil
             return .failed(
                 SkippedScanEntry(
                     kind: .unreadableChild,
@@ -379,7 +374,7 @@ public struct MusicArchiveScanner: Sendable {
                 unusableSongFolderIDs.insert(folder.standardizedFileURL.path)
                 continue
             } catch {
-                if let songBaseError = error as? ScanError, songBaseError.isSongBaseFailure {
+                if error is ScanError {
                     unusableSongFolderIDs.insert(folder.standardizedFileURL.path)
                 }
                 skippedEntries.append(
@@ -417,12 +412,7 @@ public struct MusicArchiveScanner: Sendable {
         }
 
         try Task.checkCancellation()
-        songs.sort { $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending }
-        skippedEntries.sort {
-            let kindOrder = $0.kind.rawValue.localizedCaseInsensitiveCompare($1.kind.rawValue)
-            if kindOrder != .orderedSame { return kindOrder == .orderedAscending }
-            return $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending
-        }
+        Self.sortForCatalog(&songs, &skippedEntries)
         return ScanResult(
             songs: songs,
             skippedEntries: skippedEntries,
@@ -544,14 +534,6 @@ public struct MusicArchiveScanner: Sendable {
         paths: EnumeratedPathResolver
     ) throws -> (versions: [ProjectVersion], previewMatches: [PreviewCandidateDetector.Match], isComplete: Bool) {
         try Task.checkCancellation()
-        switch paths.songBaseValidity {
-        case .leavesBase:
-            throw ScanError.songBaseLeavesBase(folder.path)
-        case .unavailable:
-            throw ScanError.songBaseUnavailable(folder.path)
-        case .valid:
-            break
-        }
         // A folder that opens but cannot be listed (e.g. mode 0400) enumerates no entries and
         // reports why only here. Such a song is skipped, never shown as having no projects.
         // Errors on nested folders keep the existing behavior: that subtree is left out.
@@ -618,6 +600,17 @@ public struct MusicArchiveScanner: Sendable {
         return (versions.sorted(by: ProjectVersionDetector.newestFirst), previewMatches, isComplete)
     }
 
+    private static func sortForCatalog(_ songs: inout [Song], _ skipped: inout [SkippedScanEntry]) {
+        songs.sort { $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending }
+        skipped.sort {
+            let kindOrder = $0.kind.rawValue.localizedCaseInsensitiveCompare($1.kind.rawValue)
+            if kindOrder != .orderedSame { return kindOrder == .orderedAscending }
+            return $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending
+        }
+    }
+
+    /// Every `ScanError` is a song-base failure: it leaves the song out of the catalog in
+    /// both scans, and the incremental merge follows the recorded set.
     private enum ScanError: LocalizedError {
         /// The song folder itself is a symlink or was swapped for one (or another directory)
         /// between enumeration and use. Both scans leave the song out and report it; the
@@ -632,15 +625,6 @@ public struct MusicArchiveScanner: Sendable {
         /// song out and report it as an unscannable folder rather than a song with no
         /// project files; the incremental merge drops it via the recorded set.
         case songBaseUnlistable(underlying: Error?)
-
-        /// One rule, decided once: any failure at the song base itself leaves the song out
-        /// of the catalog in both scans, and the incremental merge follows the recorded set.
-        var isSongBaseFailure: Bool {
-            switch self {
-            case .songBaseLeavesBase, .songBaseUnavailable, .songBaseUnlistable:
-                return true
-            }
-        }
 
         var errorDescription: String? {
             switch self {

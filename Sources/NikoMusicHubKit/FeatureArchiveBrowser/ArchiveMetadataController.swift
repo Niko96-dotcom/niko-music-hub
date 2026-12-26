@@ -638,7 +638,7 @@ enum ArchiveSongMetadataEditor {
             scanned.mainPreviewCandidateID = ranker.mainPreviewID(from: ranked)
         case .cprAuto:
             let detector = ProjectVersionDetector()
-            scanned.latestCPR = detector.latestCPR(from: scanned.projectVersions)
+            scanned.latestCPR = detector.latestProject(from: scanned.projectVersions)
         }
 
         let map = Dictionary(uniqueKeysWithValues: collaborators.map { ($0.id, $0) })

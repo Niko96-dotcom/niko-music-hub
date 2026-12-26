@@ -188,10 +188,6 @@ public struct ProjectVersionDetector: Sendable {
         return components.dropFirst(base.count).joined(separator: "/")
     }
 
-    public func latestCPR(from versions: [ProjectVersion]) -> ProjectVersion? {
-        latestProject(from: versions)
-    }
-
     public func latestProject(from versions: [ProjectVersion]) -> ProjectVersion? {
         versions.min(by: Self.newestFirst)
     }

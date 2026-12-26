@@ -205,10 +205,7 @@ public struct FileProviderArchiveStorage: ArchiveStorageProvider, Sendable {
     ) async throws -> ArchiveStorageLocality {
         let canonicalLocation = location.standardizedFileURL.resolvingSymlinksInPath()
         let expectedItems = try expectedItems(at: canonicalLocation, manifest: manifest)
-        return try await service.currentLocality(
-            root: canonicalLocation,
-            expectedItems: expectedItems
-        )
+        return try await service.currentLocality(expectedItems: expectedItems)
     }
 
     public func prepareForRead(_ location: URL) async throws {
@@ -401,10 +398,7 @@ struct SystemFileProviderArchiveService: Sendable {
         }
     }
 
-    func currentLocality(
-        root: URL,
-        expectedItems: [FileProviderExpectedItem]
-    ) async throws -> ArchiveStorageLocality {
+    func currentLocality(expectedItems: [FileProviderExpectedItem]) async throws -> ArchiveStorageLocality {
         let metadata = try validatedMetadata(for: expectedItems)
         for itemMetadata in metadata {
             // A previous download's error is not evidence about a new attempt.
@@ -424,7 +418,7 @@ struct SystemFileProviderArchiveService: Sendable {
 
     func waitForChanges(root: URL) async throws {
         let deadline = FileProviderReadinessPoller.deadline(for: pollPolicy)
-        try await pollUntilReady(root: root, mode: .uploaded, deadline: deadline)
+        try await pollUntilReady(root: root, deadline: deadline)
     }
 
     func materialize(root: URL, expectedItems: [FileProviderExpectedItem]) async throws {
@@ -452,10 +446,7 @@ struct SystemFileProviderArchiveService: Sendable {
             policy: pollPolicy,
             deadline: deadline,
             probe: { _ in
-                try await currentLocality(
-                    root: root,
-                    expectedItems: expectedItems
-                ) == .fullyLocalCurrent
+                try await currentLocality(expectedItems: expectedItems) == .fullyLocalCurrent
             }
         )
     }
@@ -497,11 +488,8 @@ struct SystemFileProviderArchiveService: Sendable {
         }
     }
 
-    private enum ReadinessMode { case uploaded }
-
     private func pollUntilReady(
         root: URL,
-        mode: ReadinessMode,
         deadline: ContinuousClock.Instant
     ) async throws {
         try await inspect(root: root)
@@ -509,7 +497,7 @@ struct SystemFileProviderArchiveService: Sendable {
             policy: pollPolicy,
             deadline: deadline,
             probe: { deadline in
-                try isReady(root: root, mode: mode, deadline: deadline)
+                try isReady(root: root, deadline: deadline)
             }
         )
     }
@@ -520,7 +508,6 @@ struct SystemFileProviderArchiveService: Sendable {
 
     private func isReady(
         root: URL,
-        mode: ReadinessMode,
         deadline: ContinuousClock.Instant
     ) throws -> Bool {
         var sawRegularFile = false
@@ -535,11 +522,8 @@ struct SystemFileProviderArchiveService: Sendable {
                 let values = try system.uploadState(url)
                 guard values.isRegularFile == true else { return }
                 sawRegularFile = true
-                switch mode {
-                case .uploaded:
-                    if values.hasUploadingError { throw FileProviderArchiveStorageError.durabilityUnavailable }
-                    if values.isUploaded != true { throw ReadinessPending.itemNotReady }
-                }
+                if values.hasUploadingError { throw FileProviderArchiveStorageError.durabilityUnavailable }
+                if values.isUploaded != true { throw ReadinessPending.itemNotReady }
             }
         } catch is ReadinessPending {
             return false

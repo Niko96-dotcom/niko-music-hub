@@ -8,7 +8,7 @@ struct PreviewSongIdentity {
 
     private static let artistSeparator = CompiledRegex(#"\s+[-–—]\s*"#)
     private static let hexDigest = CompiledRegex(#"(?i)\b[0-9a-f]{32}\b"#)
-    private static let videoLabel = CompiledRegex(#"(?i)\b(?:official(?:\s+music)?|lyrics?)\s+video\b"#)
+    static let videoLabel = CompiledRegex(#"(?i)\b(?:official(?:\s+music)?|lyrics?)\s+video\b"#)
     private static let bracketedDate = CompiledRegex(#"\[\d{4}-\d{2}-\d{2}"#)
     private static let tempoTag = CompiledRegex(#"(?i)\b\d+\s*bpm\b"#)
     private static let renderTakePrefix = CompiledRegex(#"^(?:0\d(?:[-_]\d{1,3})?(?:$|[-_%])|\d{1,3}[-_]\d{1,3}(?:$|[-_%])|\d{1,3}_)"#)
