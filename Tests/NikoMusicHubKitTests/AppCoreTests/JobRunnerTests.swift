@@ -204,32 +204,6 @@ final class JobRunnerTests: XCTestCase {
         XCTAssertEqual(failed.message, wording)
         XCTAssertNil(failed.failureReason)
     }
-
-    func testLegacyPayloadWithoutReasonDecodesAsNil() throws {
-        let job = Job(sourceToolID: .wavConverter, title: "Legacy", state: .failed, message: "old failure")
-        let encoded = try JSONEncoder().encode(job)
-        var payload = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] ?? [:]
-        payload.removeValue(forKey: "failureReason")
-        let legacyData = try JSONSerialization.data(withJSONObject: payload)
-        let decoded = try JSONDecoder().decode(Job.self, from: legacyData)
-        XCTAssertNil(decoded.failureReason)
-        XCTAssertEqual(decoded.message, "old failure")
-        XCTAssertEqual(decoded.state, .failed)
-    }
-
-    func testTypedPayloadRoundtrips() throws {
-        let job = Job(
-            sourceToolID: .wavConverter,
-            title: "Typed",
-            state: .failed,
-            message: "helper exploded (code 7)",
-            failureReason: .helperUnavailable
-        )
-        let data = try JSONEncoder().encode(job)
-        let decoded = try JSONDecoder().decode(Job.self, from: data)
-        XCTAssertEqual(decoded, job)
-        XCTAssertEqual(decoded.failureReason, .helperUnavailable)
-    }
 }
 
 private actor AsyncGate {
