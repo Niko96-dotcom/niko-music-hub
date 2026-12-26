@@ -26,6 +26,35 @@ final class ArchiveEditDuringRescanTests: XCTestCase {
         XCTAssertEqual(saved.virtualTitle, "Later title")
     }
 
+    /// Taking a manual choice back picks the version again on screen; the stored details name no version then.
+    func testManualChoiceTakenBackDuringARescanOfAnotherSongStaysTakenBack() async throws {
+        let (model, watcher, store, song) = try await makeModel()
+        try await rescan(model, watcher: watcher, song: song)
+        let other = song.deletingLastPathComponent().appendingPathComponent("Song B", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: other.appendingPathComponent("Song B.cpr"))
+        watcher.simulateFilesystemChange(paths: [other])
+        try await model.waitForQueuedScanDrains()
+
+        func songA() throws -> Song { try XCTUnwrap(model.songs.first { $0.originalFolderName == "Song A" }) }
+        let automatic = try XCTUnwrap(songA().effectiveLatestProject)
+        let manual = try XCTUnwrap(songA().projectVersions.first { $0.id != automatic.id })
+        try model.setManualMainCPR(for: songA(), versionID: manual.id)
+        XCTAssertEqual(try songA().effectiveLatestProject?.id, manual.id)
+
+        store.afterNextLoad {
+            if let song = try? songA() { model.revertCPRToAuto(for: song) }
+        }
+        let saved = other.appendingPathComponent("Song B-02.cpr")
+        try Data("fixture".utf8).write(to: saved)
+        watcher.simulateFilesystemChange(paths: [saved])
+        try await model.waitForQueuedScanDrains()
+
+        XCTAssertEqual(model.songs.first { $0.originalFolderName == "Song B" }?.projectVersions.count, 2, "the rescan was applied")
+        XCTAssertEqual(try songA().cprSelectionMode, .auto)
+        XCTAssertEqual(try songA().effectiveLatestProject?.id, automatic.id)
+    }
+
     /// The gate of a row that turned out unreadable during the rescan must not be cleared by the older read.
     func testRowFoundUnreadableAfterTheRescanReadTheDetailsStaysPaused() async throws {
         let (model, watcher, store, song) = try await makeModel()

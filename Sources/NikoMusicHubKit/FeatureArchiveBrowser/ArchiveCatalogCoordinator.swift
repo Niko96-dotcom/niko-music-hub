@@ -283,6 +283,8 @@ struct ArchiveCatalogCoordinator {
         /// current and merge them again when they are not.
         struct DetailsSource: Sendable {
             let scannedSongs: [Song]
+            /// The songs this batch read again; the others are as they were when it began.
+            let affectedSongIDs: Set<String>
             let revision: UInt64
         }
 
@@ -413,7 +415,9 @@ struct ArchiveCatalogCoordinator {
                 scannedAt: scannedAt,
                 persistenceWarning: withMetadata.persistenceWarning,
                 metadataLoad: withMetadata.metadataLoad,
-                detailsSource: .init(scannedSongs: scannedSongs, revision: revision)
+                detailsSource: .init(
+                    scannedSongs: scannedSongs, affectedSongIDs: incremental.affectedSongIDs, revision: revision
+                )
             )
         }.value
     }
@@ -424,18 +428,24 @@ struct ArchiveCatalogCoordinator {
     /// A batch whose song details were read before an edit would show the old values, and the next edit of
     /// that song writes every field and so would overwrite the first edit in the store. When anything was
     /// written since the read, the details are read and merged again here, where no edit can come between.
+    /// `current` are the songs on screen: one the batch did not read again keeps what an edit did to it, such
+    /// as the version chosen anew after a manual choice was taken back, which its stored details do not name.
     func accept(
         _ update: IncrementalFilesystemApplyResult,
+        current: [Song],
         collaborators: [Collaborator]
     ) -> CatalogScanApplyResult {
         var update = update
         if update.detailsSource.revision != integrity.revision {
-            let current = mergeUserMetadataDeferringIntegrity(
-                into: update.detailsSource.scannedSongs, collaborators: collaborators
-            )
-            update.songs = current.songs
-            update.persistenceWarning = current.persistenceWarning
-            update.metadataLoad = current.metadataLoad
+            let source = update.detailsSource
+            let currentByID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let songs = source.scannedSongs.map { song in
+                source.affectedSongIDs.contains(song.id) ? song : currentByID[song.id] ?? song
+            }
+            let merged = mergeUserMetadataDeferringIntegrity(into: songs, collaborators: collaborators)
+            update.songs = merged.songs
+            update.persistenceWarning = merged.persistenceWarning
+            update.metadataLoad = merged.metadataLoad
         }
         recordMetadataLoad(update.metadataLoad)
         return update.catalogApplyResult

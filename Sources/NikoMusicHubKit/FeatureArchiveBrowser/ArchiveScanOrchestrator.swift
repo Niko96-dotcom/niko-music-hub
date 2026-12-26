@@ -448,7 +448,7 @@ final class ArchiveScanOrchestrator {
 
             // The metadata load behind a discarded batch never reaches the edit
             // gate: only an accepted batch's songs become the ones edits merge into.
-            let accepted = host.catalog.accept(update, collaborators: host.collaborators)
+            let accepted = host.catalog.accept(update, current: host.scannedSongs, collaborators: host.collaborators)
             host.applyCatalogScanUpdate(accepted, roots: request.roots)
             host.diagnostics.log(.info, "Incremental archive rescan updated \(update.incrementalSongCount) song(s)")
         } catch is CancellationError {

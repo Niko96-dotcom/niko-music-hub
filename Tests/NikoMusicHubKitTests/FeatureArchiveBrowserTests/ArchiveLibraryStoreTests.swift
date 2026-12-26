@@ -2083,7 +2083,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         defer { fixture.cleanUp() }
         let viewModel = fixture.viewModel
 
-        // The successful load runs inside the incremental's main-actor merge;
+        // The successful load runs inside the incremental's merge;
         // cancelling there makes the orchestrator discard the batch afterwards.
         fixture.metadataStore.onSuccessfulLoad { [weak viewModel] in viewModel?.cancelScan() }
         fixture.watcher.simulateFilesystemChange(paths: [fixture.cpr])
