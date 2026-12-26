@@ -110,6 +110,44 @@ final class ArchivePaneRedrawTests: XCTestCase {
         XCTAssertTrue(Self.displayedPlayback(under: host).values.allSatisfy { !$0.captureActive })
     }
 
+    /// A song detail covers the board and leaves its rows in the window. While the board's opacity went to each lane
+    /// by itself, every open and every close took all lanes and cards out and back: 142 and 104 ms with 10,000
+    /// songs, and 58 and 21 ms without that.
+    func testAnOpenedAndClosedSongLeavesTheBoardRowsInTheWindow() throws {
+        let context = TestToolContext.make()
+        let model = ArchiveLibraryStore(context: context, archiveRootWatcher: NoopArchiveRootWatcher())
+        try CubaseFixtures.ensureGenerated()
+        model.completeArchiveOnboarding()
+        model.addRoots([CubaseFixtures.archiveRoot])
+        model.scanSync()
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 800),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: ArchiveBrowserView(context: context, viewModel: model)
+            .environment(\.hubToolIsActive, true))
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        render(host, in: window)
+        let lanes = Self.laneHosts(under: host)
+        XCTAssertGreaterThanOrEqual(lanes.count, 2, "the board shows its lanes")
+        let probes = lanes.map { lane in
+            let probe = WindowMoveProbe()
+            lane.addSubview(probe)
+            probe.moves = 0
+            return probe
+        }
+
+        model.openSongDetail(try XCTUnwrap(model.songs.first))
+        render(host, in: window)
+        XCTAssertTrue(lanes.allSatisfy(\.isHiddenOrHasHiddenAncestor), "the detail covers the board")
+        model.showBoard()
+        render(host, in: window)
+
+        XCTAssertTrue(lanes.allSatisfy { $0.window === window && !$0.isHiddenOrHasHiddenAncestor })
+        XCTAssertEqual(probes.map(\.moves), probes.map { _ in 0 }, "lanes that left the window or came back")
+    }
+
     private func render(_ host: NSView, in window: NSWindow) {
         for _ in 0..<3 {
             host.layoutSubtreeIfNeeded()
@@ -146,5 +184,14 @@ final class ArchivePaneRedrawTests: XCTestCase {
         view.subviews.flatMap { subview -> [NSView] in
             subview is ArchiveBoardDropHostingView<ArchiveBoardColumnContent> ? [subview] : laneHosts(under: subview)
         }
+    }
+}
+
+/// Counts how often the view it sits in leaves or enters a window.
+private final class WindowMoveProbe: NSView {
+    var moves = 0
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        moves += 1
     }
 }

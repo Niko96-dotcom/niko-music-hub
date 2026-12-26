@@ -54,8 +54,11 @@ struct ArchiveBoardDropHost<Content: View>: NSViewRepresentable {
         view.land = land
         view.refreshedContent = refreshedContent
         boardScroll?.register(view, columnID: renderKey.column.id)
-        // A hidden board gets no more drag callbacks: end the edge scroll of a drag over it now.
-        if becameHidden { ended() }
+        // A hidden board gets no more drag callbacks: end the edge scroll and the cursor of a drag over it now.
+        if becameHidden {
+            view.popNotAllowedCursorIfNeeded()
+            ended()
+        }
     }
 }
 
@@ -178,7 +181,7 @@ final class ArchiveBoardDropHostingView<Content: View>: NSHostingView<Content>, 
         NSCursor.operationNotAllowed.push()
     }
 
-    private func popNotAllowedCursorIfNeeded() {
+    fileprivate func popNotAllowedCursorIfNeeded() {
         guard isShowingNotAllowedCursor else { return }
         isShowingNotAllowedCursor = false
         NSCursor.pop()
