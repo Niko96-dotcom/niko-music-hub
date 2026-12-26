@@ -596,9 +596,6 @@ private extension VaultTransferClaimResult {
     }
 }
 
-private extension VaultRestoreClaimResult {
-}
-
 private enum LegacyBlobFixtureError: Error {
     case prepare
     case insert

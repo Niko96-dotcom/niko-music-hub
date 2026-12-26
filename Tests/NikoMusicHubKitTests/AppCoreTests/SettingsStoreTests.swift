@@ -79,29 +79,6 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.appearance, .dark)
     }
 
-    func testLoadsLegacyAudioPresetMissingChannelMode() throws {
-        let data = Data("""
-        {
-          "sampleRate": 48000,
-          "bitDepth": 16,
-          "channelCount": 1
-        }
-        """.utf8)
-
-        let preset = try JSONDecoder().decode(AudioPreset.self, from: data)
-
-        XCTAssertEqual(preset.sampleRate, 48000)
-        XCTAssertEqual(preset.bitDepth, 16)
-        XCTAssertEqual(preset.channelCount, 1)
-        XCTAssertEqual(preset.channelMode, .mono)
-    }
-
-    func testSetupAssistantShownDecodesMissingAsFalse() throws {
-        let settings = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
-
-        XCTAssertFalse(settings.setupAssistantShown)
-    }
-
     func testSetupAssistantShownRoundTrips() throws {
         var settings = AppSettings.default
         XCTAssertFalse(settings.setupAssistantShown)
@@ -178,58 +155,6 @@ final class SettingsStoreTests: XCTestCase {
         }
     }
 
-    func testCorruptHelperToolsBlocksUnrelatedUpdateAndPreservesBlob() throws {
-        let suiteName = uniqueSuiteName()
-        let userDefaults = UserDefaults(suiteName: suiteName)!
-        userDefaults.removePersistentDomain(forName: suiteName)
-        userDefaults.set(Data(#"{"helperTools":{"ffmpeg":123},"appearance":"light"}"#.utf8), forKey: "nikoMusicHub.settings")
-        let before = try XCTUnwrap(userDefaults.data(forKey: "nikoMusicHub.settings"))
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults)
-
-        XCTAssertThrowsError(try store.loadSettings())
-        XCTAssertThrowsError(try store.updateSettings { $0.appearance = .dark })
-        XCTAssertEqual(userDefaults.data(forKey: "nikoMusicHub.settings"), before)
-    }
-
-    func testCorruptMusicRootsBlocksUnrelatedUpdateAndPreservesBlob() throws {
-        let suiteName = uniqueSuiteName()
-        let userDefaults = UserDefaults(suiteName: suiteName)!
-        userDefaults.removePersistentDomain(forName: suiteName)
-        userDefaults.set(Data(#"{"musicRoots":"bogus","appearance":"light"}"#.utf8), forKey: "nikoMusicHub.settings")
-        let before = try XCTUnwrap(userDefaults.data(forKey: "nikoMusicHub.settings"))
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults)
-
-        XCTAssertThrowsError(try store.loadSettings())
-        XCTAssertThrowsError(try store.updateSettings { $0.appearance = .dark })
-        XCTAssertEqual(userDefaults.data(forKey: "nikoMusicHub.settings"), before)
-    }
-
-    func testCorruptLegacyArchiveRootsBlocksUnrelatedUpdate() throws {
-        let suiteName = uniqueSuiteName()
-        let userDefaults = UserDefaults(suiteName: suiteName)!
-        userDefaults.removePersistentDomain(forName: suiteName)
-        userDefaults.set(Data(#"{"archiveRoots":"bogus"}"#.utf8), forKey: "nikoMusicHub.settings")
-        let before = try XCTUnwrap(userDefaults.data(forKey: "nikoMusicHub.settings"))
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults)
-
-        XCTAssertThrowsError(try store.loadSettings())
-        XCTAssertThrowsError(try store.updateSettings { $0.appearance = .dark })
-        XCTAssertEqual(userDefaults.data(forKey: "nikoMusicHub.settings"), before)
-    }
-
-    func testCorruptOutputFolderBlocksUnrelatedUpdateAndPreservesBlob() throws {
-        let suiteName = uniqueSuiteName()
-        let userDefaults = UserDefaults(suiteName: suiteName)!
-        userDefaults.removePersistentDomain(forName: suiteName)
-        userDefaults.set(Data(#"{"outputFolder":"bogus","appearance":"light"}"#.utf8), forKey: "nikoMusicHub.settings")
-        let before = try XCTUnwrap(userDefaults.data(forKey: "nikoMusicHub.settings"))
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults)
-
-        XCTAssertThrowsError(try store.loadSettings())
-        XCTAssertThrowsError(try store.updateSettings { $0.appearance = .dark })
-        XCTAssertEqual(userDefaults.data(forKey: "nikoMusicHub.settings"), before)
-    }
-
     func testCorruptScalarFieldsBlockUnrelatedUpdateAndPreservesBlob() throws {
         let payloads = [
             #"{"maxRecordingDurationMinutes":"bogus"}"#,
@@ -241,6 +166,10 @@ final class SettingsStoreTests: XCTestCase {
             #"{"setupAssistantShown":123}"#,
             #"{"audioPreset":"bogus"}"#,
             #"{"vault":"bogus"}"#,
+            #"{"helperTools":{"ffmpeg":123},"appearance":"light"}"#,
+            #"{"musicRoots":"bogus","appearance":"light"}"#,
+            #"{"archiveRoots":"bogus"}"#,
+            #"{"outputFolder":"bogus","appearance":"light"}"#,
         ]
         for payload in payloads {
             let suiteName = uniqueSuiteName()
@@ -294,97 +223,34 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.maxRecordingDurationMinutes, 45)
     }
 
-    func testCorruptAudioPresetSampleRateBlocksUnrelatedUpdateAndPreservesBlob() throws {
-        let intents = [#""bogus""#, #"null"#]
-        for intent in intents {
-            let suiteName = uniqueSuiteName()
-            let userDefaults = UserDefaults(suiteName: suiteName)!
-            userDefaults.removePersistentDomain(forName: suiteName)
-            let corrupt = """
-            {"appearance":"light","audioPreset":{"sampleRate":\(intent),"bitDepth":24,"channelCount":2,"channelMode":"preserveMonoStereo"}}
-            """
-            userDefaults.set(Data(corrupt.utf8), forKey: "nikoMusicHub.settings")
-            let before = try XCTUnwrap(userDefaults.data(forKey: "nikoMusicHub.settings"))
-            let store = UserDefaultsSettingsStore(userDefaults: userDefaults)
-
-            XCTAssertThrowsError(try store.loadSettings(), "sampleRate must throw: \(intent)")
-            XCTAssertThrowsError(
-                try JSONDecoder().decode(AudioPreset.self, from: Data(#"{"sampleRate":\#(intent),"bitDepth":24,"channelCount":2,"channelMode":"preserveMonoStereo"}"#.utf8)),
-                "direct preset decode must throw: \(intent)"
-            )
-            XCTAssertThrowsError(try store.updateSettings { $0.appearance = .dark }, "intent: \(intent)")
-            XCTAssertEqual(userDefaults.data(forKey: "nikoMusicHub.settings"), before, "blob changed for intent: \(intent)")
-        }
-    }
-
-    func testCorruptAudioPresetBitDepthBlocksUnrelatedUpdateAndPreservesBlob() throws {
-        let intents = [#""bogus""#, #"null"#]
-        for intent in intents {
-            let suiteName = uniqueSuiteName()
-            let userDefaults = UserDefaults(suiteName: suiteName)!
-            userDefaults.removePersistentDomain(forName: suiteName)
-            let corrupt = """
-            {"appearance":"light","audioPreset":{"sampleRate":44100,"bitDepth":\(intent),"channelCount":2,"channelMode":"preserveMonoStereo"}}
-            """
-            userDefaults.set(Data(corrupt.utf8), forKey: "nikoMusicHub.settings")
-            let before = try XCTUnwrap(userDefaults.data(forKey: "nikoMusicHub.settings"))
-            let store = UserDefaultsSettingsStore(userDefaults: userDefaults)
-
-            XCTAssertThrowsError(try store.loadSettings(), "bitDepth must throw: \(intent)")
-            XCTAssertThrowsError(
-                try JSONDecoder().decode(AudioPreset.self, from: Data(#"{"sampleRate":44100,"bitDepth":\#(intent),"channelCount":2,"channelMode":"preserveMonoStereo"}"#.utf8)),
-                "direct preset decode must throw: \(intent)"
-            )
-            XCTAssertThrowsError(try store.updateSettings { $0.appearance = .dark }, "intent: \(intent)")
-            XCTAssertEqual(userDefaults.data(forKey: "nikoMusicHub.settings"), before, "blob changed for intent: \(intent)")
-        }
-    }
-
-    func testCorruptAudioPresetChannelCountBlocksUnrelatedUpdateAndPreservesBlob() throws {
-        let intents = [#""bogus""#, #"null"#]
-        for intent in intents {
-            let suiteName = uniqueSuiteName()
-            let userDefaults = UserDefaults(suiteName: suiteName)!
-            userDefaults.removePersistentDomain(forName: suiteName)
-            let corrupt = """
-            {"appearance":"light","audioPreset":{"sampleRate":44100,"bitDepth":24,"channelCount":\(intent),"channelMode":"preserveMonoStereo"}}
-            """
-            userDefaults.set(Data(corrupt.utf8), forKey: "nikoMusicHub.settings")
-            let before = try XCTUnwrap(userDefaults.data(forKey: "nikoMusicHub.settings"))
-            let store = UserDefaultsSettingsStore(userDefaults: userDefaults)
-
-            XCTAssertThrowsError(try store.loadSettings(), "channelCount must throw: \(intent)")
-            XCTAssertThrowsError(
-                try JSONDecoder().decode(AudioPreset.self, from: Data(#"{"sampleRate":44100,"bitDepth":24,"channelCount":\#(intent),"channelMode":"preserveMonoStereo"}"#.utf8)),
-                "direct preset decode must throw: \(intent)"
-            )
-            XCTAssertThrowsError(try store.updateSettings { $0.appearance = .dark }, "intent: \(intent)")
-            XCTAssertEqual(userDefaults.data(forKey: "nikoMusicHub.settings"), before, "blob changed for intent: \(intent)")
-        }
-    }
-
-    func testCorruptAudioPresetChannelModeBlocksUnrelatedUpdateAndPreservesBlob() throws {
+    func testCorruptAudioPresetFieldsBlockUnrelatedUpdateAndPreserveBlob() throws {
         // A present bogus enum string, a wrong-typed number, and an explicit
         // null must all throw rather than silently fall back to the default.
-        let intents = [#""bogus""#, #"123"#, #"null"#]
-        for intent in intents {
-            let suiteName = uniqueSuiteName()
-            let userDefaults = UserDefaults(suiteName: suiteName)!
-            userDefaults.removePersistentDomain(forName: suiteName)
-            let corrupt = """
-            {"appearance":"light","audioPreset":{"sampleRate":44100,"bitDepth":24,"channelCount":2,"channelMode":\(intent)}}
-            """
-            userDefaults.set(Data(corrupt.utf8), forKey: "nikoMusicHub.settings")
-            let before = try XCTUnwrap(userDefaults.data(forKey: "nikoMusicHub.settings"))
-            let store = UserDefaultsSettingsStore(userDefaults: userDefaults)
+        let fields: [(name: String, intents: [String])] = [
+            ("sampleRate", [#""bogus""#, #"null"#]),
+            ("bitDepth", [#""bogus""#, #"null"#]),
+            ("channelCount", [#""bogus""#, #"null"#]),
+            ("channelMode", [#""bogus""#, #"123"#, #"null"#]),
+        ]
+        let valid = [("sampleRate", "44100"), ("bitDepth", "24"), ("channelCount", "2"), ("channelMode", #""preserveMonoStereo""#)]
+        for (field, intents) in fields {
+            for intent in intents {
+                let preset = "{" + valid.map { "\"\($0.0)\":\($0.0 == field ? intent : $0.1)" }.joined(separator: ",") + "}"
+                let suiteName = uniqueSuiteName()
+                let userDefaults = UserDefaults(suiteName: suiteName)!
+                userDefaults.removePersistentDomain(forName: suiteName)
+                userDefaults.set(Data(#"{"appearance":"light","audioPreset":\#(preset)}"#.utf8), forKey: "nikoMusicHub.settings")
+                let before = try XCTUnwrap(userDefaults.data(forKey: "nikoMusicHub.settings"))
+                let store = UserDefaultsSettingsStore(userDefaults: userDefaults)
 
-            XCTAssertThrowsError(try store.loadSettings(), "channelMode must throw: \(intent)")
-            XCTAssertThrowsError(
-                try JSONDecoder().decode(AudioPreset.self, from: Data(#"{"sampleRate":44100,"bitDepth":24,"channelCount":2,"channelMode":\#(intent)}"#.utf8)),
-                "direct preset decode must throw: \(intent)"
-            )
-            XCTAssertThrowsError(try store.updateSettings { $0.appearance = .dark }, "intent: \(intent)")
-            XCTAssertEqual(userDefaults.data(forKey: "nikoMusicHub.settings"), before, "blob changed for intent: \(intent)")
+                XCTAssertThrowsError(try store.loadSettings(), "\(field) must throw: \(intent)")
+                XCTAssertThrowsError(
+                    try JSONDecoder().decode(AudioPreset.self, from: Data(preset.utf8)),
+                    "direct preset decode must throw: \(field) \(intent)"
+                )
+                XCTAssertThrowsError(try store.updateSettings { $0.appearance = .dark }, "\(field) intent: \(intent)")
+                XCTAssertEqual(userDefaults.data(forKey: "nikoMusicHub.settings"), before, "blob changed for \(field) intent: \(intent)")
+            }
         }
     }
 
@@ -411,6 +277,8 @@ final class SettingsStoreTests: XCTestCase {
             AudioPreset.self,
             from: Data(#"{"sampleRate":48000,"bitDepth":16,"channelCount":1}"#.utf8)
         )
+        XCTAssertEqual(monoByCount.sampleRate, 48000)
+        XCTAssertEqual(monoByCount.bitDepth, 16)
         XCTAssertEqual(monoByCount.channelCount, 1)
         XCTAssertEqual(monoByCount.channelMode, .mono)
 

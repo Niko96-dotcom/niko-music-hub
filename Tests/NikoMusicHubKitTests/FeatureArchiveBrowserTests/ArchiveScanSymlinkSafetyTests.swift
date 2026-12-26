@@ -46,16 +46,11 @@ extension ArchiveScanEquivalenceTests {
         )
     }
 
-    /// An incremental rescan whose song folder is swapped for an outside link mid-walk. Uses
-    /// only the pre-existing `entryListed` hook and the attack fixture, so it compiles on the
-    /// original HEAD and fails there (the `resourceValues`/`fileExists` check already passed, so
-    /// the walk re-opens paths through the swapped link); the fix `lstat`-verifies the song base
-    /// (`O_NOFOLLOW` plus `dev`/`ino`) and discards it with the existing symlink reason.
+    /// An incremental rescan whose song folder is swapped for an outside link mid-walk.
     func testIncrementalSongFolderSwappedToOutsideLinkIsNotScanned() throws {
         let archive = try SymlinkAttackArchive.make()
         defer { archive.remove() }
         let songA = archive.root.appendingPathComponent("Song A", isDirectory: true)
-        let innerSongA = songA.resolvingSymlinksInPath().path + "/"
         let outsideDir = archive.base.appendingPathComponent("Outside/Dir", isDirectory: true)
         var scanner = MusicArchiveScanner()
         var swapped = false
@@ -81,11 +76,6 @@ extension ArchiveScanEquivalenceTests {
             ["unreadableChild|Song A|Skipped symbolic-link folder at archive root"]
         )
         XCTAssertTrue(incremental.songs.isEmpty, "swapped base must not return dangling inside paths")
-        for song in incremental.songs {
-            for path in song.previewCandidates.map(\.filePath) + song.projectVersions.map(\.filePath) {
-                XCTAssertTrue(path.resolvingSymlinksInPath().path.hasPrefix(innerSongA), path.path)
-            }
-        }
     }
 
     /// Nothing a scan returns may resolve outside its song folder.
@@ -305,15 +295,5 @@ struct SymlinkAttackArchive {
     """
 
     /// A valid 16-bit mono 44.1 kHz WAV header with 8 bytes of silence.
-    private static let wav: Data = {
-        var data = Data()
-        func append(_ string: String) { data.append(contentsOf: Array(string.utf8)) }
-        func append32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        func append16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        append("RIFF"); append32(36 + 8); append("WAVE")
-        append("fmt "); append32(16); append16(1); append16(1); append32(44_100); append32(88_200)
-        append16(2); append16(16)
-        append("data"); append32(8); data.append(contentsOf: [UInt8](repeating: 0, count: 8))
-        return data
-    }()
+    private static let wav = TestAudio.silentWAV(sampleRate: 44_100, frames: 4)
 }

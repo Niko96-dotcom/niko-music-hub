@@ -388,7 +388,7 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
         // location and must stay unrelated.
         let idA = ProjectID(rawValue: UUID(uuidString: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")!)
         let idB = ProjectID(rawValue: UUID(uuidString: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")!)
-        try seedDuplicateCatalogEntriesForAutomaticDone(on: fixture, projectIDs: [idA, idB])
+        try fixture.seedDuplicateCatalogEntries(projectIDs: [idA, idB])
         let review = ProjectIdentityReview(existingProjectID: idA, candidateProjectID: idB, reason: "Fixture ambiguity")
         viewModel.vault.identityReviewViewModel.adopt(review)
         viewModel.vault.dialogs.presentIdentityReview(ProjectIdentityReviewPresentation(
@@ -428,34 +428,6 @@ final class BoundArchiveAuthorizationTests: XCTestCase {
             runtime.authCalls.contains(where: { $0.songID == first.id })
         }
         try await waitUntil("the Vault queue to finish", on: viewModel) { viewModel.vault.operations.busySongIDs.isEmpty }
-    }
-
-    private func seedDuplicateCatalogEntriesForAutomaticDone(on fixture: FriendsWorkflowFixture, projectIDs: [ProjectID]) throws {
-        let cpr = fixture.project.appendingPathComponent("Friends Workflow Song.cpr")
-        let attributes = try FileManager.default.attributesOfItem(atPath: cpr.path)
-        let modifiedAt = try XCTUnwrap(attributes[.modificationDate] as? Date)
-        let byteCount = try XCTUnwrap(attributes[.size] as? NSNumber).int64Value
-        let evidence = ProjectIdentityEvidence(
-            folderName: fixture.project.lastPathComponent,
-            cubaseFiles: [ProjectFileIdentity(name: "Friends Workflow Song.cpr", byteCount: byteCount, modifiedAt: modifiedAt)]
-        )
-        let entries = projectIDs.map { projectID in
-            ProjectCatalogEntry(
-                record: ProjectRecord(
-                    id: projectID,
-                    canonicalTitle: "Friends Workflow Song",
-                    locations: [ProjectLocation(
-                        rootID: fixture.activeID,
-                        relativePath: fixture.project.lastPathComponent,
-                        kind: .active,
-                        availability: .local
-                    )],
-                    workflowState: .prod
-                ),
-                evidence: evidence
-            )
-        }
-        try fixture.catalogStore().apply(ProjectCatalogReconciliation(entries: entries, reviews: [], metadataMigrations: [:]))
     }
 
     // MARK: - P2: batch stop preserves truthful recovery copy and counts

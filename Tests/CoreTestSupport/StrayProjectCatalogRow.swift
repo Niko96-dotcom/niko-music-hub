@@ -21,3 +21,20 @@ package enum StrayProjectCatalogRow {
         }
     }
 }
+
+package enum SQLiteTestError: Error {
+    case open
+    case exec
+}
+
+/// Opens the database at `databaseURL` on its own connection and runs `sql`; throws if either step fails.
+package func executeSQL(_ sql: String, databaseURL: URL) throws {
+    var db: OpaquePointer?
+    guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
+        throw SQLiteTestError.open
+    }
+    defer { sqlite3_close(db) }
+    guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+        throw SQLiteTestError.exec
+    }
+}

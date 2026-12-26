@@ -6,134 +6,50 @@ import XCTest
 final class VaultCopySourceStabilityTests: XCTestCase {
     func testSameObservedContentIgnoresOnlyAllocation() {
         let fixedDate = Date(timeIntervalSince1970: 1_767_225_600)
-        let directory = VaultManifest.Entry(
-            relativePath: "Audio",
-            type: .directory,
-            byteCount: 0,
-            modifiedAt: fixedDate,
-            sha256: nil,
-            allocatedByteCount: 4096,
-            extendedAttributeBytes: 0
-        )
-        let file = VaultManifest.Entry(
-            relativePath: "Audio/take.wav",
-            type: .regularFile,
-            byteCount: 5,
-            modifiedAt: fixedDate,
-            sha256: String(repeating: "a", count: 64),
-            allocatedByteCount: 8192,
-            extendedAttributeBytes: 128
-        )
+        func entry(
+            _ path: String = "Audio/take.wav", type: VaultManifest.EntryType = .regularFile, bytes: Int64 = 5,
+            modified: Date = fixedDate, sha: String? = String(repeating: "a", count: 64),
+            alloc: Int64 = 8192, xattr: Int64 = 128
+        ) -> VaultManifest.Entry {
+            VaultManifest.Entry(
+                relativePath: path, type: type, byteCount: bytes, modifiedAt: modified,
+                sha256: sha, allocatedByteCount: alloc, extendedAttributeBytes: xattr
+            )
+        }
+        let directory = entry("Audio", type: .directory, bytes: 0, sha: nil, alloc: 4096, xattr: 0)
+        let file = entry()
         let before = VaultManifest(entries: [directory, file])
-        let directoryAllocChanged = VaultManifest.Entry(
-            relativePath: "Audio",
-            type: .directory,
-            byteCount: 0,
-            modifiedAt: fixedDate,
-            sha256: nil,
-            allocatedByteCount: 12288,
-            extendedAttributeBytes: 0
-        )
-        let fileAllocChanged = VaultManifest.Entry(
-            relativePath: "Audio/take.wav",
-            type: .regularFile,
-            byteCount: 5,
-            modifiedAt: fixedDate,
-            sha256: String(repeating: "a", count: 64),
-            allocatedByteCount: 16384,
-            extendedAttributeBytes: 128
-        )
-        let allocOnly = VaultManifest(entries: [directoryAllocChanged, fileAllocChanged])
+        let allocOnly = VaultManifest(entries: [
+            entry("Audio", type: .directory, bytes: 0, sha: nil, alloc: 12288, xattr: 0), entry(alloc: 16384),
+        ])
         XCTAssertTrue(before.hasSameObservedContent(as: allocOnly))
         XCTAssertFalse(before.entries == allocOnly.entries, "the old whole-Entry check would fire on allocation alone")
 
         // Finder writing an ignored .DS_Store touches only the folder's mtime.
-        let directoryMtimeChanged = VaultManifest(entries: [VaultManifest.Entry(
-            relativePath: "Audio",
-            type: .directory,
-            byteCount: 0,
-            modifiedAt: fixedDate.addingTimeInterval(1),
-            sha256: nil,
-            allocatedByteCount: 4096,
-            extendedAttributeBytes: 0
-        ), file])
+        let directoryMtimeChanged = VaultManifest(entries: [
+            entry("Audio", type: .directory, bytes: 0, modified: fixedDate.addingTimeInterval(1), sha: nil, alloc: 4096, xattr: 0), file,
+        ])
         XCTAssertTrue(before.hasSameObservedContent(as: directoryMtimeChanged), "directory modifiedAt alone must pass")
 
-        let pathChanged = VaultManifest(entries: [directory, VaultManifest.Entry(
-            relativePath: "Audio/take2.wav",
-            type: .regularFile,
-            byteCount: 5,
-            modifiedAt: fixedDate,
-            sha256: String(repeating: "a", count: 64),
-            allocatedByteCount: 8192,
-            extendedAttributeBytes: 128
-        )])
+        let pathChanged = VaultManifest(entries: [directory, entry("Audio/take2.wav")])
         XCTAssertFalse(before.hasSameObservedContent(as: pathChanged), "relativePath change must fail")
 
-        let typeChanged = VaultManifest(entries: [directory, VaultManifest.Entry(
-            relativePath: "Audio/take.wav",
-            type: .directory,
-            byteCount: 5,
-            modifiedAt: fixedDate,
-            sha256: String(repeating: "a", count: 64),
-            allocatedByteCount: 8192,
-            extendedAttributeBytes: 128
-        )])
+        let typeChanged = VaultManifest(entries: [directory, entry(type: .directory)])
         XCTAssertFalse(before.hasSameObservedContent(as: typeChanged), "type change must fail")
 
-        let sizeChanged = VaultManifest(entries: [directory, VaultManifest.Entry(
-            relativePath: "Audio/take.wav",
-            type: .regularFile,
-            byteCount: 6,
-            modifiedAt: fixedDate,
-            sha256: String(repeating: "a", count: 64),
-            allocatedByteCount: 8192,
-            extendedAttributeBytes: 128
-        )])
+        let sizeChanged = VaultManifest(entries: [directory, entry(bytes: 6)])
         XCTAssertFalse(before.hasSameObservedContent(as: sizeChanged), "byteCount change must fail")
 
-        let mtimeChanged = VaultManifest(entries: [directory, VaultManifest.Entry(
-            relativePath: "Audio/take.wav",
-            type: .regularFile,
-            byteCount: 5,
-            modifiedAt: fixedDate.addingTimeInterval(1),
-            sha256: String(repeating: "a", count: 64),
-            allocatedByteCount: 8192,
-            extendedAttributeBytes: 128
-        )])
+        let mtimeChanged = VaultManifest(entries: [directory, entry(modified: fixedDate.addingTimeInterval(1))])
         XCTAssertFalse(before.hasSameObservedContent(as: mtimeChanged), "modifiedAt change must fail")
 
-        let hashChanged = VaultManifest(entries: [directory, VaultManifest.Entry(
-            relativePath: "Audio/take.wav",
-            type: .regularFile,
-            byteCount: 5,
-            modifiedAt: fixedDate,
-            sha256: String(repeating: "b", count: 64),
-            allocatedByteCount: 8192,
-            extendedAttributeBytes: 128
-        )])
+        let hashChanged = VaultManifest(entries: [directory, entry(sha: String(repeating: "b", count: 64))])
         XCTAssertFalse(before.hasSameObservedContent(as: hashChanged), "sha256 change must fail")
 
-        let xattrChanged = VaultManifest(entries: [directory, VaultManifest.Entry(
-            relativePath: "Audio/take.wav",
-            type: .regularFile,
-            byteCount: 5,
-            modifiedAt: fixedDate,
-            sha256: String(repeating: "a", count: 64),
-            allocatedByteCount: 8192,
-            extendedAttributeBytes: 129
-        )])
+        let xattrChanged = VaultManifest(entries: [directory, entry(xattr: 129)])
         XCTAssertFalse(before.hasSameObservedContent(as: xattrChanged), "extendedAttributeBytes change must fail")
 
-        let extraEntry = VaultManifest.Entry(
-            relativePath: "Audio/extra.wav",
-            type: .regularFile,
-            byteCount: 1,
-            modifiedAt: fixedDate,
-            sha256: String(repeating: "c", count: 64),
-            allocatedByteCount: 4096,
-            extendedAttributeBytes: 0
-        )
+        let extraEntry = entry("Audio/extra.wav", bytes: 1, sha: String(repeating: "c", count: 64), alloc: 4096, xattr: 0)
         let extra = VaultManifest(entries: [directory, file, extraEntry])
         XCTAssertFalse(before.hasSameObservedContent(as: extra), "extra entry must fail")
 

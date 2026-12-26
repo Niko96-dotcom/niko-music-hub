@@ -141,23 +141,6 @@ final class ProjectVaultRecoveryLifecycleTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private final class FixtureSettingsStore: SettingsStore, @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: AppSettings
-
-        init(_ settings: AppSettings) {
-            stored = settings
-        }
-
-        func loadSettings() throws -> AppSettings {
-            lock.withLock { stored }
-        }
-
-        func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
-            lock.withLock { update(&stored) }
-        }
-    }
-
     private final class WorkspaceSpy: WorkspaceOpening, @unchecked Sendable {
         private let lock = NSLock()
         private var storedOpened: [URL] = []
@@ -170,19 +153,6 @@ final class ProjectVaultRecoveryLifecycleTests: XCTestCase {
         }
     }
 
-    /// Tracks fixture suites for cleanup without capturing the test case in
-    /// the injected Sendable factories.
-    private final class SuiteTracker: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: [String] = []
-
-        var suites: [String] { lock.withLock { stored } }
-
-        func append(_ suite: String) {
-            lock.withLock { stored.append(suite) }
-        }
-    }
-
     private final class Fixture: @unchecked Sendable {
         let tracker: SuiteTracker
         let root: URL
@@ -190,7 +160,7 @@ final class ProjectVaultRecoveryLifecycleTests: XCTestCase {
         let archive: URL
         let generation: URL
         let externalSample: URL
-        let settingsStore: FixtureSettingsStore
+        let settingsStore: InMemorySettingsStore
         let projectID = ProjectID()
         let songID: String
         let snapshot: ArchiveIndexSnapshot
@@ -221,7 +191,7 @@ final class ProjectVaultRecoveryLifecycleTests: XCTestCase {
             let archiveRoot = StoredMusicRoot(role: .archive, url: archive)
             activeMusicRoot = activeRoot
             archiveMusicRoot = archiveRoot
-            settingsStore = FixtureSettingsStore(AppSettings(
+            settingsStore = InMemorySettingsStore(AppSettings(
                 outputFolder: StoredFolderLocation(url: root.appendingPathComponent("output")),
                 musicRoots: [activeRoot, archiveRoot],
                 vault: VaultSettings(

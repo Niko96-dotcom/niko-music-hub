@@ -214,14 +214,8 @@ final class OutputInboxModelTests: XCTestCase {
 
     /// A model over a real store at a temp path, wired as `AppComposition` wires the app's.
     private func makeModel() -> (OutputInboxModel, any OutputInboxStore) {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OutputInboxModelTests")
-            .appendingPathComponent(UUID().uuidString)
-            .appendingPathComponent("inbox.json")
-        let model = OutputInboxModel { onDidChange in
-            JSONOutputInboxStore(storageURL: url, onDidChange: onDidChange)
-        }
-        return (model, model.store)
+        let (model, store, _) = makeModelAtFile()
+        return (model, store)
     }
 
     private func row(_ name: String, tool: HubTool = .audioRecorder, createdAt seconds: TimeInterval) -> OutputInboxItem {

@@ -1,4 +1,5 @@
 import AVFoundation
+import HubTestSupport
 import NikoMusicHubKit
 import XCTest
 
@@ -24,7 +25,7 @@ final class WAVOutputVerifierTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let url = directory.appendingPathComponent("float.wav")
-        try writeTestWAV(
+        try TestWAV.write(
             to: url,
             sampleRate: 44100,
             bitDepth: 32,
@@ -47,9 +48,9 @@ final class WAVOutputVerifierTests: XCTestCase {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("take.wav")
-        try writeTestWAV(to: url, sampleRate: 48_000, bitDepth: 24, channelCount: 2)
+        try TestWAV.write(to: url, sampleRate: 48_000, bitDepth: 24, channelCount: 2)
         let floatURL = directory.appendingPathComponent("float.wav")
-        try writeTestWAV(to: floatURL, sampleRate: 48_000, bitDepth: 32, channelCount: 2, isFloat: true)
+        try TestWAV.write(to: floatURL, sampleRate: 48_000, bitDepth: 32, channelCount: 2, isFloat: true)
         let brokenURL = directory.appendingPathComponent("broken.wav")
         try Data("not audio".utf8).write(to: brokenURL)
         let verifier = WAVOutputVerifier()
@@ -74,62 +75,6 @@ final class WAVOutputVerifierTests: XCTestCase {
             XCTAssertNotNil(refusal)
             XCTAssertThrowsError(try verifier.verifiedFrameCount(url: url, expectedSpec: spec)) {
                 XCTAssertEqual($0 as? WAVOutputVerificationError, refusal)
-            }
-        }
-    }
-
-    private func writeTestWAV(
-        to url: URL,
-        sampleRate: Int,
-        bitDepth: Int,
-        channelCount: AVAudioChannelCount,
-        isFloat: Bool = false
-    ) throws {
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: Double(sampleRate),
-            AVNumberOfChannelsKey: Int(channelCount),
-            AVLinearPCMBitDepthKey: bitDepth,
-            AVLinearPCMIsFloatKey: isFloat,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false
-        ]
-        let file = try AVAudioFile(forWriting: url, settings: settings)
-        let frameCount: AVAudioFrameCount = 512
-        guard let buffer = AVAudioPCMBuffer(
-            pcmFormat: file.processingFormat,
-            frameCapacity: frameCount
-        ) else {
-            XCTFail("Could not create test WAV buffer")
-            return
-        }
-
-        buffer.frameLength = frameCount
-        fill(buffer)
-        try file.write(from: buffer)
-    }
-
-    private func fill(_ buffer: AVAudioPCMBuffer) {
-        let frameLength = Int(buffer.frameLength)
-        let channelCount = Int(buffer.format.channelCount)
-
-        if let channels = buffer.floatChannelData {
-            for channel in 0..<channelCount {
-                for frame in 0..<frameLength {
-                    channels[channel][frame] = Float(frame % 32) / 32.0
-                }
-            }
-        } else if let channels = buffer.int16ChannelData {
-            for channel in 0..<channelCount {
-                for frame in 0..<frameLength {
-                    channels[channel][frame] = Int16(frame % Int(Int16.max))
-                }
-            }
-        } else if let channels = buffer.int32ChannelData {
-            for channel in 0..<channelCount {
-                for frame in 0..<frameLength {
-                    channels[channel][frame] = Int32(frame % Int(Int16.max))
-                }
             }
         }
     }

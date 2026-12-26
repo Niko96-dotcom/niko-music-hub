@@ -14,24 +14,55 @@ final class StemSeparationViewModelTests: XCTestCase {
         youtubeWorkflow: YouTubeStemSeparationWorkflow? = nil
     ) -> StemSeparationViewModel {
         let outputInbox = outputInbox ?? OutputInboxModel(store: RecordingOutputInboxStore())
-        let context = ToolContext.testing(
+        let context = stemContext(
             settingsStore: settingsStore ?? stemSettingsStore(),
-            preferences: InMemoryPreferenceStore(),
             outputInbox: outputInbox,
-            jobRunner: jobRunner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+            jobRunner: jobRunner
         )
-        let backend = MockStemSeparationBackend()
-        backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
-        backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
+        let backend = makeStemBackend()
         let service = StemSeparationService(
             backend: backend,
             outputInboxStore: outputInbox.store,
             jobRunner: jobRunner
         )
         return StemSeparationViewModel(context: context, service: service, youtubeWorkflow: youtubeWorkflow)
+    }
+
+    private func stemContext(
+        settingsStore: any SettingsStore,
+        outputInbox: OutputInboxModel,
+        jobRunner: JobRunner,
+        appSettings: AppSettingsObserver? = nil,
+        helperHealth: HelperToolHealth? = nil
+    ) -> ToolContext {
+        ToolContext.testing(
+            settingsStore: settingsStore,
+            preferences: InMemoryPreferenceStore(),
+            outputInbox: outputInbox,
+            jobRunner: jobRunner,
+            fileActions: TestFileActions(),
+            diagnostics: SilentDiagnostics(),
+            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
+            appSettings: appSettings,
+            helperHealth: helperHealth
+        )
+    }
+
+    /// A backend that writes the four stems and answers success.
+    private func makeStemBackend() -> MockStemSeparationBackend {
+        let backend = MockStemSeparationBackend()
+        backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
+        backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
+        return backend
+    }
+
+    /// A locator that finds no helper anywhere.
+    private func makeEmptyLocator() -> HelperToolLocator {
+        HelperToolLocator(
+            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
+            systemDirectories: [],
+            isExecutable: { _ in false }
+        )
     }
 
     /// Settings whose output folder is a fresh temporary folder, removed when the test ends.
@@ -96,14 +127,10 @@ final class StemSeparationViewModelTests: XCTestCase {
             outputInboxStore: inbox,
             jobRunner: jobRunner
         )
-        let context = ToolContext.testing(
+        let context = stemContext(
             settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
-            jobRunner: jobRunner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+            jobRunner: jobRunner
         )
         let vm = StemSeparationViewModel(context: context, service: service)
         XCTAssertNil(backend.configuredDemucsURL)
@@ -145,9 +172,7 @@ final class StemSeparationViewModelTests: XCTestCase {
     func testStartYouTubeSeparation_enqueuesWorkflowJob() async throws {
         let runner = JobRunner()
         let inbox = makeJSONOutputInbox()
-        let backend = MockStemSeparationBackend()
-        backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
-        backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
+        let backend = makeStemBackend()
         let service = StemSeparationService(backend: backend, outputInboxStore: inbox.store, jobRunner: runner)
         let workflow = YouTubeStemSeparationWorkflow(
             downloader: FakeViewModelYouTubeAudioDownloader(),
@@ -179,14 +204,10 @@ final class StemSeparationViewModelTests: XCTestCase {
         let inbox = RecordingOutputInboxStore()
         let runner = JobRunner()
         let backend = BlockingAfterFirstStemBackend()
-        let context = ToolContext.testing(
+        let context = stemContext(
             settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
-            jobRunner: runner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+            jobRunner: runner
         )
         let service = StemSeparationService(backend: backend, outputInboxStore: inbox, jobRunner: runner)
         let vm = StemSeparationViewModel(context: context, service: service)
@@ -227,14 +248,10 @@ final class StemSeparationViewModelTests: XCTestCase {
                 stemService: service,
                 jobRunner: runner
             )
-            let context = ToolContext.testing(
+            let context = stemContext(
                 settingsStore: settingsStore,
-                preferences: InMemoryPreferenceStore(),
                 outputInbox: OutputInboxModel(store: inbox),
-                jobRunner: runner,
-                fileActions: TestFileActions(),
-                diagnostics: SilentDiagnostics(),
-                processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry())
+                jobRunner: runner
             )
             let vm = StemSeparationViewModel(context: context, service: service, youtubeWorkflow: workflow)
 
@@ -276,30 +293,20 @@ final class StemSeparationViewModelTests: XCTestCase {
     }
 
     func testCanStart_isFalseWhileHelperNeedsSetup() async throws {
-        let emptyLocator = HelperToolLocator(
-            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-            systemDirectories: [],
-            isExecutable: { _ in false }
-        )
+        let emptyLocator = makeEmptyLocator()
         let settingsStore = stemSettingsStore()
         let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext.testing(
+        let context = stemContext(
             settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             helperHealth: HelperToolHealth(
                 probe: HelperToolProbe(runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()), locator: emptyLocator),
                 appSettings: AppSettingsObserver(store: settingsStore)
             )
         )
-        let backend = MockStemSeparationBackend()
-        backend.filesToWrite = [(.vocals, "vocals.wav"), (.drums, "drums.wav"), (.bass, "bass.wav"), (.other, "other.wav")]
-        backend.requestedResult = .success(outputFolderURL: URL(fileURLWithPath: "/unused"), stems: [])
+        let backend = makeStemBackend()
         let service = StemSeparationService(backend: backend, outputInboxStore: inbox, jobRunner: jobRunner)
         let vm = StemSeparationViewModel(
             context: context,
@@ -316,11 +323,7 @@ final class StemSeparationViewModelTests: XCTestCase {
     }
 
     func testYoutubeStartIsRefusedWhileHelperNeedsSetup() async throws {
-        let emptyLocator = HelperToolLocator(
-            managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-            systemDirectories: [],
-            isExecutable: { _ in false }
-        )
+        let emptyLocator = makeEmptyLocator()
         let settingsStore = stemSettingsStore()
         let inbox = RecordingOutputInboxStore()
         let runner = JobRunner()
@@ -332,14 +335,10 @@ final class StemSeparationViewModelTests: XCTestCase {
             stemService: service,
             jobRunner: runner
         )
-        let context = ToolContext.testing(
+        let context = stemContext(
             settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: runner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             helperHealth: HelperToolHealth(
                 probe: HelperToolProbe(runner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()), locator: emptyLocator),
                 appSettings: AppSettingsObserver(store: settingsStore)
@@ -379,14 +378,10 @@ final class StemSeparationViewModelTests: XCTestCase {
         let settingsStore = stemSettingsStore()
         let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext.testing(
+        let context = stemContext(
             settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             helperHealth: HelperToolHealth(
                 probe: HelperToolProbe(runner: FailingRunner(), locator: fixtureLocator),
                 appSettings: AppSettingsObserver(store: settingsStore)
@@ -442,14 +437,10 @@ final class StemSeparationViewModelTests: XCTestCase {
         settingsStore.settings.outputFolder = StoredFolderLocation(url: root)
         let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext.testing(
+        let context = stemContext(
             settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             helperHealth: HelperToolHealth(
                 probe: readyChecker,
                 appSettings: AppSettingsObserver(store: settingsStore)
@@ -523,8 +514,6 @@ final class StemSeparationViewModelTests: XCTestCase {
         XCTAssertEqual(defaults.data(forKey: "nikoMusicHub.settings"), blob)
     }
 
-    /// The run's destination is read once at start; unreadable settings refuse
-    /// the run before any job exists, with the plain settings sentence.
     /// A demucs-mlx path saved anywhere (Settings → Helpers, this tool's own
     /// Choose) reaches the card through the shared helper owner, with no call.
     func testSavedHelperPathUpdatesTheSetupCardWithNoCall() async throws {
@@ -541,14 +530,10 @@ final class StemSeparationViewModelTests: XCTestCase {
         let appSettings = AppSettingsObserver(store: settingsStore)
         let inbox = RecordingOutputInboxStore()
         let jobRunner = JobRunner()
-        let context = ToolContext.testing(
+        let context = stemContext(
             settingsStore: settingsStore,
-            preferences: InMemoryPreferenceStore(),
             outputInbox: OutputInboxModel(store: inbox),
             jobRunner: jobRunner,
-            fileActions: TestFileActions(),
-            diagnostics: SilentDiagnostics(),
-            processRunner: FoundationExternalProcessRunner(processGroups: LiveProcessGroupRegistry()),
             appSettings: appSettings,
             helperHealth: HelperToolHealth(
                 probe: HelperToolProbe(

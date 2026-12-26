@@ -105,20 +105,7 @@ final class AudioConversionPipelineTests: XCTestCase {
             try? FileManager.default.removeItem(at: directory)
         }
         let sourceURL = directory.appendingPathComponent("Read Only.wav")
-        do {
-            let sourceFile = try AVAudioFile(forWriting: sourceURL, settings: [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: 48000.0,
-                AVNumberOfChannelsKey: 2,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false
-            ])
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: sourceFile.processingFormat, frameCapacity: 1_024))
-            buffer.frameLength = 1_024
-            try sourceFile.write(from: buffer)
-        }
+        try TestWAV.write(to: sourceURL, sampleRate: 48_000, bitDepth: 16, channelCount: 2, frameCount: 1_024)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: outputDirectory.path)
 
         let factory = RecordingFFmpegFactory(

@@ -1,3 +1,4 @@
+import CoreTestSupport
 import XCTest
 @testable import NikoMusicCore
 
@@ -24,7 +25,7 @@ final class PreviewFilenameFactsTests: XCTestCase {
     private static let separators = [" ", " ", " ", "_", "-", " - ", " – ", "—", "  ", ".", ", ", " (", ") ", "\r\n", "\u{A0}", "/", "\u{301}"]
     private static let endings = [".wav", ".wav", ".wav", ".mp3", ".aif", ".flac", ".WAV", ".mix", ".demo.m4a", "", ".", ".wav.wav", ". mix"]
 
-    private func name(_ generator: inout SeededRandom) -> String {
+    private func name(_ generator: inout SeededGenerator) -> String {
         if Int.random(in: 0..<40, using: &generator) == 0 {
             let scalars = (0..<Int.random(in: 0...30, using: &generator)).map { _ in
                 Character(Unicode.Scalar(UInt8.random(in: 0...127, using: &generator)))
@@ -48,7 +49,7 @@ final class PreviewFilenameFactsTests: XCTestCase {
     }
 
     func testRolesAndMaturityMatchTheOldCodeForGeneratedNames() {
-        var generator = SeededRandom(seed: 9)
+        var generator = SeededGenerator(seed: 9)
         var maturities: Set<PreviewProductionMaturity> = []
         var roles: Set<PreviewDetectedRole> = []
         for _ in 0..<5_000 {
@@ -65,7 +66,7 @@ final class PreviewFilenameFactsTests: XCTestCase {
     }
 
     func testRankingMatchesTheOldRankerForGeneratedSongs() {
-        var generator = SeededRandom(seed: 10)
+        var generator = SeededGenerator(seed: 10)
         let day = Date(timeIntervalSince1970: 1_700_000_000)
         let durations: [Double?] = [nil, 0.5, 29.9, 30, 132, 132, 600, 601]
         let titles = [["amber", "night"], ["drive"], ["404", "plan"], []]

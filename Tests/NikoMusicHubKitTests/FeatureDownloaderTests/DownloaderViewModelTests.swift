@@ -28,11 +28,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let runner = SequencedHealthRunner()
         let probe = HelperToolProbe(
             runner: runner,
-            locator: HelperToolLocator(
-                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-                systemDirectories: [],
-                isExecutable: { $0 == "/fixture/yt-dlp" }
-            )
+            locator: makeFixtureLocator { $0 == "/fixture/yt-dlp" }
         )
         let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
@@ -61,11 +57,7 @@ final class DownloaderViewModelTests: XCTestCase {
         installed.add("/fallback/yt-dlp")
         let probe = HelperToolProbe(
             runner: runner,
-            locator: HelperToolLocator(
-                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-                systemDirectories: [URL(fileURLWithPath: "/fallback")],
-                isExecutable: { installed.contains($0) }
-            )
+            locator: makeFixtureLocator(systemDirectories: [URL(fileURLWithPath: "/fallback")]) { installed.contains($0) }
         )
         let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
@@ -90,11 +82,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let runner = SequencedHealthRunner()
         let checker = HelperToolProbe(
             runner: runner,
-            locator: HelperToolLocator(
-                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-                systemDirectories: [],
-                isExecutable: { $0 == "/fixture/yt-dlp" }
-            )
+            locator: makeFixtureLocator { $0 == "/fixture/yt-dlp" }
         )
         let viewModel = makeViewModel(
             useCase: FakeDownloaderUseCase(job: Job(sourceToolID: .downloader, title: "Download")),
@@ -118,11 +106,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let runner = SequencedHealthRunner(firstAnswerGate: lateAnswer, firstExitCode: 1)
         let checker = HelperToolProbe(
             runner: runner,
-            locator: HelperToolLocator(
-                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-                systemDirectories: [],
-                isExecutable: { $0 == "/fixture/yt-dlp" }
-            )
+            locator: makeFixtureLocator { $0 == "/fixture/yt-dlp" }
         )
         let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
@@ -153,11 +137,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let runner = SequencedHealthRunner(firstExitCode: 1)
         let checker = HelperToolProbe(
             runner: runner,
-            locator: HelperToolLocator(
-                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-                systemDirectories: [],
-                isExecutable: { $0 == "/fixture/yt-dlp" }
-            )
+            locator: makeFixtureLocator { $0 == "/fixture/yt-dlp" }
         )
         let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
@@ -184,11 +164,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let installed = InstalledHelpers()
         let probe = HelperToolProbe(
             runner: SequencedHealthRunner(),
-            locator: HelperToolLocator(
-                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-                systemDirectories: [],
-                isExecutable: { installed.contains($0) }
-            )
+            locator: makeFixtureLocator { installed.contains($0) }
         )
         let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
@@ -215,11 +191,7 @@ final class DownloaderViewModelTests: XCTestCase {
         let runner = GatedHealthRunner()
         let checker = HelperToolProbe(
             runner: runner,
-            locator: HelperToolLocator(
-                managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
-                systemDirectories: [],
-                isExecutable: { $0 == "/fixture/yt-dlp" }
-            )
+            locator: makeFixtureLocator { $0 == "/fixture/yt-dlp" }
         )
         let job = Job(sourceToolID: .downloader, title: "Download")
         let viewModel = makeViewModel(
@@ -1459,11 +1431,11 @@ private final class SequencedHealthRunner: ExternalProcessRunning, @unchecked Se
     }
 
     var callCount: Int {
-        lock.downloaderTestWithLock { storedCallCount }
+        lock.withLock { storedCallCount }
     }
 
     func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
-        let index = lock.downloaderTestWithLock { () -> Int in
+        let index = lock.withLock { () -> Int in
             let current = storedCallCount
             storedCallCount += 1
             return current
@@ -1500,7 +1472,6 @@ private final class FakeDownloaderUseCase: DownloaderUseCaseRunning, @unchecked 
     /// When set, the title lookup returns only once the test signals it.
     private let lookup: TestEvent?
     private var storedURLs: [URL] = []
-    private var storedOptions: [DownloadJobOptions] = []
     /// Signaled at each start.
     let calls = TestEvent()
 
@@ -1510,17 +1481,16 @@ private final class FakeDownloaderUseCase: DownloaderUseCaseRunning, @unchecked 
     }
 
     var callCount: Int {
-        lock.downloaderTestWithLock { storedURLs.count }
+        lock.withLock { storedURLs.count }
     }
 
     var receivedURLs: [URL] {
-        lock.downloaderTestWithLock { storedURLs }
+        lock.withLock { storedURLs }
     }
 
     func simulateAndEnqueue(url: URL, options: DownloadJobOptions) async throws -> Job {
-        lock.downloaderTestWithLock {
+        lock.withLock {
             storedURLs.append(url)
-            storedOptions.append(options)
         }
         calls.signal()
         await lookup?.parkUntilSignaled()
@@ -1550,7 +1520,7 @@ private final class GatedDownloaderUseCase: DownloaderUseCaseRunning, @unchecked
     var sawCancellation: Bool { cancellations.hasHappened }
 
     func release() {
-        let boxes = lock.downloaderTestWithLock { () -> [DownloadStartWaiterBox] in
+        let boxes = lock.withLock { () -> [DownloadStartWaiterBox] in
             released = true
             let boxes = waiters
             waiters.removeAll()
@@ -1581,7 +1551,7 @@ private final class GatedDownloaderUseCase: DownloaderUseCaseRunning, @unchecked
         // A start cancelled before it reaches the gate must not park at all.
         try Task.checkCancellation()
         let box = DownloadStartWaiterBox()
-        let alreadyReleased = lock.downloaderTestWithLock { () -> Bool in
+        let alreadyReleased = lock.withLock { () -> Bool in
             if released { return true }
             waiters.append(box)
             return false
@@ -1603,7 +1573,7 @@ private final class GatedDownloaderUseCase: DownloaderUseCaseRunning, @unchecked
     }
 
     private func removeBox(_ box: DownloadStartWaiterBox) {
-        lock.downloaderTestWithLock {
+        lock.withLock {
             waiters.removeAll { $0 === box }
         }
     }
@@ -1620,7 +1590,7 @@ private final class DownloadStartWaiterBox: @unchecked Sendable {
     /// Parks the continuation, unless already cancelled (then the caller
     /// resumes the returned continuation immediately with `CancellationError`).
     func park(_ waiter: CheckedContinuation<Void, Error>) -> CheckedContinuation<Void, Error>? {
-        lock.downloaderTestWithLock {
+        lock.withLock {
             if cancelled {
                 return waiter
             }
@@ -1631,7 +1601,7 @@ private final class DownloadStartWaiterBox: @unchecked Sendable {
 
     /// Takes the waiter on the release path; nil when already cancelled.
     func take() -> CheckedContinuation<Void, Error>? {
-        lock.downloaderTestWithLock {
+        lock.withLock {
             let waiter = continuation
             continuation = nil
             return waiter
@@ -1640,7 +1610,7 @@ private final class DownloadStartWaiterBox: @unchecked Sendable {
 
     /// Cancels the waiter; nil when already released or never parked.
     func cancel() -> CheckedContinuation<Void, Error>? {
-        lock.downloaderTestWithLock {
+        lock.withLock {
             cancelled = true
             let waiter = continuation
             continuation = nil
@@ -1685,8 +1655,8 @@ private final class MutableFolderSettingsStore: SettingsStore, @unchecked Sendab
     }
 
     var outputFolder: URL {
-        get { lock.downloaderTestWithLock { folder } }
-        set { lock.downloaderTestWithLock { folder = newValue } }
+        get { lock.withLock { folder } }
+        set { lock.withLock { folder = newValue } }
     }
 
     func loadSettings() throws -> AppSettings {
@@ -1708,6 +1678,6 @@ private final class InstalledHelpers: @unchecked Sendable {
     private let lock = NSLock()
     private var paths: Set<String> = []
 
-    func add(_ path: String) { lock.downloaderTestWithLock { _ = paths.insert(path) } }
-    func contains(_ path: String) -> Bool { lock.downloaderTestWithLock { paths.contains(path) } }
+    func add(_ path: String) { lock.withLock { _ = paths.insert(path) } }
+    func contains(_ path: String) -> Bool { lock.withLock { paths.contains(path) } }
 }

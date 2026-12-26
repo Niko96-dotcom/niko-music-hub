@@ -458,8 +458,6 @@ private struct ActiveRecoveryFixture {
 
 private final class ActiveRecoveryBookmarkProvider: SecurityScopedBookmarkProviding, SecurityScopedBookmarkResolving, @unchecked Sendable {
     var activeURL: URL?
-    var secondURL: URL?
-    var extraURL: URL?
 
     func makeBookmark(for url: URL) throws -> Data { Data([0xC9]) }
 
@@ -475,13 +473,8 @@ private final class ActiveRecoveryBookmarkProvider: SecurityScopedBookmarkProvid
             guard let activeURL else { throw SecurityScopedBookmarkError.staleBookmark }
             return activeURL
         }
-        if data == Data([0xA2]) {
-            guard let secondURL else { throw SecurityScopedBookmarkError.staleBookmark }
-            return secondURL
-        }
-        if data == Data([0xD1]) {
-            guard let extraURL else { throw SecurityScopedBookmarkError.staleBookmark }
-            return extraURL
+        if data == Data([0xA2]) || data == Data([0xD1]) {
+            throw SecurityScopedBookmarkError.staleBookmark
         }
         throw SecurityScopedBookmarkError.missingBookmark
     }

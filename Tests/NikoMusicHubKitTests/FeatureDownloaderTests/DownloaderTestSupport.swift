@@ -29,22 +29,26 @@ final class LockedStringArray: @unchecked Sendable {
     private var storage: [String] = []
 
     func append(_ value: String) {
-        lock.downloaderTestWithLock {
+        lock.withLock {
             storage.append(value)
         }
     }
 
     func values() -> [String] {
-        lock.downloaderTestWithLock { storage }
+        lock.withLock { storage }
     }
 }
 
-extension NSLock {
-    func downloaderTestWithLock<T>(_ body: () throws -> T) rethrows -> T {
-        lock()
-        defer { unlock() }
-        return try body()
-    }
+/// A locator with no managed helpers, whose only executables are the paths `isExecutable` accepts.
+func makeFixtureLocator(
+    systemDirectories: [URL] = [],
+    isExecutable: @escaping @Sendable (String) -> Bool = { _ in false }
+) -> HelperToolLocator {
+    HelperToolLocator(
+        managedRoot: URL(fileURLWithPath: "/nonexistent-managed"),
+        systemDirectories: systemDirectories,
+        isExecutable: isExecutable
+    )
 }
 
 /// Answers yt-dlp's `--simulate` title lookup with `title` and every other call (the version check) with a version.

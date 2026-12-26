@@ -1,3 +1,4 @@
+import CoreTestSupport
 import Foundation
 @testable import NikoMusicCore
 import SQLite3

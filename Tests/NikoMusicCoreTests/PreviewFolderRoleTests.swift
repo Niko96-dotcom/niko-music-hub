@@ -1,3 +1,4 @@
+import CoreTestSupport
 import XCTest
 @testable import NikoMusicCore
 
@@ -51,7 +52,7 @@ final class PreviewFolderRoleTests: XCTestCase {
             "Mixdown", "STEMS", "Audio", "Samples", "refs", "exports", "..", ".", "", "...", ".hidden", "..x", "Song",
             "Cafe\u{301}", "Caf\u{E9}", "\u{301}x", "private", "take one", "ü#?%",
         ]
-        var generator = SeededRandom(seed: 41)
+        var generator = SeededGenerator(seed: 41)
         var fast = 0
         var roles: Set<PreviewFolderRole> = []
         for _ in 0..<3_000 {
@@ -77,20 +78,5 @@ final class PreviewFolderRoleTests: XCTestCase {
         XCTAssertGreaterThan(fast, 250)
         XCTAssertLessThan(fast, 2_750)
         XCTAssertEqual(roles, [.mixdown, .stems, .samples, .root, .other])
-    }
-}
-
-/// SplitMix64: the same series of random choices on every run, so a failure can be repeated.
-struct SeededRandom: RandomNumberGenerator {
-    private var state: UInt64
-
-    init(seed: UInt64) { state = seed }
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
     }
 }

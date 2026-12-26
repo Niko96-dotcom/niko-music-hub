@@ -1,3 +1,4 @@
+import CoreTestSupport
 import Foundation
 @testable import NikoMusicCore
 import XCTest
@@ -78,10 +79,10 @@ struct SearchCaseGenerator {
         case mixed
     }
 
-    private var state: UInt64
+    private var random: SeededGenerator
 
     init(seed: UInt64) {
-        state = seed
+        random = SeededGenerator(seed: seed)
     }
 
     static let ascii = [
@@ -207,15 +208,9 @@ struct SearchCaseGenerator {
         }
     }
 
-    // MARK: - Randomness (SplitMix64)
+    // MARK: - Randomness (SplitMix64, see `SeededGenerator`)
 
-    mutating func below(_ bound: Int) -> Int {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var value = state
-        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
-        return Int((value ^ (value >> 31)) % UInt64(bound))
-    }
+    mutating func below(_ bound: Int) -> Int { Int(random.next() % UInt64(bound)) }
 
     mutating func chance(_ percent: Int) -> Bool { below(100) < percent }
 

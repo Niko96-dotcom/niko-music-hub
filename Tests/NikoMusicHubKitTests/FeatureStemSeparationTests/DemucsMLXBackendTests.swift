@@ -51,7 +51,7 @@ final class DemucsMLXBackendTests: XCTestCase {
             outputLines: ["10%", "20%"],
             errorLines: [],
             filesToWrite: [(outputFolder.appendingPathComponent("vocals.wav"), StemAudioFixture.wavData)],
-            cancellationPoint: 0
+            parksBeforeOutput: true
         )
         let backend = makeBackend(settings: settings, runner: runner)
 
@@ -452,9 +452,9 @@ private final class FakeStreamingRunner: StreamingExternalProcessRunning, @unche
     private let outputLines: [String]
     private let errorLines: [String]
     private let filesToWrite: [(URL, Data)]
-    /// Before this output line the fake parks until its task is cancelled.
-    private let cancellationPoint: Int?
-    /// Signaled when the fake parks at its cancellation point.
+    /// Parks before any output until its task is cancelled.
+    private let parksBeforeOutput: Bool
+    /// Signaled when the fake parks.
     let reachedCancellationPoint = TestEvent()
 
     init(
@@ -462,13 +462,13 @@ private final class FakeStreamingRunner: StreamingExternalProcessRunning, @unche
         outputLines: [String],
         errorLines: [String],
         filesToWrite: [(URL, Data)] = [],
-        cancellationPoint: Int? = nil
+        parksBeforeOutput: Bool = false
     ) {
         self.exitCode = exitCode
         self.outputLines = outputLines
         self.errorLines = errorLines
         self.filesToWrite = filesToWrite
-        self.cancellationPoint = cancellationPoint
+        self.parksBeforeOutput = parksBeforeOutput
     }
 
     func run(_ request: ExternalProcessRequest) async throws -> ExternalProcessResult {
@@ -480,18 +480,14 @@ private final class FakeStreamingRunner: StreamingExternalProcessRunning, @unche
         onStandardOutput: @escaping @Sendable (String) -> Void,
         onStandardError: @escaping @Sendable (String) -> Void
     ) async throws -> ExternalProcessResult {
-        if let cancellationPoint, cancellationPoint == 0 {
+        if parksBeforeOutput {
             reachedCancellationPoint.signal()
             try await runUntilCancelled()
         }
 
-        for (index, line) in outputLines.enumerated() {
+        for line in outputLines {
             try Task.checkCancellation()
             onStandardOutput(line + "\n")
-            if let cancellationPoint, cancellationPoint == index + 1 {
-                reachedCancellationPoint.signal()
-                try await runUntilCancelled()
-            }
         }
 
         for line in errorLines {

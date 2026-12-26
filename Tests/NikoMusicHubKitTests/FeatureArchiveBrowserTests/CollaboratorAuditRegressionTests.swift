@@ -537,13 +537,9 @@ private final class InMemoryCollaboratorStore: CollaboratorStoring, @unchecked S
     private let lock = NSLock()
     private var items: [String: Collaborator] = [:]
     var failDelete = false
-    var failLoad = false
 
     func loadAll() throws -> [Collaborator] {
-        try lock.withLock {
-            if failLoad { throw AuditRegressionPersistenceError.forced }
-            return Array(items.values)
-        }
+        lock.withLock { Array(items.values) }
     }
 
     func upsert(_ collaborator: Collaborator) throws {

@@ -28,15 +28,6 @@ final class BPMHistoryStoreTests: XCTestCase {
         )
     }
 
-    func testClearEntriesRemovesCorruptDataWithoutDecoding() throws {
-        let (store, preferences, key) = makeCorruptStore()
-
-        XCTAssertNoThrow(try store.clearEntries())
-
-        XCTAssertNil(preferences.data(forKey: key))
-        XCTAssertEqual(try store.listEntries(), [])
-    }
-
     func testClearEntriesPreservesExactBadBytesUnderBackupKey() throws {
         let (store, preferences, key) = makeCorruptStore()
         let badBytes = Data("{not-json".utf8)

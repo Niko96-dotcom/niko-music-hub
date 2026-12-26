@@ -28,7 +28,6 @@ final class ArchiveVaultObservationTests: XCTestCase {
         private var _mode: RuntimeMode = .serve
         private var _snapshotsCalls = 0
         private var _dueCalls = 0
-        private var _recoverCalls = 0
         var dueDate: Date?
         /// Signalled after each `nextAutomaticRecoveryDate()` call is counted.
         let dueDateRead = TestEvent()
@@ -65,9 +64,7 @@ final class ArchiveVaultObservationTests: XCTestCase {
             throw ProjectVaultRuntimeError.unavailable
         }
 
-        func recoverAtLaunch() async {
-            lock.withLock { _recoverCalls += 1 }
-        }
+        func recoverAtLaunch() async {}
 
         func nextAutomaticRecoveryDate() async throws -> Date? {
             lock.withLock { _dueCalls += 1 }

@@ -62,11 +62,6 @@ final class ToolOutputShelfTests: XCTestCase {
             built.contains(items[0].id)
         }
 
-        // Harness sanity: the first (visible) row must be built after layout.
-        XCTAssertTrue(
-            built.contains(items[0].id),
-            "Hosted harness must build the visible first row (built \(built.count)/\(rowCount))"
-        )
         // Regression: far-offscreen rows must not be built at initial layout.
         XCTAssertFalse(
             built.contains(items[rowCount - 1].id),
@@ -82,10 +77,6 @@ final class ToolOutputShelfTests: XCTestCase {
         try await waitUntil("the far row built after scrolling", onEachOf: built.inserted) {
             built.contains(items[rowCount - 1].id)
         }
-        XCTAssertTrue(
-            built.contains(items[rowCount - 1].id),
-            "Far rows must become available after scrolling to the bottom"
-        )
     }
 }
 

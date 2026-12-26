@@ -198,7 +198,6 @@ final class YtDlpDownloaderTests: XCTestCase {
         XCTAssertTrue(tempURL.lastPathComponent.hasPrefix(".nmh-partial-"))
         let outputFlagIndex = try XCTUnwrap(arguments.firstIndex(of: "-o"))
         XCTAssertEqual(arguments[outputFlagIndex + 1], "%(title)s [%(id)s].%(ext)s")
-        XCTAssertTrue(arguments[outputFlagIndex + 1].contains("%(id)s"))
     }
 
     func testFailedDownloadCleansUpPartialDirectoryAndKeepsUnrelatedFiles() async throws {

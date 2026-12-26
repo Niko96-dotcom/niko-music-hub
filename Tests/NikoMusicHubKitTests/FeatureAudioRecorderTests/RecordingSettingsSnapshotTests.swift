@@ -53,7 +53,7 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
         let musicRoot = tempRoot.appendingPathComponent("Music", isDirectory: true)
         let inbox = musicRoot.appendingPathComponent("Inbox", isDirectory: true)
         try FileManager.default.createDirectory(at: musicRoot, withIntermediateDirectories: true)
-        let store = FixtureSettingsStore(settings: AppSettings(
+        let store = FixedSettingsStore(AppSettings(
             outputFolder: StoredFolderLocation(url: inbox),
             musicRoots: [StoredMusicRoot(role: .scanOnly, url: musicRoot)]
         ))
@@ -77,7 +77,7 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
     func testReadableSettingsWithUnprotectedDestinationStartCapture() async throws {
         let musicRoot = tempRoot.appendingPathComponent("Music", isDirectory: true)
         let output = tempRoot.appendingPathComponent("Out", isDirectory: true)
-        let store = FixtureSettingsStore(settings: AppSettings(
+        let store = FixedSettingsStore(AppSettings(
             outputFolder: StoredFolderLocation(url: output),
             musicRoots: [StoredMusicRoot(role: .scanOnly, url: musicRoot)]
         ))
@@ -105,7 +105,7 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
         let before = try fixture.archiveSnapshot()
 
         for destination in fixture.refusedDestinations {
-            let store = FixtureSettingsStore(settings: fixture.settings(outputFolder: destination.url))
+            let store = FixedSettingsStore(fixture.settings(outputFolder: destination.url))
             let port = CountingCapturePort()
             let vm = makeViewModel(port: port) { try ToolOutputDestination.load(from: store) }
 
@@ -124,7 +124,7 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
         let fixture = try VaultOffOutputFixture()
         defer { fixture.cleanUp() }
         let before = try fixture.archiveSnapshot()
-        let store = FixtureSettingsStore(settings: fixture.settings(outputFolder: fixture.ordinaryOutput))
+        let store = FixedSettingsStore(fixture.settings(outputFolder: fixture.ordinaryOutput))
         let port = CountingCapturePort()
         let vm = makeViewModel(port: port) { try ToolOutputDestination.load(from: store) }
 
@@ -146,15 +146,9 @@ final class RecordingSettingsSnapshotTests: XCTestCase {
         AudioRecorderViewModel(
             capturePort: port,
             destinationProvider: destination,
-            outputInbox: OutputInboxModel(store: NullOutputInboxStore())
+            outputInbox: OutputInboxModel(store: EmptyOutputInboxStore())
         )
     }
-}
-
-private struct FixtureSettingsStore: SettingsStore {
-    var settings: AppSettings
-    func loadSettings() throws -> AppSettings { settings }
-    func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {}
 }
 
 /// Records each start and then fails it, so no audio file or verification is needed.
@@ -180,10 +174,4 @@ private final class CountingCapturePort: AudioCapturePort, @unchecked Sendable {
     func stopRecording() async throws -> RecorderResult {
         throw RecorderError.apiError("not recording")
     }
-}
-
-private final class NullOutputInboxStore: OutputInboxStore, @unchecked Sendable {
-    func listItems() throws -> [OutputInboxItem] { [] }
-    func addItem(_ item: OutputInboxItem) throws {}
-    func refreshAvailability() throws {}
 }

@@ -15,8 +15,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
     func testExportImportRoundtripPreservesIDsMetadataAndKeepLocal() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
+        let database = try makeSourceDatabase(in: root)
         let indexStore = try SQLiteArchiveIndexStore(database: database)
         let snapshot = ArchiveIndexSnapshot(
             roots: ["/archive/active"],
@@ -31,19 +30,8 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         let metadataStore = try SQLiteSongUserMetadataStore(database: database)
         try metadataStore.upsert(SongUserMetadata(songID: "/tmp/Roundtrip", workflowStatus: .prod))
 
-        let active = StoredMusicRoot(role: .active, url: root.appendingPathComponent("active"))
-        let archive = StoredMusicRoot(role: .archive, url: root.appendingPathComponent("archive"))
-        let settings = AppSettings(
-            outputFolder: StoredFolderLocation(url: root.appendingPathComponent("output")),
-            musicRoots: [active, archive],
-            vault: VaultSettings(
-                isEnabled: true,
-                activeRootID: active.id,
-                archiveRootID: archive.id,
-                automationEmergencyStop: false,
-                keepLocalPins: KeepLocalPins(storedForm: ["keep-1"])
-            )
-        )
+        let settings = fixtureSettings(root: root)
+        let (active, archive) = (settings.musicRoots[0], settings.musicRoots[1])
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
         try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("archive-database.sqlite").path))
@@ -74,9 +62,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
     func testBundleWithTheRemovedArchivingSwitchImportsAndRecoversWithoutIt() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
-        _ = try SQLiteArchiveIndexStore(database: database)
+        let database = try makeSourceDatabase(in: root)
         var settings = fixtureSettings(root: root)
         settings.vault.keepPreviousGenerationDays = 21
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
@@ -123,9 +109,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
     func testChecksumCorruptionRejectedAndOriginalsUntouched() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
-        _ = try SQLiteArchiveIndexStore(database: database)
+        let database = try makeSourceDatabase(in: root)
         let settings = fixtureSettings(root: root)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
         try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
@@ -153,9 +137,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
     func testSettingsSchemaViolationRejectedWithoutDeletingBundle() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
-        _ = try SQLiteArchiveIndexStore(database: database)
+        let database = try makeSourceDatabase(in: root)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
         try ProjectVaultRecoveryBundle.exportBundle(
             database: database, settings: fixtureSettings(root: root), to: bundleURL
@@ -184,9 +166,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
     func testOccupiedDestinationsRejected() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
-        _ = try SQLiteArchiveIndexStore(database: database)
+        let database = try makeSourceDatabase(in: root)
         let settings = fixtureSettings(root: root)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
         try ProjectVaultRecoveryBundle.exportBundle(database: database, settings: settings, to: bundleURL)
@@ -238,9 +218,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
     func testImportRejectsDatabaseSidecarAndSymlinkPayload() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
-        _ = try SQLiteArchiveIndexStore(database: database)
+        let database = try makeSourceDatabase(in: root)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
         try ProjectVaultRecoveryBundle.exportBundle(
             database: database, settings: fixtureSettings(root: root), to: bundleURL
@@ -279,9 +257,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
     func testImportRejectsMissingManifestAndCorruptedDatabase() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
-        _ = try SQLiteArchiveIndexStore(database: database)
+        let database = try makeSourceDatabase(in: root)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
         try ProjectVaultRecoveryBundle.exportBundle(
             database: database, settings: fixtureSettings(root: root), to: bundleURL
@@ -296,14 +272,9 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("recovered-missing").path))
 
         // Corrupted database with repaired checksum fails integrity, originals kept.
-        let intactRoot = temporaryRoot()
-        defer { removeTemporaryRoot(intactRoot) }
-        try FileManager.default.createDirectory(at: intactRoot, withIntermediateDirectories: true)
-        let intactDatabase = try SQLiteArchiveDatabase(databaseURL: intactRoot.appendingPathComponent("source.sqlite"))
-        _ = try SQLiteArchiveIndexStore(database: intactDatabase)
-        let intactBundle = intactRoot.appendingPathComponent("bundle", isDirectory: true)
+        let intactBundle = root.appendingPathComponent("bundle2", isDirectory: true)
         try ProjectVaultRecoveryBundle.exportBundle(
-            database: intactDatabase, settings: fixtureSettings(root: intactRoot), to: intactBundle
+            database: database, settings: fixtureSettings(root: root), to: intactBundle
         )
         let databaseURL = intactBundle.appendingPathComponent("archive-database.sqlite")
         var bytes = try Data(contentsOf: databaseURL)
@@ -313,7 +284,7 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         try rewriteManifestChecksums(bundleURL: intactBundle)
         XCTAssertThrowsError(
             try ProjectVaultRecoveryBundle.importBundle(
-                from: intactBundle, to: intactRoot.appendingPathComponent("recovered", isDirectory: true)
+                from: intactBundle, to: root.appendingPathComponent("recovered", isDirectory: true)
             )
         ) { error in
             guard let bundleError = error as? ProjectVaultRecoveryBundle.BundleError,
@@ -321,15 +292,13 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
             else { return XCTFail("expected databaseIntegrityFailed, got \(error)") }
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: databaseURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: intactRoot.appendingPathComponent("recovered").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("recovered").path))
     }
 
     func testRecoveredSettingsPreserveFractionalDates() throws {
         let root = temporaryRoot()
         defer { removeTemporaryRoot(root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
-        _ = try SQLiteArchiveIndexStore(database: database)
+        let database = try makeSourceDatabase(in: root)
         var settings = fixtureSettings(root: root)
         settings.vault.lastSuccessfulVerificationAt = Date(timeIntervalSince1970: 1_700_000_000.123456)
         let bundleURL = root.appendingPathComponent("bundle", isDirectory: true)
@@ -359,6 +328,14 @@ final class ProjectVaultRecoveryBundleTests: XCTestCase {
         let tmp = FileManager.default.temporaryDirectory.standardizedFileURL.path
         guard root.standardizedFileURL.path.hasPrefix(tmp) else { return }
         try? FileManager.default.removeItem(at: root)
+    }
+
+    /// A source database in a new `root` folder, with its archive index tables.
+    private func makeSourceDatabase(in root: URL) throws -> SQLiteArchiveDatabase {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("source.sqlite"))
+        _ = try SQLiteArchiveIndexStore(database: database)
+        return database
     }
 
     private func fixtureSettings(root: URL) -> AppSettings {

@@ -10,7 +10,7 @@ import XCTest
 @MainActor
 final class SongMetadataDraftAutosaveTests: XCTestCase {
     func testUndoRestoresPreviousNote() async throws {
-        let harness = try makeHarness()
+        let harness = try makeCountingHarness()
         defer { harness.cleanup() }
         await harness.viewModel.scan()
         let songA = try XCTUnwrap(
@@ -49,7 +49,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
     }
 
     func testStatusHistoryListsLastFive() async throws {
-        let harness = try makeHarness()
+        let harness = try makeCountingHarness()
         defer { harness.cleanup() }
         await harness.viewModel.scan()
         let songA = try XCTUnwrap(
@@ -65,7 +65,7 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
             XCTAssertEqual(harness.viewModel.metadata.commitWorkflowStatus(stage, for: live), .saved)
         }
 
-        let stored = try harness.store.statusHistory(forSongID: songA.id)
+        let stored = try harness.base.statusHistory(forSongID: songA.id)
         XCTAssertEqual(stored.count, 6)
         let helper = harness.viewModel.metadata.statusHistory(for: songA)
         XCTAssertEqual(helper.count, 5)
@@ -185,20 +185,6 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
 
     // MARK: - Harness
 
-    private struct Harness {
-        let root: URL
-        let cprA: URL
-        let cprB: URL
-        let databaseURL: URL
-        let store: SQLiteSongUserMetadataStore
-        let viewModel: ArchiveLibraryStore
-
-        func cleanup() {
-            try? FileManager.default.removeItem(at: root)
-            try? FileManager.default.removeItem(at: databaseURL)
-        }
-    }
-
     /// Write-counting wrapper: each metadata commit persists via one
     /// `upsertAll`, so the counter equals the number of metadata commits.
     private final class CountingMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
@@ -225,7 +211,6 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
     private struct CountingHarness {
         let root: URL
         let cprA: URL
-        let cprB: URL
         let databaseURL: URL
         let songAID: String
         let base: SQLiteSongUserMetadataStore
@@ -291,69 +276,9 @@ final class SongMetadataDraftAutosaveTests: XCTestCase {
         return CountingHarness(
             root: root,
             cprA: cprA,
-            cprB: cprB,
             databaseURL: databaseURL,
             songAID: folderA.standardizedFileURL.path,
             base: base,
-            store: store,
-            viewModel: viewModel
-        )
-    }
-
-    private func makeHarness() throws -> Harness {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-048-\(UUID().uuidString)", isDirectory: true)
-        let folderA = root.appendingPathComponent("Alpha Song", isDirectory: true)
-        let folderB = root.appendingPathComponent("Beta Song", isDirectory: true)
-        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
-        let cprA = folderA.appendingPathComponent("Alpha Song.cpr")
-        let cprB = folderB.appendingPathComponent("Beta Song.cpr")
-        try Data("fixture-cpr-a".utf8).write(to: cprA)
-        try Data("fixture-cpr-b".utf8).write(to: cprB)
-
-        let versionA = ProjectVersion(
-            filePath: cprA,
-            fileName: "Alpha Song.cpr",
-            modifiedAt: Date(timeIntervalSince1970: 1_000)
-        )
-        let versionB = ProjectVersion(
-            filePath: cprB,
-            fileName: "Beta Song.cpr",
-            modifiedAt: Date(timeIntervalSince1970: 2_000)
-        )
-        let songA = Song(
-            folderPath: folderA,
-            originalFolderName: "Alpha Song",
-            displayTitle: "Alpha Song",
-            projectVersions: [versionA],
-            latestCPR: versionA
-        )
-        let songB = Song(
-            folderPath: folderB,
-            originalFolderName: "Beta Song",
-            displayTitle: "Beta Song",
-            projectVersions: [versionB],
-            latestCPR: versionB
-        )
-
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-048-\(UUID().uuidString).sqlite")
-        let store = try SQLiteSongUserMetadataStore(databaseURL: databaseURL)
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(),
-            songMetadataStore: store,
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            scanOverride: { _ in
-                ScanResult(songs: [songA, songB], globalWarnings: [], skippedEntries: [])
-            }
-        )
-        viewModel.roots = [root]
-        return Harness(
-            root: root,
-            cprA: cprA,
-            cprB: cprB,
-            databaseURL: databaseURL,
             store: store,
             viewModel: viewModel
         )

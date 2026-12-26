@@ -146,7 +146,7 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             transferStore: fixture.transferStore(),
             catalogStore: fixture.catalogStore(),
             projectOpener: recorder,
-            activityProbe: ClearProbe(),
+            activityProbe: DoneFixedActivityProbe(),
             capacityProbe: FixedCapacityProbe(snapshot: .safe),
             archiveProviderFactory: { LocalFolderArchiveStorage(root: $0) }
         )
@@ -167,7 +167,7 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         defer { fixture.cleanup() }
         try fixture.saveSettings(stage: .privateBeta, backupConfirmed: true)
         let runtime = try fixture.runtime(
-            activityProbe: UncertainActivityProbe(reason: "activity probe timed out"),
+            activityProbe: DoneFixedActivityProbe(cubase: .uncertain("activity probe timed out")),
             projectOpener: RuntimeNoopVaultProjectOpener()
         )
         let before = try VaultManifestBuilder().build(at: fixture.project)
@@ -242,7 +242,7 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             transferStore: fixture.transferStore(),
             catalogStore: fixture.catalogStore(),
             projectOpener: RuntimeNoopVaultProjectOpener(),
-            activityProbe: ClearProbe(),
+            activityProbe: DoneFixedActivityProbe(),
             capacityProbe: FixedCapacityProbe(snapshot: .safe),
             archiveProviderFactory: { LocalFolderArchiveStorage(root: $0) }
         )
@@ -1786,14 +1786,14 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
     }
 
-    func testRetryRestoreResumesExactPersistedLegacyRowAndClearsBlockerOnlyAfterUpgrade() async throws {
-        let fixture = try Fixture()
-        defer { fixture.cleanup() }
-        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
-        let store = try fixture.transferStore()
-        let projectID = ProjectID()
-        let transferID = UUID()
-        let restoreID = UUID()
+    /// An archived generation copied from the fixture project, with its pre-supplement manifest (the entries
+    /// without allocation evidence) and an `archiveVerified` transfer that holds that manifest.
+    private func seedLegacyVerifiedGeneration(
+        in fixture: Fixture,
+        projectID: ProjectID,
+        transferID: UUID,
+        createdAt: Date = Date()
+    ) throws -> (generation: URL, legacyManifest: VaultManifest) {
         let generation = fixture.archive
             .appendingPathComponent("generations", isDirectory: true)
             .appendingPathComponent(projectID.description, isDirectory: true)
@@ -1824,12 +1824,29 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             stagingURL: fixture.archive.appendingPathComponent(".niko-staging/old"),
             destinationURL: generation,
             state: .archiveVerified,
-            createdAt: Date(timeIntervalSince1970: 100)
+            createdAt: createdAt
         )
         transfer.manifestID = legacyManifest.id
         transfer.manifest = legacyManifest
         transfer.durability = .verifiedLocal
-        try store.save(transfer)
+        try fixture.transferStore().save(transfer)
+        return (generation, legacyManifest)
+    }
+
+    func testRetryRestoreResumesExactPersistedLegacyRowAndClearsBlockerOnlyAfterUpgrade() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        try fixture.saveSettings(stage: .privateBeta, backupConfirmed: false)
+        let store = try fixture.transferStore()
+        let projectID = ProjectID()
+        let transferID = UUID()
+        let restoreID = UUID()
+        let (generation, legacyManifest) = try seedLegacyVerifiedGeneration(
+            in: fixture,
+            projectID: projectID,
+            transferID: transferID,
+            createdAt: Date(timeIntervalSince1970: 100)
+        )
         try fixture.saveCatalogEntry(projectID: projectID)
         try FileManager.default.removeItem(at: fixture.project)
         var restore = VaultRestoreRecord(
@@ -1869,36 +1886,11 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
         let projectID = ProjectID()
         let transferID = UUID()
         let restoreID = UUID()
-        let generation = fixture.archive
-            .appendingPathComponent("generations/\(projectID.description)/generation-\(transferID.uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(at: generation.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: fixture.project, to: generation)
-        let liveManifest = try VaultManifestBuilder().build(at: generation)
-        let legacyManifest = VaultManifest(
-            id: liveManifest.id,
-            createdAt: liveManifest.createdAt,
-            entries: liveManifest.entries.map {
-                .init(
-                    relativePath: $0.relativePath,
-                    type: $0.type,
-                    byteCount: $0.byteCount,
-                    modifiedAt: $0.modifiedAt,
-                    sha256: $0.sha256
-                )
-            }
-        )
-        var transfer = VaultTransferRecord(
-            id: transferID,
+        let (generation, legacyManifest) = try seedLegacyVerifiedGeneration(
+            in: fixture,
             projectID: projectID,
-            sourceURL: fixture.project,
-            stagingURL: fixture.archive.appendingPathComponent(".niko-staging/old"),
-            destinationURL: generation,
-            state: .archiveVerified
+            transferID: transferID
         )
-        transfer.manifestID = legacyManifest.id
-        transfer.manifest = legacyManifest
-        transfer.durability = .verifiedLocal
-        try store.save(transfer)
         let supplement = try VaultProjectionSupplementBuilder().build(
             at: generation,
             verifiedAgainst: legacyManifest
@@ -2308,11 +2300,7 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
             }
 
             var providerOutcome: TerminalReuseMetadataProvider.Outcome {
-                switch self {
-                case .onlineMetadataError: .error
-                case .onlinePathSizeDrift: .pathSizeDrift
-                default: .unknown
-                }
+                self == .onlineMetadataError ? .error : .unknown
             }
         }
 
@@ -2464,81 +2452,45 @@ final class LiveProjectVaultRuntimeTests: XCTestCase {
                 let directory = entries[directoryIndex]
                 var rootAllocatedByteCount = firstManifest.rootAllocatedByteCount
 
+                /// `entry` with the named fields changed; `sha256: .some(nil)` clears the hash.
+                func with(
+                    _ entry: VaultManifest.Entry,
+                    path: String? = nil,
+                    byteCount: Int64? = nil,
+                    sha256: String?? = .none,
+                    allocated: Int64? = nil,
+                    attributes: Int64? = nil
+                ) -> VaultManifest.Entry {
+                    VaultManifest.Entry(
+                        relativePath: path ?? entry.relativePath,
+                        type: entry.type,
+                        byteCount: byteCount ?? entry.byteCount,
+                        modifiedAt: entry.modifiedAt,
+                        sha256: sha256 ?? entry.sha256,
+                        allocatedByteCount: allocated ?? entry.allocatedByteCount,
+                        extendedAttributeBytes: attributes ?? entry.extendedAttributeBytes
+                    )
+                }
+
                 switch corruption {
                 case .negativeRootAllocation:
                     rootAllocatedByteCount = -1
                 case .negativeEntryAllocation:
-                    entries[regularIndex] = VaultManifest.Entry(
-                        relativePath: regular.relativePath,
-                        type: regular.type,
-                        byteCount: regular.byteCount,
-                        modifiedAt: regular.modifiedAt,
-                        sha256: regular.sha256,
-                        allocatedByteCount: -1,
-                        extendedAttributeBytes: regular.extendedAttributeBytes
-                    )
+                    entries[regularIndex] = with(regular, allocated: -1)
                 case .negativeEntryExtendedAttributes:
-                    entries[regularIndex] = VaultManifest.Entry(
-                        relativePath: regular.relativePath,
-                        type: regular.type,
-                        byteCount: regular.byteCount,
-                        modifiedAt: regular.modifiedAt,
-                        sha256: regular.sha256,
-                        allocatedByteCount: regular.allocatedByteCount,
-                        extendedAttributeBytes: -1
-                    )
+                    entries[regularIndex] = with(regular, attributes: -1)
                 case .duplicatePath:
                     entries.append(regular)
                 case .unsafePath:
-                    entries[regularIndex] = VaultManifest.Entry(
-                        relativePath: "../escape.cpr",
-                        type: regular.type,
-                        byteCount: regular.byteCount,
-                        modifiedAt: regular.modifiedAt,
-                        sha256: regular.sha256,
-                        allocatedByteCount: regular.allocatedByteCount,
-                        extendedAttributeBytes: regular.extendedAttributeBytes
-                    )
+                    entries[regularIndex] = with(regular, path: "../escape.cpr")
                 case .missingRegularSHA:
-                    entries[regularIndex] = VaultManifest.Entry(
-                        relativePath: regular.relativePath,
-                        type: regular.type,
-                        byteCount: regular.byteCount,
-                        modifiedAt: regular.modifiedAt,
-                        sha256: nil,
-                        allocatedByteCount: regular.allocatedByteCount,
-                        extendedAttributeBytes: regular.extendedAttributeBytes
-                    )
+                    entries[regularIndex] = with(regular, sha256: .some(nil))
                 case .invalidRegularSHA:
-                    entries[regularIndex] = VaultManifest.Entry(
-                        relativePath: regular.relativePath,
-                        type: regular.type,
-                        byteCount: regular.byteCount,
-                        modifiedAt: regular.modifiedAt,
-                        sha256: "not-a-sha256",
-                        allocatedByteCount: regular.allocatedByteCount,
-                        extendedAttributeBytes: regular.extendedAttributeBytes
-                    )
+                    entries[regularIndex] = with(regular, sha256: "not-a-sha256")
                 case .invalidDirectorySize:
-                    entries[directoryIndex] = VaultManifest.Entry(
-                        relativePath: directory.relativePath,
-                        type: directory.type,
-                        byteCount: 1,
-                        modifiedAt: directory.modifiedAt,
-                        sha256: directory.sha256,
-                        allocatedByteCount: directory.allocatedByteCount,
-                        extendedAttributeBytes: directory.extendedAttributeBytes
-                    )
+                    entries[directoryIndex] = with(directory, byteCount: 1)
                 case .invalidDirectorySHA:
-                    entries[directoryIndex] = VaultManifest.Entry(
-                        relativePath: directory.relativePath,
-                        type: directory.type,
-                        byteCount: directory.byteCount,
-                        modifiedAt: directory.modifiedAt,
-                        sha256: String(repeating: "0", count: 64),
-                        allocatedByteCount: directory.allocatedByteCount,
-                        extendedAttributeBytes: directory.extendedAttributeBytes
-                    )
+                    entries[directoryIndex] = with(directory, sha256: String(repeating: "0", count: 64))
                 case .missingParentDirectory:
                     entries.remove(at: directoryIndex)
                 case .missingManifest:
@@ -2994,18 +2946,6 @@ private extension LiveProjectVaultRuntimeTests {
             .busy
         }
     }
-    struct ClearProbe: VaultAutomationActivityProbing {
-        func cubaseStatus() async -> VaultActivityStatus { .clear }
-        func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { .clear }
-        func writeActivityStatus(in projectURL: URL, since: Date) async -> VaultActivityStatus { .clear }
-    }
-    /// The DAW check itself fails (timeout, missing tool); nothing was observed running.
-    struct UncertainActivityProbe: VaultAutomationActivityProbing {
-        let reason: String
-        func cubaseStatus() async -> VaultActivityStatus { .uncertain(reason) }
-        func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { .clear }
-        func writeActivityStatus(in projectURL: URL, since: Date) async -> VaultActivityStatus { .clear }
-    }
     /// Applies a settings/catalog mutation inside the final idle probe, so the
     /// bound admission's post-await recheck must observe it. Mutations are
     /// idempotent; tests assert the mutation landed and the Active copy stayed.
@@ -3217,7 +3157,7 @@ private extension LiveProjectVaultRuntimeTests {
         }
 
         func runtime(
-            activityProbe: any VaultAutomationActivityProbing = ClearProbe(),
+            activityProbe: any VaultAutomationActivityProbing = DoneFixedActivityProbe(),
             capacity: ProjectVaultCapacitySnapshot = .safe,
             capacityProbe: (any ProjectVaultCapacityProbing)? = nil,
             archiveProviderFactory: @escaping @Sendable (URL) -> any ArchiveStorageProvider = {
@@ -3393,7 +3333,6 @@ private actor TerminalReuseMetadataProvider: ArchiveStorageProvider {
     enum Outcome: Sendable {
         case unknown
         case error
-        case pathSizeDrift
     }
 
     struct Calls: Sendable {
@@ -3436,12 +3375,6 @@ private actor TerminalReuseMetadataProvider: ArchiveStorageProvider {
             return .unknown
         case .error:
             throw FileProviderArchiveStorageError.lookupUnavailable
-        case .pathSizeDrift:
-            guard let regular = manifest.entries.first(where: { $0.type == .regularFile }) else {
-                return .unknown
-            }
-            let observedByteCount = regular.byteCount + 1
-            return observedByteCount == regular.byteCount ? .fullyLocalCurrent : .unknown
         }
     }
 
@@ -4334,10 +4267,12 @@ private extension LiveProjectVaultRuntimeTests.Fixture {
     }
 }
 
+/// Reports the given status for each check; all clear by default. `cubase: .uncertain(reason)` is a DAW check
+/// that itself fails (timeout, missing tool) while nothing was observed running.
 private struct DoneFixedActivityProbe: VaultAutomationActivityProbing {
-    let cubase: VaultActivityStatus
-    let openFiles: VaultActivityStatus
-    let writes: VaultActivityStatus
+    var cubase: VaultActivityStatus = .clear
+    var openFiles: VaultActivityStatus = .clear
+    var writes: VaultActivityStatus = .clear
 
     func cubaseStatus() async -> VaultActivityStatus { cubase }
     func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { openFiles }

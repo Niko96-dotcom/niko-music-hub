@@ -465,6 +465,9 @@ final class AudioRecorderViewModelTests: XCTestCase {
         XCTAssertTrue(message.contains("inputFrames=1024"))
         XCTAssertTrue(message.contains("writtenFrames=0"))
         XCTAssertEqual(try inbox.listItems().count, 0)
+        let failedURL = try XCTUnwrap(port.recordedOutputURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: failedURL.path))
+        XCTAssertNil(vm.keptPartialTakeURL, "a removed empty take is not offered")
     }
 
     func testStopRecordingRejectsResultsWithWriteErrors() async throws {
@@ -543,56 +546,27 @@ final class AudioRecorderViewModelTests: XCTestCase {
         vm.dismissError()
         XCTAssertNil(vm.keptPartialTakeURL)
     }
-
-    func testFailedVerificationRemovesIncompleteOutput() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recorder-vm-remove-failed-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let port = WritingCapturePort(writesAudioFrames: false)
-        let inbox = RecordingOutputInboxStore()
-        let vm = AudioRecorderViewModel(
-            capturePort: port,
-            destination: .noProtectedRoots(at: tempDir),
-            outputInbox: OutputInboxModel(store: inbox)
-        )
-
-        await vm.startRecording()
-        try await port.started.wait("the capture to start")
-        await vm.stopRecording()
-
-        let failedURL = try XCTUnwrap(port.recordedOutputURL)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: failedURL.path))
-        XCTAssertEqual(try inbox.listItems().count, 0)
-        XCTAssertNil(vm.keptPartialTakeURL, "a removed empty take is not offered")
-    }
 }
 
-/// Answers permission and compatibility as given. A start throws `startError` or yields a take that ends at once;
-/// with a `startError` a stop throws too.
+/// Answers permission and compatibility as given. A start yields a take that ends at once.
 private final class StubCapturePort: AudioCapturePort, @unchecked Sendable {
     private let permission: RecorderPermissionState
     private let compatible: Bool
-    private let startError: RecorderError?
 
-    init(permission: RecorderPermissionState = .authorized, compatible: Bool = true, startError: RecorderError? = nil) {
+    init(permission: RecorderPermissionState = .authorized, compatible: Bool = true) {
         self.permission = permission
         self.compatible = compatible
-        self.startError = startError
     }
 
     func checkPermission() async -> RecorderPermissionState { permission }
     func isCompatibleMacOS() -> Bool { compatible }
 
     func startRecording(outputURL: URL, preset: AudioPreset, maxDuration: TimeInterval?) async throws -> AsyncStream<RecorderAudioLevel> {
-        if let startError { throw startError }
-        return AsyncStream { $0.finish() }
+        AsyncStream { $0.finish() }
     }
 
     func stopRecording() async throws -> RecorderResult {
-        if startError != nil { throw RecorderError.apiError("No active recording") }
-        return RecorderResult(outputURL: URL(fileURLWithPath: "/tmp/test.wav"), duration: 0.1, sampleRate: 44100, bitDepth: 24, channelCount: 2)
+        RecorderResult(outputURL: URL(fileURLWithPath: "/tmp/test.wav"), duration: 0.1, sampleRate: 44100, bitDepth: 24, channelCount: 2)
     }
 }
 
@@ -815,7 +789,6 @@ private final class DelayedStartCapturePort: AudioCapturePort, @unchecked Sendab
     private let lock = NSLock()
     private var continuation: AsyncStream<RecorderAudioLevel>.Continuation?
     private var outputURL: URL?
-    private var storedRecording = false
     private var storedStartRecordingCallCount = 0
     var startRecordingCallCount: Int { lock.withLock { storedStartRecordingCallCount } }
     let permissionChecked = TestEvent()
@@ -838,7 +811,6 @@ private final class DelayedStartCapturePort: AudioCapturePort, @unchecked Sendab
                 self.continuation = continuation
                 continuation.yield(RecorderAudioLevel(peak: 0.2, average: 0.1, elapsedTime: 0.1))
             }
-            storedRecording = true
             return stream
         }
         started.signal()
@@ -853,10 +825,7 @@ private final class DelayedStartCapturePort: AudioCapturePort, @unchecked Sendab
             return outputURL
         }
         try NaturalEndCapturePort.writeValidWAV(to: outputURL)
-        lock.withLock {
-            storedRecording = false
-            continuation?.finish()
-        }
+        lock.withLock { continuation?.finish() }
         return RecorderResult(outputURL: outputURL, duration: 0.1, sampleRate: 44_100, bitDepth: 24, channelCount: 2, frameCount: 512)
     }
 }
@@ -866,7 +835,6 @@ private final class StopFailingOnceCapturePort: AudioCapturePort, @unchecked Sen
     private var continuation: AsyncStream<RecorderAudioLevel>.Continuation?
     private var outputURL: URL?
     private var shouldFailStop = true
-    private var storedRecording = false
     private var storedStartRecordingCallCount = 0
     var startRecordingCallCount: Int { lock.withLock { storedStartRecordingCallCount } }
     let started = TestEvent()
@@ -882,7 +850,6 @@ private final class StopFailingOnceCapturePort: AudioCapturePort, @unchecked Sen
                 self.continuation = continuation
                 continuation.yield(RecorderAudioLevel(peak: 0.3, average: 0.2, elapsedTime: 0.1))
             }
-            storedRecording = true
             return stream
         }
         started.signal()
@@ -894,7 +861,6 @@ private final class StopFailingOnceCapturePort: AudioCapturePort, @unchecked Sen
             guard let outputURL = self.outputURL else {
                 throw RecorderError.apiError("Missing output URL")
             }
-            storedRecording = false
             continuation?.finish()
             if shouldFailStop {
                 shouldFailStop = false

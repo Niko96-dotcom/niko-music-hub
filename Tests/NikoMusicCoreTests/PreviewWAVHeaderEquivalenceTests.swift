@@ -79,7 +79,7 @@ final class PreviewWAVHeaderEquivalenceTests: XCTestCase {
         let long = riff([fmt(), chunk("iXML", Data(count: 4_100)), chunk("data", Data(count: 200))])
         for length in 4_080...long.count { try duration(of: long.prefix(length), "long, cut at \(length)") }
 
-        var generator = SeededRandom(seed: 11)
+        var generator = SeededGenerator(seed: 11)
         var readable = 0
         for round in 0..<400 {
             var damaged = complete
@@ -93,7 +93,7 @@ final class PreviewWAVHeaderEquivalenceTests: XCTestCase {
     }
 
     func testRandomChunkSeriesAndRandomBytes() throws {
-        var generator = SeededRandom(seed: 12)
+        var generator = SeededGenerator(seed: 12)
         let tags = ["fmt ", "data", "JUNK", "bext", "LIST", "FMT ", "\0\0\0\0", "fmt\u{7F}"]
         for round in 0..<400 {
             let chunks = (0..<Int.random(in: 0...6, using: &generator)).map { _ -> Data in

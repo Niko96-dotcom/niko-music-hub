@@ -1,4 +1,5 @@
 import NikoMusicHubKit
+import CoreTestSupport
 import HubTestSupport
 import NikoMusicCore
 import XCTest
@@ -131,11 +132,11 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
             let converter = RecordingConverter { request in
                 makeResult(for: request, converterPath: .native)
             }
-            let factoryCalls = VaultOffCallCounter()
+            let factoryCalls = TestEvent()
             let useCase = BatchAudioConversionUseCase(
                 outputInboxStore: inbox,
                 converterFactory: { _ in
-                    factoryCalls.increment()
+                    factoryCalls.signal()
                     return converter
                 }
             )
@@ -153,7 +154,7 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
             }
 
             XCTAssertEqual(converter.requests.count, 0, destination.label)
-            XCTAssertEqual(factoryCalls.value, 0, destination.label)
+            XCTAssertEqual(factoryCalls.count, 0, destination.label)
             XCTAssertEqual(inbox.items.count, 0, destination.label)
             XCTAssertEqual(try fixture.archiveSnapshot(), before, destination.label)
         }
@@ -221,19 +222,4 @@ final class BatchAudioConversionUseCaseTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
-}
-
-private func makeResult(
-    for request: ConversionRequest,
-    converterPath: AudioConverterPath,
-    channelCount: Int = 2
-) -> ConversionResult {
-    ConversionResult(
-        sourceURL: request.sourceURL,
-        outputURL: request.outputDirectory
-            .appendingPathComponent(request.sourceURL.deletingPathExtension().lastPathComponent)
-            .appendingPathExtension("wav"),
-        spec: WAVOutputSpec(sampleRate: 44100, bitDepth: 24, channelCount: channelCount),
-        converterPath: converterPath
-    )
 }

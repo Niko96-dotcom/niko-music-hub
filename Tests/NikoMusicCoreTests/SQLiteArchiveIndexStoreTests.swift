@@ -1,3 +1,4 @@
+import CoreTestSupport
 import Foundation
 @testable import NikoMusicCore
 import SQLite3
@@ -324,22 +325,6 @@ final class SQLiteArchiveIndexStoreTests: XCTestCase {
             values.append(String(cString: sqlite3_column_text(statement, 0)))
         }
         return values
-    }
-
-    private func executeSQL(_ sql: String, databaseURL: URL) throws {
-        var db: OpaquePointer?
-        guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
-            throw SQLiteTestError.open
-        }
-        defer { sqlite3_close(db) }
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw SQLiteTestError.exec
-        }
-    }
-
-    private enum SQLiteTestError: Error {
-        case open
-        case exec
     }
 }
 
