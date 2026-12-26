@@ -283,8 +283,9 @@ struct ArchiveCatalogCoordinator {
         /// current and merge them again when they are not.
         struct DetailsSource: Sendable {
             let scannedSongs: [Song]
-            /// The songs this batch read again; the others are as they were when it began.
-            let affectedSongIDs: Set<String>
+            /// The songs this batch read again; the others are as they were when it began, also a song it was
+            /// to read and could not (a root whose listing failed keeps its loose projects).
+            let rescannedSongIDs: Set<String>
             let revision: UInt64
         }
 
@@ -421,7 +422,7 @@ struct ArchiveCatalogCoordinator {
                 persistenceWarning: withMetadata.persistenceWarning,
                 metadataLoad: withMetadata.metadataLoad,
                 detailsSource: .init(
-                    scannedSongs: scannedSongs, affectedSongIDs: incremental.affectedSongIDs,
+                    scannedSongs: scannedSongs, rescannedSongIDs: Set(incremental.result.songs.map(\.id)),
                     revision: existingDetailsRevision
                 )
             )
@@ -446,7 +447,7 @@ struct ArchiveCatalogCoordinator {
             let source = update.detailsSource
             let currentByID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let songs = source.scannedSongs.map { song in
-                source.affectedSongIDs.contains(song.id) ? song : currentByID[song.id] ?? song
+                source.rescannedSongIDs.contains(song.id) ? song : currentByID[song.id] ?? song
             }
             let merged = mergeUserMetadataDeferringIntegrity(into: songs, collaborators: collaborators)
             update.songs = merged.songs
