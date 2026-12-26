@@ -1,5 +1,5 @@
-import AVFoundation
 import CoreTestSupport
+import HubTestSupport
 import XCTest
 @testable import NikoMusicHubKit
 
@@ -12,7 +12,7 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-position-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
-        try makeSilentWAV(seconds: 12, at: url)
+        try PreviewAudioFixture.writeSilentWAV(seconds: 12, at: url)
 
         // No metadata revision: the warm-up stops before it can publish a hook or duration.
         let player = ArchivePreviewPlayer(metadataRevisionLoader: { _ in nil })
@@ -43,7 +43,7 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-stale-tick-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
-        try makeSilentWAV(seconds: 12, at: url)
+        try PreviewAudioFixture.writeSilentWAV(seconds: 12, at: url)
 
         let player = ArchivePreviewPlayer(metadataRevisionLoader: { _ in nil })
         defer { player.forceStop() }
@@ -103,7 +103,7 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-120-seek-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
-        try makeSilentWAV(seconds: 12, at: url)
+        try PreviewAudioFixture.writeSilentWAV(seconds: 12, at: url)
 
         let player = ArchivePreviewPlayer()
         defer { player.forceStop() }
@@ -123,7 +123,7 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-\(name)-\(UUID().uuidString).wav")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        try makeSilentWAV(seconds: 12, at: url)
+        try PreviewAudioFixture.writeSilentWAV(seconds: 12, at: url)
         let player = ArchivePreviewPlayer(metadataRevisionLoader: { _ in nil })
         player.setVolume(0)
         player.load(url: url, position: 0, autoplay: false)
@@ -143,18 +143,5 @@ final class ArchivePreviewSeekRelativeTests: XCTestCase {
     private func waitForPosition(on player: ArchivePreviewPlayer, atLeast seconds: Double) async throws -> Double {
         try await waitUntil("the position to reach \(seconds)", on: player.position) { player.currentTime >= seconds }
         return player.currentTime
-    }
-
-    private func makeSilentWAV(seconds: Int, at url: URL) throws {
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
-        let buffer = try XCTUnwrap(
-            AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * 8_000))
-        )
-        buffer.frameLength = buffer.frameCapacity
-        if let samples = buffer.floatChannelData?[0] {
-            samples.initialize(repeating: 0, count: Int(buffer.frameLength))
-        }
-        let file = try AVAudioFile(forWriting: url, settings: format.settings)
-        try file.write(from: buffer)
     }
 }

@@ -1,7 +1,7 @@
 @testable import NikoMusicHubKit
-import AVFoundation
 import CoreTestSupport
 import Foundation
+import HubTestSupport
 import NikoMusicCore
 import XCTest
 
@@ -99,18 +99,6 @@ final class ArchivePreviewRouteObserverTests: XCTestCase {
     }
 
     private func makeFixture() throws -> (root: URL, song: Song, previews: [PreviewCandidate]) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("NMHRoute-\(UUID())")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let previews = try [3, 3, 1].enumerated().map { index, seconds in
-            let url = root.appendingPathComponent("mix-\(index).wav")
-            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * 8000)))
-            buffer.frameLength = buffer.frameCapacity
-            if let samples = buffer.floatChannelData?[0] { samples.initialize(repeating: 0, count: Int(buffer.frameLength)) }
-            let file = try AVAudioFile(forWriting: url, settings: format.settings)
-            try file.write(from: buffer)
-            return PreviewCandidate(filePath: url, fileName: url.lastPathComponent, folderRole: .mixdown, modifiedAt: Date(), detectedRole: .mainMix)
-        }
-        return (root, Song(folderPath: root, originalFolderName: "Fixture", displayTitle: "Fixture", previewCandidates: previews, mainPreviewCandidateID: previews[0].id), previews)
+        try PreviewAudioFixture.make(root: FileManager.default.temporaryDirectory.appendingPathComponent("NMHRoute-\(UUID())"))
     }
 }

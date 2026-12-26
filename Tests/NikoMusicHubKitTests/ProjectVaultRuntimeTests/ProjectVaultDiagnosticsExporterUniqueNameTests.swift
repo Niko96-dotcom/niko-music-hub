@@ -3,6 +3,12 @@ import Foundation
 import NikoMusicCore
 import XCTest
 
+private struct MovedBookmarks: SecurityScopedBookmarkResolving {
+    let locations: [Data: URL]
+    func resolveBookmark(_ data: Data) throws -> URL { throw SecurityScopedBookmarkError.staleBookmark }
+    func currentLocation(ofBookmark data: Data) -> URL? { locations[data] }
+}
+
 /// NMH-055: Settings vault diagnostics export uses a dated default name (no silent
 /// overwrite of a fixed name) while the archive-root write guard stays fail-closed.
 /// Fixture-free: all destinations live under the temporary directory.
@@ -150,11 +156,6 @@ final class ProjectVaultDiagnosticsExporterUniqueNameTests: XCTestCase {
     /// renamed folder stays refused, and the check comes before anything is created: no
     /// folder and no file. The same destination is written once the guard has no such root.
     func testExportIntoARenamedRootIsRefusedBeforeAnythingIsCreated() throws {
-        struct MovedBookmarks: SecurityScopedBookmarkResolving {
-            let locations: [Data: URL]
-            func resolveBookmark(_ data: Data) throws -> URL { throw SecurityScopedBookmarkError.staleBookmark }
-            func currentLocation(ofBookmark data: Data) -> URL? { locations[data] }
-        }
         let fm = FileManager.default
         let base = fm.temporaryDirectory
             .appendingPathComponent("nmh-diag-renamed-\(UUID().uuidString)", isDirectory: true)
@@ -208,11 +209,6 @@ final class ProjectVaultDiagnosticsExporterUniqueNameTests: XCTestCase {
     /// that load admits every folder. The export still refuses the roots of the settings it
     /// was handed, the ones on screen, before it creates anything.
     func testExportIntoADisplayedRootIsRefusedWhenTheStoredSettingsAreGone() throws {
-        struct MovedBookmarks: SecurityScopedBookmarkResolving {
-            let locations: [Data: URL]
-            func resolveBookmark(_ data: Data) throws -> URL { throw SecurityScopedBookmarkError.staleBookmark }
-            func currentLocation(ofBookmark data: Data) -> URL? { locations[data] }
-        }
         let fm = FileManager.default
         let base = fm.temporaryDirectory
             .appendingPathComponent("nmh-diag-displayed-\(UUID().uuidString)", isDirectory: true)

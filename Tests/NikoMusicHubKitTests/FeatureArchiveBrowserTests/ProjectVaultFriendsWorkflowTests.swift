@@ -971,6 +971,41 @@ final class FriendsWorkflowFixture {
         try XCTUnwrap(try catalogStore().loadEntries().first?.record.id)
     }
 
+    /// Two catalog entries for the one project folder, as a duplicate of the same project.
+    func seedDuplicateCatalogEntries(projectIDs: [ProjectID]) throws {
+        let cpr = project.appendingPathComponent("Friends Workflow Song.cpr")
+        let attributes = try FileManager.default.attributesOfItem(atPath: cpr.path)
+        let modifiedAt = try XCTUnwrap(attributes[.modificationDate] as? Date)
+        let byteCount = try XCTUnwrap(attributes[.size] as? NSNumber).int64Value
+        let evidence = ProjectIdentityEvidence(
+            folderName: project.lastPathComponent,
+            cubaseFiles: [ProjectFileIdentity(
+                name: "Friends Workflow Song.cpr",
+                byteCount: byteCount,
+                modifiedAt: modifiedAt
+            )]
+        )
+        let entries = projectIDs.map { projectID in
+            ProjectCatalogEntry(
+                record: ProjectRecord(
+                    id: projectID,
+                    canonicalTitle: "Friends Workflow Song",
+                    locations: [ProjectLocation(
+                        rootID: activeID,
+                        relativePath: project.lastPathComponent,
+                        kind: .active,
+                        availability: .local
+                    )],
+                    workflowState: .prod
+                ),
+                evidence: evidence
+            )
+        }
+        try catalogStore().apply(
+            ProjectCatalogReconciliation(entries: entries, reviews: [], metadataMigrations: [:])
+        )
+    }
+
     func cleanup() {
         UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)

@@ -12,7 +12,7 @@ import XCTest
 @MainActor
 final class ProjectVaultRestoreBoardTests: XCTestCase {
     func testPinsPreservedUnderProjectIDKey() async throws {
-        let fixture = try RestoreBoardFixture()
+        let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
         let runtime = try fixture.runtime()
         let model = fixture.viewModel(runtime: runtime)
@@ -35,7 +35,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
     }
 
     func testCopyOnlyShowsVerifiedCopyWithoutHiding() async throws {
-        let fixture = try RestoreBoardFixture()
+        let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
         try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.keepCopy) }
         let runtime = try fixture.runtime()
@@ -70,7 +70,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
     }
 
     func testBoardHidesOnlyCompletedArchiveOnly() async throws {
-        let fixture = try RestoreBoardFixture()
+        let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
         let removedURL = try fixture.addSong(named: "Board Removed", extension: "cpr")
         _ = try fixture.addSong(named: "Board Copy", extension: "cpr")
@@ -92,7 +92,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         let removalAuthorization = try await runtime.captureArchiveAuthorization(
             for: removed, trigger: .manual, removingActiveCopy: true, catalogProjectID: nil)
         model.vault.archiveInProjectVault(removed, authorization: removalAuthorization)
-        for name in ["Restore Board Song", "Board Copy", "Board Waiting", "Board Failed"] {
+        for name in ["Friends Workflow Song", "Board Copy", "Board Waiting", "Board Failed"] {
             let song = try XCTUnwrap(model.songs.first { $0.originalFolderName == name })
             model.vault.archiveInProjectVault(song, trigger: .backupCopy)
         }
@@ -119,7 +119,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
         XCTAssertEqual(model.vault.observation.archivedCount, 1)
         let visible = Set(model.songs.map(\.originalFolderName))
         XCTAssertFalse(visible.contains("Board Removed"))
-        for name in ["Restore Board Song", "Board Copy", "Board Waiting", "Board Failed"] {
+        for name in ["Friends Workflow Song", "Board Copy", "Board Waiting", "Board Failed"] {
             XCTAssertTrue(visible.contains(name), name)
         }
         let waitingSong = try XCTUnwrap(model.songs.first { $0.originalFolderName == "Board Waiting" })
@@ -138,7 +138,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
     }
 
     func testResumeWorkMovesDoneToProdWhileRestoreLeavesWorkflow() async throws {
-        let fixture = try RestoreBoardFixture()
+        let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
         let runtime = try fixture.runtime()
         let model = fixture.viewModel(runtime: runtime)
@@ -176,7 +176,7 @@ final class ProjectVaultRestoreBoardTests: XCTestCase {
 @MainActor
 final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
     func testManualConfirmConsumesBoundTokenWithoutWorkflowChange() async throws {
-        let fixture = try RestoreBoardFixture()
+        let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
         let runtime = try fixture.runtime()
         let model = fixture.viewModel(runtime: runtime)
@@ -204,7 +204,7 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
     }
 
     func testManualCancelKeepsActiveAndQueueEmpty() async throws {
-        let fixture = try RestoreBoardFixture()
+        let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
         let runtime = try fixture.runtime()
         let model = fixture.viewModel(runtime: runtime)
@@ -224,7 +224,7 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
     }
 
     func testDoneChoicesNeverFireFromManualPending() async throws {
-        let fixture = try RestoreBoardFixture()
+        let fixture = try FriendsWorkflowFixture()
         defer { fixture.cleanup() }
         let runtime = try fixture.runtime()
         let model = fixture.viewModel(runtime: runtime)
@@ -249,118 +249,5 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
         model.vault.cancelPendingArchive()
         XCTAssertNil(model.vault.dialogs.pendingArchiveConfirmation)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.project.path))
-    }
-}
-
-private final class RestoreBoardFixture {
-    let root: URL
-    let active: URL
-    let archive: URL
-    let project: URL
-    let database: SQLiteArchiveDatabase
-    let settingsStore: UserDefaultsSettingsStore
-    let activeID = UUID()
-    let archiveID = UUID()
-    let suite: String
-
-    init() throws {
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("restore-board-\(UUID().uuidString)", isDirectory: true)
-        active = root.appendingPathComponent("Active", isDirectory: true)
-        archive = root.appendingPathComponent("Archive", isDirectory: true)
-        project = active.appendingPathComponent("Restore Board Song", isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: project.appendingPathComponent("Audio", isDirectory: true),
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
-        try Data("restore-board-cpr".utf8)
-            .write(to: project.appendingPathComponent("Restore Board Song.cpr"))
-        try Data(repeating: 0x5a, count: 4096)
-            .write(to: project.appendingPathComponent("Audio/take.wav"))
-        database = try SQLiteArchiveDatabase(databaseURL: root.appendingPathComponent("vault.sqlite"))
-        suite = "ProjectVaultRestoreBoardTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        settingsStore = UserDefaultsSettingsStore(userDefaults: defaults)
-        var settings = AppSettings.default
-        settings.musicRoots = [
-            StoredMusicRoot(id: activeID, role: .active, url: active),
-            StoredMusicRoot(id: archiveID, role: .archive, url: archive),
-        ]
-        settings.vault = VaultSettings(
-            isEnabled: true,
-            activeRootID: activeID,
-            archiveRootID: archiveID,
-            independentBackupConfirmed: true
-        )
-        settings.vault.setSpaceIntent(.freeSpace)
-        try settingsStore.saveSettings(settings)
-    }
-
-    func addSong(named name: String, extension fileExtension: String) throws -> URL {
-        let folder = active.appendingPathComponent(name, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data("fixture-project".utf8).write(to: folder.appendingPathComponent("\(name).\(fileExtension)"))
-        return folder
-    }
-
-    func runtime() throws -> LiveProjectVaultRuntime {
-        try LiveProjectVaultRuntime(
-            settingsStore: settingsStore,
-            transferStore: transferStore(),
-            catalogStore: catalogStore(),
-            projectOpener: SafeVaultProjectOpener(),
-            activityProbe: RestoreBoardClearProbe(),
-            capacityProbe: RestoreBoardCapacityProbe(),
-            archiveProviderFactory: { LocalFolderArchiveStorage(root: $0) }
-        )
-    }
-
-    @MainActor
-    func viewModel(runtime: any ProjectVaultOperating) -> ArchiveLibraryStore {
-        ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: settingsStore),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            projectVaultRuntime: runtime,
-            projectCatalogStore: try? catalogStore(),
-            runtime: MusicHubRuntimeEnvironment(environment: [
-                MusicHubRuntimeEnvironment.settingsSuiteKey: suite,
-                MusicHubRuntimeEnvironment.dryRunOpenKey: "1",
-            ])
-        )
-    }
-
-    func transferStore() throws -> SQLiteVaultTransferStore {
-        try SQLiteVaultTransferStore(database: database)
-    }
-
-    func catalogStore() throws -> SQLiteProjectCatalogStore {
-        try SQLiteProjectCatalogStore(database: database)
-    }
-
-    func projectID() throws -> ProjectID {
-        try XCTUnwrap(try catalogStore().loadEntries().first?.record.id)
-    }
-
-    func cleanup() {
-        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
-        try? FileManager.default.removeItem(at: root)
-    }
-}
-
-private struct RestoreBoardClearProbe: VaultAutomationActivityProbing {
-    func cubaseStatus() async -> VaultActivityStatus { .clear }
-    func openFileStatus(in projectURL: URL) async -> VaultActivityStatus { .clear }
-    func writeActivityStatus(in projectURL: URL, since: Date) async -> VaultActivityStatus { .clear }
-}
-
-private struct RestoreBoardCapacityProbe: ProjectVaultCapacityProbing {
-    func snapshot(sourceURL: URL, archiveRootURL: URL) throws -> ProjectVaultCapacitySnapshot {
-        ProjectVaultCapacitySnapshot(
-            activeAvailableCapacityBytes: 500 * 1_073_741_824,
-            archiveAvailableCapacityBytes: 500 * 1_073_741_824,
-            projectedArchiveBytes: 1_073_741_824
-        )
     }
 }

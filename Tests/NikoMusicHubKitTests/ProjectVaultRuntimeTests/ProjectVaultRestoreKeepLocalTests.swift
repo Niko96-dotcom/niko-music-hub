@@ -399,14 +399,6 @@ private final class RestoreKeepLocalObservingOpener: VaultProjectOpening, @unche
         }
         return nil
     }
-    func openProject(at projectURL: URL, allowedRoot: URL, selectedRelativePath: String?) throws -> MusicItemOpener.OpenResult? {
-        let pins = (try? settingsStore.loadSettings().vault.keepLocalPins.storedForm) ?? []
-        lock.withLock {
-            _observedPins.append(pins)
-            _openCount += 1
-        }
-        return nil
-    }
 }
 
 private struct RestoreKeepLocalClearProbe: VaultAutomationActivityProbing {

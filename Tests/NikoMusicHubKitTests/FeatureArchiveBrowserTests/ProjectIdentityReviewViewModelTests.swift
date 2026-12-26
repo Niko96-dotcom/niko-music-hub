@@ -13,7 +13,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.keepCopy) }
         let first = ProjectID(rawValue: UUID(uuidString: "11111111-1111-4111-8111-111111111111")!)
         let second = ProjectID(rawValue: UUID(uuidString: "22222222-2222-4222-8222-222222222222")!)
-        try seedDuplicateCatalogEntries(on: fixture, projectIDs: [first, second])
+        try fixture.seedDuplicateCatalogEntries(projectIDs: [first, second])
 
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
@@ -227,7 +227,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.keepCopy) }
         let first = ProjectID(rawValue: UUID(uuidString: "99999999-9999-4999-8999-999999999999")!)
         let second = ProjectID(rawValue: UUID(uuidString: "abababab-abab-4aba-8aba-abababababab")!)
-        try seedDuplicateCatalogEntries(on: fixture, projectIDs: [first, second])
+        try fixture.seedDuplicateCatalogEntries(projectIDs: [first, second])
 
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
@@ -268,7 +268,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.keepCopy) }
         let first = ProjectID(rawValue: UUID(uuidString: "33333333-3333-4333-8333-333333333333")!)
         let second = ProjectID(rawValue: UUID(uuidString: "44444444-4444-4433-8433-444444444444")!)
-        try seedDuplicateCatalogEntries(on: fixture, projectIDs: [first, second])
+        try fixture.seedDuplicateCatalogEntries(projectIDs: [first, second])
 
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
@@ -316,7 +316,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.keepCopy) }
         let first = ProjectID(rawValue: UUID(uuidString: "55555555-5555-4555-8555-555555555555")!)
         let second = ProjectID(rawValue: UUID(uuidString: "66666666-6666-4666-8666-666666666666")!)
-        try seedDuplicateCatalogEntries(on: fixture, projectIDs: [first, second])
+        try fixture.seedDuplicateCatalogEntries(projectIDs: [first, second])
 
         let browser = fixture.viewModel(runtime: try fixture.runtime())
         await browser.scan()
@@ -355,7 +355,7 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         try fixture.settingsStore.updateSettings { $0.vault.setSpaceIntent(.keepCopy) }
         let first = ProjectID(rawValue: UUID(uuidString: "77777777-7777-4777-8777-777777777777")!)
         let second = ProjectID(rawValue: UUID(uuidString: "88888888-8888-4888-8888-888888888888")!)
-        try seedDuplicateCatalogEntries(on: fixture, projectIDs: [first, second])
+        try fixture.seedDuplicateCatalogEntries(projectIDs: [first, second])
 
         let viewModel = fixture.viewModel(runtime: try fixture.runtime())
         await viewModel.scan()
@@ -592,40 +592,6 @@ final class ProjectIdentityReviewViewModelTests: XCTestCase {
         )
         XCTAssertEqual(latestResult.entries.count, 1)
         XCTAssertEqual(latestResult.entries.first?.record.id, existingID)
-    }
-
-    private func seedDuplicateCatalogEntries(on fixture: FriendsWorkflowFixture, projectIDs: [ProjectID]) throws {
-        let cpr = fixture.project.appendingPathComponent("Friends Workflow Song.cpr")
-        let attributes = try FileManager.default.attributesOfItem(atPath: cpr.path)
-        let modifiedAt = try XCTUnwrap(attributes[.modificationDate] as? Date)
-        let byteCount = try XCTUnwrap(attributes[.size] as? NSNumber).int64Value
-        let evidence = ProjectIdentityEvidence(
-            folderName: fixture.project.lastPathComponent,
-            cubaseFiles: [ProjectFileIdentity(
-                name: "Friends Workflow Song.cpr",
-                byteCount: byteCount,
-                modifiedAt: modifiedAt
-            )]
-        )
-        let entries = projectIDs.map { projectID in
-            ProjectCatalogEntry(
-                record: ProjectRecord(
-                    id: projectID,
-                    canonicalTitle: "Friends Workflow Song",
-                    locations: [ProjectLocation(
-                        rootID: fixture.activeID,
-                        relativePath: fixture.project.lastPathComponent,
-                        kind: .active,
-                        availability: .local
-                    )],
-                    workflowState: .prod
-                ),
-                evidence: evidence
-            )
-        }
-        try fixture.catalogStore().apply(
-            ProjectCatalogReconciliation(entries: entries, reviews: [], metadataMigrations: [:])
-        )
     }
 
     private func removeDatabase(at url: URL) {

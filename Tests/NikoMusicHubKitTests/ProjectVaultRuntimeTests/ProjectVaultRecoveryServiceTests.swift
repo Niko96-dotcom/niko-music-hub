@@ -260,43 +260,11 @@ final class ProjectVaultRecoveryServiceTests: XCTestCase {
         return hashes
     }
 
-    private final class FixtureSettingsStore: SettingsStore, @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: AppSettings
-
-        init(_ settings: AppSettings) {
-            stored = settings
-        }
-
-        func loadSettings() throws -> AppSettings {
-            lock.withLock { stored }
-        }
-
-        func updateSettings(_ update: @Sendable (inout AppSettings) -> Void) throws {
-            lock.withLock {
-                update(&stored)
-            }
-        }
-    }
-
-    /// Tracks fixture suites for cleanup without capturing the test case in
-    /// the injected Sendable factories.
-    private final class SuiteTracker: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: [String] = []
-
-        var suites: [String] { lock.withLock { stored } }
-
-        func append(_ suite: String) {
-            lock.withLock { stored.append(suite) }
-        }
-    }
-
     private struct Fixture: Sendable {
         let tracker: SuiteTracker
         let root: URL
         let database: SQLiteArchiveDatabase
-        let settingsStore: FixtureSettingsStore
+        let settingsStore: InMemorySettingsStore
         let activeRoot: StoredMusicRoot
         let archiveRoot: StoredMusicRoot
         let songID: String
@@ -315,7 +283,7 @@ final class ProjectVaultRecoveryServiceTests: XCTestCase {
             )
             activeRoot = StoredMusicRoot(role: .active, url: root.appendingPathComponent("active"))
             archiveRoot = StoredMusicRoot(role: .archive, url: root.appendingPathComponent("archive"))
-            settingsStore = FixtureSettingsStore(AppSettings(
+            settingsStore = InMemorySettingsStore(AppSettings(
                 outputFolder: StoredFolderLocation(url: root.appendingPathComponent("output")),
                 musicRoots: [activeRoot, archiveRoot],
                 vault: VaultSettings(

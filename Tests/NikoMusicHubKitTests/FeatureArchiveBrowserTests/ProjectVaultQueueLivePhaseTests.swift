@@ -67,24 +67,7 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
                 }
                 return nil
             }
-            let terminal: ProjectVaultRuntimeSnapshot
-            if let reuseID {
-                let record = ProjectRecord(
-                    id: reuseID,
-                    canonicalTitle: song.effectiveDisplayTitle,
-                    locations: []
-                )
-                let transfer = VaultTransferRecord(
-                    projectID: reuseID,
-                    sourceURL: song.folderPath,
-                    stagingURL: song.folderPath.appendingPathComponent(".nmh-test-staging"),
-                    destinationURL: URL(fileURLWithPath: "/tmp/nmh-test-archive/\(reuseID.description)"),
-                    state: .archiveVerified
-                )
-                terminal = ProjectVaultRuntimeSnapshot(record: record, transfer: transfer)
-            } else {
-                terminal = Self.makeTerminalSnapshot(for: song)
-            }
+            let terminal = Self.makeTransferSnapshot(song: song, recordID: reuseID ?? ProjectID(), state: .archiveVerified)
             lock.withLock { _terminalSnapshots.append(terminal) }
             return terminal
         }
@@ -110,22 +93,6 @@ final class ProjectVaultQueueLivePhaseTests: XCTestCase {
                 stagingURL: song.folderPath.appendingPathComponent(".nmh-test-staging"),
                 destinationURL: URL(fileURLWithPath: "/tmp/nmh-test-archive/\(recordID.description)"),
                 state: state
-            )
-            return ProjectVaultRuntimeSnapshot(record: record, transfer: transfer)
-        }
-
-        static func makeTerminalSnapshot(for song: Song) -> ProjectVaultRuntimeSnapshot {
-            let record = ProjectRecord(
-                id: ProjectID(),
-                canonicalTitle: song.effectiveDisplayTitle,
-                locations: []
-            )
-            let transfer = VaultTransferRecord(
-                projectID: record.id,
-                sourceURL: song.folderPath,
-                stagingURL: song.folderPath.appendingPathComponent(".nmh-test-staging"),
-                destinationURL: URL(fileURLWithPath: "/tmp/nmh-test-archive/\(record.id.description)"),
-                state: .archiveVerified
             )
             return ProjectVaultRuntimeSnapshot(record: record, transfer: transfer)
         }
