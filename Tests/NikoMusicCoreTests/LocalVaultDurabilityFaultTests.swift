@@ -362,7 +362,6 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
         // intact Active + verified generation + truthful second-proof error
         // (asserted above). recoveryRequired persistence is asserted only where
         // the store remains writable (see testSecondProofAfterAdmissionBlocksRemovalWhenInjectedToFail).
-        _ = try? store.record(id: verified.id)
     }
 
     func testSecondProofAfterAdmissionBlocksRemovalWhenInjectedToFail() async throws {
@@ -678,8 +677,6 @@ final class LocalVaultDurabilityFaultTests: XCTestCase {
             survivor.manifestID = survivorManifest.id
             survivor.manifest = survivorManifest
             survivor.durability = caseName == "unproven" ? nil : .verifiedLocal
-            // For corrupt/missing the manifest still describes the original bytes.
-            _ = survivorManifest
             try store.save(survivor)
 
             let engine = try LocalVaultTransferEngine(
@@ -1781,10 +1778,6 @@ private actor OnlineOnlyRetirementProofProvider: ArchiveStorageProvider {
     }
 
     func materialize(_ location: URL) async throws {
-        materializes += 1
-    }
-
-    func materialize(_ location: URL, manifest: VaultManifest) async throws {
         materializes += 1
     }
 

@@ -316,13 +316,7 @@ final class VaultCrashWindowTests: XCTestCase {
     /// review instead, and their recovery works as for any interrupted removal.
     /// An archive-phase failure of the same project still retires.
     func testSurvivorRetirementHandsAnInterruptedRemovalToReview() async throws {
-        let removals: [(phase: VaultTransferState, legacyFailure: Bool)] = [
-            (.removingActiveCopy, false),
-            (.evictingProviderCache, false),
-            (.removingActiveCopy, true),
-            (.evictingProviderCache, true),
-        ]
-        for (phase, legacyFailure) in removals {
+        for (phase, legacyFailure) in Self.interruptedRemovals {
             let label = legacyFailure ? "legacy failure in \(phase)" : "\(phase)"
             let fixture = try TransferCrashFixture()
             defer { fixture.remove() }

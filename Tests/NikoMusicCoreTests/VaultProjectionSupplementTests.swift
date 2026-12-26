@@ -112,9 +112,8 @@ final class VaultProjectionSupplementTests: XCTestCase {
             try store.save(replacement)
             let replacementSQLTimestamp = try sqliteTransferUpdatedAt(database, id: replacement.id)
 
-            XCTAssertThrowsError(try compareAndSetProjectionSupplementBindingExpectedManifest(
-                store: store,
-                supplement: supplement,
+            XCTAssertThrowsError(try store.compareAndSetProjectionSupplement(
+                supplement,
                 transferID: replacement.id,
                 expectedManifest: expectedManifest,
                 expectedDestinationURL: replacement.destinationURL,
@@ -824,25 +823,6 @@ private final class SupplementMutationFlag: @unchecked Sendable {
     private var storedValue = false
     var value: Bool { lock.withLock { storedValue } }
     func set() { lock.withLock { storedValue = true } }
-}
-
-private func compareAndSetProjectionSupplementBindingExpectedManifest(
-    store: SQLiteVaultTransferStore,
-    supplement: VaultProjectionSupplement,
-    transferID: UUID,
-    expectedManifest: VaultManifest,
-    expectedDestinationURL: URL,
-    expectedState: VaultTransferState
-) throws -> VaultTransferRecord {
-    // RED adapter: production currently accepts only the UUID and therefore
-    // discards the immutable content fingerprint carried by expectedManifest.
-    try store.compareAndSetProjectionSupplement(
-        supplement,
-        transferID: transferID,
-        expectedManifest: expectedManifest,
-        expectedDestinationURL: expectedDestinationURL,
-        expectedState: expectedState
-    )
 }
 
 private final class ProjectionStoreSpy: VaultProjectionSupplementStoring, @unchecked Sendable {

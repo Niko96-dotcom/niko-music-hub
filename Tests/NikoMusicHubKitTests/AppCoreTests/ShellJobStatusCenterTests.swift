@@ -13,7 +13,6 @@ final class ShellJobStatusCenterTests: XCTestCase {
 
         try await waitUntil("both jobs' rows", on: center) { center.jobs.count == 2 }
         XCTAssertEqual(center.compactCopy, "2 jobs running")
-        XCTAssertEqual(ShellJobStatusCopy.multipleJobsTitle(count: 2), "2 jobs running")
     }
 
     /// A runner job without a verb shows its title alone, and the keys never reach it.
@@ -49,7 +48,6 @@ private final class FakeJobRunner: JobRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [Job] = []
     private var subscriptions: [SnapshotSubscription] = []
-    private(set) var canceledIDs: [Job.ID] = []
     /// Signalled each time a reader of `allUpdates()` asks for its next update, so the
     /// n-th signal shows that it has finished with update n - 1.
     let updateRequested = TestEvent()
@@ -111,7 +109,6 @@ private final class FakeJobRunner: JobRunning, @unchecked Sendable {
 
     func cancelJob(id: Job.ID) {
         lock.withLock {
-            canceledIDs.append(id)
             if let index = stored.firstIndex(where: { $0.id == id }) {
                 stored[index].state = .canceled
                 stored[index].message = "Canceled"

@@ -602,9 +602,6 @@ private final class PathAnsweringRunner: ExternalProcessRunning, @unchecked Send
     }
 }
 
-private extension HelperToolStatus {
-}
-
 /// Gated probe runner for testing supersession and cancellation without time waits.
 private final class GatedProbeRunner: ExternalProcessRunning, @unchecked Sendable {
     private let lock = NSLock()
