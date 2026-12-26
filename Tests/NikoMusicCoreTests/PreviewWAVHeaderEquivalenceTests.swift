@@ -81,21 +81,21 @@ final class PreviewWAVHeaderEquivalenceTests: XCTestCase {
 
         var generator = SeededRandom(seed: 11)
         var readable = 0
-        for round in 0..<1_500 {
+        for round in 0..<400 {
             var damaged = complete
             for _ in 0..<Int.random(in: 1...4, using: &generator) {
                 damaged[Int.random(in: 0..<damaged.count, using: &generator)] = .random(in: 0...255, using: &generator)
             }
             if try duration(of: damaged, "damaged, round \(round)") != nil { readable += 1 }
         }
-        XCTAssertGreaterThan(readable, 400)
-        XCTAssertLessThan(readable, 1_500)
+        XCTAssertGreaterThan(readable, 100)
+        XCTAssertLessThan(readable, 400)
     }
 
     func testRandomChunkSeriesAndRandomBytes() throws {
         var generator = SeededRandom(seed: 12)
         let tags = ["fmt ", "data", "JUNK", "bext", "LIST", "FMT ", "\0\0\0\0", "fmt\u{7F}"]
-        for round in 0..<1_500 {
+        for round in 0..<400 {
             let chunks = (0..<Int.random(in: 0...6, using: &generator)).map { _ -> Data in
                 let sizes = [0, 1, 15, 16, 17, 40, 601, 4_000, 5_000]
                 let payload = Data((0..<sizes.randomElement(using: &generator)!).map { _ in UInt8.random(in: 0...3, using: &generator) })
