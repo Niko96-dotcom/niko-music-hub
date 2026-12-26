@@ -353,36 +353,12 @@ public final class ArchiveLibraryStore: ObservableObject {
     public convenience init(
         context: ToolContext,
         archiveIndexStore: (any ArchiveIndexStoring)? = nil,
-        songMetadataStore: (any SongUserMetadataStoring)? = nil,
-        songMetadataStorageUnavailable: Bool = false,
-        archiveRootWatcher: (any ArchiveRootWatching)? = nil,
-        collaboratorStore: (any CollaboratorStoring)? = nil,
-        browseSearchDebounceNanoseconds: UInt64 = 200_000_000,
-        runtime: MusicHubRuntimeEnvironment = .current
-    ) {
-        self.init(
-            context: context,
-            archiveIndexStore: archiveIndexStore,
-            songMetadataStore: songMetadataStore,
-            songMetadataStorageUnavailable: songMetadataStorageUnavailable,
-            archiveRootWatcher: archiveRootWatcher,
-            collaboratorStore: collaboratorStore,
-            projectVaultRuntime: nil,
-            browseSearchDebounceNanoseconds: browseSearchDebounceNanoseconds,
-            runtime: runtime,
-            scanOverride: nil
-        )
-    }
-
-    public convenience init(
-        context: ToolContext,
-        archiveIndexStore: (any ArchiveIndexStoring)? = nil,
         folderFingerprintStore: SQLiteFolderFingerprintStore? = nil,
         songMetadataStore: (any SongUserMetadataStoring)? = nil,
         songMetadataStorageUnavailable: Bool = false,
         archiveRootWatcher: (any ArchiveRootWatching)? = nil,
         collaboratorStore: (any CollaboratorStoring)? = nil,
-        projectVaultRuntime: (any ProjectVaultOperating)?,
+        projectVaultRuntime: (any ProjectVaultOperating)? = nil,
         projectCatalogStore: SQLiteProjectCatalogStore? = nil,
         browseSearchDebounceNanoseconds: UInt64 = 200_000_000,
         runtime: MusicHubRuntimeEnvironment = .current
@@ -487,12 +463,6 @@ public final class ArchiveLibraryStore: ObservableObject {
             .sink { [weak self] _ in
                 MainActor.assumeIsolated { self?.followStoredSettings() }
             }
-    }
-
-    deinit {
-        // Each owner cancels its own work when it is released with this
-        // store: the Vault (`ArchiveVaultController` and its parts) and the
-        // delayed index persist (`ArchiveMetadataController`).
     }
 
     // MARK: - Intents across owners
@@ -741,30 +711,16 @@ extension ArchiveLibraryStore {
     }
 
     func refreshFirstRunState() {
-        if runtime.usesFixtureRoot {
-            needsFirstRunOnboarding = false
-            return
-        }
-        if !roots.isEmpty {
-            needsFirstRunOnboarding = false
-            return
-        }
-        if archiveAccessFailure != nil {
-            needsFirstRunOnboarding = false
-            return
-        }
         // Unreadable settings belong to a returning user: the settings-repair
         // notice explains the empty archive; never show the new-user sheet.
-        guard let settings = try? settingsStore.loadSettings() else {
+        guard !runtime.usesFixtureRoot, roots.isEmpty, archiveAccessFailure == nil,
+              let settings = try? settingsStore.loadSettings() else {
             needsFirstRunOnboarding = false
             return
         }
-        let completed = settings.archiveOnboardingCompleted
         let hasDevBootstrap =
-            runtime.usesIsolatedSettingsSuite
-            ? false
-            : ArchiveDefaultRootPolicy.bootstrapRoot(runtime: runtime) != nil
-        needsFirstRunOnboarding = !completed && !hasDevBootstrap
+            !runtime.usesIsolatedSettingsSuite && ArchiveDefaultRootPolicy.bootstrapRoot(runtime: runtime) != nil
+        needsFirstRunOnboarding = !settings.archiveOnboardingCompleted && !hasDevBootstrap
     }
 
     public func completeArchiveOnboarding() {

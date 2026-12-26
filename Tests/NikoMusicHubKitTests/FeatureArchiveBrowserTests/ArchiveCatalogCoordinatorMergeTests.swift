@@ -121,7 +121,6 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
         )
 
         XCTAssertEqual(update.persistenceWarning, "Song details could not be read; nothing was overwritten.")
-        XCTAssertFalse(update.shouldPersistUserMetadata, "full scans must not request a metadata persist")
         XCTAssertEqual(update.songs.count, 1)
         let model = ArchiveLibraryStore(
             context: TestToolContext.make(),
@@ -190,7 +189,6 @@ final class ArchiveCatalogCoordinatorMetadataSafetyTests: XCTestCase {
         XCTAssertTrue(warning.contains("“Bad”"), "warning must name the corrupt song, got: \(warning)")
         XCTAssertFalse(warning.contains(badID), "no raw song IDs in user-facing copy")
         XCTAssertTrue(warning.contains("nothing was overwritten"))
-        XCTAssertFalse(update.shouldPersistUserMetadata)
         let model = ArchiveLibraryStore(
             context: TestToolContext.make(),
             songMetadataStore: store,

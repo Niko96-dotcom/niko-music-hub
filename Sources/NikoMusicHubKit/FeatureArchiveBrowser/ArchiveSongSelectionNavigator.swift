@@ -20,14 +20,6 @@ enum ArchiveSongMoveDirection: Equatable, Sendable {
 
 /// Keyboard selection among filtered songs (list) and visual board columns.
 enum ArchiveSongSelectionNavigator {
-    static func move(
-        direction: ArchiveSongMoveDirection,
-        songs: [Song],
-        selectedID: String?
-    ) -> Song? {
-        linearMove(direction: direction, songs: songs, selectedID: selectedID)
-    }
-
     static func moveOnBoard(
         direction: ArchiveSongMoveDirection,
         songs: [Song],
@@ -46,7 +38,7 @@ enum ArchiveSongSelectionNavigator {
         }
     }
 
-    private static func linearMove(
+    static func move(
         direction: ArchiveSongMoveDirection,
         songs: [Song],
         selectedID: String?
@@ -93,6 +85,6 @@ enum ArchiveSongSelectionNavigator {
         else {
             return direction == .up ? columns.last?.songs.last : columns.first?.songs.first
         }
-        return linearMove(direction: direction, songs: column.songs, selectedID: selectedID)
+        return move(direction: direction, songs: column.songs, selectedID: selectedID)
     }
 }

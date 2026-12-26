@@ -67,32 +67,20 @@ final class ArchiveScanOrchestrator {
         userCancelRequested = true
         activeFullScanTask?.cancel()
         activeIncrementalTask?.cancel()
-        if activeScanGeneration != nil {
-            // A full scan owns `isScanning`; it consumes `userCancelRequested` itself.
-            // Drop queued watcher work so `finishScan`'s drain cannot restart scanning.
-            pendingIncrementalPaths.removeAll()
-            fullRescanPending = false
-            return
-        }
+        // Drop queued watcher work so a drain that has not run yet (or `finishScan`'s drain)
+        // cannot start canceled work.
+        pendingIncrementalPaths.removeAll()
+        fullRescanPending = false
+        // A full scan owns `isScanning`; it consumes `userCancelRequested` itself.
+        guard activeScanGeneration == nil else { return }
         if let canceled = activeIncrementalGeneration {
             canceledIncrementalThrough = max(canceledIncrementalThrough, canceled)
             activeIncrementalGeneration = nil
-            pendingIncrementalPaths.removeAll()
-            fullRescanPending = false
-            if let host, host.isScanning {
-                host.isScanning = false
-                host.setStatusMessage(CancelCopy.scanCanceled)
-            }
-        } else {
-            // No tracked owner: drop queued (but unstarted) watcher work so a drain
-            // that has not run yet cannot start canceled work. `isScanning` is
-            // released so replacement work can start immediately.
-            pendingIncrementalPaths.removeAll()
-            fullRescanPending = false
-            if let host, host.isScanning {
-                host.isScanning = false
-                host.setStatusMessage(CancelCopy.scanCanceled)
-            }
+        }
+        // `isScanning` is released so replacement work can start immediately.
+        if let host, host.isScanning {
+            host.isScanning = false
+            host.setStatusMessage(CancelCopy.scanCanceled)
         }
     }
 
