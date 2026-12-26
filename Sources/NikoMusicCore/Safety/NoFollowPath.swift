@@ -144,7 +144,7 @@ struct NoFollowPath: Equatable, Sendable {
         guard current >= 0 else { return .failed(.unavailable) }
         var cursor = current
         for component in components.dropLast() {
-            let next = openat(cursor, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            let next = Self.openForLookup(component, in: cursor)
             let failure = errno
             close(cursor)
             guard next >= 0 else { return .failed(Self.classify(failure)) }
@@ -166,6 +166,19 @@ struct NoFollowPath: Equatable, Sendable {
     static func openSongDirectory(_ path: String) -> Int32 {
         open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     }
+
+    /// Opens a folder without following a final-component link, only to look up names in it or to compare its
+    /// identity. `O_SEARCH` asks for no read access, and macOS runs its file-content checks for a read open only:
+    /// they cost five times the open itself and take one lock for the whole system, so a scan on eight threads
+    /// waited for them. A volume that refuses a search-only open gets the plain one, which also reports the error.
+    static func openForLookup(_ path: String, in folder: Int32 = AT_FDCWD) -> Int32 {
+        let options = O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let descriptor = openat(folder, path, searchOnly | options)
+        return descriptor >= 0 ? descriptor : openat(folder, path, O_RDONLY | options)
+    }
+
+    /// `O_EXEC`; with `O_DIRECTORY` it is `O_SEARCH`, which Swift does not import.
+    private static let searchOnly: Int32 = 0x4000_0000
 
     /// Verifies a song-folder base exactly once per folder (one `lstat` plus one `fstat` on the
     /// verified open, no path resolution): the `lstat` must see a real directory and the
