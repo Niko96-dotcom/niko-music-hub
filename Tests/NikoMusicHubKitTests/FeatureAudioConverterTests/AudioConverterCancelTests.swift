@@ -37,7 +37,6 @@ final class AudioConverterCancelTests: XCTestCase {
         let viewModel = AudioConverterViewModel(
             context: context,
             batchUseCase: BatchAudioConversionUseCase(
-                settingsStore: context.settingsStore,
                 outputInboxStore: inbox,
                 converterFactory: { _ in
                     FFmpegAudioConverter(

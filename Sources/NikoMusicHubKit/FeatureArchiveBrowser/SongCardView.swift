@@ -155,24 +155,11 @@ struct SongCardView: View {
 
     @ViewBuilder
     private var listPlayAffordance: some View {
-        switch SongCardPlayAffordance.kind(
-            hasPreview: song.mainPreviewURL != nil,
-            captureActive: session.captureActive
-        ) {
-        case .play(let enabled):
-            ArchiveCardPlayButton(
-                title: song.effectiveDisplayTitle,
-                isPlaying: isRowPlaying,
-                isLoaded: isRowLoaded,
-                isEnabled: enabled
-            ) {
-                playPreview()
-            }
-        case .noPreview:
+        if song.mainPreviewURL == nil {
             Image(systemName: "speaker.slash")
                 .help("No preview")
                 .accessibilityLabel("No preview")
-        case .pausedForCapture:
+        } else if session.captureActive {
             ArchiveCardPlayButton(
                 title: song.effectiveDisplayTitle,
                 isPlaying: isRowPlaying,
@@ -183,6 +170,15 @@ struct SongCardView: View {
             }
             .help("Preview paused because recording is active.")
             .accessibilityHint("Preview paused because recording is active.")
+        } else {
+            ArchiveCardPlayButton(
+                title: song.effectiveDisplayTitle,
+                isPlaying: isRowPlaying,
+                isLoaded: isRowLoaded,
+                isEnabled: true
+            ) {
+                playPreview()
+            }
         }
     }
 
@@ -251,18 +247,5 @@ enum SongCardAccessibility {
         let warnings = song.displayScanWarnings()
         guard !warnings.isEmpty else { return "" }
         return "Warning: \(warnings.joined(separator: " "))"
-    }
-}
-
-enum SongCardPlayAffordance {
-    enum Kind: Equatable {
-        case play(enabled: Bool)
-        case noPreview
-        case pausedForCapture
-    }
-
-    static func kind(hasPreview: Bool, captureActive: Bool) -> Kind {
-        if captureActive { return hasPreview ? .pausedForCapture : .noPreview }
-        return hasPreview ? .play(enabled: true) : .noPreview
     }
 }

@@ -14,11 +14,10 @@ public enum SongWorkflowActions {
 }
 
 struct SongWorkflowContextMenu: View {
-    let allowsMutation: Bool
     let onSelect: ((ProjectWorkflowStatus?) -> Void)?
 
     var body: some View {
-        if allowsMutation, let onSelect {
+        if let onSelect {
             Button(SongWorkflowActions.clearStatusMenuTitle) { onSelect(nil) }
             ForEach(ProjectWorkflowStatus.allCases, id: \.self) { status in
                 Button(status.displayTitle) { onSelect(status) }

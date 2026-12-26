@@ -379,9 +379,7 @@ public struct AudioConverterView: View {
             jobState = .completed
         case .failed:
             jobState = .failed
-        case .unsupported:
-            jobState = .canceled
-        case .skipped:
+        case .unsupported, .skipped:
             jobState = .canceled
         }
         // Row already exposes statusText via the combined accessibility label/value,
@@ -399,12 +397,8 @@ public struct AudioConverterView: View {
             return row.hasHandoffWarning
                 ? AudioConverterCopy.verifiedWithHandoffWarning
                 : AudioConverterCopy.verified
-        case .failed:
-            return row.statusText
-        case .unsupported:
-            return row.statusText
-        case .skipped:
-            // "Skipped" (Stop After This File) or "Canceled"; the view model decides.
+        case .failed, .unsupported, .skipped:
+            // A skipped row says "Skipped" (Stop After This File) or "Canceled"; the view model decides.
             return row.statusText
         }
     }

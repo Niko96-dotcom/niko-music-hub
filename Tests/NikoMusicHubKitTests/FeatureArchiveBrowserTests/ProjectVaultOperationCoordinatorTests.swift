@@ -283,7 +283,7 @@ final class ProjectVaultOperationCoordinatorTests: XCTestCase {
         XCTAssertFalse(coordinator.isCapacityPostponed(songID: "s"))
         coordinator.noteCapacityPostponed(songID: "s")
         XCTAssertTrue(coordinator.isCapacityPostponed(songID: "s"))
-        coordinator.noteSuccessfulTransfer(for: "s")
+        coordinator.cancelDoneRetry(for: "s")
         XCTAssertFalse(coordinator.isCapacityPostponed(songID: "s"))
         XCTAssertNil(coordinator.retryTasks["s"])
 

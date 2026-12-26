@@ -72,13 +72,6 @@ final class ArchiveVaultController {
         self.metadata = metadata
     }
 
-    deinit {
-        // Each part cancels its own work when it is released: the Vault queue
-        // and retries (`ProjectVaultOperationCoordinator`), the recovery timer
-        // (`ArchiveVaultObservation`) and the authorization capture
-        // (`ArchiveVaultDialogsModel`).
-    }
-
     /// The library's visible songs; none once the library is gone.
     private var songs: [Song] { library?.songs ?? [] }
 
@@ -472,13 +465,6 @@ final class ArchiveVaultController {
         observation.cache(snapshot)
     }
 
-    /// Canonical path for Vault lookups. Owned by the observation; thin
-    /// delegate here preserves existing callers (`+ProjectVaultActions`,
-    /// `+ProjectVaultIdentityReview`).
-    static func vaultCanonicalPath(_ url: URL) -> String {
-        ArchiveVaultObservation.vaultCanonicalPath(url)
-    }
-
     // MARK: - Catalog projection
 
     /// Projects a baseline with the current "Show archived" toggle, collaborators
@@ -608,13 +594,11 @@ final class ArchiveVaultController {
         // the live roots are correct. This only rebuilds the card map; it
         // never enqueues.
         refreshProjectVaultPresentationContext(notifyWhenChanged: false)
-        let key = projectVaultSnapshot(for: song)?.record.id.description
+        let projectKey = projectVaultSnapshot(for: song)?.record.id.description
             ?? song.folderPath.standardizedFileURL.resolvingSymlinksInPath().path
         let capturedRootIDs = vaultQueueRootIDs
         let songID = song.id
         let songName = song.effectiveDisplayTitle
-        let projectKey = key
-        let body = perform
         // Weak capture: the coordinator never retains this controller. The
         // polling tasks below preserve the exact live-phase/restore-progress
         // behavior while the coordinator owns serial dispatch, stop
@@ -678,7 +662,7 @@ final class ArchiveVaultController {
                 }
             }
             defer { progressTask.cancel(); archivePhaseTask.cancel(); self.dialogs.clearRestoreProgress() }
-            return await body(self)
+            return await perform(self)
         }
     }
 
@@ -974,9 +958,9 @@ final class ArchiveVaultController {
     }
 
     private func clearRestoreDestinationMessage(_ restore: VaultRestoreRecord) {
-        let destination = Self.vaultCanonicalPath(restore.destinationURL)
+        let destination = ArchiveVaultObservation.vaultCanonicalPath(restore.destinationURL)
         for key in Array(operations.operationMessages.keys)
-            where Self.vaultCanonicalPath(URL(fileURLWithPath: key)) == destination {
+            where ArchiveVaultObservation.vaultCanonicalPath(URL(fileURLWithPath: key)) == destination {
             operations.removeOperationMessage(forKey: key)
         }
     }
@@ -1173,11 +1157,11 @@ final class ArchiveVaultController {
             return resolved.appendingPathComponent(location.relativePath)
         }
         let locationPaths = Set(activeLocations.compactMap { location in
-            absoluteURL(for: location).map(Self.vaultCanonicalPath)
+            absoluteURL(for: location).map(ArchiveVaultObservation.vaultCanonicalPath)
         })
         guard !locationPaths.isEmpty else { return [] }
         return songs.filter { song in
-            locationPaths.contains(Self.vaultCanonicalPath(song.folderPath))
+            locationPaths.contains(ArchiveVaultObservation.vaultCanonicalPath(song.folderPath))
         }
     }
 
@@ -1567,7 +1551,6 @@ final class ArchiveVaultController {
                 return
             }
         }
-        let capturedAuthorization = authorization
         enqueueProjectVaultOperation(
             for: song, label: trigger == .backupCopy ? "Backup" : "Archive",
             startMessage: trigger == .workflowDone ? "Done — checking Project Vault safety…" : "Archiving and verifying a Project Vault copy…",
@@ -1580,23 +1563,23 @@ final class ArchiveVaultController {
                     model.setProjectVaultStatusMessage("The project is no longer available. Nothing was archived.")
                     return false
                 }
-                if let capturedAuthorization {
-                    guard capturedAuthorization.songID == currentSong.id else {
+                if let authorization {
+                    guard authorization.songID == currentSong.id else {
                         model.setProjectVaultStatusMessage(ProjectVaultAuthorizationError.songMismatch.localizedDescription)
                         return false
                     }
                 }
                 let snapshot: ProjectVaultRuntimeSnapshot
-                if let capturedAuthorization {
+                if let authorization {
                     snapshot = try await model.waitForProjectVaultSlot {
-                        try await projectVaultRuntime.archive(song: currentSong, trigger: trigger, authorization: capturedAuthorization)
+                        try await projectVaultRuntime.archive(song: currentSong, trigger: trigger, authorization: authorization)
                     }
                 } else {
                     snapshot = try await model.waitForProjectVaultSlot {
                         try await projectVaultRuntime.archive(song: currentSong, trigger: trigger)
                     }
                 }
-                model.operations.noteSuccessfulTransfer(for: song.id)
+                model.operations.cancelDoneRetry(for: song.id)
                 model.cacheProjectVaultSnapshot(snapshot)
                 model.rebuildProjectVaultPresentationCache()
                 await model.refreshProjectVaultSnapshots()
@@ -1638,7 +1621,7 @@ final class ArchiveVaultController {
                     model.diagnostics.log(.warning, "Done auto-archive postponed: \(error)")
                     if case .activityPostponed(let reason) = error {
                         if reason.permitsBoundedAutomaticRetry {
-                            model.scheduleDoneArchiveRetry(for: song, authorization: capturedAuthorization)
+                            model.scheduleDoneArchiveRetry(for: song, authorization: authorization)
                         } else if reason == .insufficientArchiveCapacity || reason == .archiveCapacityUnavailable {
                             // Non-retryable capacity: remember it so later automatic
                             // refreshes (launch recovery, settings changes, the

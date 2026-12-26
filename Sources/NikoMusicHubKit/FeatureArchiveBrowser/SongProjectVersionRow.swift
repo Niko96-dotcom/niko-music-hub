@@ -13,11 +13,7 @@ struct SongProjectVersionRow: View {
     let onShow: () -> Void
 
     private var metaLine: String? {
-        var parts: [String] = []
-        if let versionNumber = version.detectedVersionNumber {
-            parts.append("v\(versionNumber)")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        version.detectedVersionNumber.map { "v\($0)" }
     }
 
     var body: some View {

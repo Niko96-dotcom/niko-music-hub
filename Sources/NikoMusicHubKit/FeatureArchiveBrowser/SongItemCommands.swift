@@ -36,10 +36,7 @@ struct SongItemCommands: View {
         if showsWorkflowStatus {
             Divider()
             Menu(SongWorkflowActions.songMenuTitle) {
-                SongWorkflowContextMenu(
-                    allowsMutation: true,
-                    onSelect: onWorkflowStatusChange
-                )
+                SongWorkflowContextMenu(onSelect: onWorkflowStatusChange)
             }
             .disabled(!allowsWorkflowMutation || onWorkflowStatusChange == nil)
         }

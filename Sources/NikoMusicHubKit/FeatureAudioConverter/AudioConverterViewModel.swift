@@ -37,7 +37,6 @@ public final class AudioConverterViewModel: ObservableObject {
         self.context = context
         self.scanner = scanner
         self.batchUseCase = batchUseCase ?? BatchAudioConversionUseCase(
-            settingsStore: context.settingsStore,
             outputInboxStore: context.outputInbox.store,
             converterFactory: { settings in
                 AudioConversionPipeline(
@@ -238,10 +237,7 @@ public final class AudioConverterViewModel: ObservableObject {
             // preset and queued names stay visible for the whole batch; later
             // durable edits defer until after the run.
             let settings = try settingsSnapshot.get()
-            if settings.audioPreset != currentAudioPreset {
-                currentAudioPreset = settings.audioPreset
-            }
-            refreshQueuedOutputNames(using: settings)
+            mirror(settings)
             let outcomes = try await batchUseCase.convert(
                 files: files,
                 settings: settings,
@@ -255,7 +251,7 @@ public final class AudioConverterViewModel: ObservableObject {
             outcomes.forEach { apply($0.update) }
             overallProgress = outcomes.last?.overallProgress ?? overallProgress
             endConversionRun()
-            convergeToLatestDurableSettings()
+            applyDurableSettingsChange(context.appSettings.settings)
             let canceledCount = outcomes.filter { $0.status == .canceled }.count
             if canceledCount > 0 {
                 let convertedCount = outcomes.filter(\.status.producedVerifiedWAV).count
@@ -290,7 +286,7 @@ public final class AudioConverterViewModel: ObservableObject {
                 )
             }
             endConversionRun()
-            convergeToLatestDurableSettings()
+            applyDurableSettingsChange(context.appSettings.settings)
             statusText = error.localizedDescription
             publishShellJobStatus()
             context.diagnostics.scoped(to: .converter).log(.error, "Conversion failed: \(error.localizedDescription)")
@@ -496,20 +492,16 @@ public final class AudioConverterViewModel: ObservableObject {
     /// the next batch.
     private func applyDurableSettingsChange(_ settings: AppSettings) {
         guard !isConverting else { return }
+        mirror(settings)
+    }
+
+    /// Show these settings: the visible preset and the queued output names.
+    /// Reads only; status and row outcomes are untouched.
+    private func mirror(_ settings: AppSettings) {
         if settings.audioPreset != currentAudioPreset {
             currentAudioPreset = settings.audioPreset
         }
         refreshQueuedOutputNames(using: settings)
-    }
-
-    /// After the active batch ends, show the latest durable settings so the
-    /// next run admits them. Reads only; status and row outcomes are untouched.
-    private func convergeToLatestDurableSettings() {
-        let latest = context.appSettings.settings
-        if latest.audioPreset != currentAudioPreset {
-            currentAudioPreset = latest.audioPreset
-        }
-        refreshQueuedOutputNames(using: latest)
     }
 
     private func noticeText(_ notice: AudioFileIntakeNotice) -> String {
@@ -533,20 +525,17 @@ public final class AudioConverterViewModel: ObservableObject {
         _ row: AudioConverterRow,
         applying update: BatchAudioConversionUpdate
     ) -> AudioConverterRow? {
+        guard row.state == .queued || row.state == .converting else {
+            return nil
+        }
         switch update.status {
         case .converting:
-            guard row.state == .queued || row.state == .converting else {
-                return nil
-            }
             return row.updated(
                 state: .converting,
                 statusText: AudioConverterCopy.converting,
                 progress: update.fileProgress
             )
         case let .verified(result):
-            guard row.state == .queued || row.state == .converting else {
-                return nil
-            }
             return row.updated(
                 state: .verified,
                 statusText: AudioConverterCopy.verified,
@@ -558,9 +547,6 @@ public final class AudioConverterViewModel: ObservableObject {
                 hasHandoffWarning: false
             )
         case let .verifiedWithHandoffWarning(result, _):
-            guard row.state == .queued || row.state == .converting else {
-                return nil
-            }
             return row.updated(
                 state: .verified,
                 statusText: AudioConverterCopy.verifiedWithHandoffWarning,
@@ -572,9 +558,6 @@ public final class AudioConverterViewModel: ObservableObject {
                 hasHandoffWarning: true
             )
         case let .failed(_, category):
-            guard row.state == .queued || row.state == .converting else {
-                return nil
-            }
             return row.updated(
                 state: .failed,
                 statusText: visibleFailureCopy(for: category),
@@ -584,18 +567,12 @@ public final class AudioConverterViewModel: ObservableObject {
                 hasHandoffWarning: false
             )
         case .skipped:
-            guard row.state == .queued || row.state == .converting else {
-                return nil
-            }
             return row.updated(
                 state: .skipped,
                 statusText: AudioConverterCopy.skipped,
                 progress: update.fileProgress
             )
         case .canceled:
-            guard row.state == .queued || row.state == .converting else {
-                return nil
-            }
             return row.updated(
                 state: .skipped,
                 statusText: AudioConverterCopy.canceled,
