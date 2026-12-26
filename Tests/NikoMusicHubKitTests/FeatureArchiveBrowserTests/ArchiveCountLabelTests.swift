@@ -35,7 +35,8 @@ final class ArchiveCountLabelTests: XCTestCase {
                 firstUpdatedTitle: title,
                 scannedAt: Date(timeIntervalSince1970: 1),
                 persistenceWarning: nil,
-                metadataLoad: nil
+                metadataLoad: nil,
+                detailsSource: .init(scannedSongs: [solo], revision: 0)
             ).statusMessage
         }
         XCTAssertEqual(update(updated: 1, title: "Solo"), "Updated Solo from filesystem change (1 song).")

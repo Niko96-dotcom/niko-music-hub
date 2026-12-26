@@ -3573,7 +3573,7 @@ private final class FailFirstLoadMetadataStore: SongUserMetadataStoring, @unchec
     private let wrapped: SQLiteSongUserMetadataStore
     private var loads = 0
     private var upserts = 0
-    private var successHook: (@MainActor () -> Void)?
+    private var successHook: (@MainActor @Sendable () -> Void)?
 
     init(wrapping wrapped: SQLiteSongUserMetadataStore) {
         self.wrapped = wrapped
@@ -3588,7 +3588,7 @@ private final class FailFirstLoadMetadataStore: SongUserMetadataStoring, @unchec
     }
 
     /// Runs once, on the next successful load.
-    func onSuccessfulLoad(_ hook: @escaping @MainActor () -> Void) {
+    func onSuccessfulLoad(_ hook: @escaping @MainActor @Sendable () -> Void) {
         lock.withLock { successHook = hook }
     }
 
@@ -3608,7 +3608,8 @@ private final class FailFirstLoadMetadataStore: SongUserMetadataStoring, @unchec
             return successHook
         }
         if let hook {
-            MainActor.assumeIsolated { hook() }
+            // The rescan of a changed song reads the details off the main actor.
+            DispatchQueue.main.sync { MainActor.assumeIsolated { hook() } }
         }
         return report
     }
