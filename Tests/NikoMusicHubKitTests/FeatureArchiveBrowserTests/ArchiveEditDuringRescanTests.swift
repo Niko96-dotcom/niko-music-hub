@@ -70,6 +70,39 @@ final class ArchiveEditDuringRescanTests: XCTestCase {
         XCTAssertEqual(try songA().effectiveLatestProject?.id, automatic.id)
     }
 
+    /// A root that cannot be listed keeps its loose projects as they were, so they also keep an edit made meanwhile.
+    func testManualChoiceOfALooseProjectTakenBackWhileItsRootCannotBeListedStaysTakenBack() async throws {
+        let scanStart = ScanStart()
+        let (model, watcher, _, song) = try await makeModel(scanStart: scanStart)
+        let root = song.deletingLastPathComponent()
+        let versions = ["Loose v1.cpr", "Loose v2.cpr"].map { root.appendingPathComponent($0) }
+        for version in versions { try Data("fixture".utf8).write(to: version) }
+        watcher.simulateFilesystemChange(paths: versions)
+        try await model.waitForQueuedScanDrains()
+
+        func loose() throws -> Song { try XCTUnwrap(model.songs.first { $0.originalFolderName != "Song A" }) }
+        let automatic = try XCTUnwrap(loose().effectiveLatestProject)
+        let manual = try XCTUnwrap(loose().projectVersions.first { $0.id != automatic.id })
+        try model.setManualMainCPR(for: loose(), versionID: manual.id)
+        XCTAssertEqual(try loose().effectiveLatestProject?.id, manual.id)
+
+        // Entries can be reached but not listed.
+        try FileManager.default.setAttributes([.posixPermissions: 0o311], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
+        var takenBack = false
+        scanStart.action = {
+            guard let song = try? loose() else { return }
+            model.revertCPRToAuto(for: song)
+            takenBack = true
+        }
+        watcher.simulateFilesystemChange(paths: versions)
+        try await model.waitForQueuedScanDrains()
+
+        XCTAssertTrue(takenBack)
+        XCTAssertEqual(try loose().cprSelectionMode, .auto)
+        XCTAssertEqual(try loose().effectiveLatestProject?.id, automatic.id)
+    }
+
     /// The gate of a row that turned out unreadable during the rescan must not be cleared by the older read.
     func testRowFoundUnreadableAfterTheRescanReadTheDetailsStaysPaused() async throws {
         let (model, watcher, store, song) = try await makeModel()
