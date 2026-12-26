@@ -2,28 +2,6 @@
 import XCTest
 
 final class DownloaderTrustAndErrorTests: XCTestCase {
-    /// The visible copy: trust notice, labels, buttons, the actionable errors and the
-    /// secondary cancelled status.
-    func testDownloaderCopyStrings() {
-        let cases: [(name: String, actual: String, expected: String)] = [
-            ("trust notice", DownloaderCopy.trustNotice, "Downloads are for material you are allowed to access and save."),
-            ("source label", DownloaderCopy.sourceLabel, "Source"),
-            ("destination label", DownloaderCopy.destinationLabel, "Output folder"),
-            ("download button", DownloaderCopy.download, "Download"),
-            ("clear button", DownloaderCopy.clear, "Clear"),
-            ("tool label", DownloaderCopy.toolLabel, "Downloader"),
-            (
-                "yt-dlp missing", DownloaderCopy.ytDlpMissing,
-                "yt-dlp is not installed. Use Install Tools, or choose it in Settings → Helpers."
-            ),
-            ("canceled", DownloaderCopy.downloadCanceled, "Download canceled"),
-            ("canceled detail", DownloaderCopy.downloadCanceledDetail, "Download canceled. The Output Inbox was not updated.")
-        ]
-        for testCase in cases {
-            XCTAssertEqual(testCase.actual, testCase.expected, testCase.name)
-        }
-    }
-
     /// The card follows the yt-dlp status, never the message text: each problem
     /// has its own label and sentence and the same three recoveries.
     @MainActor

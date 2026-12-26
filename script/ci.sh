@@ -45,6 +45,11 @@ CLEAN_BUILD="$(mktemp -d -t niko-ci-build.XXXXXX)"
 CLEAN_BUILD_LOG="$CLEAN_BUILD/ci-build.log"
 # Background test runs ignore Ctrl-C: stop the ones still running, then remove the build they use.
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$CLEAN_BUILD"' EXIT
+if [[ -z "$MODE_FLAGS" ]]; then
+  # The release tooling tests use nothing from the build, so they run beside it. Their result comes at the end.
+  /usr/bin/python3 Tests/test_release_tooling.py >"$CLEAN_BUILD/release-tooling.log" 2>&1 &
+  RELEASE_TOOLING_PID=$!
+fi
 # shellcheck disable=SC2086 # MODE_FLAGS is zero or more words
 swift build $MODE_FLAGS --build-tests --explicit-target-dependency-import-check error --scratch-path "$CLEAN_BUILD" 2>&1 | tee "$CLEAN_BUILD_LOG"
 # Every warning fails: the compiler's (<file>.swift:<line>:<col>: warning:), this
@@ -79,29 +84,45 @@ case "${1:-}" in
 esac
 
 echo "== all tests (local deterministic gate) =="
-# The test bundles run side by side, straight from the build the warning gate checked, never from a stale .build.
-# `swift test` cannot do that: it runs them one after another and locks the build folder while it does.
+# The test classes run side by side in several processes, straight from the build the warning gate checked, never from
+# a stale .build. `swift test` cannot do that: it runs the bundles one after another and locks the build folder.
 # xctest runs XCTest only, so a Swift Testing file would be left out without a word.
 if grep -rqE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import Testing' Tests; then
   echo "Tests/ uses Swift Testing, which this step does not run; run the bundles with swift test again" >&2
   exit 1
 fi
+TEST_LIST="$CLEAN_BUILD/tests.txt"
+swift test list --skip-build --scratch-path "$CLEAN_BUILD" >"$TEST_LIST"
 TEST_BUNDLES=()
 while IFS= read -r bundle; do TEST_BUNDLES+=("$bundle"); done < <(find "$CLEAN_BUILD" -name '*.xctest' -type d -prune | sort)
 [[ ${#TEST_BUNDLES[@]} == "$(grep -c '^ *\.testTarget(' Package.swift)" ]] || { echo "found ${#TEST_BUNDLES[@]} test bundles in the build, not one per test target" >&2; exit 1; }
+TEST_LOGS=()
 TEST_PIDS=()
 for bundle in "${TEST_BUNDLES[@]}"; do
-  xcrun xctest "$bundle" >"$CLEAN_BUILD/$(basename "$bundle").log" 2>&1 &
-  TEST_PIDS+=($!)
+  module="$(basename "$bundle" .xctest)"
+  for part in 0 1 2 3; do
+    # Every fourth class of the bundle, so the slow ones spread out.
+    classes="$(sed -n "s|^\($module\.[^/]*\)/.*|\1|p" "$TEST_LIST" | sort -u | awk -v part=$part 'NR % 4 == part' | paste -sd, -)"
+    [[ -n "$classes" ]] || continue
+    log="$CLEAN_BUILD/$module-$part.log"
+    xcrun xctest -XCTest "$classes" "$bundle" >"$log" 2>&1 &
+    TEST_PIDS+=($!)
+    TEST_LOGS+=("$log")
+  done
 done
 TESTS_FAILED=0
-for index in "${!TEST_BUNDLES[@]}"; do
-  bundle_status=0
-  wait "${TEST_PIDS[$index]}" || bundle_status=$?
-  cat "$CLEAN_BUILD/$(basename "${TEST_BUNDLES[$index]}").log"
-  echo "$(basename "${TEST_BUNDLES[$index]}"): exit $bundle_status"
-  [[ $bundle_status == 0 ]] || TESTS_FAILED=1
+for index in "${!TEST_LOGS[@]}"; do
+  part_status=0
+  wait "${TEST_PIDS[$index]}" || part_status=$?
+  cat "${TEST_LOGS[$index]}"
+  echo "$(basename "${TEST_LOGS[$index]}" .log): exit $part_status"
+  [[ $part_status == 0 ]] || TESTS_FAILED=1
 done
+# A class that no process ran would be left out without a word.
+TESTS_LISTED="$(grep -c / "$TEST_LIST")"
+TESTS_RUN="$(cat "${TEST_LOGS[@]}" | grep -cE "^Test Case '.*' started\.")"
+[[ $TESTS_RUN == "$TESTS_LISTED" ]] || { echo "ran $TESTS_RUN of $TESTS_LISTED tests" >&2; exit 1; }
+echo "ran all $TESTS_RUN tests"
 [[ $TESTS_FAILED == 0 ]] || exit 1
 
 echo "== recorder deterministic gate =="
@@ -115,4 +136,7 @@ swift script/ui_probe.swift --self-test-malformed-ax
 echo "== release engineering regression gate =="
 ./script/release-version-verify.sh
 ./script/public-tree-hygiene.sh
-/usr/bin/python3 Tests/test_release_tooling.py
+RELEASE_TOOLING_STATUS=0
+wait "$RELEASE_TOOLING_PID" || RELEASE_TOOLING_STATUS=$?
+cat "$CLEAN_BUILD/release-tooling.log"
+exit "$RELEASE_TOOLING_STATUS"

@@ -46,6 +46,8 @@ final class ArchiveLaunchRescanTests: XCTestCase {
     func testCancelWhileTheLaunchRescanWaitsForTheCachedSongs() async throws {
         let library = try makeLibrary()
         let model = library.open(watcher: nil)
+        // The model's own load of the saved songs has to be over: its message would replace the one checked below.
+        try await waitUntil("the saved songs", on: model) { model.statusMessage?.hasPrefix("Loaded") == true }
         let loaded = TestEvent()
         let scan = Task {
             await model.scanOrchestrator.scanAfterLaunch(cachedIndex: Task { await loaded.parkUntilSignaled(times: 1) })

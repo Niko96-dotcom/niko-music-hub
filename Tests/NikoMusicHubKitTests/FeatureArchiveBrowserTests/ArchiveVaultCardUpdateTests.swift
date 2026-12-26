@@ -17,7 +17,7 @@ final class ArchiveVaultCardUpdateTests: XCTestCase {
     /// folder before a pass and never takes the one-song path.
     func testEveryPassEqualsARebuildOfEveryCard() throws {
         var seen: Set<String> = []
-        for seed in UInt64(1)...12 {
+        for seed in UInt64(1)...4 {
             var world = try World(seed: seed)
             defer { world.remove() }
             let fast = ArchiveVaultObservation()

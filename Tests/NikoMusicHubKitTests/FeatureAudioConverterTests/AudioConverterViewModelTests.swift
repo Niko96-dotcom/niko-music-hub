@@ -22,7 +22,6 @@ final class AudioConverterViewModelTests: XCTestCase {
             viewModel.rows[1].statusText,
             "This file type is not supported. Add M4A, MP3, WAV, AIFF, or FLAC instead."
         )
-        XCTAssertFalse(viewModel.rows[1].statusText.contains("Phase"))
         XCTAssertEqual(viewModel.rows[0].plannedOutputName, "Loop - 44100Hz 24bit.wav")
     }
 
@@ -455,10 +454,6 @@ final class AudioConverterViewModelTests: XCTestCase {
         let viewModel = makeViewModel(outputFolder: directory)
         viewModel.addFileURLs([source])
 
-        XCTAssertTrue(
-            viewModel.rows.first?.plannedOutputName.contains(" 2") ?? false,
-            "Planned name must suffix when the output file already exists, got: \(viewModel.rows.first?.plannedOutputName ?? "nil")"
-        )
         XCTAssertEqual(viewModel.rows.first?.plannedOutputName, "Loop - 44100Hz 24bit 2.wav")
     }
 

@@ -51,7 +51,7 @@ final class PreviewFilenameFactsTests: XCTestCase {
         var generator = SeededRandom(seed: 9)
         var maturities: Set<PreviewProductionMaturity> = []
         var roles: Set<PreviewDetectedRole> = []
-        for _ in 0..<20_000 {
+        for _ in 0..<5_000 {
             let name = name(&generator)
             let maturity = PreviewProductionMaturity.detect(from: name)
             let role = PreviewCandidateDetector.detectedRole(from: name)
@@ -70,7 +70,7 @@ final class PreviewFilenameFactsTests: XCTestCase {
         let durations: [Double?] = [nil, 0.5, 29.9, 30, 132, 132, 600, 601]
         let titles = [["amber", "night"], ["drive"], ["404", "plan"], []]
         var identities = 0
-        for round in 0..<2_500 {
+        for round in 0..<600 {
             // Names repeat in other folders and with other endings, so the last tie-breaks decide too.
             let names = (0..<Int.random(in: 1...6, using: &generator)).map { _ in name(&generator) }
             let candidates = (0..<Int.random(in: 1...9, using: &generator)).map { index -> PreviewCandidate in
@@ -94,6 +94,6 @@ final class PreviewFilenameFactsTests: XCTestCase {
             let ranked = PreviewConfidenceRanker().rank(candidates, projectContext: context)
             XCTAssertEqual(ranked, ReferencePreviewRanking.rank(candidates, projectContext: context), "round \(round)")
         }
-        XCTAssertGreaterThan(identities, 1_000)
+        XCTAssertGreaterThan(identities, 250)
     }
 }

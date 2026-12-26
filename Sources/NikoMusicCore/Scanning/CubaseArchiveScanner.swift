@@ -290,9 +290,8 @@ public struct MusicArchiveScanner: Sendable {
             }
         }
         // Cancellation inside a batch: the workers run on GCD threads, where `Task.isCancelled` is always
-        // false, but the calling thread takes part in every batch and its `scanSongFolder` throws at the
-        // next folder; `ParallelMap` then stops every thread before its next folder. Stopping takes at
-        // most one folder per thread (`ScanWorkerBudgetTests.testCancellationStopsInsideABatch`).
+        // false, so each one asks the scan's own task before a folder. Stopping takes at most the folders
+        // already in work (`ScanWorkerBudgetTests.testCancellationStopsInsideABatch`).
         let folderWillScan = raceHooks.folderWillScan
         var outcomes: [FolderOutcome] = []
         outcomes.reserveCapacity(folders.count)
@@ -305,12 +304,17 @@ public struct MusicArchiveScanner: Sendable {
             let began = ContinuousClock.now
             // Without one reused song the rescan after launch is a full scan (a new app or system build):
             // it gets every worker, or it would take longer than a scan without a baseline.
-            outcomes.append(contentsOf: try ParallelMap.map(
-                Array(folders[start..<end]), minimumParallelCount: 2,
-                maximumThreads: reusesSongs ? threads : scanThreads(for: root, budget: .interactive)
-            ) { folder in
-                folderWillScan?(folder)
-                return try scanOutcome(of: folder, reusing: baseline)
+            outcomes.append(contentsOf: try withUnsafeCurrentTask { task in
+                // The task outlives this call, and reading its cancellation is safe from any thread.
+                nonisolated(unsafe) let task = task
+                return try ParallelMap.map(
+                    Array(folders[start..<end]), minimumParallelCount: 2,
+                    maximumThreads: reusesSongs ? threads : scanThreads(for: root, budget: .interactive)
+                ) { folder in
+                    if task?.isCancelled == true { throw CancellationError() }
+                    folderWillScan?(folder)
+                    return try scanOutcome(of: folder, reusing: baseline)
+                }
             })
             let elapsed = began.duration(to: .now)
             let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18

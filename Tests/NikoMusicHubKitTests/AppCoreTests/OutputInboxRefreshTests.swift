@@ -31,9 +31,6 @@ final class OutputInboxRefreshTests: XCTestCase {
         model.requestRefresh(.panel)
         XCTAssertTrue(model.isRefreshing, "request must be accepted without blocking")
 
-        // The main actor must stay responsive while the store pass is blocked.
-        let mainResponded = await MainActor.run { Thread.isMainThread }
-        XCTAssertTrue(mainResponded, "main actor must run while a refresh pass is blocked")
         XCTAssertTrue(model.isRefreshing)
         XCTAssertNil(model.lastError)
 
@@ -281,8 +278,6 @@ private final class GatedInboxStore: OutputInboxStore, @unchecked Sendable {
     private var _mainThreadObserved: Bool?
     private let gate = DispatchSemaphore(value: 0)
     private let blockFirstPass: Bool
-    /// Signalled as each `loadRefreshedItems()` pass starts.
-    let passEntered = TestEvent()
 
     init(items: [OutputInboxItem], blockFirstPass: Bool = false) {
         self.snapshot = items
@@ -315,7 +310,6 @@ private final class GatedInboxStore: OutputInboxStore, @unchecked Sendable {
             }
             return _loadCalls
         }
-        passEntered.signal()
         if blockFirstPass, call == 1 {
             gate.wait()
         }

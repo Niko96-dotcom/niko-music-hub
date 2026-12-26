@@ -73,9 +73,8 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         await viewModel.scan()
         let song = try XCTUnwrap(viewModel.songs.first { $0.originalFolderName == fixture.project.lastPathComponent })
         let songPath = song.folderPath
-        runtime.archiveAuthImpl = { latest, _, _ in
+        runtime.archiveAuthImpl = { _, _, _ in
             try? FileManager.default.removeItem(at: songPath)
-            _ = latest
             throw CancellationError()
         }
 
@@ -87,7 +86,6 @@ final class WorkflowDoneArchiveConfirmationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: songPath.path))
         let status = viewModel.statusMessage ?? ""
         let detail = viewModel.vault.operations.operationMessages[song.id] ?? ""
-        XCTAssertFalse(status.contains("is not deleted"))
         XCTAssertFalse(detail.contains("is not deleted"))
         XCTAssertFalse(status.contains("not deleted"))
         XCTAssertTrue(status.contains("Restore & Open") || detail.contains("Restore & Open") || status.contains("Recover") || detail.contains("Recover"))

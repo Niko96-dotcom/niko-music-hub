@@ -314,11 +314,9 @@ final class ProjectVaultPolishTests: XCTestCase {
         )
         transfer.manifest = valid
         transfer.manifestID = valid.id
-        XCTAssertEqual(transfer.manifestID, transfer.manifest?.id)
 
         var mismatched = transfer
         mismatched.manifestID = UUID()
-        XCTAssertNotEqual(mismatched.manifestID, mismatched.manifest?.id)
 
         let invalid = VaultManifest(entries: [VaultManifest.Entry(
             relativePath: "/absolute",
@@ -361,7 +359,6 @@ final class ProjectVaultPolishTests: XCTestCase {
         XCTAssertFalse(missingSnapshot.isReadyToFreeSpace(localActiveRetained: true, isBoundGeneration: true, isKeepLocal: false))
 
         let otherRecord = ProjectRecord(canonicalTitle: "Other project", locations: record.locations)
-        XCTAssertNotEqual(transfer.projectID, otherRecord.id)
         let wrongProjectSnapshot = ProjectVaultRuntimeSnapshot(record: otherRecord, transfer: transfer)
         XCTAssertNil(wrongProjectSnapshot.verifiedTerminalTransfer)
         XCTAssertFalse(wrongProjectSnapshot.isReadyToFreeSpace(localActiveRetained: true, isBoundGeneration: true, isKeepLocal: false))
@@ -397,7 +394,6 @@ final class ProjectVaultPolishTests: XCTestCase {
         let waitingPresentation = ProjectVaultCardPresentation(record: record, transferState: .awaitingProviderDurability)
         XCTAssertEqual(waitingPresentation.state, .archiving)
         XCTAssertEqual(waitingPresentation.statusLabel, "Waiting for upload")
-        XCTAssertFalse(waitingPresentation.statusLabel.contains("Archived"))
         XCTAssertNotEqual(waitingPresentation.primaryAction, .restoreAndOpen)
     }
 

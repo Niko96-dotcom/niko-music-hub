@@ -213,7 +213,6 @@ final class ProjectVaultArchiveConfirmationRoutingTests: XCTestCase {
 
         model.vault.requestArchiveNow(for: song)
         try await waitUntil("the archive confirmation", on: model) { model.vault.dialogs.pendingArchiveConfirmation != nil }
-        XCTAssertNotNil(model.vault.dialogs.pendingArchiveConfirmation)
         model.vault.cancelPendingArchive()
 
         XCTAssertNil(model.vault.dialogs.pendingArchiveConfirmation)

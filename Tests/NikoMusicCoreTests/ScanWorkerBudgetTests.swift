@@ -60,7 +60,7 @@ final class ScanWorkerBudgetTests: XCTestCase {
             // Expected.
         }
         XCTAssertGreaterThanOrEqual(probe.started, 40)
-        XCTAssertLessThan(probe.started, 40 + 2 * ScanWorkerBudget.interactive.maximumWorkers + 1,
+        XCTAssertLessThan(probe.started, 40 + ScanWorkerBudget.interactive.maximumWorkers,
                           "workers kept scanning after the cancellation")
     }
 }
@@ -84,11 +84,12 @@ private final class CancelProbe: @unchecked Sendable {
 
     func waitUntilArmed() { armed.wait() }
 
+    /// Cancels while it holds the lock, so no other worker starts a folder before the cancellation is visible.
+    /// Outside the lock a busy Mac could park this thread first, and the others went on.
     func folderStarted() {
-        let action: (@Sendable () -> Void)? = lock.withLock {
+        lock.withLock {
             count += 1
-            return count == cancelAt ? cancel : nil
+            if count == cancelAt { cancel?() }
         }
-        action?()
     }
 }
