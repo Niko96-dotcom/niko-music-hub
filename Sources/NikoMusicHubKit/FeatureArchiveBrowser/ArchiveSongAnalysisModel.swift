@@ -13,6 +13,8 @@ import NikoMusicCore
 ///   latest project's path, so a changed preview or project drops its entry. The project
 ///   is also a witness for tempo and key, so its change drops them too.
 /// - "Not sure" is a result and is cached like any other. A file that could not be read is tried again.
+/// - A mixdown that is only in the cloud is not read, which would download it. The load waits while its song
+///   stays selected and runs once the file is on this Mac, for example after its preview was played.
 /// - A catalog change looks only at the changed and removed songs, never the
 ///   whole catalog.
 ///
@@ -32,6 +34,7 @@ final class ArchiveSongAnalysisModel: ObservableObject {
     /// Mac without it starts no process per project. `nil` until a look-up has finished.
     private var pluginToolIsInstalled: Bool?
     private let mixdownAnalyzer: MixdownAnalyzer
+    private let waitUntilLocal: @Sendable (URL) async -> Bool
     private let processRunner: any ExternalProcessRunning
     /// The song the person has selected now. A result for any other song is dropped.
     private let selectedSong: @MainActor () -> Song?
@@ -39,10 +42,12 @@ final class ArchiveSongAnalysisModel: ObservableObject {
     init(
         processRunner: any ExternalProcessRunning,
         mixdownAnalyzer: @escaping MixdownAnalyzer = { MixdownAnalysis(mixdown: $0, project: $1) },
+        waitUntilLocal: @escaping @Sendable (URL) async -> Bool = { await CloudOnlyFile.waitUntilLocal($0) },
         selectedSong: @escaping @MainActor () -> Song?
     ) {
         self.processRunner = processRunner
         self.mixdownAnalyzer = mixdownAnalyzer
+        self.waitUntilLocal = waitUntilLocal
         self.selectedSong = selectedSong
     }
 
@@ -73,8 +78,10 @@ final class ArchiveSongAnalysisModel: ObservableObject {
         let songID = song.id
         let project = song.effectiveLatestCPR?.filePath
         let mixdownAnalyzer = mixdownAnalyzer
+        let waitUntilLocal = waitUntilLocal
         // It reads the whole file: never ahead of the preview that the same selection may start.
         mixdownTask = Task(priority: .utility) { [weak self] in
+            guard await waitUntilLocal(mixdown) else { return }
             let analysis = await mixdownAnalyzer(mixdown, project)
             guard let analysis, !Task.isCancelled, let self, let current = self.selectedSong(),
                   current.id == songID,
