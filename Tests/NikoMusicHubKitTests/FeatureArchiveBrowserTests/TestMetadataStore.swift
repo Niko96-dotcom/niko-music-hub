@@ -14,7 +14,6 @@ final class TestMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
     private var storedMetadata: [String: SongUserMetadata]
     private var storedWriteError: (any Error)?
     private var storedCorruptSongIDs: [String] = []
-    private var upserts = 0
     private var bulkUpserts = 0
     private var saved = 0
 
@@ -45,12 +44,10 @@ final class TestMetadataStore: SongUserMetadataStoring, @unchecked Sendable {
         set { lock.withLock { storedCorruptSongIDs = newValue } }
     }
 
-    /// `upsert` calls, refused ones included.
-    var upsertCallCount: Int { lock.withLock { upserts } }
     /// `upsertAll` calls, refused ones included.
     var upsertAllCallCount: Int { lock.withLock { bulkUpserts } }
-    /// `upsert` and `upsertAll` calls, refused ones included.
-    var writeAttempts: Int { lock.withLock { upserts + bulkUpserts } }
+    /// `upsertAll` calls, refused ones included.
+    var writeAttempts: Int { lock.withLock { bulkUpserts } }
     /// Writes that were not refused.
     var savedWrites: Int { lock.withLock { saved } }
 

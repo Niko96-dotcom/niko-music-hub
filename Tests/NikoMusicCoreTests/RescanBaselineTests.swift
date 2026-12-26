@@ -1,3 +1,4 @@
+import CoreTestSupport
 import Darwin
 import XCTest
 @testable import NikoMusicCore
@@ -61,7 +62,7 @@ final class RescanBaselineTests: XCTestCase {
     }
 
     /// User choices on some songs. The next cached songs carry them, the scan result never does.
-    private func chooseAtRandom(_ metadata: inout [String: SongUserMetadata], _ songs: [Song], _ random: inout SeededRandom) {
+    private func chooseAtRandom(_ metadata: inout [String: SongUserMetadata], _ songs: [Song], _ random: inout SeededGenerator) {
         guard let song = songs.randomElement(using: &random) else { return }
         var choice = SongUserMetadata(songID: song.id)
         switch Int.random(in: 0..<6, using: &random) {
@@ -340,14 +341,14 @@ private struct RandomArchive {
     }
 
     let root: URL
-    var random: SeededRandom
+    var random: SeededGenerator
     var log: [String] = []
     private var made = 0
     private let fm = FileManager.default
 
     init(seed: UInt64, songCount: Int) throws {
         root = fm.temporaryDirectory.appendingPathComponent("NMH-RandomRescan-\(UUID().uuidString)", isDirectory: true)
-        random = SeededRandom(seed: seed)
+        random = SeededGenerator(seed: seed)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         for _ in 0..<songCount { try addSong() }
     }

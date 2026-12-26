@@ -135,14 +135,6 @@ final class ArchiveScanEquivalenceTests: XCTestCase {
             guard FileManager.default.fileExists(atPath: song.folderPath.path, isDirectory: &isDirectory),
                   isDirectory.boolValue else { continue }
             let expected = try Self.referenceSong(folder: song.folderPath)
-            XCTAssertEqual(song.id, expected.id, file: file, line: line)
-            XCTAssertEqual(song.displayTitle, expected.displayTitle, song.id, file: file, line: line)
-            XCTAssertEqual(song.projectVersions, expected.projectVersions, song.id, file: file, line: line)
-            XCTAssertEqual(song.latestCPR, expected.latestCPR, song.id, file: file, line: line)
-            XCTAssertEqual(song.previewCandidates, expected.previewCandidates, song.id, file: file, line: line)
-            XCTAssertEqual(song.mainPreviewCandidateID, expected.mainPreviewCandidateID, song.id, file: file, line: line)
-            XCTAssertEqual(song.scanWarnings, expected.scanWarnings, song.id, file: file, line: line)
-            XCTAssertEqual(song.sidecarNotes, expected.sidecarNotes, song.id, file: file, line: line)
             XCTAssertEqual(song, expected, song.id, file: file, line: line)
             compared += 1
         }
@@ -267,17 +259,7 @@ struct SyntheticArchive {
     private static let placeholder = Data("placeholder".utf8)
 
     /// A valid 16-bit mono 44.1 kHz WAV header with 8 bytes of silence.
-    private static let wav: Data = {
-        var data = Data()
-        func append(_ string: String) { data.append(contentsOf: Array(string.utf8)) }
-        func append32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        func append16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        append("RIFF"); append32(36 + 8); append("WAVE")
-        append("fmt "); append32(16); append16(1); append16(1); append32(44_100); append32(88_200)
-        append16(2); append16(16)
-        append("data"); append32(8); data.append(contentsOf: [UInt8](repeating: 0, count: 8))
-        return data
-    }()
+    private static let wav = TestAudio.silentWAV(sampleRate: 44_100, frames: 4)
 }
 
 // MARK: - Counting file manager

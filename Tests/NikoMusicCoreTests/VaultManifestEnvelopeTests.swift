@@ -1,3 +1,4 @@
+import CoreTestSupport
 import Foundation
 import XCTest
 @testable import NikoMusicCore
@@ -7,7 +8,7 @@ import XCTest
 /// here: both must accept and refuse the same manifests with the same error.
 final class VaultManifestEnvelopeTests: XCTestCase {
     func testRandomManifestsGetTheVerdictOfTheFullAncestorWalk() throws {
-        var random = SeededGenerator(state: 20_261_221)
+        var random = SeededGenerator(seed: 20_261_221)
         var accepted = 0
         var refusals: [String: Int] = [:]
         for round in 0..<20_000 {
@@ -111,18 +112,6 @@ final class VaultManifestEnvelopeTests: XCTestCase {
             XCTFail("unexpected error \(error)")
             return nil
         }
-    }
-}
-
-private struct SeededGenerator: RandomNumberGenerator {
-    var state: UInt64
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var value = state
-        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
-        return value ^ (value >> 31)
     }
 }
 

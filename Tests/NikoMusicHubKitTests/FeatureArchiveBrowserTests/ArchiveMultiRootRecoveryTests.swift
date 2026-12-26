@@ -9,8 +9,6 @@ import XCTest
 @MainActor
 final class ArchiveMultiRootRecoveryTests: XCTestCase {
     func testRecoveringFirstRootMustNotClearSecondAbsentFailure() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let firstDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-audit-multiroot-first-\(UUID().uuidString)", isDirectory: true)
         let secondDir = FileManager.default.temporaryDirectory
@@ -22,14 +20,9 @@ final class ArchiveMultiRootRecoveryTests: XCTestCase {
             try? FileManager.default.removeItem(at: secondDir)
         }
 
-        let suiteName = "FeatureArchiveBrowserTests.MultiRoot.\(UUID())"
-        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        userDefaults.removePersistentDomain(forName: suiteName)
-        defer { userDefaults.removePersistentDomain(forName: suiteName) }
-        let store = UserDefaultsSettingsStore(userDefaults: userDefaults, key: "settings")
-        let runtime = MusicHubRuntimeEnvironment(environment: [
-            MusicHubRuntimeEnvironment.settingsSuiteKey: suiteName,
-        ])
+        let fixture = try MultiRootFixture()
+        defer { fixture.tearDown() }
+        let store = fixture.store
         let firstID = UUID()
         let secondID = UUID()
         try store.updateSettings { settings in
@@ -56,7 +49,7 @@ final class ArchiveMultiRootRecoveryTests: XCTestCase {
         let viewModel = ArchiveLibraryStore(
             context: TestToolContext.make(settingsStore: store),
             archiveRootWatcher: NoopArchiveRootWatcher(),
-            runtime: runtime,
+            runtime: fixture.runtime,
             bookmarkProvider: provider,
             scanOverride: { _ in ScanResult() }
         )
@@ -90,38 +83,9 @@ final class ArchiveMultiRootRecoveryTests: XCTestCase {
     func testPartialSuccessPreservesAccessibleRootsAndBookmarkTokens() throws {
         let fixture = try MultiRootFixture()
         defer { fixture.tearDown() }
-        let healthyDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-healthy-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: healthyDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: healthyDir) }
-        let firstDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-first-\(UUID().uuidString)", isDirectory: true)
-        let secondDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-second-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: firstDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: secondDir, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: firstDir)
-            try? FileManager.default.removeItem(at: secondDir)
-        }
-        let firstID = UUID()
-        let secondID = UUID()
-        try fixture.store.updateSettings { settings in
-            settings.musicRoots = [
-                StoredMusicRoot(id: UUID(), role: .scanOnly, displayName: "Healthy", pathFallback: healthyDir.path, securityScopedBookmark: nil),
-                StoredMusicRoot(id: firstID, role: .scanOnly, displayName: "First", pathFallback: firstDir.path, securityScopedBookmark: Data([0xA1])),
-                StoredMusicRoot(id: secondID, role: .scanOnly, displayName: "Second", pathFallback: secondDir.path, securityScopedBookmark: Data([0xA2])),
-            ]
-            settings.archiveOnboardingCompleted = true
-        }
-        let provider = MultiRootBookmarkProvider()
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: fixture.store),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            runtime: fixture.runtime,
-            bookmarkProvider: provider,
-            scanOverride: { _ in ScanResult() }
-        )
+        let roots = try fixture.makeThreeRootStore()
+        let (healthyDir, firstDir, secondDir) = (roots.healthyDir, roots.firstDir, roots.secondDir)
+        let (firstID, secondID, provider, viewModel) = (roots.firstID, roots.secondID, roots.provider, roots.viewModel)
         // Healthy resolves via fallback; two bookmark failures collapse to first failure.
         XCTAssertEqual(viewModel.roots.map(\.path), [ArchiveScanList.canonicalPath(for: healthyDir)])
         XCTAssertEqual(viewModel.archiveAccessFailure?.storedRootID, firstID)
@@ -142,94 +106,13 @@ final class ArchiveMultiRootRecoveryTests: XCTestCase {
         XCTAssertEqual(persisted.effectiveScanRoots.first(where: { $0.id == secondID })?.securityScopedBookmark, Data([0xA2]))
     }
 
-    func testRemovingOneRootPreservesUnresolvedPersistedRoots() throws {
-        let fixture = try MultiRootFixture()
-        defer { fixture.tearDown() }
-        let healthyDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-remove-healthy-\(UUID().uuidString)", isDirectory: true)
-        let firstDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-remove-first-\(UUID().uuidString)", isDirectory: true)
-        let secondDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-remove-second-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: healthyDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: firstDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: secondDir, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: healthyDir)
-            try? FileManager.default.removeItem(at: firstDir)
-            try? FileManager.default.removeItem(at: secondDir)
-        }
-        let firstID = UUID()
-        let secondID = UUID()
-        try fixture.store.updateSettings { settings in
-            settings.musicRoots = [
-                StoredMusicRoot(id: UUID(), role: .scanOnly, displayName: "Healthy", pathFallback: healthyDir.path, securityScopedBookmark: nil),
-                StoredMusicRoot(id: firstID, role: .scanOnly, displayName: "First", pathFallback: firstDir.path, securityScopedBookmark: Data([0xA1])),
-                StoredMusicRoot(id: secondID, role: .scanOnly, displayName: "Second", pathFallback: secondDir.path, securityScopedBookmark: Data([0xA2])),
-            ]
-            settings.archiveOnboardingCompleted = true
-        }
-        let provider = MultiRootBookmarkProvider()
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: fixture.store),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            runtime: fixture.runtime,
-            bookmarkProvider: provider,
-            scanOverride: { _ in ScanResult() }
-        )
-        provider.firstURL = firstDir
-        XCTAssertTrue(viewModel.retryStoredArchiveAccess())
-        XCTAssertEqual(viewModel.archiveAccessFailure?.storedRootID, secondID)
-
-        // Remove the recovered first root; healthy stays, second unresolved stays persisted.
-        let recoveredURL = viewModel.roots.first(where: { ArchiveScanList.canonicalPath(for: $0) == ArchiveScanList.canonicalPath(for: firstDir) })
-        let recovered = try XCTUnwrap(recoveredURL)
-        try viewModel.removeFolderAsSettingsDoes(recovered)
-
-        XCTAssertFalse(viewModel.roots.contains(where: { ArchiveScanList.canonicalPath(for: $0) == ArchiveScanList.canonicalPath(for: firstDir) }))
-        XCTAssertTrue(viewModel.roots.contains(where: { ArchiveScanList.canonicalPath(for: $0) == ArchiveScanList.canonicalPath(for: healthyDir) }))
-        XCTAssertEqual(viewModel.archiveAccessFailure?.storedRootID, secondID)
-        let persisted = try fixture.store.loadSettings()
-        XCTAssertNotNil(persisted.effectiveScanRoots.first(where: { $0.id == secondID }))
-        XCTAssertEqual(persisted.effectiveScanRoots.first(where: { $0.id == secondID })?.securityScopedBookmark, Data([0xA2]))
-    }
-
     func testRecoveringLastRootClearsStaleFooterWarning() throws {
         let fixture = try MultiRootFixture()
         defer { fixture.tearDown() }
-        let healthyDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-stale-healthy-\(UUID().uuidString)", isDirectory: true)
-        let firstDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-stale-first-\(UUID().uuidString)", isDirectory: true)
-        let secondDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-stale-second-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: healthyDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: firstDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: secondDir, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: healthyDir)
-            try? FileManager.default.removeItem(at: firstDir)
-            try? FileManager.default.removeItem(at: secondDir)
-        }
-        let healthyID = UUID()
-        let firstID = UUID()
-        let secondID = UUID()
-        try fixture.store.updateSettings { settings in
-            settings.musicRoots = [
-                StoredMusicRoot(id: healthyID, role: .scanOnly, displayName: "Healthy", pathFallback: healthyDir.path, securityScopedBookmark: nil),
-                StoredMusicRoot(id: firstID, role: .scanOnly, displayName: "Missing A", pathFallback: firstDir.path, securityScopedBookmark: Data([0xA1])),
-                StoredMusicRoot(id: secondID, role: .scanOnly, displayName: "Missing B", pathFallback: secondDir.path, securityScopedBookmark: Data([0xA2])),
-            ]
-            settings.archiveOnboardingCompleted = true
-        }
-        let provider = MultiRootBookmarkProvider()
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: fixture.store),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            runtime: fixture.runtime,
-            bookmarkProvider: provider,
-            scanOverride: { _ in ScanResult() }
-        )
+        let roots = try fixture.makeThreeRootStore(firstName: "Missing A", secondName: "Missing B")
+        let (healthyDir, firstDir, secondDir) = (roots.healthyDir, roots.firstDir, roots.secondDir)
+        let (healthyID, firstID, secondID) = (roots.healthyID, roots.firstID, roots.secondID)
+        let (provider, viewModel) = (roots.provider, roots.viewModel)
         XCTAssertEqual(viewModel.archiveAccessFailure?.storedRootID, firstID)
         XCTAssertEqual(viewModel.persistenceWarningMessage, "Archive root access could not be restored: Missing A.")
 
@@ -302,38 +185,9 @@ final class ArchiveMultiRootRecoveryTests: XCTestCase {
     func testRemovingRootClearsOnlyStaleAccessWarning() throws {
         let fixture = try MultiRootFixture()
         defer { fixture.tearDown() }
-        let healthyDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-rmwarn-healthy-\(UUID().uuidString)", isDirectory: true)
-        let firstDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-rmwarn-first-\(UUID().uuidString)", isDirectory: true)
-        let secondDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nmh-multiroot-rmwarn-second-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: healthyDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: firstDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: secondDir, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: healthyDir)
-            try? FileManager.default.removeItem(at: firstDir)
-            try? FileManager.default.removeItem(at: secondDir)
-        }
-        let firstID = UUID()
-        let secondID = UUID()
-        try fixture.store.updateSettings { settings in
-            settings.musicRoots = [
-                StoredMusicRoot(id: UUID(), role: .scanOnly, displayName: "Healthy", pathFallback: healthyDir.path, securityScopedBookmark: nil),
-                StoredMusicRoot(id: firstID, role: .scanOnly, displayName: "First", pathFallback: firstDir.path, securityScopedBookmark: Data([0xA1])),
-                StoredMusicRoot(id: secondID, role: .scanOnly, displayName: "Second", pathFallback: secondDir.path, securityScopedBookmark: Data([0xA2])),
-            ]
-            settings.archiveOnboardingCompleted = true
-        }
-        let provider = MultiRootBookmarkProvider()
-        let viewModel = ArchiveLibraryStore(
-            context: TestToolContext.make(settingsStore: fixture.store),
-            archiveRootWatcher: NoopArchiveRootWatcher(),
-            runtime: fixture.runtime,
-            bookmarkProvider: provider,
-            scanOverride: { _ in ScanResult() }
-        )
+        let roots = try fixture.makeThreeRootStore()
+        let (healthyDir, firstDir, secondDir) = (roots.healthyDir, roots.firstDir, roots.secondDir)
+        let (secondID, provider, viewModel) = (roots.secondID, roots.provider, roots.viewModel)
         provider.firstURL = firstDir
         XCTAssertTrue(viewModel.retryStoredArchiveAccess())
         XCTAssertEqual(viewModel.archiveAccessFailure?.storedRootID, secondID)
@@ -341,8 +195,14 @@ final class ArchiveMultiRootRecoveryTests: XCTestCase {
         // Removing the recovered root keeps the remaining warning truthful.
         let recoveredURL = try XCTUnwrap(viewModel.roots.first(where: { ArchiveScanList.canonicalPath(for: $0) == ArchiveScanList.canonicalPath(for: firstDir) }))
         try viewModel.removeFolderAsSettingsDoes(recoveredURL)
+        XCTAssertFalse(viewModel.roots.contains(where: { ArchiveScanList.canonicalPath(for: $0) == ArchiveScanList.canonicalPath(for: firstDir) }))
+        XCTAssertTrue(viewModel.roots.contains(where: { ArchiveScanList.canonicalPath(for: $0) == ArchiveScanList.canonicalPath(for: healthyDir) }))
         XCTAssertEqual(viewModel.archiveAccessFailure?.storedRootID, secondID)
         XCTAssertEqual(viewModel.persistenceWarningMessage, "Archive root access could not be restored: Second.")
+        // The unresolved second root, with its token, stays persisted.
+        let persisted = try fixture.store.loadSettings()
+        XCTAssertNotNil(persisted.effectiveScanRoots.first(where: { $0.id == secondID }))
+        XCTAssertEqual(persisted.effectiveScanRoots.first(where: { $0.id == secondID })?.securityScopedBookmark, Data([0xA2]))
 
         // Recover the last root, then verify removal retains an unrelated warning.
         provider.secondURL = secondDir
@@ -358,11 +218,12 @@ final class ArchiveMultiRootRecoveryTests: XCTestCase {
     }
 }
 
-private struct MultiRootFixture {
+private final class MultiRootFixture {
     let suiteName: String
     let store: UserDefaultsSettingsStore
     let runtime: MusicHubRuntimeEnvironment
     private let userDefaults: UserDefaults
+    private var tempDirs: [URL] = []
 
     init() throws {
         unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
@@ -378,13 +239,63 @@ private struct MultiRootFixture {
 
     func tearDown() {
         userDefaults.removePersistentDomain(forName: suiteName)
+        for dir in tempDirs { try? FileManager.default.removeItem(at: dir) }
+    }
+
+    struct ThreeRoots {
+        let healthyDir: URL
+        let firstDir: URL
+        let secondDir: URL
+        let healthyID: UUID
+        let firstID: UUID
+        let secondID: UUID
+        let provider: MultiRootBookmarkProvider
+        let viewModel: ArchiveLibraryStore
+    }
+
+    /// A healthy root plus two roots whose bookmarks (0xA1, 0xA2) fail until the provider is given a URL.
+    @MainActor
+    func makeThreeRootStore(firstName: String = "First", secondName: String = "Second") throws -> ThreeRoots {
+        func makeDir(_ role: String) throws -> URL {
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nmh-multiroot-\(role)-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            tempDirs.append(dir)
+            return dir
+        }
+        let healthyDir = try makeDir("healthy")
+        let firstDir = try makeDir("first")
+        let secondDir = try makeDir("second")
+        let healthyID = UUID()
+        let firstID = UUID()
+        let secondID = UUID()
+        try store.updateSettings { settings in
+            settings.musicRoots = [
+                StoredMusicRoot(id: healthyID, role: .scanOnly, displayName: "Healthy", pathFallback: healthyDir.path, securityScopedBookmark: nil),
+                StoredMusicRoot(id: firstID, role: .scanOnly, displayName: firstName, pathFallback: firstDir.path, securityScopedBookmark: Data([0xA1])),
+                StoredMusicRoot(id: secondID, role: .scanOnly, displayName: secondName, pathFallback: secondDir.path, securityScopedBookmark: Data([0xA2])),
+            ]
+            settings.archiveOnboardingCompleted = true
+        }
+        let provider = MultiRootBookmarkProvider()
+        let viewModel = ArchiveLibraryStore(
+            context: TestToolContext.make(settingsStore: store),
+            archiveRootWatcher: NoopArchiveRootWatcher(),
+            runtime: runtime,
+            bookmarkProvider: provider,
+            scanOverride: { _ in ScanResult() }
+        )
+        return ThreeRoots(
+            healthyDir: healthyDir, firstDir: firstDir, secondDir: secondDir,
+            healthyID: healthyID, firstID: firstID, secondID: secondID,
+            provider: provider, viewModel: viewModel
+        )
     }
 }
 
 private final class MultiRootBookmarkProvider: SecurityScopedBookmarkProviding, SecurityScopedBookmarkResolving, @unchecked Sendable {
     var firstURL: URL?
     var secondURL: URL?
-    var vaultURL: URL?
 
     func makeBookmark(for url: URL) throws -> Data { Data([0xA9]) }
 
@@ -396,10 +307,6 @@ private final class MultiRootBookmarkProvider: SecurityScopedBookmarkProviding, 
         if data == Data([0xA2]) {
             guard let secondURL else { throw SecurityScopedBookmarkError.staleBookmark }
             return secondURL
-        }
-        if data == Data([0xB1]) {
-            guard let vaultURL else { throw SecurityScopedBookmarkError.staleBookmark }
-            return vaultURL
         }
         throw SecurityScopedBookmarkError.missingBookmark
     }

@@ -9,6 +9,12 @@ import XCTest
 
 @MainActor
 final class ArchiveLibraryStoreTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
+        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
+    }
+
     /// Root identity as the model compares roots: the same folder reached through `/tmp`
     /// or `/private/tmp` (a checkout or TMPDIR outside the user's home) is one root.
     private static func rootIdentity(_ path: String) -> String {
@@ -16,8 +22,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testFilesystemWatcherStartupFailureSurfacesStatusMessage() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
             .appendingPathComponent(".build", isDirectory: true)
             .appendingPathComponent("NikoMusicHubWatcherFail-\(UUID().uuidString)", isDirectory: true)
@@ -39,7 +43,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testDevArchiveRootEnvBootstrapsWithoutPersistingOrCompletingOnboarding() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -91,8 +94,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
 
     func testRemoveRootClearsRootBoundArchiveState() async throws {
         try CubaseFixtures.ensureGenerated()
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         // The fixture-root hook pins the roots, so the archive is stored like a
         // person's folder; removing it edits the stored scan list.
         let settingsStore = UserDefaultsSettingsStore(
@@ -133,8 +134,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testRemoveOneRootClearsCatalogAndPersistsRemainingRoot() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -178,8 +177,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testCanceledFullScanDropsQueuedWatcherFullRescan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("cancel-scan-overflow-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -221,8 +218,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testArchiveCacheLoadFailureIsVisibleOnLaunch() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -246,8 +241,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testArchiveCacheSaveFailureIsVisibleAfterSuccessfulScan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("cache-save-root-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -295,8 +288,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testCorruptSQLiteRowEditBlockedThroughViewModel() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-vm-corrupt-block-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -356,8 +347,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testCorruptBackstopKeepsInMemoryAndIndexUnchanged() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-vm-corrupt-race-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -406,8 +395,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testDelayedCleanCacheDoesNotClearNewerCorruptScan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-vm-stale-cache-clean-\(UUID().uuidString)", isDirectory: true)
         let sharedFolder = root.appendingPathComponent("Shared", isDirectory: true)
@@ -464,8 +451,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testDelayedCorruptCacheDoesNotBlockCleanerScan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-vm-stale-cache-corrupt-\(UUID().uuidString)", isDirectory: true)
         let sharedFolder = root.appendingPathComponent("Shared", isDirectory: true)
@@ -511,8 +496,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testDegradedLoadBlocksAllEditsThroughViewModel() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let store = TestMetadataStore(loadError: TestPersistenceError.forced)
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("nmh-vm-degraded-\(UUID().uuidString)", isDirectory: true)
@@ -662,8 +645,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testFirstRunOnboardingWhenRootsEmpty() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -1098,7 +1079,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         viewModel.vault.retryReviewedProjectVaultRestore(for: sourceSong)
         try await viewModel.waitForRefusedVaultActionsToSettle()
 
-        XCTAssertEqual(metadataStore.upsertCallCount, 0)
+        XCTAssertEqual(metadataStore.writeAttempts, 0)
         XCTAssertTrue(revealed.revealedURLs.isEmpty)
         XCTAssertNil(viewModel.fileAccess.lastDryRunLog)
         let archiveCalls = await runtime.archiveCallCount()
@@ -1200,7 +1181,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         let retryCalls = await runtime.retryCallCount()
         let restoreCalls = await runtime.restoreCallCount()
         let restoreRetryIDs = await runtime.restoreRetryIDs()
-        XCTAssertEqual(metadataStore.upsertCallCount, 0)
         XCTAssertEqual(metadataStore.upsertAllCallCount, 0)
         XCTAssertEqual(archiveCalls, 0)
         XCTAssertEqual(retryCalls, 0)
@@ -1309,7 +1289,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
                 viewModel.vault.retryReviewedProjectVaultRestore(for: sourceSong)
                 try await viewModel.waitForRefusedVaultActionsToSettle()
 
-                XCTAssertEqual(metadataStore.upsertCallCount, 0, label)
+                XCTAssertEqual(metadataStore.writeAttempts, 0, label)
                 XCTAssertTrue(revealed.revealedURLs.isEmpty, label)
                 XCTAssertNil(viewModel.fileAccess.lastDryRunLog, label)
                 let archiveCalls = await runtime.archiveCallCount()
@@ -1466,7 +1446,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         let retryCalls = await runtime.retryCallCount()
         let restoreCalls = await runtime.restoreCallCount()
         let archiveCalls = await runtime.archiveCallCount()
-        XCTAssertEqual(metadataStore.upsertCallCount, 0)
         XCTAssertEqual(metadataStore.upsertAllCallCount, 0)
         XCTAssertTrue(retryIDs.isEmpty)
         XCTAssertEqual(retryCalls, 0)
@@ -1570,7 +1549,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         let preRestoreRetryCalls = await runtime.retryCallCount()
         let preRestoreRestoreCalls = await runtime.restoreCallCount()
         let preRestoreRetryIDs = await runtime.restoreRetryIDs()
-        XCTAssertEqual(metadataStore.upsertCallCount, 0)
         XCTAssertEqual(metadataStore.upsertAllCallCount, 0)
         XCTAssertEqual(preRestoreArchiveCalls, 0)
         XCTAssertEqual(preRestoreRetryCalls, 0)
@@ -1820,7 +1798,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testCreateNewSongInTempRoot() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         setenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN", "1", 1)
         defer { unsetenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN") }
 
@@ -1849,7 +1826,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testCreateNewSongReturnsCreatedSongWhenTemplateOpenFails() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         let archiveRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("new-song-open-fail-archive-\(UUID().uuidString)", isDirectory: true)
         let draftRoot = FileManager.default.temporaryDirectory
@@ -1888,7 +1864,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testCreateNewSongWithoutCPRExplainsCreatedDraft() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         setenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN", "1", 1)
         defer { unsetenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN") }
         let archiveRoot = FileManager.default.temporaryDirectory
@@ -1917,7 +1892,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testCreateNewSongRejectsArchiveRootDestination() throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
         setenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN", "1", 1)
         defer { unsetenv("NIKO_MUSIC_HUB_DRY_RUN_OPEN") }
 
@@ -1945,8 +1919,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testIncrementalRescanOnRootLevelCPRPreservesSiblingFolders() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -1997,8 +1969,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testIncrementalRescanAddsNewRootLevelCPR() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -2041,8 +2011,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testFilesystemOverflowAndPendingPathOverflowFallBackToFullRescan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -2158,8 +2126,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testPendingIncrementalPathsDrainAfterFullScan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -2221,8 +2187,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testStaleIncrementalRescanDoesNotClearIsScanningDuringFullScan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
 
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -2305,8 +2269,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testCanceledIncrementalCannotOverwriteNewerScan() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
 
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -2390,8 +2352,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testCancelDuringIncrementalFilesystemUpdateStopsIO() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
 
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -2419,21 +2379,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         // newer scan can complete while the canceled one is still held.
         let operationHold = FirstIncrementalHoldGate()
         defer { operationHold.release() }
-        var firstObservedCancelled: Bool?
-        let observedCancellation = TestEvent()
-        let claimLock = NSLock()
-        var didClaimHold = false
-        let operationClosure: () async -> Void = {
-            let isFirst = claimLock.withLock {
-                if didClaimHold { return false }
-                didClaimHold = true
-                return true
-            }
-            guard isFirst else { return }
-            await operationHold.hold()
-            firstObservedCancelled = Task.isCancelled
-            observedCancellation.signal()
-        }
 
         let watcher = TestArchiveRootWatcher()
         let diagnostics = SignallingDiagnostics()
@@ -2441,7 +2386,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
             scanOverride: nil,
-            incrementalOperationHold: operationClosure
+            incrementalOperationHold: { await operationHold.holdFirstRecordingCancellation() }
         )
 
         try await waitUntil("launch scan applied", on: viewModel) {
@@ -2473,8 +2418,8 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         let freshStatus = viewModel.statusMessage
 
         operationHold.release()
-        try await observedCancellation.wait("the canceled operation observed its cancellation")
-        XCTAssertEqual(firstObservedCancelled, true, "cancel must reach the in-flight filesystem operation")
+        try await operationHold.observedCancellation.wait("the canceled operation observed its cancellation")
+        XCTAssertEqual(operationHold.firstObservedCancelled, true, "cancel must reach the in-flight filesystem operation")
         // A batch logs "finished" as it returns, after the point where it would publish.
         try await diagnostics.waitForLine("the stale incremental rescan finished", times: 2) {
             $0.contains("Incremental archive rescan finished")
@@ -2489,8 +2434,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
     }
 
     func testRootReplacementDuringIncrementalFilesystemUpdateStopsIO() async throws {
-        unsetenv("NIKO_MUSIC_HUB_FIXTURE_ROOT")
-        unsetenv("NIKO_MUSIC_HUB_DEV_ARCHIVE_ROOT")
 
         let suiteName = "FeatureArchiveBrowserTests.\(UUID())"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -2527,21 +2470,6 @@ final class ArchiveLibraryStoreTests: XCTestCase {
 
         let operationHold = FirstIncrementalHoldGate()
         defer { operationHold.release() }
-        var firstObservedCancelled: Bool?
-        let observedCancellation = TestEvent()
-        let claimLock = NSLock()
-        var didClaimHold = false
-        let operationClosure: () async -> Void = {
-            let isFirst = claimLock.withLock {
-                if didClaimHold { return false }
-                didClaimHold = true
-                return true
-            }
-            guard isFirst else { return }
-            await operationHold.hold()
-            firstObservedCancelled = Task.isCancelled
-            observedCancellation.signal()
-        }
 
         let watcher = TestArchiveRootWatcher()
         let diagnostics = SignallingDiagnostics()
@@ -2549,7 +2477,7 @@ final class ArchiveLibraryStoreTests: XCTestCase {
             context: TestToolContext.make(settingsStore: settingsStore, diagnostics: diagnostics),
             archiveRootWatcher: watcher,
             scanOverride: nil,
-            incrementalOperationHold: operationClosure
+            incrementalOperationHold: { await operationHold.holdFirstRecordingCancellation() }
         )
 
         try await waitUntil("launch scan applied", on: viewModel) {
@@ -2572,8 +2500,8 @@ final class ArchiveLibraryStoreTests: XCTestCase {
         XCTAssertFalse(viewModel.isScanning)
 
         operationHold.release()
-        try await observedCancellation.wait("the replaced operation observed its cancellation")
-        XCTAssertEqual(firstObservedCancelled, true, "root replacement must reach the in-flight filesystem operation")
+        try await operationHold.observedCancellation.wait("the replaced operation observed its cancellation")
+        XCTAssertEqual(operationHold.firstObservedCancelled, true, "root replacement must reach the in-flight filesystem operation")
         // A batch logs "finished" as it returns, after the point where it would publish.
         try await diagnostics.waitForLine("the stale incremental rescan finished") {
             $0.contains("Incremental archive rescan finished")
@@ -3153,9 +3081,8 @@ private final class CancellationAwareScanGate: @unchecked Sendable {
     private var continuation: CheckedContinuation<ScanResult, Error>?
     private var waiting = false
     private var cancelled = false
-    /// Signalled when the scan parks at this gate, and when its task is cancelled.
+    /// Signalled when the scan parks at this gate.
     let entered = TestEvent()
-    let cancellation = TestEvent()
 
     var isWaiting: Bool {
         lock.lock()
@@ -3189,13 +3116,10 @@ private final class CancellationAwareScanGate: @unchecked Sendable {
         let continuation = continuation
         self.continuation = nil
         lock.unlock()
-        cancellation.signal()
         continuation?.resume(throwing: CancellationError())
     }
 }
 
-/// Parks only the first incremental rescan at a gate; later batches pass through so
-/// a newer scan can complete while the canceled one is still held.
 /// Hands a watcher event to the archive before it returns, so the test knows the event was
 /// handled. `TestArchiveRootWatcher` delivers from a task the test cannot await.
 private final class DirectArchiveRootWatcher: ArchiveRootWatching {
@@ -3220,7 +3144,25 @@ private final class FirstIncrementalHoldGate: @unchecked Sendable {
     /// Signalled when the first batch parks here.
     var held: TestEvent { gate.entered }
 
+    /// Signalled once the first batch, released, has recorded whether its task was cancelled.
+    let observedCancellation = TestEvent()
+    private var cancelledAtRelease: Bool?
+
+    /// Whether the first batch's task was cancelled when it came out of the hold.
+    var firstObservedCancelled: Bool? { lock.withLock { cancelledAtRelease } }
+
     func hold() async {
+        _ = await claimAndWait()
+    }
+
+    /// `hold()`, then records `Task.isCancelled` for the first batch; later batches pass through.
+    func holdFirstRecordingCancellation() async {
+        guard await claimAndWait() else { return }
+        lock.withLock { cancelledAtRelease = Task.isCancelled }
+        observedCancellation.signal()
+    }
+
+    private func claimAndWait() async -> Bool {
         let shouldWait = lock.withLock { () -> Bool in
             calls += 1
             return calls == 1
@@ -3228,6 +3170,7 @@ private final class FirstIncrementalHoldGate: @unchecked Sendable {
         if shouldWait {
             await gate.waitForRelease()
         }
+        return shouldWait
     }
 
     func release() {
@@ -3285,10 +3228,8 @@ private final class RecordingArchiveIndexStore: ArchiveIndexStoring, @unchecked 
 }
 
 private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
-    /// Signalled after each archive call and each restore call is recorded.
-    nonisolated let archiveCalled = TestEvent()
+    /// Signalled after each restore call is recorded.
     nonisolated let restoreCalled = TestEvent()
-    private var archivedSong: Song?
     private var snapshotValues: [ProjectVaultRuntimeSnapshot]
     private var archiveCalls = 0
     private var retryCalls = 0
@@ -3297,9 +3238,7 @@ private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
     private let refreshFailsAfterRetry: Bool
     private let retryGate: ScanReleaseGate?
     private let archiveError: ProjectVaultRuntimeError?
-    private let archiveFailureSnapshots: [ProjectVaultRuntimeSnapshot]
     private let restoreError: ProjectVaultRuntimeError?
-    private let restoreFailureSnapshots: [ProjectVaultRuntimeSnapshot]
     private let restoreRetryGate: ScanReleaseGate?
     private let restoreRetryError: ProjectVaultRuntimeError?
     private var restoreRetryCalls: [UUID] = []
@@ -3314,9 +3253,7 @@ private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
         refreshFailsAfterRetry: Bool = false,
         retryGate: ScanReleaseGate? = nil,
         archiveError: ProjectVaultRuntimeError? = nil,
-        archiveFailureSnapshots: [ProjectVaultRuntimeSnapshot] = [],
         restoreError: ProjectVaultRuntimeError? = nil,
-        restoreFailureSnapshots: [ProjectVaultRuntimeSnapshot] = [],
         restoreRetryGate: ScanReleaseGate? = nil,
         restoreRetryError: ProjectVaultRuntimeError? = nil,
         snapshotError: ProjectVaultRuntimeError? = nil,
@@ -3327,9 +3264,7 @@ private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
         self.refreshFailsAfterRetry = refreshFailsAfterRetry
         self.retryGate = retryGate
         self.archiveError = archiveError
-        self.archiveFailureSnapshots = archiveFailureSnapshots
         self.restoreError = restoreError
-        self.restoreFailureSnapshots = restoreFailureSnapshots
         self.restoreRetryGate = restoreRetryGate
         self.restoreRetryError = restoreRetryError
         self.snapshotError = snapshotError
@@ -3379,12 +3314,7 @@ private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
 
     func archive(song: Song, trigger: ProjectVaultArchiveTrigger) async throws -> ProjectVaultRuntimeSnapshot {
         archiveCalls += 1
-        archivedSong = song
-        archiveCalled.signal()
         if let archiveError {
-            if !archiveFailureSnapshots.isEmpty {
-                snapshotValues = archiveFailureSnapshots
-            }
             throw archiveError
         }
         return ProjectVaultRuntimeSnapshot(
@@ -3409,9 +3339,6 @@ private actor RecordingProjectVaultRuntime: ProjectVaultOperating {
     func restoreAndOpen(snapshot: ProjectVaultRuntimeSnapshot) async throws -> VaultRestoreRecord {
         restoreCalls += 1
         restoreCalled.signal()
-        if !restoreFailureSnapshots.isEmpty {
-            snapshotValues = restoreFailureSnapshots
-        }
         if let restoreError {
             throw restoreError
         }

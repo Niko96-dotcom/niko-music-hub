@@ -1,3 +1,4 @@
+import CoreTestSupport
 import Foundation
 @testable import NikoMusicCore
 import XCTest
@@ -77,11 +78,7 @@ final class ArchiveScanSwapRaceTests: XCTestCase {
     }
 
     /// The song folder itself is listed as a real directory at the archive root, then swapped
-    /// for a link to outside before its walk finishes. Uses only the pre-existing `entryListed`
-    /// hook, so it compiles on the original HEAD and fails there (the walk follows the swapped
-    /// link through re-opened paths); the fix rejects the swapped base via its `O_NOFOLLOW`
-    /// open and `dev`/`ino` verification and discards the song instead of returning outside
-    /// (or dangling) paths.
+    /// for a link to outside before its walk finishes.
     func testSongFolderSwappedForOutsideLinkBetweenEnumerationAndWalkIsNotScanned() throws {
         let innerSong = song.resolvingSymlinksInPath().path + "/"
         var scanner = MusicArchiveScanner()
@@ -119,10 +116,6 @@ final class ArchiveScanSwapRaceTests: XCTestCase {
     /// The song folder is moved aside mid-walk and a DIFFERENT real directory (initially
     /// outside the root) is moved into its path. After the move the replacement is physically
     /// under the root, but its inode was not the one the walk enumerated and must be rejected.
-    /// Uses only the pre-existing `entryListed` hook, so it compiles on the original HEAD and
-    /// fails there (per-file opens re-resolve the swapped path and return the replacement's
-    /// duration/notes); the fix pins the verified fd for the whole song and discards on the
-    /// `dev`/`ino` mismatch before returning anything.
     func testSongFolderSwappedForDifferentRealDirectoryIsDiscarded() throws {
         let fm = FileManager.default
         try Data("inside note".utf8).write(to: song.appendingPathComponent("notes.txt"))
@@ -181,15 +174,6 @@ final class ArchiveScanSwapRaceTests: XCTestCase {
     /// A 16-bit mono 44.1 kHz WAV header whose `data` chunk claims `seconds` of audio; only the
     /// header is written, which is all the duration reader looks at.
     private static func wav(seconds: Double) -> Data {
-        let dataSize = UInt32(seconds * 88_200)
-        var data = Data()
-        func append(_ string: String) { data.append(contentsOf: Array(string.utf8)) }
-        func append32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        func append16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        append("RIFF"); append32(36 + dataSize); append("WAVE")
-        append("fmt "); append32(16); append16(1); append16(1); append32(44_100); append32(88_200)
-        append16(2); append16(16)
-        append("data"); append32(dataSize)
-        return data
+        TestAudio.wavHeader(sampleRate: 44_100, frames: Int(seconds * 44_100))
     }
 }

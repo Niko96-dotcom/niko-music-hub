@@ -3,9 +3,9 @@ import XCTest
 
 /// Synthetic audio for scanner, preview and estimator tests: canonical mono 16-bit PCM WAV bytes and
 /// mono files written through `AVAudioFile`. Every file lives in a temporary directory.
-enum TestAudio {
+package enum TestAudio {
     /// The 44-byte header of a mono 16-bit PCM WAV whose data chunk claims `frames` frames.
-    static func wavHeader(sampleRate: UInt32, frames: Int) -> Data {
+    package static func wavHeader(sampleRate: UInt32, frames: Int) -> Data {
         func le32(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
         func le16(_ value: UInt16) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
         let dataByteCount = UInt32(frames * 2)
@@ -17,12 +17,12 @@ enum TestAudio {
     }
 
     /// A complete mono 16-bit WAV of `frames` frames of silence.
-    static func silentWAV(sampleRate: UInt32, frames: Int) -> Data {
+    package static func silentWAV(sampleRate: UInt32, frames: Int) -> Data {
         wavHeader(sampleRate: sampleRate, frames: frames) + Data(count: frames * 2)
     }
 
     /// The `AVAudioFile` settings of a mono 16-bit integer PCM file.
-    static func pcm16Settings(sampleRate: Double) -> [String: Any] {
+    package static func pcm16Settings(sampleRate: Double) -> [String: Any] {
         [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: sampleRate,
@@ -35,7 +35,7 @@ enum TestAudio {
 
     /// Writes `seconds` of mono audio to `url` in the format `settings` names; `sample` gives each
     /// frame's value. The sample rate comes from `settings`.
-    static func writeMono(
+    package static func writeMono(
         to url: URL, settings: [String: Any], seconds: Double, sample: (_ frame: Int, _ sampleRate: Double) -> Float
     ) throws {
         let file = try AVAudioFile(forWriting: url, settings: settings)
@@ -51,7 +51,7 @@ enum TestAudio {
     }
 
     /// A new file URL in the temporary directory; the caller removes it.
-    static func temporaryURL(_ prefix: String, extension pathExtension: String = "wav") -> URL {
+    package static func temporaryURL(_ prefix: String, extension pathExtension: String = "wav") -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("\(prefix)-\(UUID().uuidString).\(pathExtension)")
     }
 }
