@@ -65,7 +65,7 @@ final class VaultFoldersTests: XCTestCase {
     }
 
     func testReservedNamesInTheActiveRoot() {
-        for name in [".niko-staging", ".niko-recovery", ".niko-anything"] {
+        for name in [".niko-staging", ".niko-recovery", ".Niko-Recovery", ".niko-anything"] {
             XCTAssertTrue(VaultFolders.isReservedInActiveRoot(name), name)
         }
         for name in ["Song", "niko-staging", ".nikostaging", "generations"] {
@@ -78,7 +78,7 @@ final class VaultFoldersTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        for reserved in [".niko-staging/p/r", ".niko-recovery/t/a/Song", "Songs/.niko-old/Song"] {
+        for reserved in [".niko-staging/p/r", ".niko-recovery/t/a/Song", ".Niko-Recovery/Song", "Songs/.niko-old/Song"] {
             XCTAssertTrue(VaultFolders.isInReservedActiveFolder(root.appendingPathComponent(reserved), activeRoot: root), reserved)
         }
         for ordinary in ["Song", "Songs/Song", "niko-staging/Song"] {
