@@ -721,7 +721,9 @@ public actor LocalVaultRestoreEngine {
               record.stagingURL != stagingRoot else { throw LocalVaultRestoreError.unsafeStagingPath }
         guard safety.isResolvedContainedWithoutNestedSymlinks(record.destinationURL, in: activeRoot),
               record.destinationURL != activeRoot,
-              !safety.isResolvedContained(record.destinationURL, in: [stagingRoot]) else {
+              !safety.isResolvedContained(record.destinationURL, in: [stagingRoot]),
+              // The journal is input too: the same rule as for a destination that was just chosen.
+              !VaultFolders.isInReservedActiveFolder(record.destinationURL, activeRoot: activeRoot) else {
             throw LocalVaultRestoreError.invalidDestination
         }
     }
