@@ -405,6 +405,18 @@ final class ArchiveBoardNativeSongListTests: XCTestCase {
         XCTAssertEqual(rebuilt { apply(fixture.songs[40...]) }, [false, false, true, false], "and goes")
         XCTAssertEqual(rebuilt { apply(fixture.songs[40...], selected: 40) }, [false, false, false, false], "the same song keeps its views")
 
+        // VoiceOver keeps its cursor on a card from another process: an action it holds must not reach another song.
+        fixture.list.assistiveCursorIsOn = { true }
+        XCTAssertEqual(rebuilt { apply(fixture.songs[40...]) }, [false, false, false, false], "the same songs keep their views")
+        let held = (0..<4).compactMap(cell)
+        let heldGenerations = held.map { $0.displayedContent?.generation }
+        apply(fixture.songs[50...])
+        for (cell, generation) in zip(held, heldGenerations) where cell.window != nil {
+            XCTAssertNotEqual(cell.displayedContent?.generation, generation)
+        }
+        fixture.list.assistiveCursorIsOn = { false }
+        apply(fixture.songs[40...])
+
         // An open context menu tracks events: no card may take another song under it.
         let cells = (0..<4).compactMap(cell)
         let before = cells.map { $0.displayedContent?.generation }

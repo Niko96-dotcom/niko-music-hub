@@ -52,9 +52,14 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
     private var correctionPending = false
     private var enteringIDs: Set<String> = []
     private var entranceGeneration: UInt64 = 0
-    /// True when the last change came during event tracking, such as an open context menu: a card that shows
-    /// another song is then built again, so the menu cannot act on that song.
+    /// True when something outside the card may hold it: an open context menu (event tracking), VoiceOver or Switch
+    /// Control, or the keyboard focus on a control of a card. A card that shows another song is then built again,
+    /// so a held action cannot act on that song.
     private var rebuildsCards = false
+    /// Whether an assistive technology that keeps a cursor on a card is on; a test sets its own answer.
+    var assistiveCursorIsOn: @MainActor () -> Bool = {
+        NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
+    }
     private let interaction = ArchiveBoardNativeCardInteraction()
     private static let cellID = NSUserInterfaceItemIdentifier("archive-board-card")
     private static let rowID = NSUserInterfaceItemIdentifier("archive-board-row")
@@ -147,7 +152,7 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
         let oldIDs = old?.songs.map(\.id) ?? []
         var reloaded = false
         var replacedInPlace = false
-        rebuildsCards = RunLoop.current.currentMode == .eventTracking
+        rebuildsCards = RunLoop.current.currentMode == .eventTracking || assistiveCursorIsOn() || cardHasKeyboardFocus
         if oldIDs != nextIDs {
             rowByID = Dictionary(nextIDs.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
             // Only an animated change needs the sets: a search or a filter change is not animated
@@ -205,6 +210,8 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
                 table.removeRows(at: IndexSet(kept..<oldIDs.count), withAnimation: [])
                 table.insertRows(at: IndexSet(kept..<nextIDs.count), withAnimation: [])
                 table.endUpdates()
+                // The card now under a resting pointer gets its hover without a mouse move.
+                DispatchQueue.main.async { [weak self] in self?.renewCardsAtPointer() }
             } else {
                 enteringIDs = []
                 table.reloadData()
@@ -261,11 +268,25 @@ final class ArchiveBoardNativeSongListView: NSScrollView, NSTableViewDataSource,
             }
             if contentChanged { changedHeights.insert(row) }
         }
-        if !changedHeights.isEmpty { table.noteHeightOfRows(withIndexesChanged: changedHeights) }
+        guard !changedHeights.isEmpty else { return }
+        if replacedInPlace {
+            // At once, as after a reload: the table would slide the rows to their new heights under other titles.
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                table.noteHeightOfRows(withIndexesChanged: changedHeights)
+            }
+        } else {
+            table.noteHeightOfRows(withIndexesChanged: changedHeights)
+        }
     }
 
-    /// Builds the card the pointer left behind the detail and the one it rests on now again, as when the board
-    /// was put back into the window: the first has no hover any more, the second gets it without a mouse move.
+    private var cardHasKeyboardFocus: Bool {
+        guard let focused = window?.firstResponder as? NSView else { return false }
+        return focused !== table && focused.isDescendant(of: table)
+    }
+
+    /// Builds the card the pointer left and the one it rests on now again, as when the rows were put back into the
+    /// window: the first has no hover any more, the second gets it without a mouse move.
     private func renewCardsAtPointer() {
         guard let input, let window else { return }
         let pointer = table.convert(window.mouseLocationOutsideOfEventStream, from: nil)
@@ -567,7 +588,8 @@ final class ArchiveBoardCardCell: NSTableCellView {
     func setCard(_ card: ArchiveBoardSongCard, colorScheme: ColorScheme,
                  insertionAnimated: Bool = false, interaction: ArchiveBoardNativeCardInteraction, width: CGFloat,
                  reduceMotion: Bool = false, rebuilt: Bool = false) {
-        if insertionAnimated || rebuilt || mustRebuild(for: card) { generation += 1 }
+        let showsOtherSong = displayedContent.map { $0.card.song.id != card.song.id } ?? false
+        if insertionAnimated || showsOtherSong && (rebuilt || holdsState(for: card)) { generation += 1 }
         let content = ArchiveBoardCardContent(card: card, colorScheme: colorScheme,
                                              insertionAnimated: insertionAnimated, interaction: interaction,
                                              reduceMotion: reduceMotion, generation: generation, hover: hover)
@@ -599,9 +621,8 @@ final class ArchiveBoardCardCell: NSTableCellView {
     /// A cell that gets another song keeps its SwiftUI views, which costs a tenth of building them. It is built
     /// again only when the views hold something of the old song: the pointer is on it (hover, a first click, its
     /// context menu), or a selected or loaded song comes or goes, whose fill and glyph would fade.
-    private func mustRebuild(for card: ArchiveBoardSongCard) -> Bool {
-        guard let shown = displayedContent?.card, shown.song.id != card.song.id else { return false }
-        return hover.isInside || shown.isMarked || card.isMarked
+    private func holdsState(for card: ArchiveBoardSongCard) -> Bool {
+        hover.isInside || displayedContent?.card.isMarked == true || card.isMarked
     }
 
     /// Ends the card's views with all they hold; the next `setCard` builds new ones.
