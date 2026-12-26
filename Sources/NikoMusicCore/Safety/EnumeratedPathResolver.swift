@@ -220,7 +220,7 @@ final class EnumeratedPathResolver {
     /// prefix walk, which still follows an alias/`/Volumes` root above the song) and only
     /// actual links/racers plus one final compare do.
     func isSongBaseChanged() -> Bool {
-        let descriptor = NoFollowPath.openSongDirectory(folder.path)
+        let descriptor = NoFollowPath.openForLookup(folder.path)
         guard descriptor >= 0 else { return errno == ELOOP || errno == ENOTDIR }
         defer { close(descriptor) }
         guard let verified = verifiedSongDevIno else { return false }
