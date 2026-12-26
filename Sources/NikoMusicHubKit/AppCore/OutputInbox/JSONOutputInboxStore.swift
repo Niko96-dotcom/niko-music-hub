@@ -322,14 +322,12 @@ public struct JSONOutputInboxStore: OutputInboxStore, Sendable {
         let stem = file.deletingPathExtension().lastPathComponent
         let ext = file.pathExtension.isEmpty ? "json" : file.pathExtension
         let stamp = Self.quarantineTimestamp(now)
-        var candidate = directory.appendingPathComponent(
-            "\(stem).corrupt-\(stamp)-\(UUID().uuidString.prefix(8).lowercased()).\(ext)"
-        )
-        while fileManager.fileExists(atPath: candidate.path) {
+        var candidate: URL
+        repeat {
             candidate = directory.appendingPathComponent(
                 "\(stem).corrupt-\(stamp)-\(UUID().uuidString.prefix(8).lowercased()).\(ext)"
             )
-        }
+        } while fileManager.fileExists(atPath: candidate.path)
         return candidate
     }
 

@@ -12,13 +12,6 @@ public struct AudioPreset: Equatable, Codable, Sendable {
     public var channelCount: Int
     public var channelMode: AudioChannelMode
 
-    private enum CodingKeys: String, CodingKey {
-        case sampleRate
-        case bitDepth
-        case channelCount
-        case channelMode
-    }
-
     public init(
         sampleRate: Int = 44100,
         bitDepth: Int = 24,
@@ -77,10 +70,5 @@ public struct AudioPreset: Equatable, Codable, Sendable {
         )
     }
 
-    public static let cubaseDefault = AudioPreset(
-        sampleRate: 44100,
-        bitDepth: 24,
-        channelCount: 2,
-        channelMode: .preserveMonoStereo
-    )
+    public static let cubaseDefault = AudioPreset()
 }

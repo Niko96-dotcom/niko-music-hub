@@ -45,7 +45,6 @@ final class DownloaderTrustAndErrorTests: XCTestCase {
             XCTAssertEqual(card.body, body)
             XCTAssertEqual(card.recoveryActions.map(\.label), ["Install Tools", "Choose Path", "Try Again"])
             XCTAssertEqual(card.recoveryActions.map(\.action), [.installHelperTools, .chooseToolPath, .tryAgain])
-            XCTAssertFalse(card.recoveryActions.contains { $0.action == .openTerminal })
         }
     }
 

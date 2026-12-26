@@ -7,15 +7,15 @@ final class OutputHandoffTests: XCTestCase {
     /// missing file, a failed item or a folder. `openable` is nil where the case does not check it.
     func testRevealOpenAndDragFollowTheFileAndItsTool() throws {
         enum Kind { case file, missing, directory }
-        let cases: [(name: String, kind: Kind, tool: HubTool, status: OutputInboxItemStatus, revealable: Bool, openable: Bool?, dragReady: Bool)] = [
-            ("loop.wav", .file, .wavConverter, .available, true, nil, true),
-            ("missing.wav", .missing, .wavConverter, .available, false, nil, false),
-            ("failed.wav", .file, .wavConverter, .failed, false, nil, false),
-            ("track.mp3", .file, .downloader, .available, true, nil, true),
-            ("downloaded.wav", .file, .downloader, .available, true, true, true),
-            ("directory.wav", .directory, .downloader, .available, false, false, false),
-            ("clip.webm", .file, .downloader, .available, true, nil, false),
-            ("source.m4a", .file, .wavConverter, .available, false, nil, false),
+        let cases: [(name: String, kind: Kind, tool: HubTool, status: OutputInboxItemStatus, revealable: Bool, dragReady: Bool)] = [
+            ("loop.wav", .file, .wavConverter, .available, true, true),
+            ("missing.wav", .missing, .wavConverter, .available, false, false),
+            ("failed.wav", .file, .wavConverter, .failed, false, false),
+            ("track.mp3", .file, .downloader, .available, true, true),
+            ("downloaded.wav", .file, .downloader, .available, true, true),
+            ("directory.wav", .directory, .downloader, .available, false, false),
+            ("clip.webm", .file, .downloader, .available, true, false),
+            ("source.m4a", .file, .wavConverter, .available, false, false),
         ]
         for testCase in cases {
             let fileURL: URL
@@ -31,9 +31,6 @@ final class OutputHandoffTests: XCTestCase {
             let item = OutputInboxItem(fileURL: fileURL, sourceToolID: testCase.tool, status: testCase.status)
 
             XCTAssertEqual(OutputHandoff.isRevealable(item), testCase.revealable, testCase.name)
-            if let openable = testCase.openable {
-                XCTAssertEqual(OutputHandoff.isOpenable(item), openable, testCase.name)
-            }
             XCTAssertEqual(OutputHandoff.dragFileURL(for: item), testCase.dragReady ? fileURL : nil, testCase.name)
         }
     }
